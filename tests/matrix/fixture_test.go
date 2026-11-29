@@ -320,6 +320,16 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 	}, nil
 }
 
+// A missing backend is only fatal under TEST_MATRIX_STRICT=1; local runs keep the
+// log-only skip. Never keyed on CI, which is set on the OS matrix that has no DSNs.
+func skipOrRequireMatrixDSN(t *testing.T, backend, envVar string) {
+	t.Helper()
+	if os.Getenv("TEST_MATRIX_STRICT") == "1" {
+		t.Fatalf("%s matrix backend is required: %s unset", backend, envVar)
+	}
+	t.Logf("Skipping %s matrix: %s unset", backend, envVar)
+}
+
 type adapterFactory struct {
 	Name  string
 	Setup func(t *testing.T) (TestAdapter, error)
@@ -350,7 +360,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping PostgreSQL matrix: TEST_POSTGRES_URL unset")
+		skipOrRequireMatrixDSN(t, "PostgreSQL", "TEST_POSTGRES_URL")
 	}
 
 	// 3. MySQL
@@ -363,7 +373,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping MySQL matrix: TEST_MYSQL_DSN unset")
+		skipOrRequireMatrixDSN(t, "MySQL", "TEST_MYSQL_DSN")
 	}
 
 	// 4. MongoDB
@@ -376,7 +386,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping MongoDB matrix: TEST_MONGO_URI unset")
+		skipOrRequireMatrixDSN(t, "MongoDB", "TEST_MONGO_URI")
 	}
 
 	return factories
