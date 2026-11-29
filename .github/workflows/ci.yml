@@ -187,6 +187,89 @@ jobs:
             exit 1
           fi
 
+  matrix-db:
+    name: Adapter Matrix (SQLite, PostgreSQL, MySQL, MongoDB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: goauth_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: rootpassword
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: goauth_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -prootpassword --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.26.11'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run adapter matrix
+        shell: bash
+        env:
+          TEST_MATRIX_STRICT: '1'
+          TEST_POSTGRES_URL: postgres://postgres:postgrespassword@localhost:5432/goauth_test?sslmode=disable
+          TEST_MYSQL_DSN: root:rootpassword@tcp(127.0.0.1:3306)/goauth_test?parseTime=true
+          TEST_MONGO_URI: mongodb://localhost:27017
+        run: |
+          set -eo pipefail
+          go test -v -race -shuffle=on -count=1 -timeout=15m ./tests/matrix/... | tee matrix-test.log
+          # Strict mode fails on an unset DSN, but a skipped adapter would still look
+          # green, so require one PASS per backend and no skips for this test.
+          for backend in SQLite PostgreSQL MySQL MongoDB; do
+            if ! grep -q -- "--- PASS: TestMatrix_UserLifecycle/${backend} (" matrix-test.log; then
+              echo "adapter matrix did not execute: expected TestMatrix_UserLifecycle/${backend} to pass"
+              exit 1
+            fi
+          done
+          passed=$(grep -c -- '--- PASS: TestMatrix_UserLifecycle/' matrix-test.log || true)
+          if [ "$passed" -ne 4 ]; then
+            echo "adapter matrix reported ${passed} TestMatrix_UserLifecycle passes, expected 4"
+            exit 1
+          fi
+          if grep -q -- '--- SKIP: TestMatrix_UserLifecycle/' matrix-test.log; then
+            echo "adapter matrix skipped a backend: TestMatrix_UserLifecycle must not skip"
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS: TestMatrix_ClaimedEmailRace/MySQL (' matrix-test.log; then
+            echo "adapter matrix did not execute: expected TestMatrix_ClaimedEmailRace/MySQL to pass"
+            exit 1
+          fi
+
   quality:
     name: Format, Module & Lint
     runs-on: ubuntu-latest
