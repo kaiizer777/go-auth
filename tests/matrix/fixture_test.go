@@ -2,6 +2,7 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -20,9 +21,13 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	mongostore "github.com/kaiizer777/go-auth/db/mongo"
+	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 const matrixTestEncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// errProbeAbort aborts the capability probe's transaction so its write is rolled back.
+var errProbeAbort = errors.New("mongo transaction probe abort")
 
 // TestAdapter encapsulates a database engine and its go-auth application instance.
 type TestAdapter struct {
@@ -296,15 +301,36 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 		return TestAdapter{}, err
 	}
 
-	// Dynamically test transaction capability using a strict (non-fallback) store
+	// Dynamically test transaction capability using a strict (non-fallback) store.
+	// The probe must perform a real write: an empty callback never issues
+	// startTransaction, so a standalone server has nothing to reject.
 	var supportsTx bool
 	probeStore := mongostore.New(store.Client(), store.Database(), false)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if txErr := probeStore.Transaction(ctx, func(txStore db.Store) error {
-		return nil
-	}); txErr == nil {
+	txErr := probeStore.Transaction(ctx, func(txStore db.Store) error {
+		probeUser := &db.User{
+			ID:                uuid.New(),
+			Email:             fmt.Sprintf("tx_probe_%s@example.com", uuid.New().String()),
+			PasswordHash:      "hashed_probe_pw",
+			CredentialVersion: 0,
+			EmailVerified:     true,
+			CreatedAt:         time.Now().UTC(),
+			UpdatedAt:         time.Now().UTC(),
+		}
+		if err := txStore.Users().Create(ctx, probeUser); err != nil {
+			return err
+		}
+		return errProbeAbort
+	})
+	switch {
+	case errors.Is(txErr, errProbeAbort):
 		supportsTx = true
+	case errors.Is(txErr, apperrors.ErrTransactionUnsupported):
+		supportsTx = false
+	default:
+		supportsTx = false
+		t.Logf("mongo transaction probe failed; transaction tests will skip: %v", txErr)
 	}
 
 	return TestAdapter{
@@ -318,6 +344,16 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 			_ = app.Close()
 		},
 	}, nil
+}
+
+// A missing backend is only fatal under TEST_MATRIX_STRICT=1; local runs keep the
+// log-only skip. Never keyed on CI, which is set on the OS matrix that has no DSNs.
+func skipOrRequireMatrixDSN(t *testing.T, backend, envVar string) {
+	t.Helper()
+	if os.Getenv("TEST_MATRIX_STRICT") == "1" {
+		t.Fatalf("%s matrix backend is required: %s unset", backend, envVar)
+	}
+	t.Logf("Skipping %s matrix: %s unset", backend, envVar)
 }
 
 type adapterFactory struct {
@@ -350,7 +386,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping PostgreSQL matrix: TEST_POSTGRES_URL unset")
+		skipOrRequireMatrixDSN(t, "PostgreSQL", "TEST_POSTGRES_URL")
 	}
 
 	// 3. MySQL
@@ -363,7 +399,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping MySQL matrix: TEST_MYSQL_DSN unset")
+		skipOrRequireMatrixDSN(t, "MySQL", "TEST_MYSQL_DSN")
 	}
 
 	// 4. MongoDB
@@ -376,7 +412,7 @@ func getAvailableAdapterFactories(t *testing.T) []adapterFactory {
 			},
 		})
 	} else {
-		t.Log("Skipping MongoDB matrix: TEST_MONGO_URI unset")
+		skipOrRequireMatrixDSN(t, "MongoDB", "TEST_MONGO_URI")
 	}
 
 	return factories
