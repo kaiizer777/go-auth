@@ -327,3 +327,46 @@ jobs:
 
       - name: govulncheck
         run: govulncheck ./...
+
+      - name: MySQL driver advisory gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          endpoint="https://api.github.com/repos/go-sql-driver/mysql/security-advisories"
+          module="github.com/go-sql-driver/mysql"
+          # These advisories are published only in the driver's repository, so
+          # govulncheck cannot match them; compare the pinned version directly.
+          if ! advisories=$(curl --silent --show-error --fail \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${endpoint}"); then
+            echo "failed to fetch advisories from ${endpoint}"
+            exit 1
+          fi
+          patched=$(printf '%s' "${advisories}" \
+            | jq -r '.[].vulnerabilities[].patched_versions' \
+            | sed -e 's/^>=//' -e 's/^ *//' \
+            | sort -V | tail -n 1)
+          if [ -z "${patched}" ]; then
+            echo "no patched_versions reported for ${module} by ${endpoint}"
+            exit 1
+          fi
+          if ! printf '%s' "${patched}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "unparsable patched version for ${module}: ${patched}"
+            exit 1
+          fi
+          pinned=$(go list -m -f '{{.Version}}' "${module}" | sed 's/^v//')
+          if ! printf '%s' "${pinned}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "unparsable pinned version for ${module}: ${pinned}"
+            exit 1
+          fi
+          # Version-aware comparison; a string sort ranks 1.10.2 below 1.9.0.
+          lowest=$(printf '%s\n%s\n' "${pinned}" "${patched}" | sort -V | head -n 1)
+          if [ "${lowest}" != "${patched}" ]; then
+            echo "${module} ${pinned} is below the patched version ${patched}"
+            exit 1
+          fi
+          echo "${module} ${pinned} is at or above the patched version ${patched}"
