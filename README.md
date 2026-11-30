@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🔐 go-auth
+# 🔐 GO-Auth
 
 **Composable, modular authentication for Go — zero bloat, full control.**
 
@@ -30,7 +30,7 @@
 > [!TIP]
 > **Core codebase is complete.** The dedicated docs webapp with guides & live examples is currently in progress.
 
-## ⚡ Why `go-auth`?
+## ⚡ Why `GO-Auth`?
 
 | Feature | What you get |
 | :--- | :--- |
@@ -42,4 +42,8 @@
 ## 🚀 Install
 
 ```bash
-go get [github.com/kaiizer777/go-auth](https://github.com/kaiizer777/go-auth)
+go get github.com/kaiizer777/go-auth@v0.1.0
+```
+
+> [!NOTE]
+> Go <1.26 automatically switches the toolchain to `go1.26.11` on the first build.
