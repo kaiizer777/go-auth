@@ -1,59 +1,45 @@
-# **Go-Auth** — A composable, modular authentication library for Go.
+<div align="center">
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/kaiizer777/go-auth.svg)](https://pkg.go.dev/github.com/kaiizer777/go-auth)
-[![Go Report Card](https://goreportcard.com/badge/github.com/kaiizer777/go-auth)](https://goreportcard.com/report/github.com/kaiizer777/go-auth)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+# 🔐 go-auth
 
-> [!WARNING]
-> **Status: Early development —**
-> APIs and interfaces are undergoing initial design and scaffolding.
+**Composable, modular authentication for Go — zero bloat, full control.**
 
----
+<p>
+  <a href="https://pkg.go.dev/github.com/kaiizer777/go-auth">
+    <img src="https://img.shields.io/badge/go-reference-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go Reference" />
+  </a>
+  <a href="https://github.com/kaiizer777/go-auth/blob/main/go.mod">
+    <img src="https://img.shields.io/github/go-mod/go-version/kaiizer777/go-auth?style=flat-square&color=00ADD8" alt="Go Version" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="License: MIT" />
+  </a>
+</p>
 
-## Project Structure
+<sub>
+  <a href="#"><strong>Docs</strong></a> •
+  <a href="CHANGELOG.md">Changelog</a> •
+  <a href="CONTRIBUTING.md">Contributing</a> •
+  <a href="SECURITY.md">Security</a>
+</sub>
 
-`go-auth` strictly enforces separation between the public API facade and internal subsystem logic.
+</div>
 
-```
-go-auth/
-├── goauth.go                         # Root facade (New, Config entrypoint only)
-├── session/                          # Session lifecycle & cookie handling
-├── crypto/                           # Hashing, token generation & constant-time crypto
-├── schema/                           # Domain models & database schema types
-├── oauth/                            # OAuth2 & OIDC core logic
-│   └── providers/                    # Individual OAuth provider implementations
-├── ratelimit/                        # Rate limiting interfaces & implementations
-├── adapters/
-│   └── sql/                          # SQL database adapter (Postgres, MySQL, SQLite)
-├── plugins/
-│   └── credential-password/          # Email/Password authentication plugin
-├── examples/
-│   └── basic-nethttp/                # Standard net/http integration example
-└── docs/                             # Project documentation
-```
+<br />
 
-### Why this layout?
-1. **Zero Logic in Root**: The project root only contains `goauth.go`, serving as the clean public entry point. This eliminates package circular dependencies and prevents the root package from becoming an unmaintainable catch-all.
-2. **Modular Subpackages**: Callers can import specific subsystems or plug custom implementations (e.g. custom database adapters or rate limiters) adhering to cleanly separated interfaces.
+> [!TIP]
+> **Core codebase is complete.** The dedicated docs webapp with guides & live examples is currently in progress.
 
----
+## ⚡ Why `go-auth`?
 
-## Installation
+| Feature | What you get |
+| :--- | :--- |
+| **Zero Root Bloat** | `goauth.go` is purely a clean facade (`New`, `Config`) — zero circular imports. |
+| **Plug & Play** | Swap DBs (`Postgres`, `MySQL`, `MongoDB`), rate limiters, or email providers freely. |
+| **Security-First** | Encrypted OAuth tokens, sealed TOTP 2FA secrets, CSRF middleware & transactional email claims. |
+| **Framework-Agnostic** | Clean `handler/` adapters that drop straight into standard `net/http` or your router. |
+
+## 🚀 Install
 
 ```bash
-# Coming soon
-go get github.com/kaiizer777/go-auth
-```
-
----
-
-## Contributing
-
-Please review [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, code style, and architectural boundaries.
-All contributors are expected to uphold the [Code of Conduct](CODE_OF_CONDUCT.md).
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+go get [github.com/kaiizer777/go-auth](https://github.com/kaiizer777/go-auth)
