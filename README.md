@@ -30,7 +30,7 @@
 > [!TIP]
 > **Core codebase is complete.** The dedicated docs webapp with guides & live examples is currently in progress.
 
-## ⚡ Why `go-auth`?
+## ⚡ Why `GO-Auth`?
 
 | Feature | What you get |
 | :--- | :--- |
