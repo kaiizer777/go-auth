@@ -35,6 +35,6 @@ func NormalizeMongoError(err error) error {
 	case strings.Contains(msg, "uq_oauth_accounts_provider_tenant_uid") || strings.Contains(msg, "uq_oauth_accounts_provider_uid") || strings.Contains(msg, "provider_user_id"):
 		return errors.ErrOAuthAccountAlreadyLinked
 	default:
-		return err
+		return errors.ErrDuplicateKey
 	}
 }

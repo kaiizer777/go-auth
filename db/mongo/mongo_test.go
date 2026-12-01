@@ -579,14 +579,14 @@ func TestNormalizeMongoError(t *testing.T) {
 			wantErr: errors.ErrEmailAlreadyExists,
 		},
 		{
-			name:    "unmapped duplicate key error with email substring returns original error",
+			name:    "unmapped duplicate key error with email substring maps to ErrDuplicateKey",
 			err:     unmappedEmailErr,
-			wantErr: unmappedEmailErr,
+			wantErr: errors.ErrDuplicateKey,
 		},
 		{
-			name:    "unmapped duplicate key error returns original error",
+			name:    "unmapped duplicate key error maps to ErrDuplicateKey",
 			err:     unmappedErr,
-			wantErr: unmappedErr,
+			wantErr: errors.ErrDuplicateKey,
 		},
 	}
 
