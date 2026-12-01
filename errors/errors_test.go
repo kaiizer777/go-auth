@@ -945,3 +945,46 @@ func TestSentinelAliasesAndConfigSentinels(t *testing.T) {
 		t.Errorf("ErrDatabaseURLInvalid message = %q; want %q", ErrDatabaseURLInvalid.Message(), "database URL is invalid")
 	}
 }
+
+func TestStorageSentinels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ErrNotFound", func(t *testing.T) {
+		t.Parallel()
+		if ErrNotFound.Code() != CodeNotFound {
+			t.Errorf("ErrNotFound.Code() = %q, want %q", ErrNotFound.Code(), CodeNotFound)
+		}
+		if !Is(ErrNotFound, ErrNotFound) {
+			t.Error("expected ErrNotFound to match itself")
+		}
+		wrappedNew := New(CodeUserNotFound, "user not found", ErrNotFound)
+		if !Is(wrappedNew, ErrNotFound) {
+			t.Error("expected New(..., ErrNotFound) to match ErrNotFound via Is")
+		}
+		if !Is(wrappedNew, ErrUserNotFound) {
+			t.Error("expected New(CodeUserNotFound, ...) to still match ErrUserNotFound")
+		}
+		wrappedOverride := WrapOverride(ErrNotFound, CodeUserNotFound, "user missing")
+		if !Is(wrappedOverride, ErrNotFound) {
+			t.Error("expected WrapOverride(ErrNotFound, ...) to match ErrNotFound via Is")
+		}
+	})
+
+	t.Run("ErrDuplicateKey", func(t *testing.T) {
+		t.Parallel()
+		if ErrDuplicateKey.Code() != CodeDatabaseError {
+			t.Errorf("ErrDuplicateKey.Code() = %q, want %q", ErrDuplicateKey.Code(), CodeDatabaseError)
+		}
+		if !Is(ErrDuplicateKey, ErrDuplicateKey) {
+			t.Error("expected ErrDuplicateKey to match itself")
+		}
+		wrappedNew := New(CodeEmailAlreadyExists, "email exists", ErrDuplicateKey)
+		if !Is(wrappedNew, ErrDuplicateKey) {
+			t.Error("expected New(..., ErrDuplicateKey) to match ErrDuplicateKey via Is")
+		}
+		wrappedOverride := WrapOverride(ErrDuplicateKey, CodeEmailAlreadyExists, "conflict")
+		if !Is(wrappedOverride, ErrDuplicateKey) {
+			t.Error("expected WrapOverride(ErrDuplicateKey, ...) to match ErrDuplicateKey via Is")
+		}
+	})
+}
