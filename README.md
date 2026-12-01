@@ -27,18 +27,18 @@
 
 <br />
 
-> [!TIP]
-> **Core codebase is complete.** The dedicated docs webapp with guides & live examples is currently in progress.
-
 ## ⚡ Why `GO-Auth`?
 
 | Feature | What you get |
 | :--- | :--- |
-| ** OAuth 2.0 Providers** |**Google**, **GitHub**, **Apple**, Microsoft, Discord, Facebook, and X |
+| **OAuth 2.0 Providers** |**Google**, **GitHub**, **Apple**, Microsoft, Discord, Facebook, and X |
 | **Zero Root Bloat** | `goauth.go` is purely a clean facade (`New`, `Config`) — zero circular imports. |
 | **Plug & Play** | Swap DBs (`Postgres`, `MySQL`, `MongoDB`), rate limiters, or email providers freely. |
 | **Security-First** | Encrypted OAuth tokens, sealed TOTP 2FA secrets, CSRF middleware & transactional email claims. |
 | **Framework-Agnostic** | Clean `handler/` adapters that drop straight into standard `net/http` or your router. |
+
+> [!NOTE]
+> Go <1.26 automatically switches the toolchain to `go1.26.11` on the first build.
 
 ## 🚀 Install
 
@@ -46,5 +46,3 @@
 go get github.com/kaiizer777/go-auth@v0.1.0
 ```
 
-> [!NOTE]
-> Go <1.26 automatically switches the toolchain to `go1.26.11` on the first build.
