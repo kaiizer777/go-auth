@@ -145,7 +145,7 @@ func TestStore_Transaction(t *testing.T) {
 	}
 
 	_, err = store.Users().GetByID(ctx, rollbackUID)
-	if !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound after rollback, got %v", err)
 	}
 }
@@ -176,7 +176,7 @@ func TestUserStore_AllMethods(t *testing.T) {
 	}
 
 	// 3. GetByID non-existent
-	if _, err := users.GetByID(ctx, uuid.New()); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := users.GetByID(ctx, uuid.New()); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for missing user, got %v", err)
 	}
 
@@ -191,7 +191,7 @@ func TestUserStore_AllMethods(t *testing.T) {
 	if err != nil || gotEmail.ID != u1.ID {
 		t.Fatalf("GetByEmail case-insensitive failed: %v", err)
 	}
-	if _, err := users.GetByEmail(ctx, "missing@example.com"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := users.GetByEmail(ctx, "missing@example.com"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for missing email, got %v", err)
 	}
 
@@ -210,7 +210,7 @@ func TestUserStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected ErrUserNotFound updating non-existent user, got: %v", err)
 	}
 	// Verify no phantom row was created
-	if _, err := users.GetByID(ctx, missingUser.ID); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := users.GetByID(ctx, missingUser.ID); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected non-existent user to not exist after update, got: %v", err)
 	}
 	// Update duplicate email must return ErrEmailAlreadyExists
@@ -264,7 +264,7 @@ func TestUserStore_AllMethods(t *testing.T) {
 	if err := users.Delete(ctx, u1.ID); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
-	if _, err := users.GetByID(ctx, u1.ID); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := users.GetByID(ctx, u1.ID); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected user to be deleted, got %v", err)
 	}
 }
@@ -303,7 +303,7 @@ func TestUserStore_Update_ZeroValuesAndErrors(t *testing.T) {
 	if !errors.Is(err, apperrors.ErrUserNotFound) {
 		t.Fatalf("expected ErrUserNotFound for missing user update, got: %v", err)
 	}
-	if !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for missing user update, got: %v", err)
 	}
 
@@ -414,7 +414,7 @@ func TestSessionStore_AllMethods(t *testing.T) {
 	if err != nil || got.IDHash != s1.IDHash {
 		t.Fatalf("GetByID mismatch: %v, %v", got, err)
 	}
-	if _, err := sessions.GetByID(ctx, uuid.New()); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := sessions.GetByID(ctx, uuid.New()); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for missing session ID, got %v", err)
 	}
 
@@ -423,7 +423,7 @@ func TestSessionStore_AllMethods(t *testing.T) {
 	if err != nil || gotHash.ID != s1.ID {
 		t.Fatalf("GetByIDHash mismatch: %v, %v", gotHash, err)
 	}
-	if _, err := sessions.GetByIDHash(ctx, "missing_hash"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := sessions.GetByIDHash(ctx, "missing_hash"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for missing session id_hash, got %v", err)
 	}
 
@@ -558,7 +558,7 @@ func TestVerificationTokenStore_AllMethods(t *testing.T) {
 	if err != nil || got.UserID != userID {
 		t.Fatalf("GetByTokenHash mismatch: %v, %v", got, err)
 	}
-	if _, err := tokens.GetByTokenHash(ctx, []byte("missing")); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := tokens.GetByTokenHash(ctx, []byte("missing")); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 
@@ -571,7 +571,7 @@ func TestVerificationTokenStore_AllMethods(t *testing.T) {
 	if err != nil || count2 != 0 {
 		t.Fatalf("Delete token second time failed: count=%d, err=%v", count2, err)
 	}
-	if _, err := tokens.GetByTokenHash(ctx, tokenHash); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := tokens.GetByTokenHash(ctx, tokenHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected deleted token, got %v", err)
 	}
 
@@ -585,7 +585,7 @@ func TestVerificationTokenStore_AllMethods(t *testing.T) {
 	if err := tokens.DeleteByUserID(ctx, userID); err != nil {
 		t.Fatalf("DeleteByUserID failed: %v", err)
 	}
-	if _, err := tokens.GetByTokenHash(ctx, []byte("vtok_2")); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := tokens.GetByTokenHash(ctx, []byte("vtok_2")); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected token to be deleted by user ID, got %v", err)
 	}
 }
@@ -616,7 +616,7 @@ func TestPasswordResetTokenStore_AllMethods(t *testing.T) {
 	if err != nil || got.UserID != userID {
 		t.Fatalf("GetByTokenHash mismatch: %v, %v", got, err)
 	}
-	if _, err := resets.GetByTokenHash(ctx, []byte("missing")); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := resets.GetByTokenHash(ctx, []byte("missing")); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 
@@ -694,11 +694,11 @@ func TestOAuthAccountStore_AllMethods(t *testing.T) {
 	if err != nil || got.ID != acc.ID {
 		t.Fatalf("GetByProvider mismatch: %v, %v", got, err)
 	}
-	if _, err := oauth.GetByProvider(ctx, "github", "", "missing"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := oauth.GetByProvider(ctx, "github", "", "missing"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 	// A tenant-qualified probe must not resolve a link stored without a tenant.
-	if _, err := oauth.GetByProvider(ctx, "github", "tenant-a", "gh_user_42"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := oauth.GetByProvider(ctx, "github", "tenant-a", "gh_user_42"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for a tenant-qualified probe, got %v", err)
 	}
 
@@ -716,11 +716,11 @@ func TestOAuthAccountStore_AllMethods(t *testing.T) {
 	if err != nil || gotUpdated == nil || gotUpdated.ProviderUserID != "gh_456_updated" || gotUpdated.ID != acc.ID {
 		t.Fatalf("expected updated provider_user_id, got %v, err=%v", gotUpdated, err)
 	}
-	if _, err := oauth.GetByProvider(ctx, "github", "", "gh_user_42"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := oauth.GetByProvider(ctx, "github", "", "gh_user_42"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected old provider_user_id to not exist, got err=%v", err)
 	}
-	if err := oauth.UpdateProviderUserID(ctx, uuid.New(), "non_existent"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
-		t.Fatalf("expected gormdriver.ErrRecordNotFound for non-existent link, got %v", err)
+	if err := oauth.UpdateProviderUserID(ctx, uuid.New(), "non_existent"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected apperrors.ErrNotFound for non-existent link, got %v", err)
 	}
 
 	// 5. Delete
@@ -953,12 +953,12 @@ func TestOAuthAccountStore_AllMethods(t *testing.T) {
 		t.Fatalf("access-only nil expiry stored as %v; want nil", accessOnly.TokenExpiresAt)
 	}
 	// The access-only path reports the backend not-found error.
-	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthAccess = %v; want ErrRecordNotFound", err)
 	}
 
 	// The unconditional path reports the backend not-found error.
-	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthTokens = %v; want ErrRecordNotFound", err)
 	}
 }
@@ -1391,7 +1391,7 @@ func TestOAuthAccountStore_TenantScopedKey(t *testing.T) {
 			t.Fatalf("resolved tenant = %q; want %q", got.ProviderTenantID, tenant)
 		}
 	}
-	if _, err := oauth.GetByProvider(ctx, "microsoft", "tenant-c", "shared-sub"); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := oauth.GetByProvider(ctx, "microsoft", "tenant-c", "shared-sub"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound for an unlinked tenant, got %v", err)
 	}
 }
@@ -1422,7 +1422,7 @@ func TestTotpStore_AllMethods(t *testing.T) {
 	if err != nil || gotSec.ID != secret.ID {
 		t.Fatalf("GetSecretByUserID mismatch: %v, %v", gotSec, err)
 	}
-	if _, err := totp.GetSecretByUserID(ctx, uuid.New()); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := totp.GetSecretByUserID(ctx, uuid.New()); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 
@@ -1496,7 +1496,7 @@ func TestTotpStore_AllMethods(t *testing.T) {
 	if err := totp.DeleteUnconfirmedSecret(ctx, unconfirmedUID); err != nil {
 		t.Fatalf("DeleteUnconfirmedSecret for unconfirmed secret failed: %v", err)
 	}
-	if _, err := totp.GetSecretByUserID(ctx, unconfirmedUID); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := totp.GetSecretByUserID(ctx, unconfirmedUID); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatal("expected unconfirmed secret to be deleted")
 	}
 
@@ -1556,7 +1556,7 @@ func TestTotpStore_AllMethods(t *testing.T) {
 	if err != nil || got2FA.ID != twoFaTok.ID {
 		t.Fatalf("GetTwoFactorToken mismatch: %v, %v", got2FA, err)
 	}
-	if _, err := totp.GetTwoFactorToken(ctx, []byte("missing")); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := totp.GetTwoFactorToken(ctx, []byte("missing")); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 
@@ -1638,47 +1638,47 @@ func TestTotpStore_AllMethods(t *testing.T) {
 }
 
 func TestNormalizeMySQLError_StoreIntegration(t *testing.T) {
-	if got := db.NormalizeMySQLError(nil); got != nil {
+	if got := NormalizeMySQLError(nil); got != nil {
 		t.Fatalf("NormalizeMySQLError(nil) = %v; want nil", got)
 	}
 
 	generic := errors.New("table does not exist")
-	if got := db.NormalizeMySQLError(generic); got != generic {
+	if got := NormalizeMySQLError(generic); got != generic {
 		t.Fatalf("expected generic error to pass through, got %v", got)
 	}
 
 	// Test error containing 1062 duplicate entry
 	dupEmail := errors.New("Error 1062 (23000): Duplicate entry 'a@b.com' for key 'users.idx_users_email'")
-	if got := db.NormalizeMySQLError(dupEmail); !errors.Is(got, apperrors.ErrEmailAlreadyExists) {
+	if got := NormalizeMySQLError(dupEmail); !errors.Is(got, apperrors.ErrEmailAlreadyExists) {
 		t.Fatalf("expected ErrEmailAlreadyExists, got %v", got)
 	}
 
 	dupTotp := errors.New("Error 1062: Duplicate entry for key 'uq_totp_used_codes'")
-	if got := db.NormalizeMySQLError(dupTotp); !errors.Is(got, apperrors.ErrTOTPCodeReplayed) {
+	if got := NormalizeMySQLError(dupTotp); !errors.Is(got, apperrors.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed, got %v", got)
 	}
 
 	dupTotpSec := errors.New("Error 1062: Duplicate entry for key 'totp_secrets'")
-	if got := db.NormalizeMySQLError(dupTotpSec); !errors.Is(got, apperrors.ErrTOTPAlreadyEnabled) {
+	if got := NormalizeMySQLError(dupTotpSec); !errors.Is(got, apperrors.ErrTOTPAlreadyEnabled) {
 		t.Fatalf("expected ErrTOTPAlreadyEnabled, got %v", got)
 	}
 
 	dupOAuth := errors.New("Error 1062: Duplicate entry for key 'uq_oauth_accounts'")
-	if got := db.NormalizeMySQLError(dupOAuth); !errors.Is(got, apperrors.ErrOAuthAccountAlreadyLinked) {
+	if got := NormalizeMySQLError(dupOAuth); !errors.Is(got, apperrors.ErrOAuthAccountAlreadyLinked) {
 		t.Fatalf("expected ErrOAuthAccountAlreadyLinked, got %v", got)
 	}
 
 	dupUnknown := errors.New("Error 1062: Duplicate entry for key 'unknown_key'")
-	if got := db.NormalizeMySQLError(dupUnknown); got != dupUnknown {
-		t.Fatalf("expected unknown 1062 error to pass through, got %v", got)
+	if got := NormalizeMySQLError(dupUnknown); !errors.Is(got, apperrors.ErrDuplicateKey) {
+		t.Fatalf("expected unknown 1062 error to map to ErrDuplicateKey, got %v", got)
 	}
 
 	fkErr := errors.New("ERROR: insert or update on table \"oauth_accounts\" violates foreign key constraint \"fk_oauth_accounts_user_id\" (SQLSTATE 23503)")
-	if got := db.NormalizeMySQLError(fkErr); !errors.Is(got, apperrors.ErrUserNotFound) {
+	if got := NormalizeMySQLError(fkErr); !errors.Is(got, apperrors.ErrUserNotFound) {
 		t.Fatalf("expected ErrUserNotFound for postgres fk error, got %v", got)
 	}
 
-	if got := db.NormalizeMySQLError(gormdriver.ErrForeignKeyViolated); !errors.Is(got, apperrors.ErrUserNotFound) {
+	if got := NormalizeMySQLError(gormdriver.ErrForeignKeyViolated); !errors.Is(got, apperrors.ErrUserNotFound) {
 		t.Fatalf("expected ErrUserNotFound for gorm ErrForeignKeyViolated, got %v", got)
 	}
 }
@@ -1899,7 +1899,7 @@ func TestClaimedEmailStore_EmptyAddressClaimsNothing(t *testing.T) {
 			t.Fatalf("release %q: %v", email, err)
 		}
 	}
-	if _, err := store.ClaimedEmails().Get(ctx, ""); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := store.ClaimedEmails().Get(ctx, ""); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("empty address resolved to a claim, err = %v", err)
 	}
 	var rows int64
@@ -1960,7 +1960,7 @@ func TestUserStore_DeleteReleasesEveryClaim(t *testing.T) {
 		t.Fatalf("delete user: %v", err)
 	}
 	for _, email := range []string{"gone@example.com", "provider-only@example.com"} {
-		if _, err := store.ClaimedEmails().Get(ctx, email); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, email); !errors.Is(err, apperrors.ErrNotFound) {
 			t.Errorf("claim for %s survived its owner's deletion (err = %v)", email, err)
 		}
 	}
@@ -2026,7 +2026,7 @@ func TestReleaseLinkClaimLocksTheOwnerRow(t *testing.T) {
 	if !locked {
 		t.Fatal("ReleaseLinkClaim read the owner without the row lock; a concurrent link insert can be lost")
 	}
-	if _, err := store.ClaimedEmails().Get(ctx, link.Email); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+	if _, err := store.ClaimedEmails().Get(ctx, link.Email); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("claim after its last holder was deleted: %v; want not found", err)
 	}
 }
@@ -2043,7 +2043,7 @@ func TestClaimedEmailStore_RejectsInvalidAddress(t *testing.T) {
 		if err := store.ClaimedEmails().Claim(ctx, addr, owner.ID, true); !errors.Is(err, apperrors.ErrInvalidEmail) {
 			t.Errorf("Claim(%q) err = %v; want ErrInvalidEmail", addr, err)
 		}
-		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, gormdriver.ErrRecordNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, apperrors.ErrNotFound) {
 			t.Errorf("Get(%q) err = %v; want not found", addr, err)
 		}
 		if err := store.ClaimedEmails().Release(ctx, addr, owner.ID); err != nil {

@@ -1,4 +1,4 @@
-package db
+package gormstore
 
 import (
 	"context"
@@ -119,6 +119,7 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 	// (db.BackfillClaimedEmails); see docs/email-claims.md.
 
 	success = true
+	registerUUIDCallback(db)
 	return db, nil
 }
 
@@ -333,7 +334,7 @@ func NormalizeMySQLError(err error) error {
 	case strings.Contains(msg, "oauth_accounts") || strings.Contains(msg, "uq_oauth_accounts"):
 		return errors.ErrOAuthAccountAlreadyLinked
 	default:
-		return err
+		return errors.ErrDuplicateKey
 	}
 }
 
@@ -344,5 +345,7 @@ func MigrationsFS() embed.FS {
 
 func isDefaultMigrationsPath(p string) bool {
 	clean := filepath.ToSlash(filepath.Clean(p))
-	return p == "" || clean == "db/migrations" || clean == "db/migrations/mysql" || clean == "migrations" || clean == "migrations/mysql"
+	return p == "" || clean == "db/migrations" || clean == "db/migrations/mysql" ||
+		clean == "db/gorm/migrations" || clean == "db/gorm/migrations/mysql" ||
+		clean == "migrations" || clean == "migrations/mysql"
 }
