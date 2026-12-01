@@ -93,3 +93,61 @@ func TestRedactMySQLDSN_QueryParamWithNetworkPattern(t *testing.T) {
 		t.Errorf("network address corrupted: %s", got)
 	}
 }
+
+func TestRedactMySQLDSN_EdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		rawDSN   string
+		want     string
+		wantBool bool
+	}{
+		{
+			name:     "empty string",
+			rawDSN:   "",
+			want:     "",
+			wantBool: false,
+		},
+		{
+			name:     "non-DSN string",
+			rawDSN:   "localhost:3306/auth_db",
+			want:     "localhost:3306/auth_db",
+			wantBool: false,
+		},
+		{
+			name:     "standard user and password with tcp",
+			rawDSN:   "root:s3cr3t@tcp(127.0.0.1:3306)/auth_db?parseTime=true",
+			want:     "root:REDACTED@tcp(127.0.0.1:3306)/auth_db?parseTime=true",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless tcp with secret query param",
+			rawDSN:   "user@tcp(127.0.0.1:3306)/auth_db?secret=topsecret&parseTime=true",
+			want:     "user@tcp(127.0.0.1:3306)/auth_db?secret=REDACTED&parseTime=true",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless unix with secret query param",
+			rawDSN:   "user@unix(/var/run/mysqld/mysqld.sock)/auth_db?token=tok123",
+			want:     "user@unix(/var/run/mysqld/mysqld.sock)/auth_db?token=REDACTED",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless default socket with secret query param",
+			rawDSN:   "user@/auth_db?client_secret=cs123",
+			want:     "user@/auth_db?client_secret=REDACTED",
+			wantBool: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := RedactMySQLDSN(tt.rawDSN)
+			if ok != tt.wantBool || got != tt.want {
+				t.Errorf("RedactMySQLDSN(%q) = (%q, %v), want (%q, %v)", tt.rawDSN, got, ok, tt.want, tt.wantBool)
+			}
+		})
+	}
+}
