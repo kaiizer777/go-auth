@@ -1,0 +1,1253 @@
+package memstore
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kaiizer777/go-auth/db"
+	apperrors "github.com/kaiizer777/go-auth/errors"
+)
+
+type totpSecretRecord struct {
+	secret    *db.TotpSecret
+	secretKid string
+}
+
+type storeData struct {
+	users               map[uuid.UUID]*db.User
+	sessions            map[uuid.UUID]*db.Session
+	verificationTokens  map[string]*db.VerificationToken
+	passwordResetTokens map[string]*db.PasswordResetToken
+	oauthAccounts       map[uuid.UUID]*db.OAuthAccount
+	totpSecrets         map[uuid.UUID]*totpSecretRecord
+	totpUsedCodes       map[uuid.UUID]*db.TotpUsedCode
+	twoFactorTokens     map[uuid.UUID]*db.TwoFactorToken
+	claimedEmails       map[db.ClaimKeyValue]*db.ClaimedEmail
+}
+
+func newStoreData() *storeData {
+	return &storeData{
+		users:               make(map[uuid.UUID]*db.User),
+		sessions:            make(map[uuid.UUID]*db.Session),
+		verificationTokens:  make(map[string]*db.VerificationToken),
+		passwordResetTokens: make(map[string]*db.PasswordResetToken),
+		oauthAccounts:       make(map[uuid.UUID]*db.OAuthAccount),
+		totpSecrets:         make(map[uuid.UUID]*totpSecretRecord),
+		totpUsedCodes:       make(map[uuid.UUID]*db.TotpUsedCode),
+		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken),
+		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail),
+	}
+}
+
+func (d *storeData) clone() *storeData {
+	cp := &storeData{
+		users:               make(map[uuid.UUID]*db.User, len(d.users)),
+		sessions:            make(map[uuid.UUID]*db.Session, len(d.sessions)),
+		verificationTokens:  make(map[string]*db.VerificationToken, len(d.verificationTokens)),
+		passwordResetTokens: make(map[string]*db.PasswordResetToken, len(d.passwordResetTokens)),
+		oauthAccounts:       make(map[uuid.UUID]*db.OAuthAccount, len(d.oauthAccounts)),
+		totpSecrets:         make(map[uuid.UUID]*totpSecretRecord, len(d.totpSecrets)),
+		totpUsedCodes:       make(map[uuid.UUID]*db.TotpUsedCode, len(d.totpUsedCodes)),
+		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken, len(d.twoFactorTokens)),
+		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail, len(d.claimedEmails)),
+	}
+	for k, v := range d.users {
+		cp.users[k] = cloneUser(v)
+	}
+	for k, v := range d.sessions {
+		cp.sessions[k] = cloneSession(v)
+	}
+	for k, v := range d.verificationTokens {
+		cp.verificationTokens[k] = cloneVerificationToken(v)
+	}
+	for k, v := range d.passwordResetTokens {
+		cp.passwordResetTokens[k] = clonePasswordResetToken(v)
+	}
+	for k, v := range d.oauthAccounts {
+		cp.oauthAccounts[k] = cloneOAuthAccount(v)
+	}
+	for k, v := range d.totpSecrets {
+		cp.totpSecrets[k] = &totpSecretRecord{
+			secret:    cloneTotpSecret(v.secret),
+			secretKid: v.secretKid,
+		}
+	}
+	for k, v := range d.totpUsedCodes {
+		cp.totpUsedCodes[k] = cloneTotpUsedCode(v)
+	}
+	for k, v := range d.twoFactorTokens {
+		cp.twoFactorTokens[k] = cloneTwoFactorToken(v)
+	}
+	for k, v := range d.claimedEmails {
+		cp.claimedEmails[k] = cloneClaimedEmail(v)
+	}
+	return cp
+}
+
+// Store is a thread-safe, in-memory implementation of db.Store for unit tests.
+type Store struct {
+	mu   *sync.RWMutex
+	data *storeData
+}
+
+// New constructs an empty in-memory db.Store.
+func New() *Store {
+	return newWithData(newStoreData())
+}
+
+func newWithData(data *storeData) *Store {
+	return &Store{
+		mu:   &sync.RWMutex{},
+		data: data,
+	}
+}
+
+func (s *Store) Users() db.UserStore                             { return &userStore{s: s} }
+func (s *Store) Sessions() db.SessionStore                       { return &sessionStore{s: s} }
+func (s *Store) VerificationTokens() db.VerificationTokenStore   { return &verificationTokenStore{s: s} }
+func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore { return &passwordResetTokenStore{s: s} }
+func (s *Store) OAuthAccounts() db.OAuthAccountStore             { return &oauthAccountStore{s: s} }
+func (s *Store) Totp() db.TotpStore                              { return &totpStore{s: s} }
+func (s *Store) ClaimedEmails() db.ClaimedEmailStore             { return &claimedEmailStore{s: s} }
+
+func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	txStore := newWithData(s.data.clone())
+	if err := fn(txStore); err != nil {
+		return err
+	}
+	txStore.mu.RLock()
+	committed := txStore.data.clone()
+	txStore.mu.RUnlock()
+	s.data = committed
+	return nil
+}
+
+func (s *Store) Ping(ctx context.Context) error {
+	if ctx != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (s *Store) Close() error {
+	return nil
+}
+
+func cloneUser(u *db.User) *db.User {
+	cp := *u
+	return &cp
+}
+
+func cloneSession(sess *db.Session) *db.Session {
+	cp := *sess
+	return &cp
+}
+
+func cloneVerificationToken(t *db.VerificationToken) *db.VerificationToken {
+	cp := *t
+	cp.TokenHash = bytes.Clone(t.TokenHash)
+	return &cp
+}
+
+func clonePasswordResetToken(t *db.PasswordResetToken) *db.PasswordResetToken {
+	cp := *t
+	cp.TokenHash = bytes.Clone(t.TokenHash)
+	return &cp
+}
+
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	return &cp
+}
+
+func cloneOAuthAccount(a *db.OAuthAccount) *db.OAuthAccount {
+	cp := *a
+	cp.TokenExpiresAt = cloneTimePtr(a.TokenExpiresAt)
+	return &cp
+}
+
+func cloneTotpSecret(sec *db.TotpSecret) *db.TotpSecret {
+	cp := *sec
+	cp.EncryptedSecret = bytes.Clone(sec.EncryptedSecret)
+	cp.BackupCodes = bytes.Clone(sec.BackupCodes)
+	return &cp
+}
+
+func cloneTotpUsedCode(c *db.TotpUsedCode) *db.TotpUsedCode {
+	cp := *c
+	cp.CodeHash = bytes.Clone(c.CodeHash)
+	return &cp
+}
+
+func cloneTwoFactorToken(t *db.TwoFactorToken) *db.TwoFactorToken {
+	cp := *t
+	cp.TokenHash = bytes.Clone(t.TokenHash)
+	return &cp
+}
+
+func cloneClaimedEmail(c *db.ClaimedEmail) *db.ClaimedEmail {
+	cp := *c
+	return &cp
+}
+
+// --- UserStore ---
+
+type userStore struct{ s *Store }
+
+func (u *userStore) Create(_ context.Context, user *db.User) error {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	if user.ID == uuid.Nil {
+		user.ID = uuid.New()
+	}
+	if _, exists := u.s.data.users[user.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	norm := db.NormalizeEmail(user.Email)
+	for _, existing := range u.s.data.users {
+		if db.NormalizeEmail(existing.Email) == norm {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	now := time.Now().UTC()
+	if user.CreatedAt.IsZero() {
+		user.CreatedAt = now
+	}
+	if user.UpdatedAt.IsZero() {
+		user.UpdatedAt = now
+	}
+	u.s.data.users[user.ID] = cloneUser(user)
+	return nil
+}
+
+func (u *userStore) GetByID(_ context.Context, id uuid.UUID) (*db.User, error) {
+	u.s.mu.RLock()
+	defer u.s.mu.RUnlock()
+
+	user, ok := u.s.data.users[id]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return cloneUser(user), nil
+}
+
+func (u *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.GetByID(ctx, id)
+}
+
+func (u *userStore) GetByEmail(_ context.Context, email string) (*db.User, error) {
+	u.s.mu.RLock()
+	defer u.s.mu.RUnlock()
+
+	norm := db.NormalizeEmail(email)
+	for _, user := range u.s.data.users {
+		if db.NormalizeEmail(user.Email) == norm {
+			return cloneUser(user), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (u *userStore) Update(_ context.Context, user *db.User) error {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	existing, ok := u.s.data.users[user.ID]
+	if !ok {
+		return apperrors.New(apperrors.CodeUserNotFound, "user not found", apperrors.ErrNotFound)
+	}
+	norm := db.NormalizeEmail(user.Email)
+	for _, other := range u.s.data.users {
+		if other.ID != user.ID && db.NormalizeEmail(other.Email) == norm {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	cp := cloneUser(user)
+	cp.CreatedAt = existing.CreatedAt
+	if cp.UpdatedAt.IsZero() {
+		cp.UpdatedAt = time.Now().UTC()
+	}
+	u.s.data.users[user.ID] = cp
+	return nil
+}
+
+func (u *userStore) UpdatePassword(_ context.Context, id uuid.UUID, passwordHash string) error {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	if user, ok := u.s.data.users[id]; ok {
+		user.PasswordHash = passwordHash
+		user.UpdatedAt = time.Now().UTC()
+	}
+	return nil
+}
+
+func (u *userStore) IncrementCredentialVersion(_ context.Context, userID uuid.UUID) (uint32, error) {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	user, ok := u.s.data.users[userID]
+	if !ok {
+		return 0, nil
+	}
+	user.CredentialVersion++
+	user.UpdatedAt = time.Now().UTC()
+	return uint32(user.CredentialVersion), nil
+}
+
+func (u *userStore) SetEmailVerified(_ context.Context, id uuid.UUID, verified bool) error {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	if user, ok := u.s.data.users[id]; ok {
+		user.EmailVerified = verified
+		user.UpdatedAt = time.Now().UTC()
+	}
+	return nil
+}
+
+func (u *userStore) Delete(_ context.Context, id uuid.UUID) error {
+	u.s.mu.Lock()
+	defer u.s.mu.Unlock()
+
+	delete(u.s.data.users, id)
+	maps.DeleteFunc(u.s.data.claimedEmails, func(_ db.ClaimKeyValue, c *db.ClaimedEmail) bool {
+		return c.OwnerUserID == id
+	})
+	return nil
+}
+
+// --- SessionStore ---
+
+type sessionStore struct{ s *Store }
+
+func (ss *sessionStore) Create(_ context.Context, session *db.Session) error {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	if session.ID == uuid.Nil {
+		session.ID = uuid.New()
+	}
+	if _, exists := ss.s.data.sessions[session.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	for _, existing := range ss.s.data.sessions {
+		if existing.IDHash == session.IDHash {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	if session.CreatedAt.IsZero() {
+		session.CreatedAt = time.Now().UTC()
+	}
+	ss.s.data.sessions[session.ID] = cloneSession(session)
+	return nil
+}
+
+func (ss *sessionStore) GetByID(_ context.Context, id uuid.UUID) (*db.Session, error) {
+	ss.s.mu.RLock()
+	defer ss.s.mu.RUnlock()
+
+	sess, ok := ss.s.data.sessions[id]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return cloneSession(sess), nil
+}
+
+func (ss *sessionStore) GetByIDHash(_ context.Context, idHash string) (*db.Session, error) {
+	ss.s.mu.RLock()
+	defer ss.s.mu.RUnlock()
+
+	for _, sess := range ss.s.data.sessions {
+		if sess.IDHash == idHash {
+			return cloneSession(sess), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (ss *sessionStore) ListByUserID(_ context.Context, userID uuid.UUID) ([]*db.Session, error) {
+	ss.s.mu.RLock()
+	defer ss.s.mu.RUnlock()
+
+	var out []*db.Session
+	for _, sess := range ss.s.data.sessions {
+		if sess.UserID == userID {
+			out = append(out, cloneSession(sess))
+		}
+	}
+	slices.SortFunc(out, func(a, b *db.Session) int {
+		return b.LastActiveAt.Compare(a.LastActiveAt)
+	})
+	if len(out) > 50 {
+		out = out[:50]
+	}
+	return out, nil
+}
+
+func (ss *sessionStore) UpdateLastActive(_ context.Context, id uuid.UUID, lastActive time.Time) error {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	if sess, ok := ss.s.data.sessions[id]; ok && sess.LastActiveAt.Before(lastActive) {
+		sess.LastActiveAt = lastActive
+	}
+	return nil
+}
+
+func (ss *sessionStore) Delete(_ context.Context, id uuid.UUID) error {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	delete(ss.s.data.sessions, id)
+	return nil
+}
+
+func (ss *sessionStore) DeleteByIDHash(_ context.Context, idHash string) (int64, error) {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	var count int64
+	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		if sess.IDHash == idHash {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
+}
+
+func (ss *sessionStore) DeleteIfStale(_ context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	if sess, ok := ss.s.data.sessions[id]; ok && !sess.LastActiveAt.After(lastActive) {
+		delete(ss.s.data.sessions, id)
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (ss *sessionStore) DeleteIfStaleByIDHash(_ context.Context, idHash string, lastActive time.Time) (int64, error) {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	var count int64
+	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		if sess.IDHash == idHash && !sess.LastActiveAt.After(lastActive) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
+}
+
+func (ss *sessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		return sess.UserID == userID
+	})
+	return nil
+}
+
+func (ss *sessionStore) DeleteExpired(_ context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	var count int64
+	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		if !sess.AbsoluteExpiresAt.After(now) || !sess.LastActiveAt.After(idleCutoff) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
+}
+
+func (ss *sessionStore) DeleteExpiredByUserID(_ context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+	ss.s.mu.Lock()
+	defer ss.s.mu.Unlock()
+
+	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		return sess.UserID == userID && (!sess.AbsoluteExpiresAt.After(now) || !sess.LastActiveAt.After(idleCutoff))
+	})
+	return nil
+}
+
+// --- VerificationTokenStore ---
+
+type verificationTokenStore struct{ s *Store }
+
+func (v *verificationTokenStore) Create(_ context.Context, token *db.VerificationToken) error {
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+
+	key := string(token.TokenHash)
+	if _, exists := v.s.data.verificationTokens[key]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	if token.CreatedAt.IsZero() {
+		token.CreatedAt = time.Now().UTC()
+	}
+	v.s.data.verificationTokens[key] = cloneVerificationToken(token)
+	return nil
+}
+
+func (v *verificationTokenStore) GetByTokenHash(_ context.Context, tokenHash []byte) (*db.VerificationToken, error) {
+	v.s.mu.RLock()
+	defer v.s.mu.RUnlock()
+
+	tok, ok := v.s.data.verificationTokens[string(tokenHash)]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return cloneVerificationToken(tok), nil
+}
+
+func (v *verificationTokenStore) Delete(_ context.Context, tokenHash []byte) (int64, error) {
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+
+	key := string(tokenHash)
+	if _, ok := v.s.data.verificationTokens[key]; !ok {
+		return 0, nil
+	}
+	delete(v.s.data.verificationTokens, key)
+	return 1, nil
+}
+
+func (v *verificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+
+	maps.DeleteFunc(v.s.data.verificationTokens, func(_ string, tok *db.VerificationToken) bool {
+		return tok.UserID == userID
+	})
+	return nil
+}
+
+// --- PasswordResetTokenStore ---
+
+type passwordResetTokenStore struct{ s *Store }
+
+func (p *passwordResetTokenStore) Create(_ context.Context, token *db.PasswordResetToken) error {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+
+	key := string(token.TokenHash)
+	if _, exists := p.s.data.passwordResetTokens[key]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	if token.CreatedAt.IsZero() {
+		token.CreatedAt = time.Now().UTC()
+	}
+	p.s.data.passwordResetTokens[key] = clonePasswordResetToken(token)
+	return nil
+}
+
+func (p *passwordResetTokenStore) GetByTokenHash(_ context.Context, tokenHash []byte) (*db.PasswordResetToken, error) {
+	p.s.mu.RLock()
+	defer p.s.mu.RUnlock()
+
+	tok, ok := p.s.data.passwordResetTokens[string(tokenHash)]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return clonePasswordResetToken(tok), nil
+}
+
+func (p *passwordResetTokenStore) Delete(_ context.Context, tokenHash []byte) (int64, error) {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+
+	key := string(tokenHash)
+	if _, ok := p.s.data.passwordResetTokens[key]; !ok {
+		return 0, nil
+	}
+	delete(p.s.data.passwordResetTokens, key)
+	return 1, nil
+}
+
+func (p *passwordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+
+	maps.DeleteFunc(p.s.data.passwordResetTokens, func(_ string, tok *db.PasswordResetToken) bool {
+		return tok.UserID == userID
+	})
+	return nil
+}
+
+func (p *passwordResetTokenStore) ConsumeToken(_ context.Context, tokenHash []byte, now time.Time) (bool, error) {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+
+	key := string(tokenHash)
+	tok, ok := p.s.data.passwordResetTokens[key]
+	if !ok || !tok.ExpiresAt.After(now) {
+		return false, nil
+	}
+	delete(p.s.data.passwordResetTokens, key)
+	return true, nil
+}
+
+// --- OAuthAccountStore ---
+
+type oauthAccountStore struct{ s *Store }
+
+func (o *oauthAccountStore) Create(_ context.Context, account *db.OAuthAccount) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	if account.ID == uuid.Nil {
+		account.ID = uuid.New()
+	}
+	if _, exists := o.s.data.oauthAccounts[account.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	for _, existing := range o.s.data.oauthAccounts {
+		if existing.ProviderID == account.ProviderID &&
+			existing.ProviderTenantID == account.ProviderTenantID &&
+			existing.ProviderUserID == account.ProviderUserID {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	now := time.Now().UTC()
+	if account.CreatedAt.IsZero() {
+		account.CreatedAt = now
+	}
+	if account.UpdatedAt.IsZero() {
+		account.UpdatedAt = now
+	}
+	o.s.data.oauthAccounts[account.ID] = cloneOAuthAccount(account)
+	return nil
+}
+
+func (o *oauthAccountStore) GetByProvider(_ context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
+	o.s.mu.RLock()
+	defer o.s.mu.RUnlock()
+
+	for _, acc := range o.s.data.oauthAccounts {
+		if acc.ProviderID == providerID &&
+			acc.ProviderTenantID == providerTenantID &&
+			acc.ProviderUserID == providerUserID {
+			return cloneOAuthAccount(acc), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (o *oauthAccountStore) GetByUserID(_ context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	o.s.mu.RLock()
+	defer o.s.mu.RUnlock()
+
+	var out []*db.OAuthAccount
+	for _, acc := range o.s.data.oauthAccounts {
+		if acc.UserID == userID {
+			out = append(out, cloneOAuthAccount(acc))
+		}
+	}
+	slices.SortFunc(out, func(a, b *db.OAuthAccount) int {
+		return b.UpdatedAt.Compare(a.UpdatedAt)
+	})
+	return out, nil
+}
+
+func (o *oauthAccountStore) UpdateProviderUserID(_ context.Context, id uuid.UUID, providerUserID string) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok {
+		return apperrors.ErrNotFound
+	}
+	for _, other := range o.s.data.oauthAccounts {
+		if other.ID != id &&
+			other.ProviderID == acc.ProviderID &&
+			other.ProviderTenantID == acc.ProviderTenantID &&
+			other.ProviderUserID == providerUserID {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	acc.ProviderUserID = providerUserID
+	acc.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (o *oauthAccountStore) Delete(_ context.Context, id uuid.UUID) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	delete(o.s.data.oauthAccounts, id)
+	return nil
+}
+
+func (o *oauthAccountStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	maps.DeleteFunc(o.s.data.oauthAccounts, func(_ uuid.UUID, acc *db.OAuthAccount) bool {
+		return acc.UserID == userID
+	})
+	return nil
+}
+
+func applyOAuthTokens(acc *db.OAuthAccount, rec db.OAuthTokenRecord) {
+	acc.AccessTokenCiphertext = rec.AccessTokenCiphertext
+	acc.RefreshTokenCiphertext = rec.RefreshTokenCiphertext
+	acc.RefreshTokenFingerprint = rec.RefreshTokenFingerprint
+	acc.TokenScope = rec.TokenScope
+	acc.TokenExpiresAt = cloneTimePtr(rec.TokenExpiresAt)
+	acc.UpdatedAt = time.Now().UTC()
+}
+
+func applyOAuthAccess(acc *db.OAuthAccount, rec db.OAuthTokenRecord) {
+	acc.AccessTokenCiphertext = rec.AccessTokenCiphertext
+	acc.TokenScope = rec.TokenScope
+	acc.TokenExpiresAt = cloneTimePtr(rec.TokenExpiresAt)
+	acc.UpdatedAt = time.Now().UTC()
+}
+
+func (o *oauthAccountStore) SaveOAuthTokens(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok {
+		return apperrors.ErrNotFound
+	}
+	applyOAuthTokens(acc, rec)
+	return nil
+}
+
+func (o *oauthAccountStore) SaveOAuthTokensCAS(_ context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
+	if expectedFingerprint == "" {
+		return false, nil
+	}
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok || acc.RefreshTokenFingerprint != expectedFingerprint {
+		return false, nil
+	}
+	applyOAuthTokens(acc, rec)
+	return true, nil
+}
+
+func (o *oauthAccountStore) SaveOAuthTokensIfUnset(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok || acc.RefreshTokenFingerprint != "" {
+		return false, nil
+	}
+	applyOAuthTokens(acc, rec)
+	return true, nil
+}
+
+func (o *oauthAccountStore) SaveOAuthAccess(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok {
+		return apperrors.ErrNotFound
+	}
+	applyOAuthAccess(acc, rec)
+	return nil
+}
+
+func (o *oauthAccountStore) SaveOAuthAccessCAS(_ context.Context, id uuid.UUID, expectedCiphertext string, rec db.OAuthTokenRecord) (bool, error) {
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok || acc.AccessTokenCiphertext != expectedCiphertext {
+		return false, nil
+	}
+	applyOAuthAccess(acc, rec)
+	return true, nil
+}
+
+func (o *oauthAccountStore) ClearOAuthRefresh(_ context.Context, id uuid.UUID, expectedFingerprint string) (bool, error) {
+	if expectedFingerprint == "" {
+		return false, nil
+	}
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok || acc.RefreshTokenFingerprint != expectedFingerprint {
+		return false, nil
+	}
+	acc.RefreshTokenCiphertext = ""
+	acc.RefreshTokenFingerprint = ""
+	acc.UpdatedAt = time.Now().UTC()
+	return true, nil
+}
+
+func (o *oauthAccountStore) SaveOAuthRefreshIfUnset(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	if rec.RefreshTokenFingerprint == "" {
+		return false, nil
+	}
+	o.s.mu.Lock()
+	defer o.s.mu.Unlock()
+
+	acc, ok := o.s.data.oauthAccounts[id]
+	if !ok || acc.RefreshTokenFingerprint != "" {
+		return false, nil
+	}
+	acc.RefreshTokenCiphertext = rec.RefreshTokenCiphertext
+	acc.RefreshTokenFingerprint = rec.RefreshTokenFingerprint
+	acc.UpdatedAt = time.Now().UTC()
+	if rec.AccessTokenCiphertext != "" && acc.AccessTokenCiphertext == "" {
+		applyOAuthAccess(acc, rec)
+	}
+	return true, nil
+}
+
+// --- TotpStore ---
+
+type totpStore struct{ s *Store }
+
+func (t *totpStore) CreateSecret(_ context.Context, secret *db.TotpSecret) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	if secret.ID == uuid.Nil {
+		secret.ID = uuid.New()
+	}
+	if _, exists := t.s.data.totpSecrets[secret.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	for _, existing := range t.s.data.totpSecrets {
+		if existing.secret.UserID == secret.UserID {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	now := time.Now().UTC()
+	if secret.CreatedAt.IsZero() {
+		secret.CreatedAt = now
+	}
+	if secret.UpdatedAt.IsZero() {
+		secret.UpdatedAt = now
+	}
+	cp := cloneTotpSecret(secret)
+	if cp.BackupCodes == nil {
+		cp.BackupCodes = []byte("[]")
+	}
+	t.s.data.totpSecrets[secret.ID] = &totpSecretRecord{secret: cp}
+	return nil
+}
+
+func (t *totpStore) GetSecretByUserID(_ context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.UserID == userID {
+			return cloneTotpSecret(rec.secret), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (t *totpStore) GetSecretByUserIDForUpdate(_ context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.UserID == userID && rec.secret.Enabled {
+			return cloneTotpSecret(rec.secret), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (t *totpStore) ListSecretsForRewrap(_ context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	afterStr := afterID.String()
+	var items []db.TotpSecretRewrap
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.ID.String() > afterStr {
+			items = append(items, db.TotpSecretRewrap{
+				ID:              rec.secret.ID,
+				UserID:          rec.secret.UserID,
+				EncryptedSecret: bytes.Clone(rec.secret.EncryptedSecret),
+				SecretKid:       rec.secretKid,
+			})
+		}
+	}
+	slices.SortFunc(items, func(a, b db.TotpSecretRewrap) int {
+		return cmp.Compare(a.ID.String(), b.ID.String())
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (t *totpStore) UpdateSecretForRewrap(_ context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	rec, ok := t.s.data.totpSecrets[id]
+	if !ok || !bytes.Equal(rec.secret.EncryptedSecret, expectedCiphertext) {
+		return false, nil
+	}
+	rec.secret.EncryptedSecret = bytes.Clone(newCiphertext)
+	rec.secretKid = newKid
+	rec.secret.UpdatedAt = time.Now().UTC()
+	return true, nil
+}
+
+func (t *totpStore) EnableSecret(_ context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	rec, ok := t.s.data.totpSecrets[secretID]
+	if !ok || rec.secret.Enabled {
+		return apperrors.ErrTOTPAlreadyEnabled
+	}
+	rec.secret.Enabled = true
+	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
+	rec.secret.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (t *totpStore) UpdateBackupCodes(_ context.Context, userID uuid.UUID, backupCodes []string) error {
+	rawJSON, err := json.Marshal(backupCodes)
+	if err != nil {
+		return err
+	}
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.UserID == userID && rec.secret.Enabled {
+			rec.secret.BackupCodes = rawJSON
+			rec.secret.UpdatedAt = time.Now().UTC()
+		}
+	}
+	return nil
+}
+
+func (t *totpStore) UpdateBackupCodesJSON(_ context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	rec, ok := t.s.data.totpSecrets[secretID]
+	if !ok || !rec.secret.Enabled {
+		return apperrors.ErrTOTPNotEnrolled
+	}
+	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
+	rec.secret.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+func (t *totpStore) UpdateBackupCodesCAS(_ context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error) {
+	expectedJSON, err := json.Marshal(expectedCodes)
+	if err != nil {
+		return false, err
+	}
+	newJSON, err := json.Marshal(newCodes)
+	if err != nil {
+		return false, err
+	}
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.UserID == userID && rec.secret.Enabled && bytes.Equal(rec.secret.BackupCodes, expectedJSON) {
+			rec.secret.BackupCodes = newJSON
+			rec.secret.UpdatedAt = time.Now().UTC()
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *totpStore) DeleteSecret(_ context.Context, userID uuid.UUID) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	maps.DeleteFunc(t.s.data.totpSecrets, func(_ uuid.UUID, rec *totpSecretRecord) bool {
+		return rec.secret.UserID == userID
+	})
+	return nil
+}
+
+func (t *totpStore) DeleteUnconfirmedSecret(_ context.Context, userID uuid.UUID) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	maps.DeleteFunc(t.s.data.totpSecrets, func(_ uuid.UUID, rec *totpSecretRecord) bool {
+		return rec.secret.UserID == userID && !rec.secret.Enabled
+	})
+	return nil
+}
+
+func (t *totpStore) IsTotpEnabled(_ context.Context, userID uuid.UUID) (bool, error) {
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	for _, rec := range t.s.data.totpSecrets {
+		if rec.secret.UserID == userID && rec.secret.Enabled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *totpStore) HasUsedCode(_ context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error) {
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	for _, c := range t.s.data.totpUsedCodes {
+		if c.UserID == userID && bytes.Equal(c.CodeHash, codeHash) && c.UsedAt.After(since) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *totpStore) RecordUsedCode(_ context.Context, usedCode *db.TotpUsedCode) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	if usedCode.ID == uuid.Nil {
+		usedCode.ID = uuid.New()
+	}
+	if _, exists := t.s.data.totpUsedCodes[usedCode.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	for _, existing := range t.s.data.totpUsedCodes {
+		if existing.UserID == usedCode.UserID && bytes.Equal(existing.CodeHash, usedCode.CodeHash) {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	t.s.data.totpUsedCodes[usedCode.ID] = cloneTotpUsedCode(usedCode)
+	return nil
+}
+
+func (t *totpStore) PruneUsedCodes(_ context.Context, userID uuid.UUID, before time.Time) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	maps.DeleteFunc(t.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TotpUsedCode) bool {
+		return c.UserID == userID && c.UsedAt.Before(before)
+	})
+	return nil
+}
+
+func (t *totpStore) CreateTwoFactorToken(_ context.Context, token *db.TwoFactorToken) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	if token.ID == uuid.Nil {
+		token.ID = uuid.New()
+	}
+	if _, exists := t.s.data.twoFactorTokens[token.ID]; exists {
+		return apperrors.ErrDuplicateKey
+	}
+	for _, existing := range t.s.data.twoFactorTokens {
+		if bytes.Equal(existing.TokenHash, token.TokenHash) {
+			return apperrors.ErrDuplicateKey
+		}
+	}
+	t.s.data.twoFactorTokens[token.ID] = cloneTwoFactorToken(token)
+	return nil
+}
+
+func (t *totpStore) GetTwoFactorToken(_ context.Context, tokenHash []byte) (*db.TwoFactorToken, error) {
+	t.s.mu.RLock()
+	defer t.s.mu.RUnlock()
+
+	for _, tok := range t.s.data.twoFactorTokens {
+		if bytes.Equal(tok.TokenHash, tokenHash) {
+			return cloneTwoFactorToken(tok), nil
+		}
+	}
+	return nil, apperrors.ErrNotFound
+}
+
+func (t *totpStore) IncrementTwoFactorAttempts(_ context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	var found *db.TwoFactorToken
+	for _, tok := range t.s.data.twoFactorTokens {
+		if bytes.Equal(tok.TokenHash, tokenHash) {
+			found = tok
+			break
+		}
+	}
+	if found == nil {
+		return 0, apperrors.ErrTwoFactorTokenInvalid
+	}
+	if now.After(found.ExpiresAt) {
+		delete(t.s.data.twoFactorTokens, found.ID)
+		return 0, apperrors.ErrTwoFactorTokenExpired
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	newAttempts := found.Attempts + 1
+	if newAttempts >= maxAttempts {
+		delete(t.s.data.twoFactorTokens, found.ID)
+		return newAttempts, apperrors.ErrTwoFactorMaxAttemptsExceeded
+	}
+	found.Attempts = newAttempts
+	return newAttempts, nil
+}
+
+func (t *totpStore) ConsumeTwoFactorToken(_ context.Context, tokenHash []byte, maxAttempts int, now time.Time) (bool, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	nowUTC := now.UTC()
+	for id, tok := range t.s.data.twoFactorTokens {
+		if bytes.Equal(tok.TokenHash, tokenHash) {
+			if tok.ExpiresAt.After(nowUTC) && tok.Attempts < maxAttempts {
+				delete(t.s.data.twoFactorTokens, id)
+				return true, nil
+			}
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *totpStore) DeleteTwoFactorToken(_ context.Context, id uuid.UUID) (int64, error) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	if _, ok := t.s.data.twoFactorTokens[id]; !ok {
+		return 0, nil
+	}
+	delete(t.s.data.twoFactorTokens, id)
+	return 1, nil
+}
+
+func (t *totpStore) DeleteTwoFactorTokensByUserID(_ context.Context, userID uuid.UUID) error {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	maps.DeleteFunc(t.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
+		return tok.UserID == userID
+	})
+	return nil
+}
+
+// --- ClaimedEmailStore ---
+
+type claimedEmailStore struct{ s *Store }
+
+func (c *claimedEmailStore) Claim(_ context.Context, email string, ownerID uuid.UUID, verified bool) error {
+	key, err := db.ClaimKey(email)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return nil
+	}
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+
+	k := db.ClaimKeyValue(key)
+	now := time.Now().UTC()
+	existing, ok := c.s.data.claimedEmails[k]
+	if !ok {
+		c.s.data.claimedEmails[k] = &db.ClaimedEmail{
+			Email:       k,
+			OwnerUserID: ownerID,
+			Verified:    verified,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		return nil
+	}
+	if existing.OwnerUserID != ownerID {
+		return apperrors.ErrEmailClaimed
+	}
+	if verified && !existing.Verified {
+		existing.Verified = true
+		existing.UpdatedAt = now
+	}
+	return nil
+}
+
+func (c *claimedEmailStore) Get(_ context.Context, email string) (*db.ClaimedEmail, error) {
+	key, err := db.ClaimKey(email)
+	if err != nil || key == "" {
+		return nil, apperrors.ErrNotFound
+	}
+	c.s.mu.RLock()
+	defer c.s.mu.RUnlock()
+
+	claim, ok := c.s.data.claimedEmails[db.ClaimKeyValue(key)]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return cloneClaimedEmail(claim), nil
+}
+
+func (c *claimedEmailStore) Release(_ context.Context, email string, ownerID uuid.UUID) error {
+	key := db.NormalizeEmail(email)
+	if key == "" {
+		return nil
+	}
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+
+	k := db.ClaimKeyValue(key)
+	if claim, ok := c.s.data.claimedEmails[k]; ok && claim.OwnerUserID == ownerID {
+		delete(c.s.data.claimedEmails, k)
+	}
+	return nil
+}
+
+func (c *claimedEmailStore) ReleaseByUserID(_ context.Context, ownerID uuid.UUID) error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+
+	maps.DeleteFunc(c.s.data.claimedEmails, func(_ db.ClaimKeyValue, claim *db.ClaimedEmail) bool {
+		return claim.OwnerUserID == ownerID
+	})
+	return nil
+}
