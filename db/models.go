@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/schema"
 )
 
 // User represents an authenticated account record in the database.
@@ -18,14 +16,6 @@ type User struct {
 	EmailVerified     bool      `gorm:"default:false;not null"`
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
-}
-
-// BeforeCreate hook generates a new UUID if none is set.
-func (u *User) BeforeCreate(tx *gorm.DB) error {
-	if u.ID == uuid.Nil {
-		u.ID = uuid.New()
-	}
-	return nil
 }
 
 // LogValue implements slog.LogValuer to prevent credential leakage in logs.
@@ -45,23 +35,8 @@ func (u User) LogValue() slog.Value {
 func (User) TableName() string { return "users" }
 
 // ClaimKeyValue is the stored form of a claim key: NormalizeEmail output, compared
-// byte for byte. It is a named type so the migrator's data-type hook applies to the
-// field itself: GORM calls GormDBDataType on the field's type, not on the model, so
-// a plain string field would silently ignore the hook.
+// byte for byte.
 type ClaimKeyValue string
-
-// GormDBDataType makes the AutoMigrate-created key byte-comparable on MySQL: the
-// server default collation is case- and often accent-insensitive, so it would fold
-// addresses the Go key treats as distinct. The migration already defines the same
-// binary collation; this keeps an AutoMigrate-created schema from diverging.
-// PostgreSQL and SQLite compare a varchar equality byte for byte, so they keep the
-// plain type.
-func (ClaimKeyValue) GormDBDataType(database *gorm.DB, _ *schema.Field) string {
-	if database != nil && database.Dialector != nil && database.Name() == "mysql" {
-		return "varchar(255) COLLATE utf8mb4_bin"
-	}
-	return "varchar(255)"
-}
 
 // ClaimedEmail is the cross-table reservation of one normalised address. The
 // per-table keys cannot serialise a signup against an OAuth link, so the unique
@@ -113,14 +88,6 @@ type Session struct {
 	LastActiveAt      time.Time   `gorm:"not null"`
 	AbsoluteExpiresAt time.Time   `gorm:"not null"`
 	CreatedAt         time.Time   `gorm:"autoCreateTime"`
-}
-
-// BeforeCreate hook generates a new UUID if none is set.
-func (s *Session) BeforeCreate(tx *gorm.DB) error {
-	if s.ID == uuid.Nil {
-		s.ID = uuid.New()
-	}
-	return nil
 }
 
 // TableName returns the table name for Session.
@@ -218,14 +185,6 @@ type OAuthAccount struct {
 	UpdatedAt               time.Time
 }
 
-// BeforeCreate hook generates a new UUID if none is set.
-func (o *OAuthAccount) BeforeCreate(tx *gorm.DB) error {
-	if o.ID == uuid.Nil {
-		o.ID = uuid.New()
-	}
-	return nil
-}
-
 // TableName returns the table name for OAuthAccount.
 func (OAuthAccount) TableName() string { return "oauth_accounts" }
 
@@ -267,14 +226,6 @@ type TotpSecret struct {
 	UpdatedAt       time.Time
 }
 
-// BeforeCreate hook generates a new UUID if none is set.
-func (t *TotpSecret) BeforeCreate(tx *gorm.DB) error {
-	if t.ID == uuid.Nil {
-		t.ID = uuid.New()
-	}
-	return nil
-}
-
 // TableName returns the table name for TotpSecret.
 func (TotpSecret) TableName() string { return "totp_secrets" }
 
@@ -299,14 +250,6 @@ type TotpUsedCode struct {
 	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
 }
 
-// BeforeCreate hook generates a new UUID if none is set.
-func (c *TotpUsedCode) BeforeCreate(tx *gorm.DB) error {
-	if c.ID == uuid.Nil {
-		c.ID = uuid.New()
-	}
-	return nil
-}
-
 // TableName returns the table name for TotpUsedCode.
 func (TotpUsedCode) TableName() string { return "totp_used_codes" }
 
@@ -328,14 +271,6 @@ type TwoFactorToken struct {
 	TokenHash []byte    `gorm:"uniqueIndex:uq_two_factor_tokens_token_hash;not null" json:"-"`
 	ExpiresAt time.Time `gorm:"not null;index:idx_two_factor_tokens_expires_at"`
 	Attempts  int       `gorm:"not null;default:0"`
-}
-
-// BeforeCreate hook generates a new UUID if none is set.
-func (t *TwoFactorToken) BeforeCreate(tx *gorm.DB) error {
-	if t.ID == uuid.Nil {
-		t.ID = uuid.New()
-	}
-	return nil
 }
 
 // TableName returns the table name for TwoFactorToken.
