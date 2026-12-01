@@ -2,7 +2,7 @@
 
 # 🔐 GO-Auth
 
-**Batteries-Included, Type-Safe, Zero-Spaghetti Auth For Full-Stack GO Apps Without Needing External SaaS Like Clerk or Auth0.**
+**Batteries-Included, Type-Safe, Zero-Spaghetti Auth For Full-Stack GO Apps.**
 
 <p>
   <a href="https://pkg.go.dev/github.com/kaiizer777/go-auth">
