@@ -8,13 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/errors"
 )
@@ -79,14 +76,6 @@ func NewWithStore(cfg config.Config, store db.Store, hooks email.Hooks) (Service
 		emailSem:        make(chan struct{}, emailDispatchSemaphoreSize),
 		emailPendingSem: make(chan struct{}, emailDispatchPendingSize),
 	}, nil
-}
-
-// New constructs a new concrete auth Service using a GORM database connection.
-func New(cfg config.Config, database *gorm.DB, hooks email.Hooks) (Service, error) {
-	if database == nil {
-		return nil, errors.New(errors.CodeDatabaseError, "database connection is required", nil)
-	}
-	return NewWithStore(cfg, gormstore.New(database), hooks)
 }
 
 // Signup registers a new user, hashes credentials with Argon2id, creates a verification
@@ -179,7 +168,7 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
 		return nil, "", nil
 	}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err != nil && !errors.Is(err, errors.ErrNotFound) {
 		return nil, "", errors.Wrap(err, errors.CodeDatabaseError, "failed to query user")
 	}
 
@@ -256,7 +245,7 @@ func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.User,
 
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, errors.ErrNotFound) {
 			_, _ = crypto.VerifyPassword(req.Password, s.dummyHash)
 			return nil, errors.ErrInvalidCredentials
 		}
@@ -312,7 +301,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		tok, err := txStore.VerificationTokens().GetByTokenHash(ctx, tokenHash[:])
 		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			if errors.Is(err, errors.ErrNotFound) {
 				return errors.ErrInvalidToken
 			}
 			return errors.Wrap(err, errors.CodeDatabaseError, "failed to query verification token")
@@ -399,7 +388,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, errors.ErrNotFound) {
 			_, _, _ = crypto.GenerateToken()
 			// Anti-enumeration timing parity: perform a simulated DB query to equalize latency with found branch
 			var dummyToken []byte
@@ -463,7 +452,7 @@ func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetCon
 	// or expired tokens must not trigger a ~64MiB hashing operation.
 	tok, err := s.store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, errors.ErrNotFound) {
 			return nil, errors.ErrInvalidToken
 		}
 		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to query password reset token")

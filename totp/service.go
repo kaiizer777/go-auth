@@ -12,14 +12,11 @@ import (
 	"strings"
 	"time"
 
-	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
@@ -122,19 +119,6 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 	}
 }
 
-// NewService constructs a concrete TotpService instance backed by a GORM DB.
-func NewService(database *gorm.DB, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
-	if database == nil {
-		panic("totp: nil gorm.DB")
-	}
-	return NewServiceWithStore(gormstore.New(database), cfg, limiter, logger)
-}
-
-// NewTotpService is an alias for NewService.
-func NewTotpService(database *gorm.DB, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
-	return NewService(database, cfg, limiter, logger)
-}
-
 // NewTotpServiceWithStore is an alias for NewServiceWithStore.
 func NewTotpServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
 	return NewServiceWithStore(store, cfg, limiter, logger)
@@ -166,7 +150,7 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 
 	user, err := s.store.Users().GetByID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrUserNotFound
 		}
 		return nil, err
@@ -185,7 +169,7 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 		if err := s.store.Totp().DeleteUnconfirmedSecret(ctx, uid); err != nil {
 			return nil, err
 		}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if !errors.Is(err, apperrors.ErrNotFound) {
 		return nil, err
 	}
 
@@ -242,7 +226,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 
 	pending, err := s.store.Totp().GetSecretByUserID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrTOTPNotEnrolled
 		}
 		return nil, err
@@ -330,7 +314,7 @@ func (s *totpService) CreateChallengeToken(ctx context.Context, userID string) (
 
 	_, err = s.store.Users().GetByID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return "", apperrors.ErrUserNotFound
 		}
 		return "", err
@@ -375,7 +359,7 @@ func (s *totpService) ValidateChallengeToken(ctx context.Context, rawToken strin
 
 	token, err := s.store.Totp().GetTwoFactorToken(ctx, tokenHash[:])
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrTwoFactorTokenInvalid
 		}
 		return nil, err
@@ -434,7 +418,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 
 	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return apperrors.ErrTOTPNotEnrolled
 		}
 		return err
@@ -519,7 +503,7 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 
 	token, err := s.store.Totp().GetTwoFactorToken(ctx, tokenHash[:])
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrTwoFactorTokenInvalid
 		}
 		return nil, err
@@ -550,7 +534,7 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 
 	user, err := s.store.Users().GetByID(ctx, token.UserID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrUserNotFound
 		}
 		return nil, err
@@ -585,7 +569,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID, backupCode, 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		secretRecord, err := txStore.Totp().GetSecretByUserIDForUpdate(ctx, uid)
 		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			if errors.Is(err, apperrors.ErrNotFound) {
 				return apperrors.ErrTOTPNotEnrolled
 			}
 			return err
@@ -646,7 +630,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 
 	user, err := s.store.Users().GetByID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return apperrors.ErrUserNotFound
 		}
 		return err
@@ -654,7 +638,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 
 	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, uid)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return apperrors.ErrTOTPNotEnrolled
 		}
 		return err
@@ -792,11 +776,7 @@ func isTOTPReplayError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, apperrors.ErrTOTPCodeReplayed) || errors.Is(err, gorm.ErrDuplicatedKey) {
-		return true
-	}
-	var myErr *mysqlDriver.MySQLError
-	if errors.As(err, &myErr) && myErr.Number == 1062 {
+	if errors.Is(err, apperrors.ErrTOTPCodeReplayed) || errors.Is(err, apperrors.ErrDuplicateKey) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())

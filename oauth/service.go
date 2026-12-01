@@ -11,15 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -115,16 +112,6 @@ func NewServiceWithStore(store db.Store, sessionSvc session.Service, providers m
 		cfg = &defaultCfg
 	}
 	return &service{store: store, sessionSvc: sessionSvc, providers: providers, cfg: cfg, sealer: newTokenSealer(cfg)}
-}
-
-// NewService wires the OAuth linking engine. cfg is the full app config: state
-// helpers need cfg.OAuth while session-cookie issuance needs the session fields.
-func NewService(gormDB *gorm.DB, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) Service {
-	if cfg == nil {
-		defaultCfg := config.DefaultConfig()
-		cfg = &defaultCfg
-	}
-	return NewServiceWithStore(gormstore.New(gormDB), sessionSvc, providers, cfg)
 }
 
 // clientIP extracts the remote IP, stripping the port. Direct-connection IP for v1.
@@ -233,7 +220,7 @@ func (s *service) checkLinkOwnerAlive(ctx context.Context, activeUserID string) 
 	}
 	owner, uerr := s.store.Users().GetByID(ctx, uid)
 	if uerr != nil {
-		if errors.Is(uerr, gorm.ErrRecordNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
+		if errors.Is(uerr, errors.ErrNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
 			return errors.ErrOAuthAccountNotLinked
 		}
 		return errors.New(errors.CodeInternalError, "failed to load linking user", uerr)
@@ -996,7 +983,7 @@ func logLinkAudit(ctx context.Context, providerID string, user db.User, linked, 
 }
 
 // isUniqueViolation reports driver-agnostic unique-constraint conflicts:
-// gorm.ErrDuplicatedKey where the dialector translates, sqlite's
+// errors.ErrDuplicateKey where the store translates, sqlite's
 // "UNIQUE constraint failed", postgres "duplicate key"/SQLSTATE 23505,
 // and MySQL error 1062 / "duplicate entry".
 // Substring matching is deliberate: sqlite, pgx, and mysql word these differently,
@@ -1005,14 +992,10 @@ func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, gorm.ErrDuplicatedKey) ||
+	if errors.Is(err, errors.ErrDuplicateKey) ||
 		errors.Is(err, errors.ErrOAuthAccountAlreadyLinked) ||
 		errors.Is(err, errors.ErrEmailAlreadyExists) ||
 		errors.Is(err, errors.ErrUserAlreadyExists) {
-		return true
-	}
-	var myErr *mysql.MySQLError
-	if stderrors.As(err, &myErr) && myErr.Number == 1062 {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -1117,7 +1100,7 @@ func validateIdentityFields(info *UserInfo, providerID string) error {
 // the tenant that issued it, so a probe never sees another tenant's row.
 func (s *service) findLink(ctx context.Context, providerID, providerTenantID, providerUserID string) (db.OAuthAccount, bool, error) {
 	link, err := s.store.OAuthAccounts().GetByProvider(ctx, providerID, providerTenantID, providerUserID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, errors.ErrNotFound) {
 		return db.OAuthAccount{}, false, nil
 	}
 	if err != nil {
@@ -1134,7 +1117,7 @@ func (s *service) findLink(ctx context.Context, providerID, providerTenantID, pr
 func (s *service) loadLinkedUser(ctx context.Context, link db.OAuthAccount) (db.User, error) {
 	user, err := s.store.Users().GetByID(ctx, link.UserID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, errors.ErrUserNotFound) {
+		if errors.Is(err, errors.ErrNotFound) || errors.Is(err, errors.ErrUserNotFound) {
 			return db.User{}, errors.ErrOAuthAccountNotLinked
 		}
 		return db.User{}, errors.New(errors.CodeInternalError, "failed to load linked user", err)
@@ -1142,7 +1125,7 @@ func (s *service) loadLinkedUser(ctx context.Context, link db.OAuthAccount) (db.
 	return *user, nil
 }
 
-// findUserByEmail resolves the local account owning email. gorm.ErrRecordNotFound
+// findUserByEmail resolves the local account owning email. errors.ErrNotFound
 // is the only expected miss.
 func (s *service) findUserByEmail(ctx context.Context, email string) (db.User, error) {
 	user, err := s.store.Users().GetByEmail(ctx, email)
@@ -1248,7 +1231,7 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
 		locked, lerr := txStore.Users().GetByIDForUpdate(ctx, ownerID)
 		if lerr != nil {
-			if errors.Is(lerr, gorm.ErrRecordNotFound) || errors.Is(lerr, errors.ErrUserNotFound) {
+			if errors.Is(lerr, errors.ErrNotFound) || errors.Is(lerr, errors.ErrUserNotFound) {
 				return errors.ErrOAuthAccountNotLinked
 			}
 			return errors.New(errors.CodeInternalError, "failed to load linking user", lerr)
@@ -1275,7 +1258,7 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 		if strings.TrimSpace(email) != "" {
 			emailOwner, emailErr := txStore.Users().GetByEmail(ctx, email)
 			switch {
-			case errors.Is(emailErr, gorm.ErrRecordNotFound), errors.Is(emailErr, errors.ErrUserNotFound):
+			case errors.Is(emailErr, errors.ErrNotFound), errors.Is(emailErr, errors.ErrUserNotFound):
 				// The address has no local owner yet.
 			case emailErr != nil:
 				return errors.New(errors.CodeInternalError, "failed to resolve link email owner", emailErr)
@@ -1342,7 +1325,7 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 	}
 	claim, cerr := txStore.ClaimedEmails().Get(ctx, info.Email)
 	if cerr != nil {
-		if errors.Is(cerr, gorm.ErrRecordNotFound) || errors.Is(cerr, errors.ErrUserNotFound) {
+		if errors.Is(cerr, errors.ErrNotFound) || errors.Is(cerr, errors.ErrUserNotFound) {
 			return errors.ErrOAuthAccountLinkConflict
 		}
 		return errors.New(errors.CodeInternalError, "failed to read email claim", cerr)
@@ -1468,7 +1451,7 @@ func (s *service) relinkExisting(ctx context.Context, providerID, providerTenant
 func (s *service) linkRacedUser(ctx context.Context, providerID string, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
 	existing, err := s.findUserByEmail(ctx, info.Email)
 	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
+		if !errors.Is(err, errors.ErrNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
 			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query user", err)
 		}
 		// The address can be reserved by another account's link, which has no
@@ -1476,7 +1459,7 @@ func (s *service) linkRacedUser(ctx context.Context, providerID string, info *Us
 		// here would turn the documented rejection into an outage signal.
 		if claim, cerr := s.store.ClaimedEmails().Get(ctx, info.Email); cerr == nil && claim != nil {
 			return db.User{}, false, false, errLinkEmailOwnedByAnother
-		} else if cerr != nil && !errors.Is(cerr, gorm.ErrRecordNotFound) && !errors.Is(cerr, errors.ErrUserNotFound) {
+		} else if cerr != nil && !errors.Is(cerr, errors.ErrNotFound) && !errors.Is(cerr, errors.ErrUserNotFound) {
 			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to read email claim", cerr)
 		}
 		// No winner is visible, so there is nothing to converge on: an unverified
@@ -1585,7 +1568,7 @@ func isClaimedAccount(u db.User) bool {
 func (s *service) invalidateLink(ctx context.Context, link db.OAuthAccount) {
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
 		if _, lerr := txStore.Users().GetByIDForUpdate(ctx, link.UserID); lerr != nil {
-			if !errors.Is(lerr, gorm.ErrRecordNotFound) && !errors.Is(lerr, errors.ErrUserNotFound) {
+			if !errors.Is(lerr, errors.ErrNotFound) && !errors.Is(lerr, errors.ErrUserNotFound) {
 				return lerr
 			}
 		}
@@ -1802,7 +1785,7 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 		}
 		owner, uerr := s.store.Users().GetByID(ctx, uid)
 		if uerr != nil {
-			if errors.Is(uerr, gorm.ErrRecordNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
+			if errors.Is(uerr, errors.ErrNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
 				return db.User{}, false, false, errors.ErrOAuthAccountNotLinked
 			}
 			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to load linking user", uerr)
@@ -1851,7 +1834,7 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 	if err == nil {
 		return s.mergeOrConverge(ctx, providerID, existing, info, tokens)
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
+	if !errors.Is(err, errors.ErrNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
 		return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query user", err)
 	}
 	return s.createUserAndLink(ctx, providerID, info, tokens)
