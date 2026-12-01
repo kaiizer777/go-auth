@@ -34,6 +34,7 @@
 
 | Feature | What you get |
 | :--- | :--- |
+| ** OAuth 2.0 Providers** |**Google**, **GitHub**, **Apple**, Microsoft, Discord, Facebook, and X |
 | **Zero Root Bloat** | `goauth.go` is purely a clean facade (`New`, `Config`) — zero circular imports. |
 | **Plug & Play** | Swap DBs (`Postgres`, `MySQL`, `MongoDB`), rate limiters, or email providers freely. |
 | **Security-First** | Encrypted OAuth tokens, sealed TOTP 2FA secrets, CSRF middleware & transactional email claims. |
