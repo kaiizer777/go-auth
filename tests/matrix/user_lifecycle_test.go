@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
@@ -61,7 +59,7 @@ func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
 		if err := store.ClaimedEmails().Release(ctx, addr, owner.ID); err != nil {
 			t.Fatalf("release: %v", err)
 		}
-		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("claim after release, err = %v; want not found", err)
 		}
 
@@ -73,7 +71,7 @@ func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
 		if err := store.Users().Delete(ctx, rival.ID); err != nil {
 			t.Fatalf("delete holder: %v", err)
 		}
-		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("claim survived its holder's deletion, err = %v", err)
 		}
 		if err := store.ClaimedEmails().Claim(ctx, addr, owner.ID, false); err != nil {
@@ -206,8 +204,8 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		_, err = store.Sessions().GetByID(ctx, sess.ID)
 		if err == nil {
 			t.Fatal("expected session row/document to be hard-deleted from database, but found it")
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, mongo.ErrNoDocuments) {
-			t.Fatalf("expected ErrRecordNotFound for session, got: %v", err)
+		} else if !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound for session, got: %v", err)
 		}
 	})
 }

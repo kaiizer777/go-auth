@@ -15,6 +15,7 @@ import (
 
 	goauth "github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/config"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 type capturedEmail struct {
@@ -24,7 +25,7 @@ type capturedEmail struct {
 }
 
 func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
-	_, baseCfg := setupDB(t)
+	database, baseCfg := setupDB(t)
 
 	var emailMu sync.Mutex
 	verificationEmails := make([]capturedEmail, 0)
@@ -65,9 +66,9 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 		return nil
 	}
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 
 	server := httptest.NewServer(authInst.Handler)

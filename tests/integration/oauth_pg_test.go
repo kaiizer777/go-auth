@@ -25,6 +25,7 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -43,9 +44,10 @@ func pgSetupOAuth(t *testing.T, mocks map[string]*oauthmock.Mock) (http.Handler,
 	cfg.OAuth.TokenKEK = testTokenKEK
 	cfg.SessionCookieSecure = false
 	cfg.DisableAsyncEmailDispatch = true
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	store := gormstore.New(database)
+	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	for _, m := range mocks {
 		t.Cleanup(m.Close)
@@ -54,10 +56,12 @@ func pgSetupOAuth(t *testing.T, mocks map[string]*oauthmock.Mock) (http.Handler,
 	for id, m := range mocks {
 		providers[id] = m
 	}
-	sessionSvc := session.NewService(database, &cfg)
-	oauthSvc := oauth.NewService(database, sessionSvc, providers, &cfg)
-	h := handler.New(database, cfg, authSvc,
+	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	h := handler.New(cfg, authSvc,
+		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthService(oauthSvc, providers),
 	)
 	return h, database, cfg

@@ -12,15 +12,16 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 
@@ -147,9 +148,9 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 
@@ -207,11 +208,11 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 }
 
 func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
-	_, cfg := setupDB(t)
+	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 

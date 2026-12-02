@@ -47,7 +47,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 		KeyLength:   32,
 	}
 
-	database, err := db.Connect(cfg)
+	database, err := gormstore.Connect(cfg)
 	if err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("CI: failed to connect to postgres and run migrations at %s: %v", sanitizeURL(cfg.DatabaseURL), err)
@@ -108,9 +108,9 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 		t.Fatal("migration 000009 must persist verified=false for an unverified link")
 	}
 
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, gormstore.New(database), cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{
 		Email:    "pending-pg@example.com",
@@ -171,18 +171,21 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 // registers provider before any route is served.
 func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, provider oauth.Provider) (*httptest.Server, *http.Client) {
 	t.Helper()
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	store := gormstore.New(database)
+	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	sessionSvc := session.NewService(database, &cfg)
+	sessionSvc := session.NewServiceWithStore(store, &cfg)
 	registry := oauth.NewRegistry()
 	if err := registry.Register(provider); err != nil {
 		t.Fatalf("register provider: %v", err)
 	}
-	oauthSvc := oauth.NewServiceWithRegistry(gormstore.New(database), sessionSvc, registry, &cfg)
-	h := handler.New(database, cfg, authSvc,
+	oauthSvc := oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+	h := handler.New(cfg, authSvc,
+		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, registry),
 		handler.WithOAuthService(oauthSvc, nil),
 	)

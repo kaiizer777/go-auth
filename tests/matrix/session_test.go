@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/errors"
@@ -132,8 +130,8 @@ func TestMatrix_SessionManagement(t *testing.T) {
 			_, err := store.Sessions().GetByID(ctx, s.ID)
 			if err == nil {
 				t.Fatalf("expected session %s to be cascaded away, but still exists", s.ID)
-			} else if !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, mongo.ErrNoDocuments) {
-				t.Fatalf("expected ErrRecordNotFound for session %s, got: %v", s.ID, err)
+			} else if !errors.Is(err, errors.ErrNotFound) {
+				t.Fatalf("expected ErrNotFound for session %s, got: %v", s.ID, err)
 			}
 		}
 
