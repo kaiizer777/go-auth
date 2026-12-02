@@ -1604,9 +1604,9 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 		t.Fatal("pinned single-tenant authority with an empty allowlist must not be marked untrusted")
 	}
 
-	database, cfg, _, _ := setupServiceTest(t, info)
+	store, cfg, _, _ := setupServiceTest(t, info)
 	owner := db.User{ID: uuid.New(), Email: "pinned@contoso.com", PasswordHash: "hash", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &owner); err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
 	link := db.OAuthAccount{
@@ -1618,11 +1618,11 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 		Email:            owner.Email,
 		Verified:         true,
 	}
-	if err := database.Create(&link).Error; err != nil {
+	if err := store.OAuthAccounts().Create(context.Background(), &link); err != nil {
 		t.Fatalf("create link: %v", err)
 	}
 
-	svc := NewService(database, session.NewService(database, cfg),
+	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -1636,14 +1636,9 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 		t.Fatalf("session = %+v; want a session for user %v", sess, owner.ID)
 	}
 
-	var count int64
-	if err := database.Model(&db.OAuthAccount{}).
-		Where("provider_id = ? AND provider_user_id = ?", "microsoft", info.ProviderUserID).
-		Count(&count).Error; err != nil {
-		t.Fatalf("count oauth links: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("oauth links = %d; want the existing link preserved", count)
+	links, err := store.OAuthAccounts().GetByUserID(context.Background(), owner.ID)
+	if err != nil || len(links) != 1 {
+		t.Fatalf("oauth links = %d, err = %v; want the existing link preserved", len(links), err)
 	}
 }
 

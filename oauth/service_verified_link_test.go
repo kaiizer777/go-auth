@@ -2,20 +2,20 @@ package oauth
 
 import (
 	"context"
+	stderrors "errors"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -30,11 +30,11 @@ func loginViaGoogle(t *testing.T, svc Service, cfg *config.Config) (*session.Ses
 
 // signupPassword runs the real password signup for addr, which is the path that
 // binds a caller-supplied password to an existing unverified row.
-func signupPassword(t *testing.T, database *gorm.DB, cfg *config.Config, addr, password string) {
+func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
-	authSvc, err := auth.New(*cfg, database, email.Hooks{})
+	authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{})
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: password}); err != nil {
 		t.Fatalf("password signup: %v", err)
@@ -44,10 +44,10 @@ func signupPassword(t *testing.T, database *gorm.DB, cfg *config.Config, addr, p
 // signupPasswordVerified runs the real password signup for addr, captures the
 // verification token it dispatches, and consumes it: the flow that turns a
 // caller-supplied password into a locally proven address.
-func signupPasswordVerified(t *testing.T, database *gorm.DB, cfg *config.Config, addr, password string) {
+func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
 	tokens := make(chan string, 1)
-	authSvc, err := auth.New(*cfg, database, email.Hooks{
+	authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{
 		SendVerificationEmail: func(_ context.Context, recipient, token string) error {
 			if recipient == addr {
 				select {
@@ -59,7 +59,7 @@ func signupPasswordVerified(t *testing.T, database *gorm.DB, cfg *config.Config,
 		},
 	})
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	ctx := context.Background()
 	if _, _, err := authSvc.Signup(ctx, db.SignupRequest{Email: addr, Password: password}); err != nil {
@@ -90,15 +90,15 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	ctx := context.Background()
 
 	signupPassword(t, database, cfg, addr, squatterPassword)
-	var squatter db.User
-	if err := database.Where("email = ?", addr).First(&squatter).Error; err != nil {
+	squatter, err := database.Users().GetByEmail(ctx, addr)
+	if err != nil {
 		t.Fatalf("load squatted account: %v", err)
 	}
 	if squatter.EmailVerified || squatter.PasswordHash == "" {
 		t.Fatalf("squatted account verified=%v hasPassword=%v; want an unverified password row",
 			squatter.EmailVerified, squatter.PasswordHash != "")
 	}
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	_, squatterSession, err := sessSvc.CreateSession(ctx, squatter.ID, squatter.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -106,11 +106,14 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	// A link the squatter planted earlier must not survive as a usable grant.
 	planted := db.OAuthAccount{ID: uuid.New(), UserID: squatter.ID, ProviderID: "github",
 		ProviderUserID: "sub-planted", Email: addr}
-	if err := database.Create(&planted).Error; err != nil {
+	if err := database.OAuthAccounts().Create(ctx, &planted); err != nil {
 		t.Fatalf("seed planted link: %v", err)
 	}
-	if err := gormstore.New(database).OAuthAccounts().SaveOAuthTokens(ctx, planted.ID,
-		db.OAuthTokenRecord{AccessTokenCiphertext: "sealed-access", RefreshTokenCiphertext: "sealed-refresh", RefreshTokenFingerprint: "fp"}); err != nil {
+	if err := database.OAuthAccounts().SaveOAuthTokens(ctx, planted.ID, db.OAuthTokenRecord{
+		AccessTokenCiphertext:   "sealed-access",
+		RefreshTokenCiphertext:  "sealed-refresh",
+		RefreshTokenFingerprint: "fp",
+	}); err != nil {
 		t.Fatalf("seed planted grant: %v", err)
 	}
 
@@ -122,8 +125,8 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 		t.Fatalf("session user = %v; want the proved account %v", sess, squatter.ID)
 	}
 
-	var after db.User
-	if err := database.Where("id = ?", squatter.ID).First(&after).Error; err != nil {
+	after, err := database.Users().GetByID(ctx, squatter.ID)
+	if err != nil {
 		t.Fatalf("reload account: %v", err)
 	}
 	if after.PasswordHash != "" {
@@ -135,27 +138,23 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	if after.CredentialVersion <= squatter.CredentialVersion {
 		t.Errorf("credential version = %d; want it bumped past %d", after.CredentialVersion, squatter.CredentialVersion)
 	}
-	authSvc, aerr := auth.New(*cfg, database, email.Hooks{})
+	authSvc, aerr := auth.NewWithStore(*cfg, database, email.Hooks{})
 	if aerr != nil {
-		t.Fatalf("auth.New: %v", aerr)
+		t.Fatalf("auth.NewWithStore: %v", aerr)
 	}
 	if _, lerr := authSvc.Login(ctx, db.LoginRequest{Email: addr, Password: squatterPassword}); lerr == nil {
 		t.Fatal("the squatter's password still authenticates")
 	}
 	// Row level, not just usability: the only session left belongs to the callback
 	// that proved the mailbox; the squatter's rows are gone, not merely stale.
-	var liveSessions int64
-	if err := database.Model(&db.Session{}).Where("user_id = ?", squatter.ID).Count(&liveSessions).Error; err != nil {
-		t.Fatalf("count sessions: %v", err)
-	}
-	if liveSessions != 1 {
+	if liveSessions := database.CountUserSessions(squatter.ID); liveSessions != 1 {
 		t.Errorf("session rows = %d; want only the proving callback's", liveSessions)
 	}
 	if _, serr := sessSvc.GetSession(ctx, squatterSession); serr == nil {
 		t.Fatal("the squatter's session survived the handover")
 	}
-	var plantedAfter db.OAuthAccount
-	if err := database.Where("id = ?", planted.ID).First(&plantedAfter).Error; err != nil {
+	plantedAfter, err := database.GetOAuthAccountByID(planted.ID)
+	if err != nil {
 		t.Fatalf("reload planted link: %v", err)
 	}
 	if plantedAfter.RefreshTokenCiphertext != "" || plantedAfter.AccessTokenCiphertext != "" || plantedAfter.RefreshTokenFingerprint != "" {
@@ -176,18 +175,18 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 
 // signIn mints a cookie session for the account owning addr, standing in for
 // the login that precedes an explicit link.
-func signIn(t *testing.T, database *gorm.DB, cfg *config.Config, addr string) (db.User, string) {
+func signIn(t *testing.T, store *memstore.Store, cfg *config.Config, addr string) (db.User, string) {
 	t.Helper()
-	var user db.User
-	if err := database.Where("email = ?", addr).First(&user).Error; err != nil {
+	user, err := store.Users().GetByEmail(context.Background(), addr)
+	if err != nil {
 		t.Fatalf("load %s: %v", addr, err)
 	}
-	_, raw, err := session.NewService(database, cfg).
+	_, raw, err := session.NewServiceWithStore(store, cfg).
 		CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session for %s: %v", addr, err)
 	}
-	return user, raw
+	return *user, raw
 }
 
 // linkIdentity completes one explicit ?link=true callback for the signed-in owner.
@@ -237,15 +236,12 @@ func TestLinkEmailOwnershipRejectsForeignAddress(t *testing.T) {
 				t.Fatalf("session user = %v; want %v", sess.UserID, owner.ID)
 			}
 			requireIdentityRows(t, database, 2, 1, 3)
-			var links []db.OAuthAccount
-			if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", sub).Find(&links).Error; err != nil {
-				t.Fatalf("load links: %v", err)
+			link, err := database.OAuthAccounts().GetByProvider(context.Background(), "google", "", sub)
+			if err != nil {
+				t.Fatalf("load link: %v", err)
 			}
-			if len(links) != 1 {
-				t.Fatalf("links for the provider identity = %d; want 1", len(links))
-			}
-			if links[0].UserID != owner.ID {
-				t.Fatalf("link owner = %v; want %v", links[0].UserID, owner.ID)
+			if link.UserID != owner.ID {
+				t.Fatalf("link owner = %v; want %v", link.UserID, owner.ID)
 			}
 		})
 	}
@@ -256,9 +252,9 @@ func TestLinkEmailOwnershipRejectsForeignAddress(t *testing.T) {
 // provider because oauth_accounts.email carries no unique constraint.
 func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 	const addr = "self-owned@example.test"
-	database := serviceTestDB(t)
+	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewService(database, session.NewService(database, cfg), map[string]Provider{
+	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg), map[string]Provider{
 		"google": &stubProvider{id: "google", info: &UserInfo{
 			ProviderID: "google", ProviderUserID: "sub-self-google", Email: addr, EmailVerified: true}},
 		"facebook": &stubProvider{id: "facebook", info: &UserInfo{
@@ -276,10 +272,7 @@ func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 			t.Fatalf("%s session user = %v; want %v", providerID, sess.UserID, owner.ID)
 		}
 	}
-	var links []db.OAuthAccount
-	if err := database.Order("provider_id").Find(&links).Error; err != nil {
-		t.Fatalf("load links: %v", err)
-	}
+	links := database.ListOAuthAccounts()
 	if len(links) != 2 {
 		t.Fatalf("links = %d; want one per provider", len(links))
 	}
@@ -297,9 +290,9 @@ func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 // address gains no ownership query and keeps the trusted empty-address link.
 func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 	const addr = "subject-only-owner@example.test"
-	database := serviceTestDB(t)
+	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewService(database, session.NewService(database, cfg), map[string]Provider{
+	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg), map[string]Provider{
 		"apple": &stubProvider{id: "apple", info: &UserInfo{
 			ProviderID: "apple", ProviderUserID: "sub-subject-apple"}},
 		"x": &stubProvider{id: "x", info: &UserInfo{
@@ -317,10 +310,7 @@ func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 			t.Fatalf("%s session user = %v; want %v", providerID, sess.UserID, owner.ID)
 		}
 	}
-	var links []db.OAuthAccount
-	if err := database.Find(&links).Error; err != nil {
-		t.Fatalf("load links: %v", err)
-	}
+	links := database.ListOAuthAccounts()
 	if len(links) != 2 {
 		t.Fatalf("links = %d; want one per provider", len(links))
 	}
@@ -359,7 +349,7 @@ func TestLinkEmailOwnershipRelinkIsIdempotent(t *testing.T) {
 	if user.ID != owner.ID {
 		t.Fatalf("relink user = %v; want %v", user.ID, owner.ID)
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+	if n := database.CountOAuthAccounts(); n != 1 {
 		t.Fatalf("oauth_accounts = %d; want 1", n)
 	}
 }
@@ -375,10 +365,11 @@ func TestLinkEmailOwnershipNewUserCallback(t *testing.T) {
 	runCallback(t, svc, cfg)
 	requireIdentityRows(t, database, 1, 1, 1)
 
-	var link db.OAuthAccount
-	if err := database.First(&link).Error; err != nil {
-		t.Fatalf("load link: %v", err)
+	links := database.ListOAuthAccounts()
+	if len(links) != 1 {
+		t.Fatalf("load links: got %d, want 1", len(links))
 	}
+	link := links[0]
 	if link.Email != addr || !link.Verified {
 		t.Fatalf("link email=%q verified=%v; want %q and true", link.Email, link.Verified, addr)
 	}
@@ -424,8 +415,8 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 		wantCode  errors.Code
 		wantLinks int
 	}{
-		{name: "store failure is internal", storeErr: gorm.ErrInvalidDB, wantCode: errors.CodeInternalError},
-		{name: "record not found is a miss", storeErr: gorm.ErrRecordNotFound, wantLinks: 1},
+		{name: "store failure is internal", storeErr: stderrors.New("store failure"), wantCode: errors.CodeInternalError},
+		{name: "record not found is a miss", storeErr: errors.ErrNotFound, wantLinks: 1},
 		{name: "user not found is a miss", storeErr: errors.ErrUserNotFound, wantLinks: 1},
 		{name: "nil owner without error is a miss", wantLinks: 1},
 	} {
@@ -439,7 +430,7 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 			base := rawSvc.(*service).store
 			svc := NewServiceWithStore(
 				&storeEmailFault{Store: base, err: tc.storeErr},
-				session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+				session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 			sess, err := linkIdentity(t, svc, cfg, "google", rawSession)
 			if tc.wantCode != "" {
@@ -450,7 +441,7 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("link = %v; want the probe treated as a miss", err)
 			}
-			if n := countRows(t, database, &db.OAuthAccount{}); n != int64(tc.wantLinks) {
+			if n := database.CountOAuthAccounts(); n != tc.wantLinks {
 				t.Fatalf("oauth_accounts = %d; want %d", n, tc.wantLinks)
 			}
 		})
@@ -476,8 +467,8 @@ func TestUnverifiedLinkAuthenticatesItsOwner(t *testing.T) {
 		if second.UserID != first.UserID {
 			t.Fatalf("second login user = %v; want %v", second.UserID, first.UserID)
 		}
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", "sub-repeat").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-repeat")
+		if err != nil {
 			t.Fatalf("load link: %v", err)
 		}
 		if link.Verified {
@@ -494,12 +485,12 @@ func TestUnverifiedLinkAuthenticatesItsOwner(t *testing.T) {
 			Email: "provider-side@example.test",
 		})
 		owner := db.User{ID: uuid.New(), Email: "local-owner@example.test", PasswordHash: "", EmailVerified: false}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
 		link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "google",
 			ProviderUserID: "sub-owner-mismatch", Email: "provider-side@example.test"}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("seed link: %v", err)
 		}
 		sess, err := loginViaGoogle(t, svc, cfg)
@@ -523,9 +514,9 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 	unverified := func() *UserInfo {
 		return &UserInfo{ProviderID: "google", ProviderUserID: "sub-takeover", Email: addr}
 	}
-	requireLinkGone := func(t *testing.T, database *gorm.DB) {
+	requireLinkGone := func(t *testing.T, store *memstore.Store) {
 		t.Helper()
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := store.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0 (spent link must be invalidated)", n)
 		}
 	}
@@ -540,8 +531,8 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		}
 		signupPassword(t, database, cfg, addr, "CorrectHorseBattery9!")
 
-		var owner db.User
-		if err := database.Where("id = ?", first.UserID).First(&owner).Error; err != nil {
+		owner, err := database.Users().GetByID(context.Background(), first.UserID)
+		if err != nil {
 			t.Fatalf("load owner: %v", err)
 		}
 		if owner.EmailVerified {
@@ -576,9 +567,9 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if _, err := loginViaGoogle(t, svc, cfg); err != nil {
 			t.Fatalf("unverified login = %v", err)
 		}
-		authSvc, err := auth.New(*cfg, database, email.Hooks{})
+		authSvc, err := auth.NewWithStore(*cfg, database, email.Hooks{})
 		if err != nil {
-			t.Fatalf("auth.New: %v", err)
+			t.Fatalf("auth.NewWithStore: %v", err)
 		}
 		rawToken, err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr})
 		if err != nil {
@@ -641,11 +632,11 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 			t.Fatalf("converged users differ: %v vs %v", outs[0].user.ID, outs[1].user.ID)
 		}
 		requireIdentityRows(t, database, 1, 1, 0)
-		var link db.OAuthAccount
-		if err := database.First(&link).Error; err != nil {
-			t.Fatalf("load link: %v", err)
+		links := database.ListOAuthAccounts()
+		if len(links) != 1 {
+			t.Fatalf("load links: got %d, want 1", len(links))
 		}
-		if link.Verified {
+		if links[0].Verified {
 			t.Fatal("raced unverified links must stay unverified")
 		}
 	})
@@ -665,13 +656,13 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		verifiedOwner := db.User{ID: uuid.New(), Email: victim, PasswordHash: "hash", EmailVerified: true}
 		stale := db.User{ID: uuid.New(), Email: "stale@example.test", PasswordHash: "", EmailVerified: false}
 		for _, u := range []db.User{verifiedOwner, stale} {
-			if err := database.Create(&u).Error; err != nil {
+			if err := database.Users().Create(context.Background(), &u); err != nil {
 				t.Fatalf("seed user: %v", err)
 			}
 		}
 		link := db.OAuthAccount{ID: uuid.New(), UserID: stale.ID, ProviderID: "google",
 			ProviderUserID: "sub-scoped", Email: victim}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("seed link: %v", err)
 		}
 
@@ -682,8 +673,8 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		if sess.UserID != stale.ID {
 			t.Fatalf("session user = %v; want the link owner %v, never the verified %v", sess.UserID, stale.ID, verifiedOwner.ID)
 		}
-		var owner db.User
-		if err := database.Where("id = ?", verifiedOwner.ID).First(&owner).Error; err != nil {
+		owner, err := database.Users().GetByID(context.Background(), verifiedOwner.ID)
+		if err != nil {
 			t.Fatalf("load verified owner: %v", err)
 		}
 		if owner.PasswordHash != "hash" {
@@ -694,20 +685,20 @@ func TestUnverifiedLinkScope(t *testing.T) {
 
 	t.Run("link never resolves another provider's identity", func(t *testing.T) {
 		const addr = "cross-provider@example.test"
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		google := &stubProvider{id: "google", info: &UserInfo{ProviderID: "google", ProviderUserID: "shared-sub", Email: addr}}
 		facebook := &stubProvider{id: "facebook", info: &UserInfo{ProviderID: "facebook", ProviderUserID: "shared-sub", Email: addr}}
-		svc := NewService(database, session.NewService(database, cfg),
+		svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
 			map[string]Provider{"google": google, "facebook": facebook}, cfg)
 
 		owner := db.User{ID: uuid.New(), Email: addr, PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "google",
 			ProviderUserID: "shared-sub", Email: addr}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("seed link: %v", err)
 		}
 
@@ -726,10 +717,10 @@ func TestUnverifiedLinkScope(t *testing.T) {
 			ProviderID: "google", ProviderUserID: "sub-link-intent", Email: "attacker@example.test",
 		})
 		owner := db.User{ID: uuid.New(), Email: "signed-in@example.test", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -750,10 +741,10 @@ func TestUnverifiedLinkScope(t *testing.T) {
 			EmailVerified: true,
 		})
 		owner := db.User{ID: uuid.New(), Email: "signed-in@example.test", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)

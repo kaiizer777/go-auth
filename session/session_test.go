@@ -4,59 +4,20 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
-func setupTestDB(t *testing.T) *gorm.DB {
+func setupTestStore(t *testing.T) *memstore.Store {
 	t.Helper()
-	dbName := fmt.Sprintf("file:mem_%d_%s?mode=memory&cache=shared", time.Now().UnixNano(), uuid.New().String())
-	database, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{
-		Logger: logger.Discard,
-	})
-	if err != nil {
-		t.Fatalf("failed to open sqlite db: %v", err)
-	}
-
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		id_hash CHAR(64) UNIQUE NOT NULL,
-		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie',
-		ip_address VARCHAR(45) NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT '',
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		last_active_at DATETIME NOT NULL,
-		absolute_expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	`
-	if err := database.Exec(ddl).Error; err != nil {
-		t.Fatalf("failed to create schema: %v", err)
-	}
-
-	return database
+	return memstore.New()
 }
 
 func testConfig() *config.Config {
@@ -66,16 +27,46 @@ func testConfig() *config.Config {
 	return &cfg
 }
 
-func seedTestUser(t *testing.T, database *gorm.DB, userID uuid.UUID) {
+func seedTestUser(t *testing.T, store db.Store, userID uuid.UUID) {
 	t.Helper()
-	if err := database.Create(&db.User{
+	if err := store.Users().Create(context.Background(), &db.User{
 		ID:                userID,
 		Email:             userID.String() + "@seed.example",
 		PasswordHash:      "hash",
 		CredentialVersion: 0,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed user: %v", err)
 	}
+}
+
+type bumpBeforeDeleteStore struct {
+	db.Store
+	sessStore db.SessionStore
+}
+
+func (s *bumpBeforeDeleteStore) Sessions() db.SessionStore { return s.sessStore }
+
+type bumpBeforeDeleteSessionStore struct {
+	db.SessionStore
+	bumped bool
+}
+
+func (s *bumpBeforeDeleteSessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
+	if !s.bumped {
+		s.bumped = true
+		_ = s.SessionStore.UpdateLastActive(ctx, id, time.Now().UTC())
+	}
+	return s.SessionStore.DeleteIfStale(ctx, id, lastActive)
+}
+
+func (s *bumpBeforeDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
+	if !s.bumped {
+		s.bumped = true
+		if sess, err := s.SessionStore.GetByIDHash(ctx, idHash); err == nil {
+			_ = s.SessionStore.UpdateLastActive(ctx, sess.ID, time.Now().UTC())
+		}
+	}
+	return s.SessionStore.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
 }
 
 func TestGenerateRawID_Entropy(t *testing.T) {
@@ -133,7 +124,6 @@ func TestHashID_Deterministic(t *testing.T) {
 }
 
 func TestNewService_NilGuards(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
 
 	t.Run("nil DB panics", func(t *testing.T) {
@@ -142,16 +132,17 @@ func TestNewService_NilGuards(t *testing.T) {
 				t.Errorf("expected panic on NewService with nil DB, got none")
 			}
 		}()
-		_ = NewService(nil, cfg)
+		_ = NewServiceWithStore(nil, cfg)
 	})
 
 	t.Run("nil cfg defaults", func(t *testing.T) {
-		svc := NewService(database, nil)
+		store := setupTestStore(t)
+		svc := NewServiceWithStore(store, nil)
 		if svc == nil {
 			t.Fatalf("expected non-nil service")
 		}
 		seedID := uuid.New()
-		seedTestUser(t, database, seedID)
+		seedTestUser(t, store, seedID)
 		sess, rawID, err := svc.CreateSession(context.Background(), seedID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 		if err != nil {
 			t.Fatalf("CreateSession with defaulted config failed: %v", err)
@@ -163,12 +154,12 @@ func TestNewService_NilGuards(t *testing.T) {
 }
 
 func TestCreateSession_StoresHash(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	sess, rawID, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -183,8 +174,8 @@ func TestCreateSession_StoresHash(t *testing.T) {
 		t.Fatalf("expected domain IDHash %q, got %q", expectedHash, sess.IDHash)
 	}
 
-	var row db.Session
-	if err := database.Where("id_hash = ?", expectedHash).First(&row).Error; err != nil {
+	row, err := store.Sessions().GetByIDHash(context.Background(), expectedHash)
+	if err != nil {
 		t.Fatalf("failed to query session by hash: %v", err)
 	}
 
@@ -209,12 +200,12 @@ func TestCreateSession_StoresHash(t *testing.T) {
 }
 
 func TestCreateSession_SessionTypeValidation(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 
 	if _, _, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent"); err != nil {
 		t.Fatalf("CreateSession(cookie) failed: %v", err)
@@ -236,17 +227,17 @@ func TestCreateSession_SessionTypeValidation(t *testing.T) {
 }
 
 func TestCreateSession_RejectsStaleCredentialVersion(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	if err := database.Create(&db.User{
+	if err := store.Users().Create(context.Background(), &db.User{
 		ID:                userID,
 		Email:             "stale-mint@example.com",
 		PasswordHash:      "hash",
 		CredentialVersion: 1,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed user: %v", err)
 	}
 
@@ -258,19 +249,19 @@ func TestCreateSession_RejectsStaleCredentialVersion(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
+	list, err := store.Sessions().ListByUserID(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("failed to list sessions: %v", err)
 	}
-	if count != 0 {
-		t.Fatalf("expected no session persisted on stale mint, found %d", count)
+	if len(list) != 0 {
+		t.Fatalf("expected no session persisted on stale mint, found %d", len(list))
 	}
 }
 
 func TestCreateSession_RejectsMissingUser(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	missingID := uuid.New()
 	sess, rawID, err := svc.CreateSession(context.Background(), missingID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
@@ -280,19 +271,19 @@ func TestCreateSession_RejectsMissingUser(t *testing.T) {
 	if !errors.Is(err, apperrors.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
-	var count int64
-	if err := database.Model(&db.Session{}).Where("user_id = ?", missingID).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
+	list, err := store.Sessions().ListByUserID(context.Background(), missingID)
+	if err != nil {
+		t.Fatalf("failed to list sessions: %v", err)
 	}
-	if count != 0 {
-		t.Fatalf("expected no orphan session persisted, found %d", count)
+	if len(list) != 0 {
+		t.Fatalf("expected no orphan session persisted, found %d", len(list))
 	}
 }
 
 func TestGetSession_RejectsMissingUser(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	orphanID := uuid.New()
 	rawID, err := generateRawID()
@@ -300,7 +291,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("generateRawID failed: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := database.Create(&db.Session{
+	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            orphanID,
 		IDHash:            hashID(rawID),
@@ -309,7 +300,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed orphan session: %v", err)
 	}
 
@@ -321,19 +312,15 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("id_hash = ?", hashID(rawID)).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("expected orphan session purged, found %d", count)
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
 
 func TestRotateSession_RejectsMissingUser(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	orphanID := uuid.New()
 	rawID, err := generateRawID()
@@ -341,7 +328,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("generateRawID failed: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := database.Create(&db.Session{
+	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            orphanID,
 		IDHash:            hashID(rawID),
@@ -350,7 +337,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed orphan session: %v", err)
 	}
 
@@ -362,27 +349,23 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("id_hash = ?", hashID(rawID)).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("expected orphan session purged, found %d", count)
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
 
 func TestRotateSession_CredentialMismatch(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	if err := database.Create(&db.User{
+	if err := store.Users().Create(context.Background(), &db.User{
 		ID:                userID,
 		Email:             "rotate-mismatch@example.com",
 		PasswordHash:      "hash",
 		CredentialVersion: 0,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed user: %v", err)
 	}
 	_, oldRawID, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "1.1.1.1", "agent-old")
@@ -390,7 +373,7 @@ func TestRotateSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("CreateSession failed: %v", err)
 	}
 
-	if err := database.Model(&db.User{}).Where("id = ?", userID).Update("credential_version", 1).Error; err != nil {
+	if _, err := store.Users().IncrementCredentialVersion(context.Background(), userID); err != nil {
 		t.Fatalf("failed to bump credential version: %v", err)
 	}
 
@@ -402,35 +385,31 @@ func TestRotateSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("id_hash = ?", hashID(oldRawID)).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("expected stale session row purged, found %d", count)
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(oldRawID)); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 
-	var perUser int64
-	if err := database.Model(&db.Session{}).Where("user_id = ?", userID).Count(&perUser).Error; err != nil {
-		t.Fatalf("failed to count user sessions: %v", err)
+	perUser, err := store.Sessions().ListByUserID(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("failed to list user sessions: %v", err)
 	}
-	if perUser != 0 {
-		t.Fatalf("expected no sessions remain for user, found %d", perUser)
+	if len(perUser) != 0 {
+		t.Fatalf("expected no sessions remain for user, found %d", len(perUser))
 	}
 }
 
 func TestGetSession_CredentialMismatch(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	if err := database.Create(&db.User{
+	if err := store.Users().Create(context.Background(), &db.User{
 		ID:                userID,
 		Email:             "get-mismatch@example.com",
 		PasswordHash:      "hash",
 		CredentialVersion: 0,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed user: %v", err)
 	}
 	_, rawID, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "1.1.1.1", "agent")
@@ -438,7 +417,7 @@ func TestGetSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("CreateSession failed: %v", err)
 	}
 
-	if err := database.Model(&db.User{}).Where("id = ?", userID).Update("credential_version", 1).Error; err != nil {
+	if _, err := store.Users().IncrementCredentialVersion(context.Background(), userID); err != nil {
 		t.Fatalf("failed to bump credential version: %v", err)
 	}
 
@@ -450,24 +429,20 @@ func TestGetSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("id_hash = ?", hashID(rawID)).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("expected stale session row purged, found %d", count)
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 }
 
 func TestGetSession_IdleTimeout(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -477,7 +452,7 @@ func TestGetSession_IdleTimeout(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -489,20 +464,22 @@ func TestGetSession_IdleTimeout(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	var check db.Session
-	err = database.Where("id_hash = ?", row.IDHash).First(&check).Error
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
 
 func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
-	database := setupTestDB(t)
+	baseStore := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	store := &bumpBeforeDeleteStore{
+		Store:     baseStore,
+		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
+	}
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, baseStore, userID)
 	rawID, err := generateRawID()
 	if err != nil {
 		t.Fatalf("generateRawID failed: %v", err)
@@ -521,18 +498,9 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         staleActive,
 	}
-	if err := database.Create(seed).Error; err != nil {
+	if err := baseStore.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
-
-	var bumped bool
-	_ = database.Callback().Delete().Before("gorm:delete").Register("test:bump_activity_get", func(tx *gorm.DB) {
-		if !bumped {
-			bumped = true
-			rawDB, _ := tx.DB()
-			_, _ = rawDB.Exec("UPDATE sessions SET last_active_at = ? WHERE id = ?", time.Now().UTC(), seed.ID.String())
-		}
-	})
 
 	sess, err := svc.GetSession(context.Background(), rawID)
 	if err != nil {
@@ -542,21 +510,20 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		t.Fatalf("expected valid session, got %+v", sess)
 	}
 
-	var row db.Session
-	if err := database.Where("id = ?", seed.ID).First(&row).Error; err != nil {
+	if _, err := baseStore.Sessions().GetByID(context.Background(), seed.ID); err != nil {
 		t.Fatalf("expected session row to be retained, got err: %v", err)
 	}
 }
 
 func TestGetSession_AbsoluteTimeout(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -566,7 +533,7 @@ func TestGetSession_AbsoluteTimeout(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(-2 * time.Second),
 		CreatedAt:         now.Add(-25 * time.Hour),
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -578,20 +545,18 @@ func TestGetSession_AbsoluteTimeout(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	var check db.Session
-	err = database.Where("id_hash = ?", row.IDHash).First(&check).Error
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected absolute-expired session to be deleted, got err=%v", err)
 	}
 }
 
 func TestGetSession_Valid(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	rawID, err := generateRawID()
 	if err != nil {
 		t.Fatalf("generateRawID failed: %v", err)
@@ -610,7 +575,7 @@ func TestGetSession_Valid(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
-	if err := database.Create(seed).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -627,12 +592,13 @@ func TestGetSession_Valid(t *testing.T) {
 	}
 
 	// Poll with a bounded timeout for the asynchronous LastActiveAt update to finish
-	var row db.Session
+	var row *db.Session
 	var updated bool
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := database.Where("id_hash = ?", sess.IDHash).First(&row).Error; err == nil {
-			if row.LastActiveAt.After(initialLastActive) {
+		if r, err := store.Sessions().GetByIDHash(context.Background(), sess.IDHash); err == nil {
+			row = r
+			if r.LastActiveAt.After(initialLastActive) {
 				updated = true
 				break
 			}
@@ -645,12 +611,12 @@ func TestGetSession_Valid(t *testing.T) {
 }
 
 func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	rawID, err := generateRawID()
 	if err != nil {
 		t.Fatalf("generateRawID failed: %v", err)
@@ -669,7 +635,7 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
-	if err := database.Create(seed).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -680,8 +646,8 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 	// Wait briefly for background goroutine to complete
 	time.Sleep(50 * time.Millisecond)
 
-	var row db.Session
-	if err := database.Where("id_hash = ?", seed.IDHash).First(&row).Error; err != nil {
+	row, err := store.Sessions().GetByIDHash(context.Background(), seed.IDHash)
+	if err != nil {
 		t.Fatalf("failed to query row: %v", err)
 	}
 	if row.LastActiveAt.Before(futureActive) {
@@ -690,12 +656,12 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 }
 
 func TestGetSession_LastActiveAtThrottling(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	rawID, err := generateRawID()
 	if err != nil {
 		t.Fatalf("generateRawID failed: %v", err)
@@ -714,7 +680,7 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
-	if err := database.Create(seed).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -726,8 +692,8 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 		t.Fatal("expected non-nil session")
 	}
 
-	var row db.Session
-	if err := database.Where("id_hash = ?", seed.IDHash).First(&row).Error; err != nil {
+	row, err := store.Sessions().GetByIDHash(context.Background(), seed.IDHash)
+	if err != nil {
 		t.Fatalf("failed to query row: %v", err)
 	}
 	if !row.LastActiveAt.Equal(recentActive) {
@@ -735,8 +701,10 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 	}
 
 	staleActive := now.Add(-2 * time.Minute).Truncate(time.Second)
-	if err := database.Model(&db.Session{}).Where("id = ?", seed.ID).Update("last_active_at", staleActive).Error; err != nil {
-		t.Fatalf("failed to update row to staleActive: %v", err)
+	_ = store.Sessions().Delete(context.Background(), seed.ID)
+	seed.LastActiveAt = staleActive
+	if err := store.Sessions().Create(context.Background(), seed); err != nil {
+		t.Fatalf("failed to re-seed row with staleActive: %v", err)
 	}
 
 	sess2, err := svc.GetSession(context.Background(), rawID)
@@ -747,7 +715,8 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 		t.Fatal("expected non-nil session")
 	}
 
-	if err := database.Where("id_hash = ?", seed.IDHash).First(&row).Error; err != nil {
+	row, err = store.Sessions().GetByIDHash(context.Background(), seed.IDHash)
+	if err != nil {
 		t.Fatalf("failed to query row: %v", err)
 	}
 	if !row.LastActiveAt.After(staleActive) {
@@ -756,9 +725,9 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 }
 
 func TestRawIDValidation_MalformedInputs(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	malformedIDs := []struct {
 		name  string
@@ -796,9 +765,9 @@ func TestRawIDValidation_MalformedInputs(t *testing.T) {
 }
 
 func TestGetSession_UnknownToken(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	sess, err := svc.GetSession(context.Background(), "0123456789abcdef0123456789abcdef")
 	if sess != nil {
@@ -810,12 +779,12 @@ func TestGetSession_UnknownToken(t *testing.T) {
 }
 
 func TestInvalidateSession_DeletesRow(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	invID := uuid.New()
-	seedTestUser(t, database, invID)
+	seedTestUser(t, store, invID)
 	_, rawID, err := svc.CreateSession(context.Background(), invID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -835,12 +804,12 @@ func TestInvalidateSession_DeletesRow(t *testing.T) {
 }
 
 func TestInvalidateSession_Idempotent(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	invID2 := uuid.New()
-	seedTestUser(t, database, invID2)
+	seedTestUser(t, store, invID2)
 	_, rawID, err := svc.CreateSession(context.Background(), invID2, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -855,14 +824,14 @@ func TestInvalidateSession_Idempotent(t *testing.T) {
 }
 
 func TestInvalidateAllUserSessions(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userA := uuid.New()
 	userB := uuid.New()
-	seedTestUser(t, database, userA)
-	seedTestUser(t, database, userB)
+	seedTestUser(t, store, userA)
+	seedTestUser(t, store, userB)
 
 	var tokensA []string
 	for i := 0; i < 3; i++ {
@@ -902,12 +871,12 @@ func TestInvalidateAllUserSessions(t *testing.T) {
 }
 
 func TestRotateSession_Transaction(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	_, oldRawID, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "1.1.1.1", "agent-old")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -951,14 +920,14 @@ func TestRotateSession_Transaction(t *testing.T) {
 }
 
 func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -968,7 +937,7 @@ func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -980,20 +949,22 @@ func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	var check db.Session
-	err = database.Where("id_hash = ?", row.IDHash).First(&check).Error
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
 
 func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
-	database := setupTestDB(t)
+	baseStore := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	store := &bumpBeforeDeleteStore{
+		Store:     baseStore,
+		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
+	}
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, baseStore, userID)
 	rawID, err := generateRawID()
 	if err != nil {
 		t.Fatalf("generateRawID failed: %v", err)
@@ -1012,18 +983,9 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         staleActive,
 	}
-	if err := database.Create(seed).Error; err != nil {
+	if err := baseStore.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
-
-	var bumped bool
-	_ = database.Callback().Delete().Before("gorm:delete").Register("test:bump_activity_rotate", func(tx *gorm.DB) {
-		if !bumped {
-			bumped = true
-			rawDB, _ := tx.DB()
-			_, _ = rawDB.Exec("UPDATE sessions SET last_active_at = ? WHERE id_hash = ?", time.Now().UTC(), seed.IDHash)
-		}
-	})
 
 	newSess, newRawID, err := svc.RotateSession(context.Background(), rawID, "2.2.2.2", "agent-new")
 	if err != nil {
@@ -1035,14 +997,14 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 }
 
 func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -1052,7 +1014,7 @@ func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(-2 * time.Second),
 		CreatedAt:         now.Add(-25 * time.Hour),
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -1064,17 +1026,15 @@ func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	var check db.Session
-	err = database.Where("id_hash = ?", row.IDHash).First(&check).Error
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
 
 func TestRotateSession_UnknownToken(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	sess, newRawID, err := svc.RotateSession(context.Background(), "0123456789abcdef0123456789abcdef", "1.1.1.1", "agent")
 	if sess != nil || newRawID != "" {
@@ -1086,12 +1046,12 @@ func TestRotateSession_UnknownToken(t *testing.T) {
 }
 
 func TestRotateSession_ConcurrentOrDoubleRotate(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	dblID := uuid.New()
-	seedTestUser(t, database, dblID)
+	seedTestUser(t, store, dblID)
 	_, oldRawID, err := svc.CreateSession(context.Background(), dblID, 0, db.SessionTypeCookie, "1.1.1.1", "agent")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -1114,16 +1074,16 @@ func TestRotateSession_ConcurrentOrDoubleRotate(t *testing.T) {
 }
 
 func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	// Set absolute expiry to 3 hours from now (less than default 24h)
 	initialAbsoluteExpiry := now.Add(3 * time.Hour).Truncate(time.Second)
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -1133,7 +1093,7 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 		AbsoluteExpiresAt: initialAbsoluteExpiry,
 		CreatedAt:         now.Add(-2 * time.Hour),
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -1149,8 +1109,8 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 		t.Fatalf("expected preserved AbsoluteExpiresAt %v, got %v", initialAbsoluteExpiry, newSess.AbsoluteExpiresAt)
 	}
 
-	var dbRow db.Session
-	if err := database.Where("id_hash = ?", hashID(newRawID)).First(&dbRow).Error; err != nil {
+	dbRow, err := store.Sessions().GetByIDHash(context.Background(), hashID(newRawID))
+	if err != nil {
 		t.Fatalf("failed to query new session: %v", err)
 	}
 	if !dbRow.AbsoluteExpiresAt.Equal(initialAbsoluteExpiry) {
@@ -1159,15 +1119,15 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 }
 
 func TestRotateSession_PreservesCreatedAt(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
 	initialCreatedAt := now.Add(-5 * time.Hour).Truncate(time.Second)
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -1177,7 +1137,7 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
 		CreatedAt:         initialCreatedAt,
 	}
-	if err := database.Create(row).Error; err != nil {
+	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
 	}
 
@@ -1190,8 +1150,8 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 		t.Fatalf("expected preserved domain CreatedAt %v, got %v", initialCreatedAt, newSess.CreatedAt)
 	}
 
-	var dbRow db.Session
-	if err := database.Where("id_hash = ?", hashID(newRawID)).First(&dbRow).Error; err != nil {
+	dbRow, err := store.Sessions().GetByIDHash(context.Background(), hashID(newRawID))
+	if err != nil {
 		t.Fatalf("failed to query new session: %v", err)
 	}
 	if !dbRow.CreatedAt.Equal(initialCreatedAt) {
@@ -1200,15 +1160,15 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 }
 
 func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	t.Run("fails when absolute timeout elapses right at rotation", func(t *testing.T) {
 		rawID, _ := generateRawID()
 		now := time.Now().UTC()
 		userID := uuid.New()
-		seedTestUser(t, database, userID)
+		seedTestUser(t, store, userID)
 		row := &db.Session{
 			ID:                uuid.New(),
 			UserID:            userID,
@@ -1218,7 +1178,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 			AbsoluteExpiresAt: now.Add(1 * time.Millisecond),
 			CreatedAt:         now.Add(-24 * time.Hour),
 		}
-		if err := database.Create(row).Error; err != nil {
+		if err := store.Sessions().Create(context.Background(), row); err != nil {
 			t.Fatalf("failed to seed session: %v", err)
 		}
 
@@ -1237,7 +1197,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 		rawID, _ := generateRawID()
 		now := time.Now().UTC()
 		userID := uuid.New()
-		seedTestUser(t, database, userID)
+		seedTestUser(t, store, userID)
 		row := &db.Session{
 			ID:                uuid.New(),
 			UserID:            userID,
@@ -1247,7 +1207,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 			AbsoluteExpiresAt: now.Add(24 * time.Hour),
 			CreatedAt:         now.Add(-1 * time.Hour),
 		}
-		if err := database.Create(row).Error; err != nil {
+		if err := store.Sessions().Create(context.Background(), row); err != nil {
 			t.Fatalf("failed to seed session: %v", err)
 		}
 
@@ -1264,11 +1224,11 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 }
 
 func TestService_ListSessions_PurgesExpired(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 	ctx := context.Background()
 
 	// 1 active session
@@ -1288,7 +1248,7 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-25 * time.Hour),
 	}
-	if err := database.Create(expiredRow1).Error; err != nil {
+	if err := store.Sessions().Create(ctx, expiredRow1); err != nil {
 		t.Fatalf("failed to seed expired row: %v", err)
 	}
 
@@ -1303,7 +1263,7 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-1 * time.Hour),
 	}
-	if err := database.Create(expiredRow2).Error; err != nil {
+	if err := store.Sessions().Create(ctx, expiredRow2); err != nil {
 		t.Fatalf("failed to seed idle expired row: %v", err)
 	}
 
@@ -1320,10 +1280,12 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 	}
 
 	// Assert expired sessions were purged from DB
-	var remainingCount int64
-	database.Model(&db.Session{}).Where("user_id = ?", userID).Count(&remainingCount)
-	if remainingCount != 1 {
-		t.Fatalf("expected 1 row remaining in DB after purge, found %d", remainingCount)
+	remaining, err := store.Sessions().ListByUserID(ctx, userID)
+	if err != nil {
+		t.Fatalf("failed to list remaining sessions: %v", err)
+	}
+	if len(remaining) != 1 {
+		t.Fatalf("expected 1 row remaining in DB after purge, found %d", len(remaining))
 	}
 }
 
@@ -1345,16 +1307,15 @@ func (s *noopDeleteStore) Sessions() db.SessionStore {
 }
 
 func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
-	database := setupTestDB(t)
+	baseStore := setupTestStore(t)
 	cfg := testConfig()
-	baseStore := gormstore.New(database)
 	wrappedStore := &noopDeleteStore{
 		Store:     baseStore,
 		sessStore: &noopDeleteSessionStore{SessionStore: baseStore.Sessions()},
 	}
 	svc := NewServiceWithStore(wrappedStore, cfg)
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, baseStore, userID)
 	ctx := context.Background()
 
 	sessActive, _, err := svc.CreateSession(ctx, userID, 0, db.SessionTypeCookie, "127.0.0.1", "active")
@@ -1372,7 +1333,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-25 * time.Hour),
 	}
-	if err := database.Create(expiredRow1).Error; err != nil {
+	if err := baseStore.Sessions().Create(ctx, expiredRow1); err != nil {
 		t.Fatalf("failed to seed expired row: %v", err)
 	}
 
@@ -1386,7 +1347,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-1 * time.Hour),
 	}
-	if err := database.Create(expiredRow2).Error; err != nil {
+	if err := baseStore.Sessions().Create(ctx, expiredRow2); err != nil {
 		t.Fatalf("failed to seed idle expired row: %v", err)
 	}
 
@@ -1402,20 +1363,22 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 		t.Errorf("expected session %v, got %v", sessActive.ID, sessions[0].ID)
 	}
 
-	var dbCount int64
-	database.Model(&db.Session{}).Where("user_id = ?", userID).Count(&dbCount)
-	if dbCount != 3 {
-		t.Fatalf("expected 3 rows remaining in DB, found %d", dbCount)
+	allRows, err := baseStore.Sessions().ListByUserID(ctx, userID)
+	if err != nil {
+		t.Fatalf("failed to list sessions: %v", err)
+	}
+	if len(allRows) != 3 {
+		t.Fatalf("expected 3 rows remaining in DB, found %d", len(allRows))
 	}
 }
 
 func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 
 	for i := 0; i < 2; i++ {
 		_, _, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
@@ -1428,16 +1391,16 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 		t.Fatalf("InvalidateAllUserSessions failed: %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.Session{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count sessions: %v", err)
+	remaining, err := store.Sessions().ListByUserID(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("failed to list sessions: %v", err)
 	}
-	if count != 0 {
-		t.Fatalf("expected sessions deleted, found %d", count)
+	if len(remaining) != 0 {
+		t.Fatalf("expected sessions deleted, found %d", len(remaining))
 	}
 
-	var user db.User
-	if err := database.Where("id = ?", userID).First(&user).Error; err != nil {
+	user, err := store.Users().GetByID(context.Background(), userID)
+	if err != nil {
 		t.Fatalf("failed to load user: %v", err)
 	}
 	if user.CredentialVersion != 1 {
@@ -1447,7 +1410,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 	// Read-time backstop: an escaped stale-version row is rejected.
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
-	if err := database.Create(&db.Session{
+	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
 		IDHash:            hashID(rawID),
@@ -1456,7 +1419,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
 		CreatedAt:         now,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed escaped session: %v", err)
 	}
 	sess, err := svc.GetSession(context.Background(), rawID)
@@ -1469,28 +1432,24 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 }
 
 func TestInvalidateAllUserSessions_MissingUserNoOp(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 
 	missingID := uuid.New()
 	if err := svc.InvalidateAllUserSessions(context.Background(), missingID); err != nil {
 		t.Fatalf("expected no-op success for missing user, got %v", err)
 	}
 
-	var count int64
-	if err := database.Model(&db.User{}).Where("id = ?", missingID).Count(&count).Error; err != nil {
-		t.Fatalf("failed to count users: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("expected no user row created, found %d", count)
+	if _, err := store.Users().GetByID(context.Background(), missingID); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected no user row created, got err = %v", err)
 	}
 }
 
 func TestService_ListSessions_Limit50(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 	userID := uuid.New()
 	ctx := context.Background()
 
@@ -1506,7 +1465,7 @@ func TestService_ListSessions_Limit50(t *testing.T) {
 			AbsoluteExpiresAt: now.Add(24 * time.Hour),
 			CreatedAt:         now,
 		}
-		if err := database.Create(row).Error; err != nil {
+		if err := store.Sessions().Create(ctx, row); err != nil {
 			t.Fatalf("failed to seed session %d: %v", i, err)
 		}
 	}
@@ -1522,9 +1481,9 @@ func TestService_ListSessions_Limit50(t *testing.T) {
 }
 
 func TestService_PurgeExpired(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 	userA := uuid.New()
 	userB := uuid.New()
 	ctx := context.Background()
@@ -1532,7 +1491,7 @@ func TestService_PurgeExpired(t *testing.T) {
 	now := time.Now().UTC()
 	// 1. Active session
 	rawActive, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userA,
 		IDHash:            hashID(rawActive),
@@ -1544,7 +1503,7 @@ func TestService_PurgeExpired(t *testing.T) {
 
 	// 2. Idle expired session
 	rawIdleExpired, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userA,
 		IDHash:            hashID(rawIdleExpired),
@@ -1556,7 +1515,7 @@ func TestService_PurgeExpired(t *testing.T) {
 
 	// 3. Absolute expired session
 	rawAbsExpired, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userB,
 		IDHash:            hashID(rawAbsExpired),
@@ -1574,27 +1533,27 @@ func TestService_PurgeExpired(t *testing.T) {
 		t.Fatalf("expected 2 purged sessions, got %d", purged)
 	}
 
-	var remaining []db.Session
-	database.Find(&remaining)
-	if len(remaining) != 1 {
-		t.Fatalf("expected 1 remaining session, got %d", len(remaining))
+	remainingA, _ := store.Sessions().ListByUserID(ctx, userA)
+	remainingB, _ := store.Sessions().ListByUserID(ctx, userB)
+	if len(remainingA) != 1 || len(remainingB) != 0 {
+		t.Fatalf("expected 1 remaining session for userA and 0 for userB, got %d and %d", len(remainingA), len(remainingB))
 	}
-	if remaining[0].IDHash != hashID(rawActive) {
-		t.Fatalf("expected active session to remain, got %s", remaining[0].IDHash)
+	if remainingA[0].IDHash != hashID(rawActive) {
+		t.Fatalf("expected active session to remain, got %s", remainingA[0].IDHash)
 	}
 }
 
 func TestService_ListSessions_DefensiveFilter(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 	userID := uuid.New()
 	ctx := context.Background()
 
 	now := time.Now().UTC()
 	// Active
 	rawActive, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
 		IDHash:            hashID(rawActive),
@@ -1606,7 +1565,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 
 	// Idle expired
 	rawIdle, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
 		IDHash:            hashID(rawIdle),
@@ -1618,7 +1577,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 
 	// Absolute expired
 	rawAbs, _ := generateRawID()
-	database.Create(&db.Session{
+	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
 		IDHash:            hashID(rawAbs),
@@ -1641,11 +1600,11 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 }
 
 func TestRotateSession_HighConcurrencyRace(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewService(database, cfg)
+	svc := NewServiceWithStore(store, cfg)
 	userID := uuid.New()
-	seedTestUser(t, database, userID)
+	seedTestUser(t, store, userID)
 
 	_, rawID, err := svc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 	if err != nil {

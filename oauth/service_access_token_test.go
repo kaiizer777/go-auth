@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
 // otherTokenKEK seals under a kid the service keyring does not hold: the shape a
@@ -51,12 +51,12 @@ func (p *stubRefreshProvider) calls() int {
 // tokenAccessEnv seeds one linked account carrying grant and returns the
 // database, a service wired to provider, and the row and its owner. The row is
 // written directly: these tests cover the accessor, not the login path.
-func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresAt *time.Time) (*gorm.DB, *service, db.OAuthAccount, db.User) {
+func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresAt *time.Time) (*memstore.Store, *service, db.OAuthAccount, db.User) {
 	t.Helper()
-	database := serviceTestDB(t)
-	svc := NewService(database, nil, map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
+	store := serviceTestStore(t)
+	svc := NewServiceWithStore(store, nil, map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
 	owner := db.User{ID: uuid.New(), Email: "access-owner@example.com", PasswordHash: "hash", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &owner); err != nil {
 		t.Fatalf("seed owner: %v", err)
 	}
 	link := db.OAuthAccount{
@@ -73,10 +73,10 @@ func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresA
 	}
 	rec.TokenExpiresAt = expiresAt
 	applyTokenRecord(&link, rec)
-	if err := database.Create(&link).Error; err != nil {
+	if err := store.OAuthAccounts().Create(context.Background(), &link); err != nil {
 		t.Fatalf("seed link: %v", err)
 	}
-	return database, svc, link, owner
+	return store, svc, link, owner
 }
 
 // keyringlessService builds a service over store with no token keyring: the
@@ -87,18 +87,37 @@ func keyringlessService(store db.Store, provider Provider) Service {
 	return NewServiceWithStore(store, nil, map[string]Provider{"google": provider}, cfg)
 }
 
-func reloadTokenLink(t *testing.T, database *gorm.DB, id uuid.UUID) db.OAuthAccount {
+func reloadTokenLink(t *testing.T, store *memstore.Store, id uuid.UUID) db.OAuthAccount {
 	t.Helper()
-	var link db.OAuthAccount
-	if err := database.Where("id = ?", id.String()).First(&link).Error; err != nil {
+	link, err := store.GetOAuthAccountByID(id)
+	if err != nil {
 		t.Fatalf("reload link: %v", err)
 	}
-	return link
+	return *link
 }
 
-func setTokenColumn(t *testing.T, database *gorm.DB, id uuid.UUID, column, value string) {
+func setTokenColumn(t *testing.T, store *memstore.Store, id uuid.UUID, column, value string) {
 	t.Helper()
-	if err := database.Model(&db.OAuthAccount{}).Where("id = ?", id.String()).Update(column, value).Error; err != nil {
+	link := reloadTokenLink(t, store, id)
+	switch column {
+	case "access_token_ciphertext":
+		link.AccessTokenCiphertext = value
+	case "refresh_token_ciphertext":
+		link.RefreshTokenCiphertext = value
+	default:
+		t.Fatalf("unsupported token column %q", column)
+	}
+	if err := store.OAuthAccounts().SaveOAuthTokens(
+		context.Background(),
+		id,
+		db.OAuthTokenRecord{
+			AccessTokenCiphertext:   link.AccessTokenCiphertext,
+			RefreshTokenCiphertext:  link.RefreshTokenCiphertext,
+			RefreshTokenFingerprint: link.RefreshTokenFingerprint,
+			TokenExpiresAt:          link.TokenExpiresAt,
+			TokenScope:              link.TokenScope,
+		},
+	); err != nil {
 		t.Fatalf("set %s: %v", column, err)
 	}
 }
@@ -256,7 +275,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		rec.TokenExpiresAt = &expiresAt
 		applyTokenRecord(&newer, rec)
 		newer.UpdatedAt = older.UpdatedAt.Add(time.Hour)
-		if err := database.Create(&newer).Error; err != nil {
+		if err := database.OAuthAccounts().Create(ctx, &newer); err != nil {
 			t.Fatalf("seed newer link: %v", err)
 		}
 
@@ -281,7 +300,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		provider := &stubRefreshProvider{stubProvider: &stubProvider{id: "google"}}
 		database, svc, _, _ := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
 		other := db.User{ID: uuid.New(), Email: "other-owner@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&other).Error; err != nil {
+		if err := database.Users().Create(ctx, &other); err != nil {
 			t.Fatalf("seed other user: %v", err)
 		}
 
@@ -1398,13 +1417,13 @@ func TestConvergeRejectsForeignGrant(t *testing.T) {
 
 	t.Run("identity relinked to another user", func(t *testing.T) {
 		provider := &stubRefreshProvider{stubProvider: &stubProvider{id: "google"}}
-		database, svc, link, _ := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
+		store, svc, link, _ := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
 		other := db.User{ID: uuid.New(), Email: "other-owner@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&other).Error; err != nil {
+		if err := store.Users().Create(ctx, &other); err != nil {
 			t.Fatalf("seed other user: %v", err)
 		}
 		rotateGrant(t, svc, link, &OAuthToken{AccessToken: "other-user-access", RefreshToken: "other-refresh", ExpiresIn: 3600})
-		if err := database.Model(&db.OAuthAccount{}).Where("id = ?", link.ID.String()).Update("user_id", other.ID.String()).Error; err != nil {
+		if err := store.UpdateOAuthAccountUserID(link.ID, other.ID); err != nil {
 			t.Fatalf("move link owner: %v", err)
 		}
 
@@ -1417,8 +1436,8 @@ func TestConvergeRejectsForeignGrant(t *testing.T) {
 
 	t.Run("identity moved to another row", func(t *testing.T) {
 		provider := &stubRefreshProvider{stubProvider: &stubProvider{id: "google"}}
-		database, svc, link, _ := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
-		if err := database.Delete(&db.OAuthAccount{}, "id = ?", link.ID.String()).Error; err != nil {
+		store, svc, link, _ := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
+		if err := store.DeleteOAuthAccount(link.ID); err != nil {
 			t.Fatalf("delete stale link: %v", err)
 		}
 		replacement := db.OAuthAccount{
@@ -1436,7 +1455,7 @@ func TestConvergeRejectsForeignGrant(t *testing.T) {
 			t.Fatalf("seal replacement grant: %v", err)
 		}
 		applyTokenRecord(&replacement, rec)
-		if err := database.Create(&replacement).Error; err != nil {
+		if err := store.OAuthAccounts().Create(ctx, &replacement); err != nil {
 			t.Fatalf("seed replacement link: %v", err)
 		}
 

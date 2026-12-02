@@ -15,17 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -96,95 +93,19 @@ func serviceTestConfig() *config.Config {
 	return &cfg
 }
 
-func serviceTestDB(t *testing.T) *gorm.DB {
+func serviceTestStore(t *testing.T) *memstore.Store {
 	t.Helper()
-	name := fmt.Sprintf("file:mem_oauthsvc_%s?mode=memory&cache=shared", uuid.New().String())
-	database, err := gorm.Open(sqlite.Open(name), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	// Single connection serializes concurrent writers (shared-cache memory
-	// SQLite has no busy wait); statement interleaving across goroutines
-	// still occurs, so check-then-act races remain observable.
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	sqlDB.SetMaxOpenConns(1)
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS claimed_emails (
-		email VARCHAR(255) PRIMARY KEY,
-		owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-		verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS oauth_accounts (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		provider_id VARCHAR(32) NOT NULL,
-		provider_tenant_id VARCHAR(64) NOT NULL,
-		provider_user_id VARCHAR(255) NOT NULL,
-		email VARCHAR(255) NOT NULL,
-		verified INTEGER NOT NULL DEFAULT 0,
-		access_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_fingerprint CHAR(64) NOT NULL DEFAULT '',
-		token_expires_at DATETIME,
-		token_scope TEXT NOT NULL DEFAULT '',
-		created_at DATETIME,
-		updated_at DATETIME,
-		CONSTRAINT uq_oauth_accounts_provider_tenant_uid UNIQUE (provider_id, provider_tenant_id, provider_user_id)
-	);
-	CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		id_hash CHAR(64) UNIQUE NOT NULL,
-		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie',
-		ip_address VARCHAR(45) NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT '',
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		last_active_at DATETIME NOT NULL,
-		absolute_expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS verification_tokens (
-		token_hash BLOB PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS password_reset_tokens (
-		token_hash BLOB PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	`
-	if err := database.Exec(ddl).Error; err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	return database
+	return memstore.New()
 }
 
-func setupServiceTest(t *testing.T, info *UserInfo) (*gorm.DB, *config.Config, *stubProvider, Service) {
+func setupServiceTest(t *testing.T, info *UserInfo) (*memstore.Store, *config.Config, *stubProvider, Service) {
 	t.Helper()
-	database := serviceTestDB(t)
+	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: info}
-	svc := NewService(database, session.NewService(database, cfg),
+	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
 		map[string]Provider{"google": stub}, cfg)
-	return database, cfg, stub, svc
+	return store, cfg, stub, svc
 }
 
 func mustInitiate(t *testing.T, svc Service, cfg *config.Config, providerID string) (string, *http.Cookie) {
@@ -252,15 +173,6 @@ func initiateLinked(t *testing.T, svc Service, cfg *config.Config, providerID, r
 	}
 	t.Fatalf("no %q cookie issued", cfg.OAuth.StateCookieName)
 	return "", nil
-}
-
-func countRows(t *testing.T, database *gorm.DB, model any) int64 {
-	t.Helper()
-	var n int64
-	if err := database.Model(model).Count(&n).Error; err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	return n
 }
 
 func requireCode(t *testing.T, err error, want errors.Code, status int) {
@@ -333,30 +245,31 @@ func countEvents(logs, msg string) int {
 }
 
 // seedLinkedIdentity inserts a verified owner plus its oauth_accounts row.
-func seedLinkedIdentity(t *testing.T, database *gorm.DB, providerID, providerUserID string) db.User {
+func seedLinkedIdentity(t *testing.T, store *memstore.Store, providerID, providerUserID string) db.User {
 	t.Helper()
+	ctx := context.Background()
 	owner := db.User{ID: uuid.New(), Email: "linked-owner@example.com", PasswordHash: "hash", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := store.Users().Create(ctx, &owner); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
 	link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: providerID,
 		ProviderUserID: providerUserID, Email: owner.Email, Verified: true}
-	if err := database.Create(&link).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &link); err != nil {
 		t.Fatalf("seed link: %v", err)
 	}
 	return owner
 }
 
 // requireIdentityRows asserts the users/links/sessions row counts.
-func requireIdentityRows(t *testing.T, database *gorm.DB, users, links, sessions int) {
+func requireIdentityRows(t *testing.T, store *memstore.Store, users, links, sessions int) {
 	t.Helper()
-	if n := countRows(t, database, &db.User{}); n != int64(users) {
+	if n := store.CountUsers(); n != users {
 		t.Fatalf("users = %d; want %d", n, users)
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != int64(links) {
+	if n := store.CountOAuthAccounts(); n != links {
 		t.Fatalf("oauth_accounts = %d; want %d", n, links)
 	}
-	if n := countRows(t, database, &db.Session{}); n != int64(sessions) {
+	if n := store.CountSessions(); n != sessions {
 		t.Fatalf("sessions = %d; want %d", n, sessions)
 	}
 }
@@ -452,7 +365,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
 			&UserInfo{ProviderID: "google", ProviderUserID: "sub-9", Email: "victim@example.com"})
 		owner := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		state, cookie := mustInitiate(t, svc, cfg, "google")
@@ -526,8 +439,8 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HandleCallback = %v; want fresh registration", err)
 		}
-		var user db.User
-		if err := database.Where("id = ?", sess.UserID).First(&user).Error; err != nil {
+		user, err := database.Users().GetByID(context.Background(), sess.UserID)
+		if err != nil {
 			t.Fatalf("load user: %v", err)
 		}
 		if user.EmailVerified {
@@ -536,8 +449,8 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		// The link is persisted unverified: it can sign in this account and
 		// nothing else.
 		requireIdentityRows(t, database, 1, 1, 1)
-		var link db.OAuthAccount
-		if err := database.Where("provider_user_id = ?", "sub-9").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-9")
+		if err != nil {
 			t.Fatalf("load link: %v", err)
 		}
 		if link.Verified {
@@ -580,7 +493,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
 			&UserInfo{ProviderID: "google", ProviderUserID: "sub-quoted", Email: quoted, EmailVerified: true})
 		existing := db.User{ID: uuid.New(), Email: quoted, PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		state, cookie := mustInitiate(t, svc, cfg, "google")
@@ -627,11 +540,11 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
-	microsoftCallback := func(t *testing.T, info *UserInfo) (*gorm.DB, error) {
+	microsoftCallback := func(t *testing.T, info *UserInfo) (*memstore.Store, error) {
 		t.Helper()
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := NewService(database, session.NewService(database, cfg),
+		svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
 			map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -671,11 +584,11 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	}
 	// passwordSignup runs the real recovery signup, which binds the caller's
 	// password to the pending row and drops its sessions.
-	passwordSignup := func(t *testing.T, database *gorm.DB, cfg *config.Config) {
+	passwordSignup := func(t *testing.T, store *memstore.Store, cfg *config.Config) {
 		t.Helper()
-		authSvc, err := auth.New(*cfg, database, email.Hooks{})
+		authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{})
 		if err != nil {
-			t.Fatalf("auth.New: %v", err)
+			t.Fatalf("auth.NewWithStore: %v", err)
 		}
 		if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{
 			Email: addr, Password: "CorrectHorseBattery9!",
@@ -697,16 +610,17 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unverified oauth signup = %v", err)
 		}
-		var link db.OAuthAccount
-		if err := database.First(&link).Error; err != nil {
-			t.Fatalf("load link: %v", err)
+		links := database.ListOAuthAccounts()
+		if len(links) != 1 {
+			t.Fatalf("load link: got %d, want 1", len(links))
 		}
+		link := links[0]
 		if link.UserID != first.UserID || link.Verified {
 			t.Fatalf("link = (%v, verified=%v); want (%v, unverified)", link.UserID, link.Verified, first.UserID)
 		}
 		passwordSignup(t, database, cfg)
-		var owner db.User
-		if err := database.Where("id = ?", first.UserID).First(&owner).Error; err != nil {
+		owner, err := database.Users().GetByID(context.Background(), first.UserID)
+		if err != nil {
 			t.Fatalf("load owner: %v", err)
 		}
 		if owner.PasswordHash == "" {
@@ -719,10 +633,12 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if err == nil || sess != nil {
 			t.Fatalf("login through unverified link should fail after password signup, got sess = %v", sess)
 		}
-		var linkCount int64
-		database.Model(&db.OAuthAccount{}).Where("user_id = ?", first.UserID).Count(&linkCount)
-		if linkCount != 0 {
-			t.Fatalf("expected 0 links after password signup, got %d", linkCount)
+		userLinks, err := database.OAuthAccounts().GetByUserID(context.Background(), first.UserID)
+		if err != nil {
+			t.Fatalf("list links: %v", err)
+		}
+		if len(userLinks) != 0 {
+			t.Fatalf("expected 0 links after password signup, got %d", len(userLinks))
 		}
 	})
 
@@ -772,7 +688,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	t.Run("visible pending row converges without a duplicate user", func(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
 		pending := db.User{ID: uuid.New(), Email: addr, PasswordHash: "", EmailVerified: false}
-		if err := database.Create(&pending).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &pending); err != nil {
 			t.Fatalf("seed pending user: %v", err)
 		}
 		// Winning unverified signup committed its oauth link alongside the user
@@ -784,7 +700,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 			Email:          addr,
 			Verified:       false,
 		}
-		if err := database.Create(&winnerLink).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &winnerLink); err != nil {
 			t.Fatalf("seed winner link: %v", err)
 		}
 		// Calling createUserAndLink exercises the losing create-race path:
@@ -803,7 +719,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	t.Run("relinkExisting invalidates unverified link on claimed account", func(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
 		claimed := db.User{ID: uuid.New(), Email: "claimed@example.com", EmailVerified: true}
-		if err := database.Create(&claimed).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &claimed); err != nil {
 			t.Fatalf("seed claimed user: %v", err)
 		}
 		unverifiedLink := db.OAuthAccount{
@@ -814,17 +730,15 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 			Email:          "claimed@example.com",
 			Verified:       false,
 		}
-		if err := database.Create(&unverifiedLink).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &unverifiedLink); err != nil {
 			t.Fatalf("seed unverified link: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).relinkExisting(context.Background(), "google", "", "sub-unverified-race")
 		if !errors.Is(err, errors.ErrOAuthEmailUnverified) {
 			t.Fatalf("relinkExisting on unverified link for claimed account = %v; want ErrOAuthEmailUnverified", err)
 		}
-		var count int64
-		database.Model(&db.OAuthAccount{}).Where("id = ?", unverifiedLink.ID).Count(&count)
-		if count != 0 {
-			t.Fatalf("expected unverified link to be deleted, got count = %d", count)
+		if _, err := database.GetOAuthAccountByID(unverifiedLink.ID); err == nil {
+			t.Fatal("expected unverified link to be deleted")
 		}
 	})
 
@@ -836,7 +750,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 			EmailVerified:  false,
 		})
 		pending := db.User{ID: uuid.New(), Email: addr, PasswordHash: "", EmailVerified: false}
-		if err := database.Create(&pending).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &pending); err != nil {
 			t.Fatalf("seed pending user: %v", err)
 		}
 		state, cookie := mustInitiate(t, svc, cfg, "google")
@@ -862,12 +776,12 @@ func TestMergeGateRejectsUnstorableIdentity(t *testing.T) {
 	t.Run("email merge rejects an oversized provider subject", func(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
 		existing := db.User{ID: uuid.New(), Email: "gate@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).linkOrCreate(context.Background(), "google", oversized("gate@example.com"), "", nil)
 		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
 	})
@@ -875,12 +789,12 @@ func TestMergeGateRejectsUnstorableIdentity(t *testing.T) {
 	t.Run("raced email merge rejects an oversized provider subject", func(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
 		winner := db.User{ID: uuid.New(), Email: "raced-gate@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&winner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &winner); err != nil {
 			t.Fatalf("seed winner: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).createUserAndLink(context.Background(), "google", oversized("raced-gate@example.com"), nil)
 		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
 	})
@@ -891,7 +805,7 @@ func TestHandleCallbackLinking(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, svc := setupServiceTest(t, verifiedInfo())
 		existing := db.User{ID: uuid.New(), Email: "jane@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		state, cookie := mustInitiate(t, svc, cfg, "google")
@@ -903,10 +817,10 @@ func TestHandleCallbackLinking(t *testing.T) {
 		if sess.UserID != existing.ID {
 			t.Fatalf("session user = %v; want %v", sess.UserID, existing.ID)
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("oauth_accounts = %d; want 1", n)
 		}
 	})
@@ -920,14 +834,14 @@ func TestHandleCallbackLinking(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HandleCallback = %v", err)
 		}
-		var user db.User
-		if err := database.Where("id = ?", sess.UserID).First(&user).Error; err != nil {
+		user, err := database.Users().GetByID(context.Background(), sess.UserID)
+		if err != nil {
 			t.Fatalf("load user: %v", err)
 		}
 		if !user.EmailVerified || user.PasswordHash != "" {
 			t.Fatalf("new oauth user verified=%v hash=%q; want true/empty", user.EmailVerified, user.PasswordHash)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("oauth_accounts = %d; want 1", n)
 		}
 	})
@@ -949,13 +863,13 @@ func TestHandleCallbackLinking(t *testing.T) {
 				t.Fatalf("second login user = %v; want %v", sess.UserID, firstUser)
 			}
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("oauth_accounts = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.Session{}); n != 2 {
+		if n := database.CountSessions(); n != 2 {
 			t.Fatalf("sessions = %d; want 2", n)
 		}
 	})
@@ -964,17 +878,17 @@ func TestHandleCallbackLinking(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, svc := setupServiceTest(t, verifiedInfo())
 		local := db.User{ID: uuid.New(), Email: "JANE@example.com", PasswordHash: "hash", EmailVerified: false}
-		if err := database.Create(&local).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &local); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
 		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1", n)
 		}
 	})
@@ -1018,11 +932,11 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 			Email: "provider-owner@personal.example", EmailVerified: true,
 		})
 		ctx := context.Background()
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		active := db.User{ID: uuid.New(), Email: "active@work.example", PasswordHash: "hash", EmailVerified: true}
 		other := db.User{ID: uuid.New(), Email: "provider-owner@personal.example", PasswordHash: "hash", EmailVerified: true}
 		for _, u := range []db.User{active, other} {
-			if err := database.Create(&u).Error; err != nil {
+			if err := database.Users().Create(ctx, &u); err != nil {
 				t.Fatalf("seed user: %v", err)
 			}
 		}
@@ -1032,7 +946,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 		}
 		state, stateCookie := initiateLinked(t, svc, cfg, "google", rawSession)
 		// Hard delete between initiate and callback: the linked owner is gone.
-		if err := database.Delete(&db.User{}, "id = ?", active.ID).Error; err != nil {
+		if err := database.Users().Delete(ctx, active.ID); err != nil {
 			t.Fatalf("delete active user: %v", err)
 		}
 		rec, req := callbackRequestWithSession(state, stateCookie, cfg, rawSession)
@@ -1086,9 +1000,9 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 			Email: "provider-owner@personal.example", EmailVerified: true,
 		})
 		ctx := context.Background()
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		active := db.User{ID: uuid.New(), Email: "active@work.example", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&active).Error; err != nil {
+		if err := database.Users().Create(ctx, &active); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		_, rawSession, err := sessSvc.CreateSession(ctx, active.ID, active.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
@@ -1104,8 +1018,8 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 		if sess.UserID != active.ID {
 			t.Fatalf("session user = %v; want active user %v", sess.UserID, active.ID)
 		}
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", "sub-active").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(ctx, "google", "", "sub-active")
+		if err != nil {
 			t.Fatalf("load link: %v", err)
 		}
 		if link.UserID != active.ID {
@@ -1131,13 +1045,13 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		sess, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
 		return sess, err
 	}
-	seedUnclaimed := func(t *testing.T, database *gorm.DB, cfg *config.Config) (db.User, string) {
+	seedUnclaimed := func(t *testing.T, database *memstore.Store, cfg *config.Config) (db.User, string) {
 		t.Helper()
 		owner := db.User{ID: uuid.New(), Email: "unclaimed@work.example"}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -1162,8 +1076,8 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		owner, _ := seedUnclaimed(t, database, cfg)
 		signupPassword(t, database, cfg, owner.Email, "CorrectHorseBattery9!")
 
-		var claimed db.User
-		if err := database.Where("id = ?", owner.ID).First(&claimed).Error; err != nil {
+		claimed, err := database.Users().GetByID(context.Background(), owner.ID)
+		if err != nil {
 			t.Fatalf("load claimed owner: %v", err)
 		}
 		if claimed.PasswordHash == "" {
@@ -1172,7 +1086,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		if claimed.EmailVerified {
 			t.Fatal("password signup must not mark the address verified")
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), claimed.ID, claimed.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -1189,10 +1103,10 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 	t.Run("locally verified owner links", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, linkInfo())
 		owner := db.User{ID: uuid.New(), Email: "verified-owner@example.com", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -1205,8 +1119,8 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		if sess.UserID != owner.ID {
 			t.Fatalf("session user = %v; want %v", sess.UserID, owner.ID)
 		}
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", "sub-link-gate").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-link-gate")
+		if err != nil {
 			t.Fatalf("load link: %v", err)
 		}
 		if link.UserID != owner.ID || !link.Verified {
@@ -1220,7 +1134,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 	// owner's own unverified link then dies at the address proof (covered by
 	// TestUnverifiedLinkTakeoverDefense).
 	t.Run("rejected pre-claim link persists nothing for the refused identity", func(t *testing.T) {
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		const addr = "victim@example.test"
 		google := &stubProvider{id: "google", info: &UserInfo{
@@ -1230,15 +1144,15 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 			ProviderID: "github", ProviderUserID: "sub-attacker-verified",
 			Email: "attacker@example.test", EmailVerified: true,
 		}}
-		sessSvc := session.NewService(database, cfg)
-		svc := NewService(database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
+		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
 
 		attacker, err := loginViaGoogle(t, svc, cfg)
 		if err != nil {
 			t.Fatalf("unverified signup = %v", err)
 		}
-		var pending db.User
-		if err := database.Where("id = ?", attacker.UserID).First(&pending).Error; err != nil {
+		pending, err := database.Users().GetByID(context.Background(), attacker.UserID)
+		if err != nil {
 			t.Fatalf("load pending owner: %v", err)
 		}
 		_, rawSession, err := sessSvc.CreateSession(context.Background(), pending.ID,
@@ -1255,22 +1169,17 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		}
 		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
 		requireIdentityRows(t, database, 1, 1, 2)
-		var link db.OAuthAccount
-		if err := database.First(&link).Error; err != nil {
-			t.Fatalf("load link: %v", err)
+		links := database.ListOAuthAccounts()
+		if len(links) != 1 {
+			t.Fatalf("links = %d; want 1", len(links))
 		}
+		link := links[0]
 		if link.ProviderUserID != "sub-victim-unverified" || link.Verified {
 			t.Fatalf("surviving link = (%q, verified=%v); want the owner's own unverified google link",
 				link.ProviderUserID, link.Verified)
 		}
-		var refused int64
-		if err := database.Model(&db.OAuthAccount{}).
-			Where("provider_id = ? AND provider_user_id = ?", "github", "sub-attacker-verified").
-			Count(&refused).Error; err != nil {
-			t.Fatalf("count refused link: %v", err)
-		}
-		if refused != 0 {
-			t.Fatalf("refused identity rows = %d; want 0", refused)
+		if _, err := database.OAuthAccounts().GetByProvider(context.Background(), "github", "", "sub-attacker-verified"); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("refused identity lookup = %v; want ErrNotFound", err)
 		}
 	})
 }
@@ -1279,10 +1188,10 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 // providers that can verify an ID token: a plain Provider has no nonce channel
 // and never checks one at callback.
 func TestInitiateFlowSkipsNonceForNonOIDC(t *testing.T) {
-	database := serviceTestDB(t)
+	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: verifiedInfo()}
-	svc := NewService(database, session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := mustInitiate(t, svc, cfg, "google")
 	rec := httptest.NewRecorder()
@@ -1361,7 +1270,7 @@ func (g *gatedMissLinkStore) GetByProvider(ctx context.Context, providerID, prov
 	}
 	g.gate.arrived <- struct{}{}
 	<-g.gate.release
-	return nil, gorm.ErrRecordNotFound
+	return nil, errors.ErrNotFound
 }
 
 func (g *gatedMissLinkStore) Create(ctx context.Context, a *db.OAuthAccount) error {
@@ -1382,7 +1291,7 @@ type hideFirstLinkStore struct {
 func (h *hideFirstLinkStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if h.hidden {
 		h.hidden = false
-		return nil, gorm.ErrRecordNotFound
+		return nil, errors.ErrNotFound
 	}
 	return h.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 }
@@ -1398,7 +1307,7 @@ type hidesEmailUserStore struct {
 
 func (h *hidesEmailUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	if db.NormalizeEmail(email) == h.email && h.hidden.CompareAndSwap(true, false) {
-		return nil, gorm.ErrRecordNotFound
+		return nil, errors.ErrNotFound
 	}
 	return h.UserStore.GetByEmail(ctx, email)
 }
@@ -1446,7 +1355,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 	if err := base.Users().Create(ctx, &linker); err != nil {
 		t.Fatalf("seed linker: %v", err)
 	}
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	_, rawSession, err := sessSvc.CreateSession(ctx, linker.ID, linker.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -1466,11 +1375,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 	requireCode(t, cerr, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
 
 	// The signup stays the only holder: no link row carries its address.
-	var links int64
-	if err := database.Model(&db.OAuthAccount{}).Where("email = ?", addr).Count(&links).Error; err != nil {
-		t.Fatalf("count links: %v", err)
-	}
-	if links != 0 {
+	if links := database.CountOAuthAccounts(); links != 0 {
 		t.Fatalf("oauth_accounts holding %q = %d; want 0", addr, links)
 	}
 	claim, gerr := base.ClaimedEmails().Get(ctx, addr)
@@ -1504,7 +1409,7 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, holder.ID, true); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	_, rawSession, err := sessSvc.CreateSession(ctx, linker.ID, linker.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -1518,7 +1423,7 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 		t.Fatalf("session minted for %v; the claim belongs to another account", sess.UserID)
 	}
 	requireCode(t, cerr, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want 0", n)
 	}
 }
@@ -1580,13 +1485,13 @@ func TestInvalidateLinkLocksTheOwnerBeforeDeleting(t *testing.T) {
 	}
 	link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "google",
 		ProviderUserID: "sub-lock-order", Email: "lock-order-link@example.com", Verified: true}
-	if err := database.Create(&link).Error; err != nil {
+	if err := database.OAuthAccounts().Create(ctx, &link); err != nil {
 		t.Fatalf("seed link: %v", err)
 	}
 
 	calls := make([]string, 0, 4)
 	svc := NewServiceWithStore(&lockOrderStore{Store: base, calls: &calls},
-		session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+		session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	svc.(*service).invalidateLink(ctx, link)
 	if len(calls) < 2 || calls[0] != "lock" || calls[1] != "delete" {
@@ -1616,7 +1521,7 @@ func TestRegistrationClaimsTheAddress(t *testing.T) {
 	if claim.OwnerUserID != sess.UserID || !claim.Verified {
 		t.Fatalf("claim = %+v; want holder %v, verified", claim, sess.UserID)
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+	if n := database.CountOAuthAccounts(); n != 1 {
 		t.Fatalf("oauth_accounts = %d; want the registration's single link", n)
 	}
 }
@@ -1647,10 +1552,10 @@ func TestRegistrationRefusesAddressClaimedByAnotherLink(t *testing.T) {
 		t.Fatalf("session minted for %v; the address is claimed by another account", sess.UserID)
 	}
 	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
-	if n := countRows(t, database, &db.User{}); n != 1 {
+	if n := database.CountUsers(); n != 1 {
 		t.Fatalf("users = %d; want only the holder", n)
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want the registration's link rolled back", n)
 	}
 	claim, cerr := base.ClaimedEmails().Get(ctx, addr)
@@ -1713,14 +1618,14 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	}
 	svc := NewServiceWithStore(
 		&createRejectsUserStore{Store: base, email: db.NormalizeEmail(addr)},
-		session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+		session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
 		t.Fatalf("session minted for %v; the address is claimed by another account", sess.UserID)
 	}
 	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want 0", n)
 	}
 }
@@ -1744,7 +1649,7 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, true); err != nil {
 		t.Fatalf("seed verified claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := NewServiceWithStore(base, session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1752,14 +1657,14 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	}
 	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
 
-	var after db.User
-	if aerr := database.Where("id = ?", squatter.ID).First(&after).Error; aerr != nil {
+	after, aerr := database.Users().GetByID(ctx, squatter.ID)
+	if aerr != nil {
 		t.Fatalf("reload squatter: %v", aerr)
 	}
 	if after.PasswordHash != squatter.PasswordHash {
 		t.Error("a refused takeover must not touch the password")
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want 0", n)
 	}
 }
@@ -1782,7 +1687,7 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := NewServiceWithStore(base, session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1790,8 +1695,8 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	}
 	requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
 
-	var after db.User
-	if aerr := database.Where("id = ?", squatter.ID).First(&after).Error; aerr != nil {
+	after, aerr := database.Users().GetByID(ctx, squatter.ID)
+	if aerr != nil {
 		t.Fatalf("reload squatter: %v", aerr)
 	}
 	if after.PasswordHash != squatter.PasswordHash || after.EmailVerified {
@@ -1820,7 +1725,7 @@ func TestTakeoverRefusedWithoutProviderAttestation(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	if _, _, err := session.NewService(database, cfg).
+	if _, _, err := session.NewServiceWithStore(database, cfg).
 		CreateSession(ctx, squatter.ID, squatter.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -1870,7 +1775,7 @@ func TestTakeoverIsRetryable(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := NewServiceWithStore(base, session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	for i := 0; i < 2; i++ {
 		sess, err := loginViaGoogle(t, svc, cfg)
@@ -1912,7 +1817,7 @@ func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 	second := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "github",
 		ProviderTenantID: "", ProviderUserID: "gh-released", Email: addr, Verified: true}
 	for _, link := range []db.OAuthAccount{first, second} {
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(ctx, &link); err != nil {
 			t.Fatalf("seed link: %v", err)
 		}
 	}
@@ -1927,7 +1832,7 @@ func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 	}
 	// The last holder is removed.
 	svc.invalidateLink(ctx, second)
-	if _, err := base.ClaimedEmails().Get(ctx, addr); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := base.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
 		t.Fatalf("claim survived its last holder, err = %v", err)
 	}
 	// The address is claimable again.
@@ -1939,7 +1844,7 @@ func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 	// keeps its claim.
 	ownLink := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "github",
 		ProviderTenantID: "", ProviderUserID: "gh-own", Email: owner.Email, Verified: true}
-	if err := database.Create(&ownLink).Error; err != nil {
+	if err := database.OAuthAccounts().Create(ctx, &ownLink); err != nil {
 		t.Fatalf("seed own-address link: %v", err)
 	}
 	if err := base.ClaimedEmails().Claim(ctx, owner.Email, owner.ID, true); err != nil {
@@ -1957,17 +1862,17 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
 	ctx := context.Background()
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	active := db.User{ID: uuid.New(), Email: "active@work.example", PasswordHash: "hash", EmailVerified: true}
 	foreign := db.User{ID: uuid.New(), Email: "foreign@personal.example", PasswordHash: "hash", EmailVerified: true}
 	for _, u := range []db.User{active, foreign} {
-		if err := database.Create(&u).Error; err != nil {
+		if err := database.Users().Create(ctx, &u); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 	}
 	won := db.OAuthAccount{ID: uuid.New(), UserID: foreign.ID, ProviderID: "google",
 		ProviderUserID: "sub-conflict", Email: foreign.Email, Verified: true}
-	if err := database.Create(&won).Error; err != nil {
+	if err := database.OAuthAccounts().Create(ctx, &won); err != nil {
 		t.Fatalf("seed link: %v", err)
 	}
 	_, rawSession, err := sessSvc.CreateSession(ctx, active.ID, active.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
@@ -1989,8 +1894,8 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 	}
 	requireCode(t, err, errors.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
 	requireIdentityRows(t, database, 2, 1, 1)
-	var link db.OAuthAccount
-	if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", "sub-conflict").First(&link).Error; err != nil {
+	link, err := database.OAuthAccounts().GetByProvider(ctx, "google", "", "sub-conflict")
+	if err != nil {
 		t.Fatalf("load link: %v", err)
 	}
 	if link.UserID != foreign.ID {
@@ -2004,9 +1909,9 @@ func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
 	ctx := context.Background()
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	active := db.User{ID: uuid.New(), Email: "active@work.example", PasswordHash: "hash", EmailVerified: true}
-	if err := database.Create(&active).Error; err != nil {
+	if err := database.Users().Create(ctx, &active); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
 	_, rawSession, err := sessSvc.CreateSession(ctx, active.ID, active.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
@@ -2110,10 +2015,10 @@ func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
 	owner := db.User{ID: uuid.New(), Email: "owner@work.example", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := database.Users().Create(context.Background(), &owner); err != nil {
 		t.Fatalf("seed owner: %v", err)
 	}
-	_, rawSession, err := session.NewService(database, cfg).
+	_, rawSession, err := session.NewServiceWithStore(database, cfg).
 		CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -2121,13 +2026,14 @@ func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
 	// The verified snapshot the callback would have gated on, and the revoked row
 	// a concurrent writer commits before the insert.
 	stale := owner
-	if err := database.Model(&db.User{}).Where("id = ?", owner.ID).Update("email_verified", false).Error; err != nil {
+	owner.EmailVerified = false
+	if err := database.Users().Update(context.Background(), &owner); err != nil {
 		t.Fatalf("revoke verification: %v", err)
 	}
 
 	base := rawSvc.(*service).store
 	svc := NewServiceWithStore(&staleOwnerStore{Store: base, stale: &stale},
-		session.NewService(database, cfg), map[string]Provider{"google": stub}, cfg)
+		session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
 	rec, req := callbackRequestWithSession(state, cookie, cfg, rawSession)
@@ -2166,22 +2072,15 @@ func TestHandleCallbackNilGuards(t *testing.T) {
 }
 
 func TestLinkOrCreateConcurrent(t *testing.T) {
-	raceService := func(t *testing.T) (*gorm.DB, *service) {
+	raceService := func(t *testing.T) (*memstore.Store, *service) {
 		t.Helper()
-		database := serviceTestDB(t)
-		sqlDB, err := database.DB()
-		if err != nil {
-			t.Fatalf("sql DB: %v", err)
-		}
-		// Single connection serializes sqlite writers so the loser sees a
-		// UNIQUE violation (the race path) instead of SQLITE_BUSY.
-		sqlDB.SetMaxOpenConns(1)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		stub := &stubProvider{id: "google", info: verifiedInfo()}
-		svc, ok := NewService(database, session.NewService(database, cfg),
+		svc, ok := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
 			map[string]Provider{"google": stub}, cfg).(*service)
 		if !ok {
-			t.Fatal("NewService did not return *service")
+			t.Fatal("NewServiceWithStore did not return *service")
 		}
 		return database, svc
 	}
@@ -2217,10 +2116,10 @@ func TestLinkOrCreateConcurrent(t *testing.T) {
 		if users[0].ID != users[1].ID {
 			t.Fatalf("converged users differ: %v vs %v", users[0].ID, users[1].ID)
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("oauth_accounts = %d; want 1", n)
 		}
 	})
@@ -2229,14 +2128,14 @@ func TestLinkOrCreateConcurrent(t *testing.T) {
 		t.Parallel()
 		database, svc := raceService(t)
 		existing := db.User{ID: uuid.New(), Email: "jane@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		users := race(t, svc, verifiedInfo())
 		if users[0].ID != existing.ID || users[1].ID != existing.ID {
 			t.Fatalf("linked users = %v, %v; want %v", users[0].ID, users[1].ID, existing.ID)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("oauth_accounts = %d; want 1", n)
 		}
 	})
@@ -2283,10 +2182,10 @@ func TestHandleCallbackConcurrentSameIdentityConverges(t *testing.T) {
 			t.Fatalf("callback %d user %v; want %v", i, r.userID, results[0].userID)
 		}
 	}
-	if n := countRows(t, database, &db.User{}); n != 1 {
+	if n := database.CountUsers(); n != 1 {
 		t.Fatalf("users = %d; want 1 (orphan user committed)", n)
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+	if n := database.CountOAuthAccounts(); n != 1 {
 		t.Fatalf("links = %d; want 1", n)
 	}
 }
@@ -2302,10 +2201,10 @@ func TestHandleCallbackAuditFlags(t *testing.T) {
 		if n := countEvents(sink.String(), "oauth_user_created"); n != 1 {
 			t.Fatalf("oauth_user_created = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1", n)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("links = %d; want 1", n)
 		}
 	})
@@ -2314,7 +2213,7 @@ func TestHandleCallbackAuditFlags(t *testing.T) {
 		sink := captureLogs(t)
 		database, cfg, _, svc := setupServiceTest(t, verifiedInfo())
 		existing := db.User{ID: uuid.New(), Email: "jane@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		runCallback(t, svc, cfg)
@@ -2343,12 +2242,12 @@ func TestHandleCallbackAuditFlags(t *testing.T) {
 		sink := captureLogs(t)
 		database, _, _, svc := setupServiceTest(t, verifiedInfo())
 		owner := db.User{ID: uuid.New(), Email: "owner@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "google",
 			ProviderUserID: "sub-123", Email: owner.Email, Verified: true}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("seed link: %v", err)
 		}
 		// Enter the create step directly: the seeded link is exactly what a
@@ -2367,10 +2266,10 @@ func TestHandleCallbackAuditFlags(t *testing.T) {
 		if n := countEvents(sink.String(), "oauth_user_created"); n != 0 {
 			t.Fatalf("oauth_user_created = %d; want 0", n)
 		}
-		if n := countRows(t, database, &db.User{}); n != 1 {
+		if n := database.CountUsers(); n != 1 {
 			t.Fatalf("users = %d; want 1 (loser's user must roll back)", n)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("links = %d; want 1", n)
 		}
 	})
@@ -2388,7 +2287,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			PasswordHash:  "hash",
 			EmailVerified: true,
 		}
-		if err := database.Create(&winner).Error; err != nil {
+		if err := database.Users().Create(ctx, &winner); err != nil {
 			t.Fatalf("seed winner: %v", err)
 		}
 
@@ -2413,8 +2312,8 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 		}
 
 		// Verify oauth_accounts has the link
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", "raced-subject-123").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(ctx, "google", "", "raced-subject-123")
+		if err != nil {
 			t.Fatalf("failed to query recovered link: %v", err)
 		}
 		if link.UserID != winner.ID {
@@ -2432,7 +2331,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			PasswordHash:  "hash",
 			EmailVerified: false,
 		}
-		if err := database.Create(&unverifiedWinner).Error; err != nil {
+		if err := database.Users().Create(ctx, &unverifiedWinner); err != nil {
 			t.Fatalf("seed unverified: %v", err)
 		}
 
@@ -2457,7 +2356,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			PasswordHash:  "hash",
 			EmailVerified: true,
 		}
-		if err := database.Create(&winner).Error; err != nil {
+		if err := database.Users().Create(ctx, &winner); err != nil {
 			t.Fatalf("seed winner: %v", err)
 		}
 
@@ -2470,7 +2369,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 		if !errors.Is(err, errors.ErrOAuthEmailUnverified) {
 			t.Fatalf("expected ErrOAuthEmailUnverified, got %v", err)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0 (no merge on an unverified claim)", n)
 		}
 	})
@@ -2715,7 +2614,7 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 }
 
 func TestOAuthService_X_MissingEmail(t *testing.T) {
-	database := serviceTestDB(t)
+	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 
 	xInfo := &UserInfo{
@@ -2728,7 +2627,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 	}
 
 	stub := &stubProvider{id: "x", info: xInfo}
-	svc := NewService(database, session.NewService(database, cfg),
+	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
 		map[string]Provider{"x": stub}, cfg)
 
 	t.Run("unauthenticated registration with missing email fails closed", func(t *testing.T) {
@@ -2746,17 +2645,10 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		}
 
 		// Invariant: zero synthetic users or link rows created in database
-		var userCount, linkCount int64
-		if err := database.Model(&db.User{}).Count(&userCount).Error; err != nil {
-			t.Fatalf("count users: %v", err)
-		}
-		if err := database.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil {
-			t.Fatalf("count links: %v", err)
-		}
-		if userCount != 0 {
+		if userCount := database.CountUsers(); userCount != 0 {
 			t.Fatalf("expected 0 users created, got %d", userCount)
 		}
-		if linkCount != 0 {
+		if linkCount := database.CountOAuthAccounts(); linkCount != 0 {
 			t.Fatalf("expected 0 links created, got %d", linkCount)
 		}
 	})
@@ -2782,13 +2674,13 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 	})
 
 	t.Run("active session links provider account without email", func(t *testing.T) {
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "active-session-user@example.com",
 			EmailVerified: true,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 
@@ -2808,7 +2700,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		initRec := httptest.NewRecorder()
 
 		activeStub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-active-user-123", Email: ""}}
-		activeSvc := NewService(database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
+		activeSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
 
 		authURL, err := activeSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2850,23 +2742,23 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		}
 
 		// Verify oauth_accounts link was created
-		var count int64
-		if err := database.Model(&db.OAuthAccount{}).Where("provider_id = ? AND user_id = ?", "x", user.ID).Count(&count).Error; err != nil {
+		links, err := database.OAuthAccounts().GetByUserID(context.Background(), user.ID)
+		if err != nil {
 			t.Fatalf("count links: %v", err)
 		}
-		if count != 1 {
-			t.Fatalf("expected 1 link for user, got %d", count)
+		if len(links) != 1 || links[0].ProviderID != "x" {
+			t.Fatalf("expected 1 x link for user, got %+v", links)
 		}
 	})
 
 	t.Run("subsequent login with linked subject-only identity succeeds and preserves link", func(t *testing.T) {
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "active-subseq-user@example.com",
 			EmailVerified: true,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 
@@ -2880,7 +2772,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		initRec := httptest.NewRecorder()
 
 		stub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-subseq-user-456", Email: "", EmailVerified: false}}
-		xSvc := NewService(database, sessSvc, map[string]Provider{"x": stub}, cfg)
+		xSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"x": stub}, cfg)
 
 		authURL, err := xSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2926,8 +2818,8 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		}
 
 		// Verify link was not deleted by the unverified-link invalidation rule
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ? AND provider_user_id = ?", "x", "x-subseq-user-456").First(&link).Error; err != nil {
+		link, err := database.OAuthAccounts().GetByProvider(context.Background(), "x", "", "x-subseq-user-456")
+		if err != nil {
 			t.Fatalf("expected link to persist, got err: %v", err)
 		}
 		if link.UserID != user.ID {
@@ -2938,9 +2830,9 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 
 func TestHandleCallbackUntrustedTenant(t *testing.T) {
 	t.Run("untrusted tenant token is rejected with ErrOAuthTenantInvalid", func(t *testing.T) {
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		// Mock profile carrying untrusted_tenant claim
 		untrustedInfo := &UserInfo{
 			ProviderID:       "microsoft",
@@ -2957,7 +2849,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := NewService(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -2971,11 +2863,11 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 	})
 
 	t.Run("untrusted tenant evicts existing oauth link and rejects callback", func(t *testing.T) {
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		owner := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("create owner: %v", err)
 		}
 		link := db.OAuthAccount{
@@ -2987,7 +2879,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			Email:            owner.Email,
 			Verified:         true,
 		}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("create link: %v", err)
 		}
 
@@ -3006,7 +2898,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := NewService(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3021,12 +2913,8 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			t.Fatalf("expected nil session, got %+v", sess)
 		}
 
-		var count int64
-		if err := database.Model(&db.OAuthAccount{}).Where("provider_id = ? AND provider_user_id = ?", "microsoft", "ms-untrusted-returning-sub").Count(&count).Error; err != nil {
-			t.Fatalf("count oauth links: %v", err)
-		}
-		if count != 0 {
-			t.Fatalf("expected 0 oauth links, got %d", count)
+		if n := database.CountOAuthAccounts(); n != 0 {
+			t.Fatalf("expected 0 oauth links, got %d", n)
 		}
 	})
 }
@@ -3035,9 +2923,9 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 	t.Run("signed-in link with untrusted tenant fails closed", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 		user := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 		_, rawToken, err := sessSvc.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "ua")
@@ -3049,7 +2937,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 			Email: "victim@example.com", EmailVerified: true, Name: "Attacker",
 			RawClaims: map[string]any{"untrusted_tenant": true},
 		}}
-		svc := NewService(database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
+		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft?link=true", nil)
 		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
@@ -3079,7 +2967,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 		if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
 			t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 0 {
+		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
 	})
@@ -3089,14 +2977,14 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 	t.Run("resolves legacy oid link on unattested email and migrates to sub", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "ms-user@example.com",
 			EmailVerified: true,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 		legacyLink := db.OAuthAccount{
@@ -3108,7 +2996,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			Email:            user.Email,
 			Verified:         true,
 		}
-		if err := database.Create(&legacyLink).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &legacyLink); err != nil {
 			t.Fatalf("create legacy link: %v", err)
 		}
 
@@ -3125,7 +3013,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewService(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3140,14 +3028,14 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("expected session for user %s, got %v", user.ID, sess)
 		}
 
-		var updatedLink db.OAuthAccount
-		if err := database.Where("id = ?", legacyLink.ID).First(&updatedLink).Error; err != nil {
+		updatedLink, err := database.GetOAuthAccountByID(legacyLink.ID)
+		if err != nil {
 			t.Fatalf("failed to query updated link: %v", err)
 		}
 		if updatedLink.ProviderUserID != "new-pairwise-sub-456" {
 			t.Fatalf("expected link to be migrated to new-pairwise-sub-456, got %s", updatedLink.ProviderUserID)
 		}
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("expected exactly 1 oauth_accounts row, found %d", n)
 		}
 	})
@@ -3155,14 +3043,14 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 	t.Run("resolves link directly by sub when already migrated", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "ms-sub@example.com",
 			EmailVerified: true,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 		link := db.OAuthAccount{
@@ -3174,7 +3062,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			Email:            user.Email,
 			Verified:         true,
 		}
-		if err := database.Create(&link).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &link); err != nil {
 			t.Fatalf("create link: %v", err)
 		}
 
@@ -3191,7 +3079,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewService(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3210,14 +3098,14 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 	t.Run("legacy oid fallback does not insert duplicate when email is attested", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "ms-attested@example.com",
 			EmailVerified: true,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 		legacyLink := db.OAuthAccount{
@@ -3229,7 +3117,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			Email:            user.Email,
 			Verified:         true,
 		}
-		if err := database.Create(&legacyLink).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &legacyLink); err != nil {
 			t.Fatalf("create legacy link: %v", err)
 		}
 
@@ -3246,7 +3134,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewService(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3261,7 +3149,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("expected session for user %s, got %v", user.ID, sess)
 		}
 
-		if n := countRows(t, database, &db.OAuthAccount{}); n != 1 {
+		if n := database.CountOAuthAccounts(); n != 1 {
 			t.Fatalf("expected 1 row (migrated, not duplicated), got %d", n)
 		}
 	})
@@ -3269,14 +3157,14 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 	t.Run("propagates 500 when legacy oid lookup fails with database error", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewService(database, cfg)
+		sessSvc := session.NewServiceWithStore(database, cfg)
 
 		user := db.User{
 			ID:            uuid.New(),
 			Email:         "ms-err@example.com",
 			EmailVerified: false,
 		}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("create user: %v", err)
 		}
 
@@ -3293,7 +3181,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
 
-		baseStore := gormstore.New(database)
+		baseStore := database
 		faultyAccounts := &faultyOAuthAccountStore{
 			OAuthAccountStore: baseStore.OAuthAccounts(),
 			errOnUID:          "faulty-oid-123",
@@ -3384,9 +3272,9 @@ func TestFacebookFirstSignup(t *testing.T) {
 	}))
 	t.Cleanup(graph.Close)
 
-	newService := func(t *testing.T) (*gorm.DB, *config.Config, Service) {
+	newService := func(t *testing.T) (*memstore.Store, *config.Config, Service) {
 		t.Helper()
-		database := serviceTestDB(t)
+		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		p := NewFacebookProvider(config.FacebookConfig{
 			AppID:        appID,
@@ -3397,7 +3285,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 		p.tokenURL = graph.URL + "/oauth/access_token"
 		p.debugURL = graph.URL + "/debug_token"
 		p.userInfoURL = graph.URL + "/me"
-		return database, cfg, NewService(database, session.NewService(database, cfg),
+		return database, cfg, NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
 			map[string]Provider{"facebook": p}, cfg)
 	}
 
@@ -3409,8 +3297,8 @@ func TestFacebookFirstSignup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HandleCallback = %v; want first-time facebook signup", err)
 		}
-		var user db.User
-		if err := database.Where("id = ?", sess.UserID).First(&user).Error; err != nil {
+		user, err := database.Users().GetByID(context.Background(), sess.UserID)
+		if err != nil {
 			t.Fatalf("load user: %v", err)
 		}
 		if user.Email != "alice@fb-test.com" || user.EmailVerified {
@@ -3419,11 +3307,11 @@ func TestFacebookFirstSignup(t *testing.T) {
 		// The row records that Meta did not attest the address, which is what
 		// keeps it out of merge, recovery, and email resolution.
 		requireIdentityRows(t, database, 1, 1, 1)
-		var link db.OAuthAccount
-		if err := database.Where("provider_id = ?", "facebook").First(&link).Error; err != nil {
-			t.Fatalf("load link: %v", err)
+		links, err := database.OAuthAccounts().GetByUserID(context.Background(), sess.UserID)
+		if err != nil || len(links) != 1 || links[0].ProviderID != "facebook" {
+			t.Fatalf("load link: err=%v links=%+v", err, links)
 		}
-		if link.Verified {
+		if links[0].Verified {
 			t.Fatal("facebook graph email must persist verified=false")
 		}
 	})
@@ -3442,7 +3330,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 // provider must resolve under any casing, and the canonical slug is what reaches
 // the store.
 func TestProviderLookupCanonicalSlug(t *testing.T) {
-	database := serviceTestDB(t)
+	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	info := &UserInfo{ProviderID: "custom-idp", ProviderUserID: "custom-sub-1",
 		Email: "custom@example.com", EmailVerified: true}
@@ -3450,7 +3338,7 @@ func TestProviderLookupCanonicalSlug(t *testing.T) {
 	if err := reg.Register(&stubProvider{id: "custom-idp", info: info}); err != nil {
 		t.Fatalf("register dynamic provider: %v", err)
 	}
-	svc := NewServiceWithRegistry(gormstore.New(database), session.NewService(database, cfg), reg, cfg)
+	svc := NewServiceWithRegistry(database, session.NewServiceWithStore(database, cfg), reg, cfg)
 	inner := svc.(*service)
 
 	p, err := inner.providerFor("  Custom-IDP ")
@@ -3468,8 +3356,8 @@ func TestProviderLookupCanonicalSlug(t *testing.T) {
 		t.Fatalf("HandleCallback(non-canonical) = %v", err)
 	}
 
-	var link db.OAuthAccount
-	if err := database.Where("provider_user_id = ?", "custom-sub-1").First(&link).Error; err != nil {
+	link, err := database.OAuthAccounts().GetByProvider(context.Background(), "custom-idp", "", "custom-sub-1")
+	if err != nil {
 		t.Fatalf("load link: %v", err)
 	}
 	if link.ProviderID != "custom-idp" {
@@ -3496,11 +3384,11 @@ func TestCallbackStateReplayAcrossSessions(t *testing.T) {
 		ProviderID: "google", ProviderUserID: "sub-replay-state",
 		Email: "replay-state@example.com", EmailVerified: true,
 	})
-	sessSvc := session.NewService(database, cfg)
+	sessSvc := session.NewServiceWithStore(database, cfg)
 	seedSession := func(t *testing.T, email string) string {
 		t.Helper()
 		user := db.User{ID: uuid.New(), Email: email, PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&user).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
 		_, raw, err := sessSvc.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "ua")

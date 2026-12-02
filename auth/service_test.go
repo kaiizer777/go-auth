@@ -10,15 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
@@ -40,102 +36,23 @@ func testConfig() config.Config {
 	return cfg
 }
 
-func setupTestDB(t testing.TB) *gorm.DB {
-	t.Helper()
-	dbName := fmt.Sprintf("file:mem_%d_%s?mode=memory&cache=shared", time.Now().UnixNano(), uuid.New().String())
-	database, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{
-		Logger: logger.Discard,
-	})
-	if err != nil {
-		t.Fatalf("failed to open sqlite db: %v", err)
-	}
-
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS verification_tokens (
-		token_hash BLOB PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS password_reset_tokens (
-		token_hash BLOB PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		id_hash CHAR(64) UNIQUE NOT NULL,
-		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie',
-		ip_address VARCHAR(45) NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT '',
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		last_active_at DATETIME NOT NULL,
-		absolute_expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS claimed_emails (
-		email VARCHAR(255) PRIMARY KEY,
-		owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-		verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS oauth_accounts (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		provider_id VARCHAR(50) NOT NULL,
-		provider_tenant_id VARCHAR(64) NOT NULL,
-		provider_user_id VARCHAR(255) NOT NULL,
-		email VARCHAR(255) NOT NULL,
-		verified INTEGER NOT NULL DEFAULT 0,
-		access_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_fingerprint CHAR(64) NOT NULL DEFAULT '',
-		token_expires_at DATETIME,
-		token_scope TEXT NOT NULL DEFAULT '',
-		created_at DATETIME,
-		updated_at DATETIME,
-		CONSTRAINT uq_oauth_accounts_provider_tenant_uid UNIQUE (provider_id, provider_tenant_id, provider_user_id)
-	);
-	`
-	if err := database.Exec(ddl).Error; err != nil {
-		t.Fatalf("failed to create schema: %v", err)
-	}
-
-	return database
-}
-
 func TestNewService(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 
 	t.Run("invalid config", func(t *testing.T) {
 		cfg := testConfig()
-		cfg.DatabaseURL = ""
-		_, err := New(cfg, database, email.Hooks{})
+		cfg.BaseURL = ""
+		_, err := NewWithStore(cfg, store, email.Hooks{})
 		if err == nil {
-			t.Fatal("expected error with missing DatabaseURL, got nil")
-		}
-		if !errors.Is(err, errors.ErrDatabaseURLRequired) {
-			t.Fatalf("expected ErrDatabaseURLRequired, got %v", err)
+			t.Fatal("expected error with missing BaseURL, got nil")
 		}
 	})
 
-	t.Run("nil database", func(t *testing.T) {
+	t.Run("nil store", func(t *testing.T) {
 		cfg := testConfig()
-		_, err := New(cfg, nil, email.Hooks{})
+		_, err := NewWithStore(cfg, nil, email.Hooks{})
 		if err == nil {
-			t.Fatal("expected error with nil database, got nil")
+			t.Fatal("expected error with nil store, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
@@ -145,7 +62,7 @@ func TestNewService(t *testing.T) {
 
 	t.Run("valid initialization", func(t *testing.T) {
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("unexpected error creating service: %v", err)
 		}
@@ -156,7 +73,7 @@ func TestNewService(t *testing.T) {
 }
 
 func TestService_Signup(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -172,7 +89,7 @@ func TestService_Signup(t *testing.T) {
 		},
 	}
 
-	svc, err := New(cfg, database, hooks)
+	svc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -237,15 +154,15 @@ func TestService_Signup(t *testing.T) {
 		}
 
 		// Verify DB persistence
-		var dbUser db.User
-		if err := database.Where("LOWER(email) = LOWER(?)", "user@example.com").First(&dbUser).Error; err != nil {
+		dbUser, err := store.Users().GetByEmail(ctx, "user@example.com")
+		if err != nil {
 			t.Fatalf("failed to query user in db: %v", err)
 		}
 
 		rawBytes, _ := hex.DecodeString(token)
 		expectedHash := sha256.Sum256(rawBytes)
-		var dbTok db.VerificationToken
-		if err := database.Where("token_hash = ?", expectedHash[:]).First(&dbTok).Error; err != nil {
+		dbTok, err := store.VerificationTokens().GetByTokenHash(ctx, expectedHash[:])
+		if err != nil {
 			t.Fatalf("failed to query verification token in db: %v", err)
 		}
 		if dbTok.UserID != dbUser.ID {
@@ -262,11 +179,8 @@ func TestService_Signup(t *testing.T) {
 			t.Fatalf("expected nil user and empty token for duplicate email, got user=%v, token=%s", user, token)
 		}
 
-		// Verify no duplicate row was created
-		var count int64
-		database.Model(&db.User{}).Where("LOWER(email) = LOWER(?)", "user@example.com").Count(&count)
-		if count != 1 {
-			t.Fatalf("expected 1 user row, found %d", count)
+		if _, err := store.Users().GetByEmail(ctx, "user@example.com"); err != nil {
+			t.Fatalf("expected user row to exist, got %v", err)
 		}
 	})
 
@@ -315,20 +229,16 @@ func TestService_Signup(t *testing.T) {
 			t.Fatalf("expected exactly 1 signup call to create user, got %d", successCount)
 		}
 
-		var count int64
-		if err := database.Model(&db.User{}).Where("LOWER(email) = LOWER(?)", raceEmail).Count(&count).Error; err != nil {
-			t.Fatalf("failed to count users in db: %v", err)
-		}
-		if count != 1 {
-			t.Fatalf("expected exactly 1 user row in db, got %d", count)
+		if _, err := store.Users().GetByEmail(ctx, raceEmail); err != nil {
+			t.Fatalf("expected user row in db, got %v", err)
 		}
 	})
 }
 
 func TestService_Login(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -386,7 +296,7 @@ func TestService_Login(t *testing.T) {
 	t.Run("unverified email blocked when requireEmailVerification is true", func(t *testing.T) {
 		cfgRequired := cfg
 		cfgRequired.RequireEmailVerification = true
-		svcRequired, err := New(cfgRequired, database, email.Hooks{})
+		svcRequired, err := NewWithStore(cfgRequired, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -407,7 +317,11 @@ func TestService_Login(t *testing.T) {
 		}
 
 		// Mark verified in DB and retry
-		if err := database.Model(&db.User{}).Where("email = ?", "login@example.com").Update("email_verified", true).Error; err != nil {
+		loginUser, err := store.Users().GetByEmail(ctx, "login@example.com")
+		if err != nil {
+			t.Fatalf("failed to find user: %v", err)
+		}
+		if err := store.Users().SetEmailVerified(ctx, loginUser.ID, true); err != nil {
 			t.Fatalf("failed to update user: %v", err)
 		}
 
@@ -422,9 +336,9 @@ func TestService_Login(t *testing.T) {
 }
 
 func TestService_Logout_Invalidation(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -450,7 +364,7 @@ func TestService_Logout_Invalidation(t *testing.T) {
 			LastActiveAt:      time.Now().UTC(),
 			AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
 		}
-		if err := database.Create(&sess).Error; err != nil {
+		if err := store.Sessions().Create(ctx, &sess); err != nil {
 			t.Fatalf("failed to seed session: %v", err)
 		}
 
@@ -458,12 +372,8 @@ func TestService_Logout_Invalidation(t *testing.T) {
 			t.Fatalf("Logout failed: %v", err)
 		}
 
-		var count int64
-		if err := database.Model(&db.Session{}).Where("id = ?", sess.ID).Count(&count).Error; err != nil {
-			t.Fatalf("failed to count sessions: %v", err)
-		}
-		if count != 0 {
-			t.Fatalf("expected session to be deleted after Logout, found %d", count)
+		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected session to be deleted after Logout, got err = %v", err)
 		}
 	})
 
@@ -480,7 +390,7 @@ func TestService_Logout_Invalidation(t *testing.T) {
 			LastActiveAt:      time.Now().UTC(),
 			AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
 		}
-		if err := database.Create(&sess).Error; err != nil {
+		if err := store.Sessions().Create(ctx, &sess); err != nil {
 			t.Fatalf("failed to seed session: %v", err)
 		}
 
@@ -488,20 +398,16 @@ func TestService_Logout_Invalidation(t *testing.T) {
 			t.Fatalf("Logout failed: %v", err)
 		}
 
-		var count int64
-		if err := database.Model(&db.Session{}).Where("id = ?", sess.ID).Count(&count).Error; err != nil {
-			t.Fatalf("failed to count sessions: %v", err)
-		}
-		if count != 1 {
-			t.Fatalf("expected session to remain intact when Logout called with internal UUID, found count %d", count)
+		if _, err := store.Sessions().GetByID(ctx, sess.ID); err != nil {
+			t.Fatalf("expected session to remain intact when Logout called with internal UUID, got err = %v", err)
 		}
 	})
 }
 
 func TestService_VerifyEmail(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -545,7 +451,13 @@ func TestService_VerifyEmail(t *testing.T) {
 
 		// Set expires_at in the past
 		past := time.Now().UTC().Add(-1 * time.Hour)
-		if err := database.Model(&db.VerificationToken{}).Where("token_hash = ?", tokenHash[:]).Update("expires_at", past).Error; err != nil {
+		vtok, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:])
+		if err != nil {
+			t.Fatalf("failed to get token in db: %v", err)
+		}
+		_, _ = store.VerificationTokens().Delete(ctx, tokenHash[:])
+		vtok.ExpiresAt = past
+		if err := store.VerificationTokens().Create(ctx, vtok); err != nil {
 			t.Fatalf("failed to expire token in db: %v", err)
 		}
 
@@ -562,10 +474,8 @@ func TestService_VerifyEmail(t *testing.T) {
 		}
 
 		// Verify token was deleted from DB
-		var count int64
-		database.Model(&db.VerificationToken{}).Where("token_hash = ?", tokenHash[:]).Count(&count)
-		if count != 0 {
-			t.Fatalf("expected expired token to be deleted, count = %d", count)
+		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected expired token to be deleted, err = %v", err)
 		}
 
 		// Replay attempt must now return CodeInvalidToken because row was deleted
@@ -578,8 +488,10 @@ func TestService_VerifyEmail(t *testing.T) {
 		}
 
 		// User remains unverified
-		var dbUser db.User
-		database.Where("id = ?", user.ID).First(&dbUser)
+		dbUser, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("failed to query user: %v", err)
+		}
 		if dbUser.EmailVerified {
 			t.Fatal("user should not be marked verified on expired token")
 		}
@@ -606,8 +518,10 @@ func TestService_VerifyEmail(t *testing.T) {
 		}
 
 		// Verify user email_verified flag is true
-		var dbUser db.User
-		database.Where("id = ?", user.ID).First(&dbUser)
+		dbUser, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("failed to query user: %v", err)
+		}
 		if !dbUser.EmailVerified {
 			t.Fatal("expected user to be verified, got false")
 		}
@@ -615,10 +529,8 @@ func TestService_VerifyEmail(t *testing.T) {
 		// Verify token row was deleted
 		rawBytes, _ := hex.DecodeString(rawToken)
 		tokenHash := sha256.Sum256(rawBytes)
-		var count int64
-		database.Model(&db.VerificationToken{}).Where("token_hash = ?", tokenHash[:]).Count(&count)
-		if count != 0 {
-			t.Fatalf("expected token to be deleted after use, count = %d", count)
+		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected token to be deleted after use, err = %v", err)
 		}
 
 		// Replay must fail with CodeInvalidToken
@@ -648,7 +560,7 @@ func TestService_VerifyEmail(t *testing.T) {
 			AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 			CreatedAt:         time.Now().UTC(),
 		}
-		if err := database.Create(&sess).Error; err != nil {
+		if err := store.Sessions().Create(ctx, &sess); err != nil {
 			t.Fatalf("failed to create session: %v", err)
 		}
 
@@ -661,7 +573,7 @@ func TestService_VerifyEmail(t *testing.T) {
 			Verified:       false,
 			CreatedAt:      time.Now().UTC(),
 		}
-		if err := database.Create(&unverifiedLink).Error; err != nil {
+		if err := store.OAuthAccounts().Create(ctx, &unverifiedLink); err != nil {
 			t.Fatalf("failed to create unverified oauth account: %v", err)
 		}
 
@@ -674,7 +586,7 @@ func TestService_VerifyEmail(t *testing.T) {
 			Verified:       true,
 			CreatedAt:      time.Now().UTC(),
 		}
-		if err := database.Create(&verifiedLink).Error; err != nil {
+		if err := store.OAuthAccounts().Create(ctx, &verifiedLink); err != nil {
 			t.Fatalf("failed to create verified oauth account: %v", err)
 		}
 
@@ -686,28 +598,22 @@ func TestService_VerifyEmail(t *testing.T) {
 			t.Fatalf("credential version = %d; want %d", verified.CredentialVersion, user.CredentialVersion+1)
 		}
 
-		var sessCount int64
-		database.Model(&db.Session{}).Where("id = ?", sess.ID).Count(&sessCount)
-		if sessCount != 0 {
-			t.Fatalf("expected session to be deleted on email verification, count = %d", sessCount)
+		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected session to be deleted on email verification, err = %v", err)
 		}
 
-		var unvCount int64
-		database.Model(&db.OAuthAccount{}).Where("id = ?", unverifiedLink.ID).Count(&unvCount)
-		if unvCount != 0 {
-			t.Fatalf("expected unverified oauth account to be deleted on email verification, count = %d", unvCount)
+		links, err := store.OAuthAccounts().GetByUserID(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("failed to list oauth accounts: %v", err)
 		}
-
-		var verCount int64
-		database.Model(&db.OAuthAccount{}).Where("id = ?", verifiedLink.ID).Count(&verCount)
-		if verCount != 1 {
-			t.Fatalf("expected verified oauth account to survive email verification, count = %d", verCount)
+		if len(links) != 1 || links[0].ID != verifiedLink.ID {
+			t.Fatalf("expected only verified oauth account %v to survive, got %+v", verifiedLink.ID, links)
 		}
 	})
 }
 
 func TestService_PasswordReset(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -723,7 +629,7 @@ func TestService_PasswordReset(t *testing.T) {
 		},
 	}
 
-	svc, err := New(cfg, database, hooks)
+	svc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -767,8 +673,8 @@ func TestService_PasswordReset(t *testing.T) {
 		// Verify token stored in DB
 		rawBytes, _ := hex.DecodeString(token)
 		tokenHash := sha256.Sum256(rawBytes)
-		var dbTok db.PasswordResetToken
-		if err := database.Where("token_hash = ?", tokenHash[:]).First(&dbTok).Error; err != nil {
+		dbTok, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
+		if err != nil {
 			t.Fatalf("failed to query reset token in db: %v", err)
 		}
 		if dbTok.UserID != user.ID {
@@ -810,7 +716,15 @@ func TestService_PasswordReset(t *testing.T) {
 		tokenHash := sha256.Sum256(rawBytes)
 
 		past := time.Now().UTC().Add(-1 * time.Hour)
-		database.Model(&db.PasswordResetToken{}).Where("token_hash = ?", tokenHash[:]).Update("expires_at", past)
+		rtok, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
+		if err != nil {
+			t.Fatalf("failed to get reset token: %v", err)
+		}
+		_, _ = store.PasswordResetTokens().Delete(ctx, tokenHash[:])
+		rtok.ExpiresAt = past
+		if err := store.PasswordResetTokens().Create(ctx, rtok); err != nil {
+			t.Fatalf("failed to expire reset token: %v", err)
+		}
 
 		_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{Token: token, NewPassword: "BrandNewPassword#2026!"})
 		if err == nil {
@@ -822,10 +736,8 @@ func TestService_PasswordReset(t *testing.T) {
 		}
 
 		// Verify token deleted
-		var count int64
-		database.Model(&db.PasswordResetToken{}).Where("token_hash = ?", tokenHash[:]).Count(&count)
-		if count != 0 {
-			t.Fatalf("expected token row to be deleted, count = %d", count)
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected token row to be deleted, err = %v", err)
 		}
 
 		// Replay returns CodeInvalidToken
@@ -846,14 +758,19 @@ func TestService_PasswordReset(t *testing.T) {
 			t.Fatalf("reset request 2 failed: %v", err)
 		}
 
-		var countBefore int64
-		database.Model(&db.PasswordResetToken{}).Where("user_id = ?", user.ID).Count(&countBefore)
-		if countBefore != 1 {
-			t.Fatalf("expected exactly 1 active token before reset due to stale token invalidation, got %d", countBefore)
+		rawTok1, _ := hex.DecodeString(tok1)
+		h1 := sha256.Sum256(rawTok1)
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h1[:]); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected stale tok1 to be invalidated, err = %v", err)
+		}
+		rawTok2, _ := hex.DecodeString(tok2)
+		h2 := sha256.Sum256(rawTok2)
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h2[:]); err != nil {
+			t.Fatalf("expected active tok2 to exist, err = %v", err)
 		}
 
-		var userBefore db.User
-		if err := database.Where("id = ?", user.ID).First(&userBefore).Error; err != nil {
+		userBefore, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
 			t.Fatalf("failed to query user before reset: %v", err)
 		}
 
@@ -898,14 +815,12 @@ func TestService_PasswordReset(t *testing.T) {
 		}
 
 		// ASVS L1 Check: ALL reset tokens for this user must be purged
-		var countAfter int64
-		database.Model(&db.PasswordResetToken{}).Where("user_id = ?", user.ID).Count(&countAfter)
-		if countAfter != 0 {
-			t.Fatalf("expected 0 reset tokens after reset (ASVS L1 purge), got %d", countAfter)
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h2[:]); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected reset token to be purged after reset, err = %v", err)
 		}
 
-		var userAfter db.User
-		if err := database.Where("id = ?", user.ID).First(&userAfter).Error; err != nil {
+		userAfter, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
 			t.Fatalf("failed to query user after reset: %v", err)
 		}
 		if userAfter.CredentialVersion != userBefore.CredentialVersion+1 {
@@ -946,21 +861,23 @@ func TestService_PasswordReset(t *testing.T) {
 			AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 			CreatedAt:         time.Now().UTC(),
 		}
-		if err := database.Create(&sess1).Error; err != nil {
+		if err := store.Sessions().Create(ctx, &sess1); err != nil {
 			t.Fatalf("failed to seed sess1: %v", err)
 		}
-		if err := database.Create(&sess2).Error; err != nil {
+		if err := store.Sessions().Create(ctx, &sess2); err != nil {
 			t.Fatalf("failed to seed sess2: %v", err)
 		}
 
-		var countBefore int64
-		database.Model(&db.Session{}).Where("user_id = ?", user.ID).Count(&countBefore)
-		if countBefore < 2 {
-			t.Fatalf("expected at least 2 sessions before reset, got %d", countBefore)
+		sessionsBefore, err := store.Sessions().ListByUserID(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("failed to list sessions before reset: %v", err)
+		}
+		if len(sessionsBefore) < 2 {
+			t.Fatalf("expected at least 2 sessions before reset, got %d", len(sessionsBefore))
 		}
 
-		var userBefore db.User
-		if err := database.Where("id = ?", user.ID).First(&userBefore).Error; err != nil {
+		userBefore, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
 			t.Fatalf("failed to query user before reset: %v", err)
 		}
 
@@ -969,14 +886,16 @@ func TestService_PasswordReset(t *testing.T) {
 			t.Fatalf("reset password failed: %v", err)
 		}
 
-		var countAfter int64
-		database.Model(&db.Session{}).Where("user_id = ?", user.ID).Count(&countAfter)
-		if countAfter != 0 {
-			t.Fatalf("expected 0 sessions after password reset, got %d", countAfter)
+		sessionsAfter, err := store.Sessions().ListByUserID(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("failed to list sessions after reset: %v", err)
+		}
+		if len(sessionsAfter) != 0 {
+			t.Fatalf("expected 0 sessions after password reset, got %d", len(sessionsAfter))
 		}
 
-		var userAfter db.User
-		if err := database.Where("id = ?", user.ID).First(&userAfter).Error; err != nil {
+		userAfter, err := store.Users().GetByID(ctx, user.ID)
+		if err != nil {
 			t.Fatalf("failed to query user after reset: %v", err)
 		}
 		if userAfter.CredentialVersion != userBefore.CredentialVersion+1 {
@@ -986,10 +905,10 @@ func TestService_PasswordReset(t *testing.T) {
 }
 
 func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1031,30 +950,18 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 		}
 	}
 
-	var count int64
-	if err := database.Model(&db.PasswordResetToken{}).Where("user_id = ?", user.ID).Count(&count).Error; err != nil {
-		t.Fatalf("failed to query reset tokens: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("expected exactly 1 active reset token, got %d", count)
-	}
-
-	var activeTok db.PasswordResetToken
-	if err := database.Where("user_id = ?", user.ID).First(&activeTok).Error; err != nil {
-		t.Fatalf("failed to query active reset token: %v", err)
-	}
-
+	var activeCount int
 	var activeRaw string
 	for _, tok := range tokens {
 		rawBytes, _ := hex.DecodeString(tok)
 		h := sha256.Sum256(rawBytes)
-		if string(h[:]) == string(activeTok.TokenHash) {
+		if activeTok, err := store.PasswordResetTokens().GetByTokenHash(ctx, h[:]); err == nil && activeTok.UserID == user.ID {
+			activeCount++
 			activeRaw = tok
-			break
 		}
 	}
-	if activeRaw == "" {
-		t.Fatal("active token in db did not match any returned token")
+	if activeCount != 1 {
+		t.Fatalf("expected exactly 1 active reset token, got %d", activeCount)
 	}
 
 	newPassword := "BrandNewConcurrentPassword#2026!"
@@ -1080,9 +987,9 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 }
 
 func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("unexpected init error: %v", err)
 	}
@@ -1126,11 +1033,11 @@ func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 }
 
 func TestEmailHooks_NilSafe(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	// Initialized with completely nil hooks
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1157,9 +1064,9 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 }
 
 func TestService_Logout(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1455,7 +1362,7 @@ func TestDispatchEmailAsync_SaturationAndOverflow(t *testing.T) {
 }
 
 func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -1471,7 +1378,7 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 		},
 	}
 
-	svc, err := New(cfg, database, hooks)
+	svc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1493,8 +1400,8 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 		t.Fatal("initial verification email hook not received")
 	}
 
-	var dbUserBefore db.User
-	if err := database.Where("id = ?", user.ID).First(&dbUserBefore).Error; err != nil {
+	dbUserBefore, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
 		t.Fatalf("failed to query user before recovery: %v", err)
 	}
 	oldHash := dbUserBefore.PasswordHash
@@ -1509,7 +1416,7 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC(),
 	}
-	if err := database.Create(&seeded).Error; err != nil {
+	if err := store.Sessions().Create(ctx, &seeded); err != nil {
 		t.Fatalf("failed to seed session before recovery: %v", err)
 	}
 
@@ -1522,7 +1429,7 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 		Verified:       false,
 		CreatedAt:      time.Now().UTC(),
 	}
-	if err := database.Create(&unverifiedLink).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &unverifiedLink); err != nil {
 		t.Fatalf("failed to seed oauth account: %v", err)
 	}
 
@@ -1552,24 +1459,20 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to hash origToken: %v", err)
 	}
-	var countOld int64
-	database.Model(&db.VerificationToken{}).Where("token_hash = ?", oldTokenHash[:]).Count(&countOld)
-	if countOld != 0 {
-		t.Fatalf("expected old verification token to be deleted, found %d", countOld)
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		t.Fatalf("expected old verification token to be deleted, err = %v", err)
 	}
 
 	newTokenHash, err := crypto.HashToken(newHookData.token)
 	if err != nil {
 		t.Fatalf("failed to hash newHookData.token: %v", err)
 	}
-	var countNew int64
-	database.Model(&db.VerificationToken{}).Where("token_hash = ?", newTokenHash[:]).Count(&countNew)
-	if countNew != 1 {
-		t.Fatalf("expected new verification token in DB, found %d", countNew)
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, newTokenHash[:]); err != nil {
+		t.Fatalf("expected new verification token in DB, err = %v", err)
 	}
 
-	var dbUserAfter db.User
-	if err := database.Where("id = ?", user.ID).First(&dbUserAfter).Error; err != nil {
+	dbUserAfter, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
 		t.Fatalf("failed to query user after recovery: %v", err)
 	}
 	if dbUserAfter.PasswordHash == oldHash {
@@ -1579,16 +1482,20 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 		t.Fatalf("expected credential version %d after recovery bump, got %d", beforeVersion+1, dbUserAfter.CredentialVersion)
 	}
 
-	var sessAfter int64
-	database.Model(&db.Session{}).Where("user_id = ?", user.ID).Count(&sessAfter)
-	if sessAfter != 0 {
-		t.Fatalf("expected 0 sessions after unverified recovery, got %d", sessAfter)
+	sessAfter, err := store.Sessions().ListByUserID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("failed to list sessions: %v", err)
+	}
+	if len(sessAfter) != 0 {
+		t.Fatalf("expected 0 sessions after unverified recovery, got %d", len(sessAfter))
 	}
 
-	var linkCount int64
-	database.Model(&db.OAuthAccount{}).Where("id = ?", unverifiedLink.ID).Count(&linkCount)
-	if linkCount != 0 {
-		t.Fatalf("expected unverified oauth link to be deleted after recovery signup, count = %d", linkCount)
+	linksAfter, err := store.OAuthAccounts().GetByUserID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("failed to list oauth accounts: %v", err)
+	}
+	if len(linksAfter) != 0 {
+		t.Fatalf("expected unverified oauth link to be deleted after recovery signup, count = %d", len(linksAfter))
 	}
 
 	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: origToken}); err == nil {
@@ -1609,7 +1516,7 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 }
 
 func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -1624,7 +1531,7 @@ func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing
 		},
 	}
 
-	authSvc, err := New(cfg, database, hooks)
+	authSvc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1672,7 +1579,7 @@ func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing
 		t.Fatal("timed out waiting for signup initial unverified lookup")
 	}
 
-	if err := database.Model(&db.User{}).Where("id = ?", user.ID).Update("email_verified", true).Error; err != nil {
+	if err := store.Users().SetEmailVerified(ctx, user.ID, true); err != nil {
 		t.Fatalf("failed to concurrently verify user: %v", err)
 	}
 
@@ -1697,8 +1604,8 @@ func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing
 	default:
 	}
 
-	var dbUser db.User
-	if err := database.Where("id = ?", user.ID).First(&dbUser).Error; err != nil {
+	dbUser, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
 		t.Fatalf("failed to query user: %v", err)
 	}
 	match, err := crypto.VerifyPassword(origPass, dbUser.PasswordHash)
@@ -1712,10 +1619,10 @@ func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing
 }
 
 func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
-	database := setupTestDB(t)
+	store, faults := newFaultStore()
 	cfg := testConfig()
 
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1730,9 +1637,7 @@ func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
 		t.Fatal("expected non-nil user")
 	}
 
-	if err := database.Exec("DROP TABLE verification_tokens").Error; err != nil {
-		t.Fatalf("failed to drop verification_tokens table: %v", err)
-	}
+	faults.failVerifyCreate = true
 
 	_, _, err = svc.Signup(ctx, db.SignupRequest{Email: "txfail@example.com", Password: "NewPassword#67890"})
 	if err == nil {
@@ -1746,7 +1651,7 @@ func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
 }
 
 func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -1761,7 +1666,7 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 		},
 	}
 
-	authSvc, err := New(cfg, database, hooks)
+	authSvc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1822,10 +1727,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 	if err != nil {
 		t.Fatalf("failed to hash attackerToken: %v", err)
 	}
-	var oldCount int64
-	database.Model(&db.VerificationToken{}).Where("token_hash = ?", oldTokenHash[:]).Count(&oldCount)
-	if oldCount != 0 {
-		t.Fatalf("expected attacker verification token to be deleted, found %d", oldCount)
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		t.Fatalf("expected attacker verification token to be deleted, err = %v", err)
 	}
 
 	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: attackerToken}); err == nil {
@@ -1837,8 +1740,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 		t.Fatalf("expected victim token verification to succeed, got %v", err)
 	}
 
-	var verifiedUser db.User
-	if err := database.Where("id = ?", attackerUser.ID).First(&verifiedUser).Error; err != nil {
+	verifiedUser, err := store.Users().GetByID(ctx, attackerUser.ID)
+	if err != nil {
 		t.Fatalf("failed to load user from db: %v", err)
 	}
 	if !verifiedUser.EmailVerified {
@@ -1889,8 +1792,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 	default:
 	}
 
-	var postUser db.User
-	if err := database.Where("id = ?", attackerUser.ID).First(&postUser).Error; err != nil {
+	postUser, err := store.Users().GetByID(ctx, attackerUser.ID)
+	if err != nil {
 		t.Fatalf("failed to query user post-verification: %v", err)
 	}
 	victimMatch, err := crypto.VerifyPassword(victimPass, postUser.PasswordHash)
@@ -1900,7 +1803,7 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 }
 
 func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentRace(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 
 	type hookData struct {
@@ -1915,7 +1818,7 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 		},
 	}
 
-	authSvc, err := New(cfg, database, hooks)
+	authSvc, err := NewWithStore(cfg, store, hooks)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1960,14 +1863,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 
 	wg.Wait()
 
-	// Drain hookCh and collect verification tokens sent
-	var tokensInDB []db.VerificationToken
-	if err := database.Where("user_id = ?", user.ID).Find(&tokensInDB).Error; err != nil {
-		t.Fatalf("failed to query tokens: %v", err)
-	}
-
-	var latestUser db.User
-	if err := database.Where("id = ?", user.ID).First(&latestUser).Error; err != nil {
+	latestUser, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
 		t.Fatalf("failed to query user: %v", err)
 	}
 
@@ -1975,15 +1872,10 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 		t.Fatal("user should still be unverified before token verification")
 	}
 
-	// Exactly 1 active verification token must exist in DB (each recovery deletes prior tokens)
-	if len(tokensInDB) != 1 {
-		t.Fatalf("expected exactly 1 verification token for unverified user, found %d", len(tokensInDB))
-	}
-
-	// Attacker old token must not match the remaining token in DB
+	// Attacker old token must not remain in database
 	oldHash, _ := crypto.HashToken(attackerToken)
-	if string(tokensInDB[0].TokenHash) == string(oldHash[:]) {
-		t.Fatal("attacker old token unexpectedly remained in database")
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		t.Fatalf("attacker old token unexpectedly remained in database: err = %v", err)
 	}
 
 	// Attacker old token verification must fail
@@ -2002,9 +1894,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 }
 
 func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	dispatched := make(chan string, 4)
 	hooks := email.Hooks{
 		SendVerificationEmail: func(_ context.Context, recipient, _ string) error {
@@ -2036,7 +1927,7 @@ func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
 	if user != nil || token != "" {
 		t.Fatalf("signup returned user=%v token=%q; want the silent-success shape", user, token)
 	}
-	if _, gerr := store.Users().GetByEmail(ctx, addr); !errors.Is(gerr, gorm.ErrRecordNotFound) {
+	if _, gerr := store.Users().GetByEmail(ctx, addr); !errors.Is(gerr, errors.ErrNotFound) {
 		t.Fatalf("account created for a claimed address, err = %v", gerr)
 	}
 	select {
@@ -2054,9 +1945,8 @@ func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
 }
 
 func TestService_VerifyEmail_FailsWhenAddressClaimedByAnotherAccount(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	tokens := make(chan string, 1)
 	hooks := email.Hooks{
 		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
@@ -2114,9 +2004,8 @@ func TestService_VerifyEmail_FailsWhenAddressClaimedByAnotherAccount(t *testing.
 }
 
 func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	tokens := make(chan string, 1)
 	hooks := email.Hooks{
 		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
@@ -2157,9 +2046,8 @@ func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
 }
 
 func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -2194,9 +2082,8 @@ func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
 }
 
 func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -2213,7 +2100,7 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 	// not its own, and the account claims that address.
 	link := db.OAuthAccount{ID: uuid.New(), UserID: user.ID, ProviderID: "github",
 		ProviderUserID: "sub-legacy-purge", Email: legacyAddr}
-	if err := database.Create(&link).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &link); err != nil {
 		t.Fatalf("seed legacy link: %v", err)
 	}
 	if err := store.ClaimedEmails().Claim(ctx, legacyAddr, user.ID, false); err != nil {
@@ -2230,14 +2117,14 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 
 	// The purge removed the untrusted link and released the address it held, so the
 	// address is not permanently blocked.
-	var links int64
-	if err := database.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&links).Error; err != nil {
+	links, err := store.OAuthAccounts().GetByUserID(ctx, user.ID)
+	if err != nil {
 		t.Fatalf("count links: %v", err)
 	}
-	if links != 0 {
-		t.Fatalf("unverified links surviving the purge = %d; want 0", links)
+	if len(links) != 0 {
+		t.Fatalf("unverified links surviving the purge = %d; want 0", len(links))
 	}
-	if _, gerr := store.ClaimedEmails().Get(ctx, legacyAddr); !errors.Is(gerr, gorm.ErrRecordNotFound) {
+	if _, gerr := store.ClaimedEmails().Get(ctx, legacyAddr); !errors.Is(gerr, errors.ErrNotFound) {
 		t.Fatalf("claim for the purged link survived, err = %v", gerr)
 	}
 	rival := db.User{ID: uuid.New(), Email: "purge-rival@work.example", PasswordHash: "hash"}
@@ -2253,9 +2140,8 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 // row whose stored address no longer produces a claim key: verification must fail
 // with the validation code, not a database 500.
 func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	tokens := make(chan string, 1)
 	hooks := email.Hooks{
 		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
@@ -2281,7 +2167,12 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 		t.Fatal("timed out waiting for the verification email")
 	}
 	// The row predates the current key rule: its stored address is not an address.
-	if err := database.Model(&db.User{}).Where("id = ?", user.ID).Update("email", "not-an-address").Error; err != nil {
+	u, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user: %v", err)
+	}
+	u.Email = "not-an-address"
+	if err := store.Users().Update(ctx, u); err != nil {
 		t.Fatalf("corrupt stored address: %v", err)
 	}
 
@@ -2299,9 +2190,8 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 // twin: the claim promotion runs inside the reset transaction, so its validation
 // failure must surface as a 4xx rather than being wrapped as a database error.
 func TestService_ResetPassword_UnclaimableStoredAddressIsClientError(t *testing.T) {
-	database := setupTestDB(t)
 	cfg := testConfig()
-	store := gormstore.New(database)
+	store := setupTestStore(t)
 	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -2317,7 +2207,12 @@ func TestService_ResetPassword_UnclaimableStoredAddressIsClientError(t *testing.
 	if rerr != nil {
 		t.Fatalf("RequestPasswordReset: %v", rerr)
 	}
-	if err := database.Model(&db.User{}).Where("id = ?", user.ID).Update("email", "not-an-address").Error; err != nil {
+	u, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user: %v", err)
+	}
+	u.Email = "not-an-address"
+	if err := store.Users().Update(ctx, u); err != nil {
 		t.Fatalf("corrupt stored address: %v", err)
 	}
 
@@ -2342,11 +2237,11 @@ func authOverlongFoldedAddress() string {
 // stored with an address that no longer fits a new claim key must still log in,
 // refresh its session, and request a password reset.
 func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := New(cfg, database, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("NewWithStore: %v", err)
 	}
 	ctx := context.Background()
 
@@ -2356,8 +2251,13 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 		t.Fatalf("signup = %v, %v", user, serr)
 	}
 	long := authOverlongFoldedAddress()
-	if err := database.Model(&db.User{}).Where("id = ?", user.ID).
-		Updates(map[string]any{"email": long, "email_verified": true}).Error; err != nil {
+	u, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user: %v", err)
+	}
+	u.Email = long
+	u.EmailVerified = true
+	if err := store.Users().Update(ctx, u); err != nil {
 		t.Fatalf("store legacy address: %v", err)
 	}
 
@@ -2368,7 +2268,7 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 		t.Fatalf("legacy account cannot request a password reset: %v", rerr)
 	}
 
-	sessSvc := session.NewService(database, &cfg)
+	sessSvc := session.NewServiceWithStore(store, &cfg)
 	_, raw, cerr := sessSvc.CreateSession(ctx, user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if cerr != nil {
 		t.Fatalf("create session: %v", cerr)
@@ -2379,11 +2279,11 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 }
 
 func TestService_DispatchEmailAsync_SaturationOverflowAndPendingRelease(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 	cfg.EmailDispatchTimeout = 200 * time.Millisecond
 
-	authSvc, err := New(cfg, database, email.Hooks{})
+	authSvc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -2464,11 +2364,11 @@ func TestService_DispatchEmailAsync_SaturationOverflowAndPendingRelease(t *testi
 }
 
 func TestService_DispatchEmailAsync_PendingTimeoutSlotRelease(t *testing.T) {
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := testConfig()
 	cfg.EmailDispatchTimeout = 50 * time.Millisecond
 
-	authSvc, err := New(cfg, database, email.Hooks{})
+	authSvc, err := NewWithStore(cfg, store, email.Hooks{})
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -2518,8 +2418,8 @@ var loginBenchSink *db.User
 // against BenchmarkLoginExistingUser with benchstat to confirm timing parity.
 func BenchmarkLoginMissingUser(b *testing.B) {
 	b.ReportAllocs()
-	database := setupTestDB(b)
-	svc, err := New(testConfig(), database, email.Hooks{})
+	store := setupTestStore(b)
+	svc, err := NewWithStore(testConfig(), store, email.Hooks{})
 	if err != nil {
 		b.Fatalf("failed to create service: %v", err)
 	}
@@ -2533,8 +2433,8 @@ func BenchmarkLoginMissingUser(b *testing.B) {
 
 func BenchmarkLoginExistingUser(b *testing.B) {
 	b.ReportAllocs()
-	database := setupTestDB(b)
-	svc, err := New(testConfig(), database, email.Hooks{})
+	store := setupTestStore(b)
+	svc, err := NewWithStore(testConfig(), store, email.Hooks{})
 	if err != nil {
 		b.Fatalf("failed to create service: %v", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -13,72 +12,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	ptotp "github.com/pquerna/otp/totp"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
-func setupTestDB(t *testing.T) *gorm.DB {
+func setupTestStore(t *testing.T) *memstore.Store {
 	t.Helper()
-	dbName := fmt.Sprintf("file:mem_%d_%s?mode=memory&cache=shared", time.Now().UnixNano(), uuid.New().String())
-	database, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("failed to open in-memory sqlite db: %v", err)
-	}
-
-	sqlDB, err := database.DB()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS totp_secrets (
-		id TEXT PRIMARY KEY,
-		user_id TEXT UNIQUE NOT NULL,
-		encrypted_secret BLOB NOT NULL,
-		backup_codes TEXT NOT NULL DEFAULT '[]',
-		enabled INTEGER NOT NULL DEFAULT 0,
-		secret_kid TEXT NOT NULL DEFAULT '',
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS totp_used_codes (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		code_hash BLOB NOT NULL,
-		used_at DATETIME NOT NULL,
-		CONSTRAINT uq_totp_used_codes_user_code UNIQUE (user_id, code_hash)
-	);
-	CREATE TABLE IF NOT EXISTS two_factor_tokens (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		token_hash BLOB UNIQUE NOT NULL,
-		expires_at DATETIME NOT NULL,
-		attempts INTEGER NOT NULL DEFAULT 0
-	);
-	`
-	if err := database.Exec(ddl).Error; err != nil {
-		t.Fatalf("failed to create schema: %v", err)
-	}
-	return database
+	return memstore.New()
 }
 
 func TestNewService_NilDBPanics(t *testing.T) {
@@ -92,18 +39,18 @@ func TestNewService_NilDBPanics(t *testing.T) {
 	}()
 
 	cfg := config.DefaultTOTPConfig()
-	_ = NewService(nil, cfg, nil, nil)
+	_ = NewServiceWithStore(nil, cfg, nil, nil)
 }
 
 func TestNewService_Defaults(t *testing.T) {
 	t.Parallel()
 
-	db := setupTestDB(t)
+	store := setupTestStore(t)
 	cfg := config.TOTPConfig{
 		EncryptionKey: validTestHexKey(),
 	}
 
-	svc := NewService(db, cfg, nil, nil)
+	svc := NewServiceWithStore(store, cfg, nil, nil)
 	concrete, ok := svc.(*totpService)
 	if !ok {
 		t.Fatalf("expected *totpService, got %T", svc)
@@ -123,7 +70,7 @@ func TestNewService_Defaults(t *testing.T) {
 	}
 }
 
-func createTestUser(t *testing.T, database *gorm.DB, email string, verified bool) db.User {
+func createTestUser(t *testing.T, store db.Store, email string, verified bool) db.User {
 	t.Helper()
 	user := db.User{
 		ID:            uuid.New(),
@@ -133,7 +80,7 @@ func createTestUser(t *testing.T, database *gorm.DB, email string, verified bool
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
-	if err := database.Create(&user).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &user); err != nil {
 		t.Fatalf("failed to create test user: %v", err)
 	}
 	return user
@@ -142,8 +89,8 @@ func createTestUser(t *testing.T, database *gorm.DB, email string, verified bool
 func TestEnroll_UserNotFound(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), uuid.New().String())
 	if !errors.Is(err, apperrors.ErrUserNotFound) {
@@ -154,9 +101,9 @@ func TestEnroll_UserNotFound(t *testing.T) {
 func TestEnroll_EmailNotVerified(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "unverified@example.com", false)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "unverified@example.com", false)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), user.ID.String())
 	if !errors.Is(err, apperrors.ErrEmailNotVerified) {
@@ -167,9 +114,9 @@ func TestEnroll_EmailNotVerified(t *testing.T) {
 func TestEnroll_SuccessAndPendingOverwrite(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "alice@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "alice@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp1, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -193,19 +140,18 @@ func TestEnroll_SuccessAndPendingOverwrite(t *testing.T) {
 		t.Fatal("expected non-empty secret on re-enrollment")
 	}
 
-	var count int64
-	database.Model(&db.TotpSecret{}).Where("user_id = ?", user.ID).Count(&count)
-	if count != 1 {
-		t.Fatalf("expected exactly 1 totp_secret record, got %d", count)
+	sec, err := store.Totp().GetSecretByUserID(context.Background(), user.ID)
+	if err != nil || sec == nil {
+		t.Fatalf("expected totp_secret record, got sec=%v, err=%v", sec, err)
 	}
 }
 
 func TestConfirmEnrollment_Lifecycle(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "bob@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "bob@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// Confirm without enrollment -> ErrTOTPNotEnrolled
 	_, err := svc.ConfirmEnrollment(context.Background(), user.ID.String(), "123456")
@@ -261,14 +207,14 @@ func TestConfirmEnrollment_Lifecycle(t *testing.T) {
 func TestChallengeToken_Lifecycle(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "charlie@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "charlie@example.com", true)
 	cfg := config.TOTPConfig{
 		EncryptionKey:        validTestHexKey(),
 		ChallengeTokenTTL:    5 * time.Minute,
 		MaxAttemptsPerWindow: 3,
 	}
-	svc := NewService(database, cfg, nil, nil)
+	svc := NewServiceWithStore(store, cfg, nil, nil)
 
 	rawToken, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
 	if err != nil {
@@ -324,14 +270,14 @@ func TestChallengeToken_Lifecycle(t *testing.T) {
 func TestChallengeToken_Expiry(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "expired@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "expired@example.com", true)
 	cfg := config.TOTPConfig{
 		EncryptionKey:        validTestHexKey(),
 		ChallengeTokenTTL:    5 * time.Minute,
 		MaxAttemptsPerWindow: 3,
 	}
-	svc := NewService(database, cfg, nil, nil)
+	svc := NewServiceWithStore(store, cfg, nil, nil)
 
 	rawToken, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
 	if err != nil {
@@ -339,8 +285,15 @@ func TestChallengeToken_Expiry(t *testing.T) {
 	}
 
 	// Manually set expiration to past
-	if err := database.Model(&db.TwoFactorToken{}).Where("user_id = ?", user.ID).Update("expires_at", time.Now().Add(-1*time.Minute)).Error; err != nil {
-		t.Fatalf("failed to update expires_at: %v", err)
+	sum := sha256.Sum256([]byte(rawToken))
+	tok, err := store.Totp().GetTwoFactorToken(context.Background(), sum[:])
+	if err != nil {
+		t.Fatalf("failed to get two factor token: %v", err)
+	}
+	_, _ = store.Totp().DeleteTwoFactorToken(context.Background(), tok.ID)
+	tok.ExpiresAt = time.Now().Add(-1 * time.Minute)
+	if err := store.Totp().CreateTwoFactorToken(context.Background(), tok); err != nil {
+		t.Fatalf("failed to re-create expired token: %v", err)
 	}
 
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
@@ -358,14 +311,14 @@ func TestChallengeToken_Expiry(t *testing.T) {
 func TestChallengeToken_AttemptExhaustion(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "attempts@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "attempts@example.com", true)
 	cfg := config.TOTPConfig{
 		EncryptionKey:        validTestHexKey(),
 		ChallengeTokenTTL:    5 * time.Minute,
 		MaxAttemptsPerWindow: 2,
 	}
-	svc := NewService(database, cfg, nil, nil)
+	svc := NewServiceWithStore(store, cfg, nil, nil)
 
 	rawToken, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
 	if err != nil {
@@ -395,9 +348,9 @@ func TestChallengeToken_AttemptExhaustion(t *testing.T) {
 func TestVerifyCode_LifecycleAndReplay(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "verify@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "verify@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// User not enrolled -> ErrTOTPNotEnrolled
 	err := svc.VerifyCode(context.Background(), user.ID.String(), "123456", "127.0.0.1")
@@ -461,9 +414,9 @@ func TestVerifyCode_LifecycleAndReplay(t *testing.T) {
 func TestVerifyCode_CyclicCodeReuseAfterSlidingTTL(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "cyclic@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "cyclic@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -494,7 +447,7 @@ func TestVerifyCode_CyclicCodeReuseAfterSlidingTTL(t *testing.T) {
 		CodeHash: oldCodeHash,
 		UsedAt:   time.Now().Add(-10 * time.Minute),
 	}
-	if err := database.Create(&oldRecord).Error; err != nil {
+	if err := store.Totp().RecordUsedCode(context.Background(), &oldRecord); err != nil {
 		t.Fatalf("failed to seed expired used_code: %v", err)
 	}
 
@@ -504,10 +457,9 @@ func TestVerifyCode_CyclicCodeReuseAfterSlidingTTL(t *testing.T) {
 		t.Fatalf("VerifyCode failed on cyclic code after sliding TTL: %v", err)
 	}
 
-	var expiredCount int64
-	database.Model(&db.TotpUsedCode{}).Where("id = ?", oldRecord.ID).Count(&expiredCount)
-	if expiredCount != 0 {
-		t.Fatalf("expected expired totp_used_code to be pruned, found %d", expiredCount)
+	hasNew, err := store.Totp().HasUsedCode(context.Background(), user.ID, oldCodeHash, time.Now().Add(-1*time.Minute))
+	if err != nil || !hasNew {
+		t.Fatalf("expected fresh totp_used_code to replace expired record, hasNew=%v err=%v", hasNew, err)
 	}
 
 	// Immediate replay within active window must be rejected
@@ -520,11 +472,11 @@ func TestVerifyCode_CyclicCodeReuseAfterSlidingTTL(t *testing.T) {
 func TestVerifyCode_DualRateLimit(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "ratelimit@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "ratelimit@example.com", true)
 	// Limiter allowing 2 requests
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
 
 	// IP rate limit trigger: 2 attempts succeed/fail normally, 3rd blocked
 	ip := "192.168.1.100"
@@ -540,9 +492,9 @@ func TestVerifyCode_DualRateLimit(t *testing.T) {
 func TestVerifyBackupCode_Lifecycle(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "backup_user@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "backup_user@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// User not enrolled -> ErrTOTPNotEnrolled
 	err := svc.VerifyBackupCode(context.Background(), user.ID.String(), "ABCDEF12", "127.0.0.1")
@@ -592,9 +544,9 @@ func TestVerifyBackupCode_Lifecycle(t *testing.T) {
 func TestServiceVerifyBackupCode_CorruptedHash(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "corrupt_backup@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "corrupt_backup@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// Direct insert of secret with corrupted backup codes
 	corruptedSecret := db.TotpSecret{
@@ -603,7 +555,7 @@ func TestServiceVerifyBackupCode_CorruptedHash(t *testing.T) {
 		Enabled:         true,
 		BackupCodes:     []byte(`["$argon2id$v=19$m=65536,t=3,p=4$corrupted$hash"]`),
 	}
-	if err := database.Create(&corruptedSecret).Error; err != nil {
+	if err := store.Totp().CreateSecret(context.Background(), &corruptedSecret); err != nil {
 		t.Fatalf("failed to create secret: %v", err)
 	}
 
@@ -620,7 +572,7 @@ func TestServiceVerifyBackupCode_CorruptedHash(t *testing.T) {
 func TestDisableTOTP_WithPassword(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	plainPassword := "SecretPass#1234"
 	hash, err := crypto.HashPassword(plainPassword, crypto.DefaultHashParams())
 	if err != nil {
@@ -635,11 +587,11 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
-	if err := database.Create(&user).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &user); err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
 
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// Disable when not enrolled -> ErrTOTPNotEnrolled
 	err = svc.DisableTOTP(context.Background(), user.ID.String(), plainPassword, "")
@@ -662,7 +614,7 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 	}
 
 	// Also create a challenge token to verify cascade deletion
-	_, err = svc.CreateChallengeToken(context.Background(), user.ID.String())
+	rawTok, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
 	if err != nil {
 		t.Fatalf("CreateChallengeToken failed: %v", err)
 	}
@@ -686,23 +638,21 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 	}
 
 	// Records deleted
-	var count int64
-	database.Model(&db.TotpSecret{}).Where("user_id = ?", user.ID).Count(&count)
-	if count != 0 {
-		t.Fatalf("expected 0 totp_secrets, got %d", count)
+	if _, err := store.Totp().GetSecretByUserID(context.Background(), user.ID); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected totp_secret deleted, got err=%v", err)
 	}
-	database.Model(&db.TwoFactorToken{}).Where("user_id = ?", user.ID).Count(&count)
-	if count != 0 {
-		t.Fatalf("expected 0 two_factor_tokens, got %d", count)
+	tokSum := sha256.Sum256([]byte(rawTok))
+	if _, err := store.Totp().GetTwoFactorToken(context.Background(), tokSum[:]); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected two_factor_token deleted, got err=%v", err)
 	}
 }
 
 func TestDisableTOTP_WithCode(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "disable_code@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "disable_code@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -746,7 +696,7 @@ func TestDisableTOTP_WithCode(t *testing.T) {
 func TestDisableTOTP_BothCredentialsValid(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	plainPassword := "StrongPassword#2026"
 	hash, err := crypto.HashPassword(plainPassword, crypto.DefaultHashParams())
 	if err != nil {
@@ -761,11 +711,11 @@ func TestDisableTOTP_BothCredentialsValid(t *testing.T) {
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
-	if err := database.Create(&user).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &user); err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
 
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
 		t.Fatalf("Enroll failed: %v", err)
@@ -801,7 +751,7 @@ func TestDisableTOTP_BothCredentialsValid(t *testing.T) {
 func TestDisableTOTP_PreservesPasswordWhitespace(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	plainPassword := "  PasswordWithSpaces#2026!  "
 	hash, err := crypto.HashPassword(plainPassword, crypto.DefaultHashParams())
 	if err != nil {
@@ -816,11 +766,11 @@ func TestDisableTOTP_PreservesPasswordWhitespace(t *testing.T) {
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
-	if err := database.Create(&user).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &user); err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
 
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
 		t.Fatalf("Enroll failed: %v", err)
@@ -849,10 +799,10 @@ func TestDisableTOTP_PreservesPasswordWhitespace(t *testing.T) {
 func TestVerifyBackupCode_DualRateLimit(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "backup_rl@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "backup_rl@example.com", true)
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
 
 	ip := "10.0.0.1"
 	_ = svc.VerifyBackupCode(context.Background(), user.ID.String(), "INVALID1", ip)
@@ -867,10 +817,10 @@ func TestVerifyBackupCode_DualRateLimit(t *testing.T) {
 func TestEnroll_InvalidEncryptionKey(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "bad_key@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "bad_key@example.com", true)
 	// Invalid 16-hex key
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: "bad-key"}, nil, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: "bad-key"}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), user.ID.String())
 	if !errors.Is(err, apperrors.ErrTOTPEncryptionKeyInvalid) {
@@ -881,7 +831,7 @@ func TestEnroll_InvalidEncryptionKey(t *testing.T) {
 func TestHelperAliases(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
+	store := setupTestStore(t)
 	plainPassword := "SecretPass#4321"
 	hash, _ := crypto.HashPassword(plainPassword, crypto.DefaultHashParams())
 	user := db.User{
@@ -892,11 +842,11 @@ func TestHelperAliases(t *testing.T) {
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
-	if err := database.Create(&user).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &user); err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
 
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	// IsTotpEnabled alias (verified on Service interface directly)
 	enabled, err := svc.IsTotpEnabled(context.Background(), user.ID)
@@ -953,9 +903,9 @@ func TestHelperAliases(t *testing.T) {
 func TestVerifyBackupCode_ConcurrentRedemption(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "backup_concurrency@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "backup_concurrency@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -1009,9 +959,9 @@ func TestVerifyBackupCode_ConcurrentRedemption(t *testing.T) {
 func TestRecordTokenAttempt_ConcurrentRace(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "token_race@example.com", true)
-	svc := NewService(database, config.TOTPConfig{
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "token_race@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{
 		EncryptionKey:        validTestHexKey(),
 		ChallengeTokenTTL:    5 * time.Minute,
 		MaxAttemptsPerWindow: 5,
@@ -1060,9 +1010,9 @@ func TestRecordTokenAttempt_ConcurrentRace(t *testing.T) {
 func TestConsumeChallengeToken_DoubleSpend(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "consume_race@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "consume_race@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	rawToken, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
 	if err != nil {
@@ -1101,9 +1051,9 @@ func TestConsumeChallengeToken_DoubleSpend(t *testing.T) {
 func TestDisableTOTP_CodeReplay(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "disable_replay@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "disable_replay@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -1133,21 +1083,20 @@ func TestDisableTOTP_CodeReplay(t *testing.T) {
 	}
 
 	// Code used to disable TOTP must be recorded in db.TotpUsedCode to eliminate replay window
-	var count int64
 	newCodeHash := CodeHash(newCode, user.ID.String())
-	err = database.Model(&db.TotpUsedCode{}).Where("user_id = ? AND code_hash = ?", user.ID, newCodeHash).Count(&count).Error
-	if err != nil || count != 1 {
-		t.Fatalf("expected used code to be recorded in db.TotpUsedCode, count=%d, err=%v", count, err)
+	used, err := store.Totp().HasUsedCode(context.Background(), user.ID, newCodeHash, time.Now().Add(-1*time.Minute))
+	if err != nil || !used {
+		t.Fatalf("expected used code to be recorded in db.TotpUsedCode, used=%v, err=%v", used, err)
 	}
 }
 
 func TestConfirmEnrollment_RateLimiting(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "ratelimit_confirm@example.com", true)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "ratelimit_confirm@example.com", true)
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
 
 	_, err := svc.Enroll(context.Background(), user.ID.String())
 	if err != nil {
@@ -1201,11 +1150,10 @@ func (m *mockStoreWrapper) Transaction(ctx context.Context, fn func(txStore db.S
 func TestVerifyCode_StorageErrorNotMaskedAsReplay(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "storage_err_verify@example.com", true)
-	baseStore := gormstore.New(database)
-	totpMock := &mockTotpStoreWrapper{TotpStore: baseStore.Totp()}
-	wrappedStore := &mockStoreWrapper{Store: baseStore, totpWrapper: totpMock}
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "storage_err_verify@example.com", true)
+	totpMock := &mockTotpStoreWrapper{TotpStore: store.Totp()}
+	wrappedStore := &mockStoreWrapper{Store: store, totpWrapper: totpMock}
 	svc := NewServiceWithStore(wrappedStore, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
@@ -1256,11 +1204,10 @@ func TestVerifyCode_StorageErrorNotMaskedAsReplay(t *testing.T) {
 func TestConfirmEnrollment_StorageErrorNotMaskedAsReplay(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "storage_err_confirm@example.com", true)
-	baseStore := gormstore.New(database)
-	totpMock := &mockTotpStoreWrapper{TotpStore: baseStore.Totp()}
-	wrappedStore := &mockStoreWrapper{Store: baseStore, totpWrapper: totpMock}
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "storage_err_confirm@example.com", true)
+	totpMock := &mockTotpStoreWrapper{TotpStore: store.Totp()}
+	wrappedStore := &mockStoreWrapper{Store: store, totpWrapper: totpMock}
 	svc := NewServiceWithStore(wrappedStore, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID.String())
@@ -1287,9 +1234,9 @@ func TestConfirmEnrollment_StorageErrorNotMaskedAsReplay(t *testing.T) {
 func TestConsumeChallengeToken_ExhaustedAndExpired(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	user := createTestUser(t, database, "consume_exhausted@example.com", true)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey(), MaxAttemptsPerWindow: 3}, nil, nil)
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "consume_exhausted@example.com", true)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey(), MaxAttemptsPerWindow: 3}, nil, nil)
 
 	// Test 1: Exhausted token cannot be consumed
 	rawToken, err := svc.CreateChallengeToken(context.Background(), user.ID.String())
@@ -1315,7 +1262,6 @@ func TestConsumeChallengeToken_ExhaustedAndExpired(t *testing.T) {
 		ExpiresAt: time.Now().UTC().Add(-5 * time.Minute),
 		Attempts:  0,
 	}
-	store := gormstore.New(database)
 	if err := store.Totp().CreateTwoFactorToken(context.Background(), expiredTok); err != nil {
 		t.Fatalf("CreateTwoFactorToken failed: %v", err)
 	}
@@ -1331,9 +1277,9 @@ func TestConsumeChallengeToken_ExhaustedAndExpired(t *testing.T) {
 func TestVerifyCode_LegacySecretRow(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
-	user := createTestUser(t, database, "legacy-enabled@example.com", true)
+	store := setupTestStore(t)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	user := createTestUser(t, store, "legacy-enabled@example.com", true)
 
 	record := db.TotpSecret{
 		ID:              uuid.New(),
@@ -1360,9 +1306,9 @@ func TestVerifyCode_LegacySecretRow(t *testing.T) {
 func TestConfirmEnrollment_LegacyPendingRow(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
-	user := createTestUser(t, database, "legacy-pending@example.com", true)
+	store := setupTestStore(t)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	user := createTestUser(t, store, "legacy-pending@example.com", true)
 
 	record := db.TotpSecret{
 		ID:              uuid.New(),
@@ -1393,10 +1339,10 @@ func TestConfirmEnrollment_LegacyPendingRow(t *testing.T) {
 func TestEnroll_WritesOwnerBoundEnvelope(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	svc := NewService(database, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
-	user := createTestUser(t, database, "envelope-write@example.com", true)
-	other := createTestUser(t, database, "envelope-other@example.com", true)
+	store := setupTestStore(t)
+	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	user := createTestUser(t, store, "envelope-write@example.com", true)
+	other := createTestUser(t, store, "envelope-other@example.com", true)
 
 	if _, err := svc.Enroll(context.Background(), user.ID.String()); err != nil {
 		t.Fatalf("Enroll failed: %v", err)

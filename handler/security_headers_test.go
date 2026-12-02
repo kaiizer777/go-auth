@@ -10,7 +10,7 @@ import (
 )
 
 func testSecurityApp(cfg config.Config) http.Handler {
-	return New(nil, cfg, nil)
+	return New(cfg, nil)
 }
 
 func TestSecurityHeaders_StandardResponse(t *testing.T) {

@@ -433,51 +433,6 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	}
 }
 
-func TestBeforeCreateUUIDGeneration(t *testing.T) {
-	t.Parallel()
-
-	// 1. User
-	u := &User{}
-	if err := u.BeforeCreate(nil); err != nil || u.ID == uuid.Nil {
-		t.Fatalf("User.BeforeCreate failed to generate UUID: %v, ID=%v", err, u.ID)
-	}
-	fixedID := uuid.New()
-	u2 := &User{ID: fixedID}
-	if err := u2.BeforeCreate(nil); err != nil || u2.ID != fixedID {
-		t.Fatalf("User.BeforeCreate overwrote preset ID: %v", u2.ID)
-	}
-
-	// 2. Session
-	s := &Session{}
-	if err := s.BeforeCreate(nil); err != nil || s.ID == uuid.Nil {
-		t.Fatalf("Session.BeforeCreate failed to generate UUID: %v, ID=%v", err, s.ID)
-	}
-
-	// 3. OAuthAccount
-	o := &OAuthAccount{}
-	if err := o.BeforeCreate(nil); err != nil || o.ID == uuid.Nil {
-		t.Fatalf("OAuthAccount.BeforeCreate failed to generate UUID: %v, ID=%v", err, o.ID)
-	}
-
-	// 4. TotpSecret
-	ts := &TotpSecret{}
-	if err := ts.BeforeCreate(nil); err != nil || ts.ID == uuid.Nil {
-		t.Fatalf("TotpSecret.BeforeCreate failed to generate UUID: %v, ID=%v", err, ts.ID)
-	}
-
-	// 5. TotpUsedCode
-	tuc := &TotpUsedCode{}
-	if err := tuc.BeforeCreate(nil); err != nil || tuc.ID == uuid.Nil {
-		t.Fatalf("TotpUsedCode.BeforeCreate failed to generate UUID: %v, ID=%v", err, tuc.ID)
-	}
-
-	// 6. TwoFactorToken
-	tft := &TwoFactorToken{}
-	if err := tft.BeforeCreate(nil); err != nil || tft.ID == uuid.Nil {
-		t.Fatalf("TwoFactorToken.BeforeCreate failed to generate UUID: %v, ID=%v", err, tft.ID)
-	}
-}
-
 func TestSession_LogValue_RedactsIDHash(t *testing.T) {
 	s := Session{
 		ID:                uuid.New(),

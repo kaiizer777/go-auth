@@ -149,6 +149,38 @@ func (s *Store) Close() error {
 	return nil
 }
 
+// CountUsers returns the number of stored user records.
+func (s *Store) CountUsers() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.data.users)
+}
+
+// CountOAuthAccounts returns the number of stored OAuth account records.
+func (s *Store) CountOAuthAccounts() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.data.oauthAccounts)
+}
+
+// CountSessions returns the number of stored session records.
+func (s *Store) CountSessions() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.data.sessions)
+}
+
+// GetOAuthAccountByID returns a deep copy of the OAuth account with id, or apperrors.ErrNotFound.
+func (s *Store) GetOAuthAccountByID(id uuid.UUID) (*db.OAuthAccount, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	acc, ok := s.data.oauthAccounts[id]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return cloneOAuthAccount(acc), nil
+}
+
 func cloneUser(u *db.User) *db.User {
 	cp := *u
 	return &cp
@@ -1250,4 +1282,62 @@ func (c *claimedEmailStore) ReleaseByUserID(_ context.Context, ownerID uuid.UUID
 		return claim.OwnerUserID == ownerID
 	})
 	return nil
+}
+
+// UpdateOAuthAccountUserID reassigns an OAuth account's owning user ID for test scenarios.
+func (s *Store) UpdateOAuthAccountUserID(id, userID uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	acc, ok := s.data.oauthAccounts[id]
+	if !ok {
+		return apperrors.ErrNotFound
+	}
+	acc.UserID = userID
+	acc.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+// DeleteOAuthAccount removes an OAuth account by ID for test scenarios.
+func (s *Store) DeleteOAuthAccount(id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.data.oauthAccounts[id]; !ok {
+		return apperrors.ErrNotFound
+	}
+	delete(s.data.oauthAccounts, id)
+	return nil
+}
+
+// ListOAuthAccounts returns all stored OAuth accounts sorted by provider ID, then ID.
+func (s *Store) ListOAuthAccounts() []db.OAuthAccount {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]db.OAuthAccount, 0, len(s.data.oauthAccounts))
+	for _, acc := range s.data.oauthAccounts {
+		out = append(out, *cloneOAuthAccount(acc))
+	}
+	slices.SortFunc(out, func(a, b db.OAuthAccount) int {
+		if c := cmp.Compare(a.ProviderID, b.ProviderID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID.String(), b.ID.String())
+	})
+	return out
+}
+
+// CountUserSessions returns the number of active sessions for a user.
+func (s *Store) CountUserSessions(userID uuid.UUID) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	n := 0
+	for _, sess := range s.data.sessions {
+		if sess.UserID == userID {
+			n++
+		}
+	}
+	return n
 }

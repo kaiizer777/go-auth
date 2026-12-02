@@ -68,9 +68,9 @@ func (p *nonceOptionProvider) AuthCodeURL(state, codeChallenge string, opts ...A
 func TestOIDCNonceContract(t *testing.T) {
 	run := func(t *testing.T, p Provider) {
 		t.Helper()
-		database := serviceTestDB(t)
+		store := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := NewService(database, session.NewService(database, cfg),
+		svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
 			map[string]Provider{p.ID(): p}, cfg)
 
 		rec := httptest.NewRecorder()
