@@ -1640,6 +1640,10 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 	if err != nil || len(links) != 1 {
 		t.Fatalf("oauth links = %d, err = %v; want the existing link preserved", len(links), err)
 	}
+	if links[0].ID != link.ID || links[0].ProviderID != "microsoft" ||
+		links[0].ProviderTenantID != info.ProviderTenantID || links[0].ProviderUserID != info.ProviderUserID {
+		t.Fatalf("oauth link = %+v; want preserved link %+v", links[0], link)
+	}
 }
 
 func TestMicrosoftProvider_UserInfoTenantGate(t *testing.T) {

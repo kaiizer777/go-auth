@@ -1877,6 +1877,9 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldHash[:]); !errors.Is(err, errors.ErrNotFound) {
 		t.Fatalf("attacker old token unexpectedly remained in database: err = %v", err)
 	}
+	if got := store.CountVerificationTokensByUserID(user.ID); got != 1 {
+		t.Fatalf("expected exactly 1 verification token for user, got %d", got)
+	}
 
 	// Attacker old token verification must fail
 	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: attackerToken}); err == nil {

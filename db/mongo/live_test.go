@@ -781,8 +781,8 @@ func TestUserStore_Delete_Cascade(t *testing.T) {
 	}
 
 	_, err = store.VerificationTokens().GetByTokenHash(ctx, []byte("vtok_hash_1"))
-	if !stderrors.Is(err, errors.ErrNotFound) && err == nil {
-		t.Fatal("expected verification token to be deleted by cascade, but found it")
+	if err == nil || !stderrors.Is(err, errors.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after cascade delete, got err = %v", err)
 	}
 
 	if _, err := store.ClaimedEmails().Get(ctx, "link-only@example.com"); !stderrors.Is(err, errors.ErrNotFound) {

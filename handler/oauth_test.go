@@ -262,6 +262,9 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if _, err := store.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-1"); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("unexpected oauth link created: err = %v", err)
 		}
+		if _, err := store.Users().GetByEmail(context.Background(), "jane@example.com"); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("unexpected user created: err = %v", err)
+		}
 	})
 
 	t.Run("unverified email registers unverified user", func(t *testing.T) {

@@ -409,7 +409,7 @@ func TestAntiEnumeration_Login(t *testing.T) {
 
 // Test 9: Anti-Enumeration Reset (unknown email reset request -> returns 200 OK with identical generic message, zero token rows)
 func TestAntiEnumeration_Reset(t *testing.T) {
-	_, _, h, _ := setupTestEnv(t)
+	store, _, h, capture := setupTestEnv(t)
 
 	rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
 		Email: "unknown@example.com",
@@ -422,6 +422,12 @@ func TestAntiEnumeration_Reset(t *testing.T) {
 	wantMsg := "if an account with that email exists, a password reset link has been sent"
 	if resp.Message != wantMsg {
 		t.Errorf("expected message %q, got %q", wantMsg, resp.Message)
+	}
+	if got := store.CountPasswordResetTokens(); got != 0 {
+		t.Errorf("expected 0 password reset tokens, got %d", got)
+	}
+	if got := len(capture.resetTokens); got != 0 {
+		t.Errorf("expected 0 reset emails dispatched, got %d", got)
 	}
 }
 
@@ -857,11 +863,11 @@ func TestSignupRejectsUnclaimableAddress(t *testing.T) {
 	if errResp.Code != errors.CodeInvalidEmail {
 		t.Fatalf("signup code = %s; want %s", errResp.Code, errors.CodeInvalidEmail)
 	}
-	if _, err := store.Users().GetByEmail(context.Background(), long); !errors.Is(err, errors.ErrNotFound) {
-		t.Fatalf("expected no user created, got err=%v", err)
+	if got := store.CountUsers(); got != 0 {
+		t.Fatalf("expected no user created, got count=%d", got)
 	}
-	if _, err := store.ClaimedEmails().Get(context.Background(), long); !errors.Is(err, errors.ErrNotFound) {
-		t.Fatalf("expected no claim created, got err=%v", err)
+	if got := store.CountClaimedEmails(); got != 0 {
+		t.Fatalf("expected no claim created, got count=%d", got)
 	}
 }
 
