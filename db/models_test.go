@@ -43,8 +43,8 @@ func TestModelPrimaryKeyTags(t *testing.T) {
 		model       any
 		expectedTag string
 	}{
-		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "primaryKey;column:token_hash"},
-		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "primaryKey;column:token_hash"},
+		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "primaryKey;column:token_hash;size:32"},
+		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "primaryKey;column:token_hash;size:32"},
 	}
 
 	for _, tc := range byteaPKModels {

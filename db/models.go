@@ -111,7 +111,7 @@ func (s Session) LogValue() slog.Value {
 
 // VerificationToken represents an email verification token record.
 type VerificationToken struct {
-	TokenHash []byte    `gorm:"primaryKey;column:token_hash" json:"-"`
+	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
 	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_verification_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time
@@ -132,7 +132,7 @@ func (v VerificationToken) LogValue() slog.Value {
 
 // PasswordResetToken represents a single-use password reset token record.
 type PasswordResetToken struct {
-	TokenHash []byte    `gorm:"primaryKey;column:token_hash" json:"-"`
+	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
 	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_password_reset_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time
@@ -246,7 +246,7 @@ func (t TotpSecret) LogValue() slog.Value {
 type TotpUsedCode struct {
 	ID       uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
 	UserID   uuid.UUID `gorm:"type:varchar(36);not null;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code"`
-	CodeHash []byte    `gorm:"not null;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code" json:"-"`
+	CodeHash []byte    `gorm:"not null;size:32;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code" json:"-"`
 	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
 }
 
@@ -268,7 +268,7 @@ func (c TotpUsedCode) LogValue() slog.Value {
 type TwoFactorToken struct {
 	ID        uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
 	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_two_factor_tokens_user_id"`
-	TokenHash []byte    `gorm:"uniqueIndex:uq_two_factor_tokens_token_hash;not null" json:"-"`
+	TokenHash []byte    `gorm:"uniqueIndex:uq_two_factor_tokens_token_hash;size:32;not null" json:"-"`
 	ExpiresAt time.Time `gorm:"not null;index:idx_two_factor_tokens_expires_at"`
 	Attempts  int       `gorm:"not null;default:0"`
 }
