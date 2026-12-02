@@ -110,13 +110,15 @@ func newWithData(data *storeData) *Store {
 	}
 }
 
-func (s *Store) Users() db.UserStore                             { return &userStore{s: s} }
-func (s *Store) Sessions() db.SessionStore                       { return &sessionStore{s: s} }
-func (s *Store) VerificationTokens() db.VerificationTokenStore   { return &verificationTokenStore{s: s} }
-func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore { return &passwordResetTokenStore{s: s} }
-func (s *Store) OAuthAccounts() db.OAuthAccountStore             { return &oauthAccountStore{s: s} }
-func (s *Store) Totp() db.TotpStore                              { return &totpStore{s: s} }
-func (s *Store) ClaimedEmails() db.ClaimedEmailStore             { return &claimedEmailStore{s: s} }
+func (s *Store) Users() db.UserStore                           { return &userStore{s: s} }
+func (s *Store) Sessions() db.SessionStore                     { return &sessionStore{s: s} }
+func (s *Store) VerificationTokens() db.VerificationTokenStore { return &verificationTokenStore{s: s} }
+func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore {
+	return &passwordResetTokenStore{s: s}
+}
+func (s *Store) OAuthAccounts() db.OAuthAccountStore { return &oauthAccountStore{s: s} }
+func (s *Store) Totp() db.TotpStore                  { return &totpStore{s: s} }
+func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore{s: s} }
 
 func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	if ctx != nil {

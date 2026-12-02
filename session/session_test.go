@@ -54,7 +54,7 @@ type bumpBeforeDeleteSessionStore struct {
 func (s *bumpBeforeDeleteSessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
 	if !s.bumped {
 		s.bumped = true
-		_ = s.SessionStore.UpdateLastActive(ctx, id, time.Now().UTC())
+		_ = s.UpdateLastActive(ctx, id, time.Now().UTC())
 	}
 	return s.SessionStore.DeleteIfStale(ctx, id, lastActive)
 }
@@ -62,8 +62,8 @@ func (s *bumpBeforeDeleteSessionStore) DeleteIfStale(ctx context.Context, id uui
 func (s *bumpBeforeDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
 	if !s.bumped {
 		s.bumped = true
-		if sess, err := s.SessionStore.GetByIDHash(ctx, idHash); err == nil {
-			_ = s.SessionStore.UpdateLastActive(ctx, sess.ID, time.Now().UTC())
+		if sess, err := s.GetByIDHash(ctx, idHash); err == nil {
+			_ = s.UpdateLastActive(ctx, sess.ID, time.Now().UTC())
 		}
 	}
 	return s.SessionStore.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
