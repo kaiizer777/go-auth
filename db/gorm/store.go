@@ -50,7 +50,7 @@ func assignUUIDs(dest any) {
 		return
 	}
 	rv := reflect.ValueOf(dest)
-	if rv.Kind() == reflect.Ptr {
+	if rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return
 		}
@@ -66,7 +66,7 @@ func assignUUIDs(dest any) {
 	}
 	for i := range rv.Len() {
 		item := rv.Index(i)
-		if item.Kind() == reflect.Ptr {
+		if item.Kind() == reflect.Pointer {
 			if !item.IsNil() {
 				assignUUID(item.Interface())
 			}
