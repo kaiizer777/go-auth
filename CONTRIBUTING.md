@@ -31,7 +31,10 @@ Thank you for contributing to `go-auth`!
      ```
    - Lint checks must pass cleanly with `golangci-lint` in each module (`.`, `db/gorm`, `db/mongo`, `tests`):
      ```bash
-     golangci-lint run
+     GOWORK=off golangci-lint run
+     (cd db/gorm && GOWORK=off golangci-lint run)
+     (cd db/mongo && GOWORK=off golangci-lint run)
+     (cd tests && GOWORK=off golangci-lint run)
      ```
    - Ensure all modules build and pass tests in isolation (`GOWORK=off`):
      ```bash

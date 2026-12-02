@@ -95,10 +95,10 @@ jobs:
         shell: bash
         run: go test -v -race -shuffle=on -count=1 -timeout=10m ./...
 
-      - name: Test tests/security
+      - name: Test tests
         working-directory: tests
         shell: bash
-        run: go test -v -race -shuffle=on -count=1 -timeout=10m ./security/...
+        run: go test -v -race -shuffle=on -count=1 -timeout=10m ./...
 
   integration:
     name: Integration Tests

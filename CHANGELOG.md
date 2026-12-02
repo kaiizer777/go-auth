@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `session.NewService`, `oauth.NewService`, `totp.NewService`,
   `totp.NewTotpService`, `handler.NewSessionHandler`, and the `*gorm.DB`
   parameter on `handler.New`). Callers now construct a `db.Store` via
-  `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect` +
-  `mongostore.New`) and pass it to `goauth.NewWithStore` or the
+  `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect`, or
+  `mongo.Connect` + `mongostore.New`) and pass it to `goauth.NewWithStore` or the
   corresponding `*WithStore` constructors.
 - `db.Store` implementations now return `errors.ErrNotFound` and
   `errors.ErrDuplicateKey` from `github.com/kaiizer777/go-auth/errors` instead
