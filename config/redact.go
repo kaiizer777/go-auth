@@ -1,9 +1,14 @@
 package config
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+var mysqlNetPrefixRegex = regexp.MustCompile(`@(?:[a-zA-Z0-9_-]+\(|/)`)
 
 // RedactMySQLDSN parses a MySQL DSN in pure Go and masks the password and secret parameters.
-// It splits on the last '@' before the network address (@tcp(...), @unix(...), @/) so
+// It splits on the last '@' before the network address (@<network>(...), @/) so
 // passwords containing '@' are handled uniformly.
 func RedactMySQLDSN(rawDSN string) (string, bool) {
 	if rawDSN == "" {
@@ -58,12 +63,9 @@ func findMySQLNetworkAddressPrefix(s string) int {
 			searchStr = s[:qIdx]
 		}
 	}
-	candidates := []string{"@tcp(", "@unix(", "@/"}
-	maxIdx := -1
-	for _, prefix := range candidates {
-		if idx := strings.LastIndex(searchStr, prefix); idx > maxIdx {
-			maxIdx = idx
-		}
+	matches := mysqlNetPrefixRegex.FindAllStringIndex(searchStr, -1)
+	if len(matches) == 0 {
+		return -1
 	}
-	return maxIdx
+	return matches[len(matches)-1][0]
 }

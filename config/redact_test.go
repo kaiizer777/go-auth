@@ -31,6 +31,31 @@ func TestRedactMySQLDSN_PasswordsWithNetworkAddressPatterns(t *testing.T) {
 			rawDSN:   "user:p@ss@tcp(host)word@/auth_db",
 			expected: "user:REDACTED@/auth_db",
 		},
+		{
+			name:     "tcp4 network with @ in password",
+			rawDSN:   "user:p@ss@tcp4(internal)word@tcp4(127.0.0.1:3306)/auth_db",
+			expected: "user:REDACTED@tcp4(127.0.0.1:3306)/auth_db",
+		},
+		{
+			name:     "tcp6 network with @ in password",
+			rawDSN:   "user:p@ss@word@tcp6([::1]:3306)/auth_db",
+			expected: "user:REDACTED@tcp6([::1]:3306)/auth_db",
+		},
+		{
+			name:     "unixpacket network",
+			rawDSN:   "user:secret@unixpacket(/var/run/mysqld/mysqld.sock)/auth_db",
+			expected: "user:REDACTED@unixpacket(/var/run/mysqld/mysqld.sock)/auth_db",
+		},
+		{
+			name:     "custom registered network",
+			rawDSN:   "user:secret@cloudsql-mysql(proj:reg:inst)/auth_db?parseTime=true",
+			expected: "user:REDACTED@cloudsql-mysql(proj:reg:inst)/auth_db?parseTime=true",
+		},
+		{
+			name:     "tcp4 with @tcp4 pattern in query param",
+			rawDSN:   "user:p@ss@word@tcp4(127.0.0.1:3306)/auth_db?note=@tcp4(1.2.3.4)&secret=sensitive",
+			expected: "user:REDACTED@tcp4(127.0.0.1:3306)/auth_db?note=@tcp4(1.2.3.4)&secret=REDACTED",
+		},
 	}
 
 	for _, tt := range tests {
