@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- Extracted database adapters into standalone Go submodules
+  (`github.com/kaiizer777/go-auth/db/gorm` and
+  `github.com/kaiizer777/go-auth/db/mongo`) so the root module
+  `github.com/kaiizer777/go-auth` no longer pulls in GORM, SQL drivers,
+  `golang-migrate`, or the MongoDB driver.
+- Removed `goauth.New`, `goauth.NewWithDB`, `db.Connect`, `db.MigrationsFS`,
+  and all `*gorm.DB`-accepting service/handler constructors (`auth.New`,
+  `session.NewService`, `oauth.NewService`, `totp.NewService`,
+  `totp.NewTotpService`, `handler.NewSessionHandler`, and the `*gorm.DB`
+  parameter on `handler.New`). Callers now construct a `db.Store` via
+  `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect` +
+  `mongostore.New`) and pass it to `goauth.NewWithStore` or the
+  corresponding `*WithStore` constructors.
+- `db.Store` implementations now return `errors.ErrNotFound` and
+  `errors.ErrDuplicateKey` from `github.com/kaiizer777/go-auth/errors` instead
+  of leaking backend-specific errors (`gorm.ErrRecordNotFound`,
+  `mongo.ErrNoDocuments`).
+- Moved `db.BackfillClaimedEmails` to `gormstore.BackfillClaimedEmails` in
+  `github.com/kaiizer777/go-auth/db/gorm`.
 - `OAuthAccountStore.GetByProvider` now takes the identity's tenant:
   `GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string)`.
   External or custom implementations must add the parameter and include

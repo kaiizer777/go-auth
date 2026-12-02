@@ -16,19 +16,19 @@
 
 ```
 go-auth/
-├── goauth.go                         # Root facade (New, Config entrypoint only)
+├── goauth.go                         # Root facade (NewWithStore, Config entrypoint only)
+├── auth/                             # Core authentication service
 ├── session/                          # Session lifecycle & cookie handling
 ├── crypto/                           # Hashing, token generation & constant-time crypto
-├── schema/                           # Domain models & database schema types
+├── db/                               # Backend-agnostic Store interfaces & domain models
+│   ├── gorm/                         # SQL submodule (Postgres, MySQL, SQLite via GORM)
+│   └── mongo/                        # MongoDB submodule
 ├── oauth/                            # OAuth2 & OIDC core logic
 │   └── providers/                    # Individual OAuth provider implementations
+├── totp/                             # RFC 6238 TOTP two-factor authentication
 ├── ratelimit/                        # Rate limiting interfaces & implementations
-├── adapters/
-│   └── sql/                          # SQL database adapter (Postgres, MySQL, SQLite)
-├── plugins/
-│   └── credential-password/          # Email/Password authentication plugin
-├── examples/
-│   └── basic-nethttp/                # Standard net/http integration example
+├── handler/                          # HTTP handlers & middleware
+├── tests/                            # Cross-backend matrix, integration, security & e2e submodule
 └── docs/                             # Project documentation
 ```
 
@@ -40,9 +40,26 @@ go-auth/
 
 ## Installation
 
+Install the core library and only the database adapter submodule you need:
+
 ```bash
-# Coming soon
 go get github.com/kaiizer777/go-auth
+
+# SQL adapter (PostgreSQL, MySQL, SQLite via GORM)
+go get github.com/kaiizer777/go-auth/db/gorm
+
+# MongoDB adapter
+go get github.com/kaiizer777/go-auth/db/mongo
+```
+
+Wire the store into `goauth.NewWithStore`:
+
+```go
+database, err := gormstore.Connect(cfg) // from github.com/kaiizer777/go-auth/db/gorm
+if err != nil {
+    return err
+}
+app, err := goauth.NewWithStore(gormstore.New(database), cfg)
 ```
 
 ---

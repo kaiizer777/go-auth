@@ -16,6 +16,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GOWORK: 'off'
+
 jobs:
   ci:
     name: Build, Vet & Test (${{ matrix.os }}, Go ${{ matrix.go-version }})
@@ -35,7 +38,7 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Build check
         run: go build ./...
@@ -70,6 +73,28 @@ jobs:
           echo "Total coverage: ${total}%"
           awk -v t="$total" 'BEGIN { if (t+0 < 79) { print "Coverage below 79%"; exit 1 } }'
 
+      - name: Build & Vet db/gorm
+        working-directory: db/gorm
+        run: |
+          go build ./...
+          go vet ./...
+
+      - name: Test db/gorm
+        working-directory: db/gorm
+        shell: bash
+        run: go test -v -race -shuffle=on -count=1 -timeout=10m ./...
+
+      - name: Build & Vet db/mongo
+        working-directory: db/mongo
+        run: |
+          go build ./...
+          go vet ./...
+
+      - name: Test db/mongo
+        working-directory: db/mongo
+        shell: bash
+        run: go test -v -race -shuffle=on -count=1 -timeout=10m ./...
+
   integration:
     name: Integration Tests
     runs-on: ubuntu-latest
@@ -97,12 +122,14 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Vet Integration Tests
+        working-directory: tests
         run: go vet -tags=integration ./integration/...
 
       - name: Run Integration Tests
+        working-directory: tests
         shell: bash
         env:
           TEST_DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/goauth_test?sslmode=disable
@@ -135,12 +162,14 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Vet E2E Tests
+        working-directory: tests
         run: go vet -tags=e2e ./e2e/...
 
       - name: Run E2E Tests
+        working-directory: tests
         shell: bash
         env:
           DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/goauth_test?sslmode=disable
@@ -169,18 +198,20 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Vet MongoDB Tests
-        run: go vet -tags=mongodb ./db/mongo/...
+        working-directory: db/mongo
+        run: go vet -tags=mongodb ./...
 
       - name: Run MongoDB Tests
+        working-directory: db/mongo
         shell: bash
         env:
           TEST_MONGO_URI: mongodb://localhost:27017
         run: |
           set -eo pipefail
-          go test -v -race -tags=mongodb -shuffle=on -count=1 -timeout=10m ./db/mongo/... | tee mongo-test.log
+          go test -v -race -tags=mongodb -shuffle=on -count=1 -timeout=10m ./... | tee mongo-test.log
           # Untagged tests pass with the tag dropped, so require live-test evidence.
           if ! grep -q '^--- PASS: TestBackfillOAuthAccountVerified (' mongo-test.log; then
             echo "live MongoDB tests did not run: expected TestBackfillOAuthAccountVerified to pass"
@@ -237,7 +268,7 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Initialise MongoDB replica set
         shell: bash
@@ -278,6 +309,7 @@ jobs:
           exit 1
 
       - name: Run adapter matrix
+        working-directory: tests
         shell: bash
         env:
           TEST_MATRIX_STRICT: '1'
@@ -286,7 +318,7 @@ jobs:
           TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0
         run: |
           set -eo pipefail
-          go test -v -race -shuffle=on -count=1 -timeout=15m ./tests/matrix/... | tee matrix-test.log
+          go test -v -race -shuffle=on -count=1 -timeout=15m ./matrix/... | tee matrix-test.log
           # Strict mode fails on an unset DSN, but a skipped adapter would still look
           # green, so require one PASS per backend and no skips for this test.
           for backend in SQLite PostgreSQL MySQL MongoDB; do
@@ -322,7 +354,7 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: gofmt check
         run: |
@@ -334,17 +366,42 @@ jobs:
           fi
 
       - name: go mod verify
-        run: go mod verify
+        shell: bash
+        run: |
+          for dir in . db/gorm db/mongo tests; do
+            (cd "$dir" && go mod verify)
+          done
 
       - name: go mod tidy diff
+        shell: bash
         run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
+          for dir in . db/gorm db/mongo tests; do
+            (cd "$dir" && go mod tidy)
+          done
+          git diff --exit-code -- go.mod go.sum db/gorm/go.mod db/gorm/go.sum db/mongo/go.mod db/mongo/go.sum tests/go.mod tests/go.sum
 
-      - name: Golangci-lint
+      - name: Golangci-lint (root)
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+
+      - name: Golangci-lint (db/gorm)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: db/gorm
+
+      - name: Golangci-lint (db/mongo)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: db/mongo
+
+      - name: Golangci-lint (tests)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: tests
 
   security:
     name: Security Scan (govulncheck)
@@ -359,15 +416,20 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: "**/go.sum"
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - name: govulncheck
-        run: govulncheck ./...
+        shell: bash
+        run: |
+          for dir in . db/gorm db/mongo tests; do
+            (cd "$dir" && govulncheck ./...)
+          done
 
       - name: MySQL driver advisory gate
+        working-directory: db/gorm
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

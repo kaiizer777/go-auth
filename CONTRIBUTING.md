@@ -12,40 +12,56 @@ Thank you for contributing to `go-auth`!
 
 ## Development Workflow
 
-1. **Branching**:
+1. **Multi-Module Workspace Setup**:
+   - The repository contains four Go modules: `.`, `db/gorm`, `db/mongo`, and `tests`.
+   - For local multi-module editing across submodules, copy `go.work.example` to `go.work` (gitignored):
+     ```bash
+     cp go.work.example go.work
+     ```
+   - CI always runs with `GOWORK=off` to verify each module's `go.mod` / `go.sum` in isolation.
+
+2. **Branching**:
    - Create a feature or fix branch from `main` (e.g. `feat/my-feature` or `fix/issue-description`).
    - Do not commit directly to `main`.
 
-2. **Code Quality & Formatting**:
+3. **Code Quality & Formatting**:
    - All Go code must be formatted using `gofmt`:
      ```bash
      gofmt -s -w .
      ```
-   - Lint checks must pass cleanly with `golangci-lint`:
+   - Lint checks must pass cleanly with `golangci-lint` in each module (`.`, `db/gorm`, `db/mongo`, `tests`):
      ```bash
      golangci-lint run
      ```
-   - Ensure all packages build cleanly:
+   - Ensure all modules build and pass tests in isolation (`GOWORK=off`):
      ```bash
-     go build ./...
+     GOWORK=off go test -race ./...
+     (cd db/gorm && GOWORK=off go test -race ./...)
+     (cd db/mongo && GOWORK=off go test -race ./...)
+     (cd tests && GOWORK=off go test -race ./...)
      ```
-   - Ensure all tests pass:
+   - Cross-backend integration and E2E suites live in `tests/` under build tags:
      ```bash
-     go test ./...
+     (cd tests && GOWORK=off TEST_DATABASE_URL=... go test -race -tags=integration ./integration/...)
+     (cd tests && GOWORK=off DATABASE_URL=... go test -race -tags=e2e ./e2e/...)
      ```
-   - The live MongoDB tests are compiled only under the `mongodb` build tag and
+   - The live MongoDB tests are compiled only under the `mongodb` build tag in `db/mongo` and
      need a running server:
      ```bash
      # POSIX shells
-     TEST_MONGO_URI=mongodb://localhost:27017 go test -tags=mongodb ./db/mongo/...
+     (cd db/mongo && GOWORK=off TEST_MONGO_URI=mongodb://localhost:27017 go test -tags=mongodb ./...)
 
      # PowerShell (Windows)
-     $env:TEST_MONGO_URI = "mongodb://localhost:27017"; go test -tags=mongodb ./db/mongo/...
+     Push-Location db/mongo; $env:GOWORK="off"; $env:TEST_MONGO_URI="mongodb://localhost:27017"; go test -tags=mongodb ./...; Pop-Location
      ```
      That build fails when `TEST_MONGO_URI` is unset instead of skipping. CI runs
      it against a `mongo:7` service.
 
-3. **Submitting a Pull Request**:
+4. **Multi-Module Release Tags**:
+   - Root module releases use `vX.Y.Z`.
+   - Adapter submodules use prefixed tags: `db/gorm/vX.Y.Z` and `db/mongo/vX.Y.Z`.
+
+5. **Submitting a Pull Request**:
    - Write clear, concise commit messages.
    - Open a PR against `main` explaining the changes and linking relevant issues.
    - PRs must adhere to the architectural rule mentioned above.
