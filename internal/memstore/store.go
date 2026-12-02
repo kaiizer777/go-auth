@@ -120,11 +120,16 @@ func (s *Store) OAuthAccounts() db.OAuthAccountStore { return &oauthAccountStore
 func (s *Store) Totp() db.TotpStore                  { return &totpStore{s: s} }
 func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore{s: s} }
 
-func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+func checkCtx(ctx context.Context) error {
 	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,10 +146,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error
 }
 
 func (s *Store) Ping(ctx context.Context) error {
-	if ctx != nil {
-		return ctx.Err()
-	}
-	return nil
+	return checkCtx(ctx)
 }
 
 func (s *Store) Close() error {
@@ -247,7 +249,10 @@ func cloneClaimedEmail(c *db.ClaimedEmail) *db.ClaimedEmail {
 
 type userStore struct{ s *Store }
 
-func (u *userStore) Create(_ context.Context, user *db.User) error {
+func (u *userStore) Create(ctx context.Context, user *db.User) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
@@ -274,7 +279,10 @@ func (u *userStore) Create(_ context.Context, user *db.User) error {
 	return nil
 }
 
-func (u *userStore) GetByID(_ context.Context, id uuid.UUID) (*db.User, error) {
+func (u *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	u.s.mu.RLock()
 	defer u.s.mu.RUnlock()
 
@@ -289,7 +297,10 @@ func (u *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 	return u.GetByID(ctx, id)
 }
 
-func (u *userStore) GetByEmail(_ context.Context, email string) (*db.User, error) {
+func (u *userStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	u.s.mu.RLock()
 	defer u.s.mu.RUnlock()
 
@@ -302,7 +313,10 @@ func (u *userStore) GetByEmail(_ context.Context, email string) (*db.User, error
 	return nil, apperrors.ErrNotFound
 }
 
-func (u *userStore) Update(_ context.Context, user *db.User) error {
+func (u *userStore) Update(ctx context.Context, user *db.User) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
@@ -325,7 +339,10 @@ func (u *userStore) Update(_ context.Context, user *db.User) error {
 	return nil
 }
 
-func (u *userStore) UpdatePassword(_ context.Context, id uuid.UUID, passwordHash string) error {
+func (u *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
@@ -336,7 +353,10 @@ func (u *userStore) UpdatePassword(_ context.Context, id uuid.UUID, passwordHash
 	return nil
 }
 
-func (u *userStore) IncrementCredentialVersion(_ context.Context, userID uuid.UUID) (uint32, error) {
+func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
@@ -349,7 +369,10 @@ func (u *userStore) IncrementCredentialVersion(_ context.Context, userID uuid.UU
 	return uint32(user.CredentialVersion), nil
 }
 
-func (u *userStore) SetEmailVerified(_ context.Context, id uuid.UUID, verified bool) error {
+func (u *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
@@ -360,13 +383,37 @@ func (u *userStore) SetEmailVerified(_ context.Context, id uuid.UUID, verified b
 	return nil
 }
 
-func (u *userStore) Delete(_ context.Context, id uuid.UUID) error {
+func (u *userStore) Delete(ctx context.Context, id uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	u.s.mu.Lock()
 	defer u.s.mu.Unlock()
 
 	delete(u.s.data.users, id)
 	maps.DeleteFunc(u.s.data.claimedEmails, func(_ db.ClaimKeyValue, c *db.ClaimedEmail) bool {
 		return c.OwnerUserID == id
+	})
+	maps.DeleteFunc(u.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
+		return sess.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.verificationTokens, func(_ string, tok *db.VerificationToken) bool {
+		return tok.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.passwordResetTokens, func(_ string, tok *db.PasswordResetToken) bool {
+		return tok.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.oauthAccounts, func(_ uuid.UUID, acc *db.OAuthAccount) bool {
+		return acc.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.totpSecrets, func(_ uuid.UUID, rec *totpSecretRecord) bool {
+		return rec.secret.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TotpUsedCode) bool {
+		return c.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
+		return tok.UserID == id
 	})
 	return nil
 }
@@ -375,7 +422,10 @@ func (u *userStore) Delete(_ context.Context, id uuid.UUID) error {
 
 type sessionStore struct{ s *Store }
 
-func (ss *sessionStore) Create(_ context.Context, session *db.Session) error {
+func (ss *sessionStore) Create(ctx context.Context, session *db.Session) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -397,7 +447,10 @@ func (ss *sessionStore) Create(_ context.Context, session *db.Session) error {
 	return nil
 }
 
-func (ss *sessionStore) GetByID(_ context.Context, id uuid.UUID) (*db.Session, error) {
+func (ss *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	ss.s.mu.RLock()
 	defer ss.s.mu.RUnlock()
 
@@ -408,7 +461,10 @@ func (ss *sessionStore) GetByID(_ context.Context, id uuid.UUID) (*db.Session, e
 	return cloneSession(sess), nil
 }
 
-func (ss *sessionStore) GetByIDHash(_ context.Context, idHash string) (*db.Session, error) {
+func (ss *sessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Session, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	ss.s.mu.RLock()
 	defer ss.s.mu.RUnlock()
 
@@ -420,7 +476,10 @@ func (ss *sessionStore) GetByIDHash(_ context.Context, idHash string) (*db.Sessi
 	return nil, apperrors.ErrNotFound
 }
 
-func (ss *sessionStore) ListByUserID(_ context.Context, userID uuid.UUID) ([]*db.Session, error) {
+func (ss *sessionStore) ListByUserID(ctx context.Context, userID uuid.UUID) ([]*db.Session, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	ss.s.mu.RLock()
 	defer ss.s.mu.RUnlock()
 
@@ -439,7 +498,10 @@ func (ss *sessionStore) ListByUserID(_ context.Context, userID uuid.UUID) ([]*db
 	return out, nil
 }
 
-func (ss *sessionStore) UpdateLastActive(_ context.Context, id uuid.UUID, lastActive time.Time) error {
+func (ss *sessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -449,7 +511,10 @@ func (ss *sessionStore) UpdateLastActive(_ context.Context, id uuid.UUID, lastAc
 	return nil
 }
 
-func (ss *sessionStore) Delete(_ context.Context, id uuid.UUID) error {
+func (ss *sessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -457,7 +522,10 @@ func (ss *sessionStore) Delete(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (ss *sessionStore) DeleteByIDHash(_ context.Context, idHash string) (int64, error) {
+func (ss *sessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -472,7 +540,10 @@ func (ss *sessionStore) DeleteByIDHash(_ context.Context, idHash string) (int64,
 	return count, nil
 }
 
-func (ss *sessionStore) DeleteIfStale(_ context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
+func (ss *sessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -483,7 +554,10 @@ func (ss *sessionStore) DeleteIfStale(_ context.Context, id uuid.UUID, lastActiv
 	return 0, nil
 }
 
-func (ss *sessionStore) DeleteIfStaleByIDHash(_ context.Context, idHash string, lastActive time.Time) (int64, error) {
+func (ss *sessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -498,7 +572,10 @@ func (ss *sessionStore) DeleteIfStaleByIDHash(_ context.Context, idHash string, 
 	return count, nil
 }
 
-func (ss *sessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (ss *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -508,7 +585,10 @@ func (ss *sessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) erro
 	return nil
 }
 
-func (ss *sessionStore) DeleteExpired(_ context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
+func (ss *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -523,7 +603,10 @@ func (ss *sessionStore) DeleteExpired(_ context.Context, now time.Time, idleCuto
 	return count, nil
 }
 
-func (ss *sessionStore) DeleteExpiredByUserID(_ context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+func (ss *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
@@ -537,7 +620,10 @@ func (ss *sessionStore) DeleteExpiredByUserID(_ context.Context, userID uuid.UUI
 
 type verificationTokenStore struct{ s *Store }
 
-func (v *verificationTokenStore) Create(_ context.Context, token *db.VerificationToken) error {
+func (v *verificationTokenStore) Create(ctx context.Context, token *db.VerificationToken) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 
@@ -552,7 +638,10 @@ func (v *verificationTokenStore) Create(_ context.Context, token *db.Verificatio
 	return nil
 }
 
-func (v *verificationTokenStore) GetByTokenHash(_ context.Context, tokenHash []byte) (*db.VerificationToken, error) {
+func (v *verificationTokenStore) GetByTokenHash(ctx context.Context, tokenHash []byte) (*db.VerificationToken, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	v.s.mu.RLock()
 	defer v.s.mu.RUnlock()
 
@@ -563,7 +652,10 @@ func (v *verificationTokenStore) GetByTokenHash(_ context.Context, tokenHash []b
 	return cloneVerificationToken(tok), nil
 }
 
-func (v *verificationTokenStore) Delete(_ context.Context, tokenHash []byte) (int64, error) {
+func (v *verificationTokenStore) Delete(ctx context.Context, tokenHash []byte) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 
@@ -575,7 +667,10 @@ func (v *verificationTokenStore) Delete(_ context.Context, tokenHash []byte) (in
 	return 1, nil
 }
 
-func (v *verificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (v *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 
@@ -589,7 +684,10 @@ func (v *verificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.U
 
 type passwordResetTokenStore struct{ s *Store }
 
-func (p *passwordResetTokenStore) Create(_ context.Context, token *db.PasswordResetToken) error {
+func (p *passwordResetTokenStore) Create(ctx context.Context, token *db.PasswordResetToken) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 
@@ -604,7 +702,10 @@ func (p *passwordResetTokenStore) Create(_ context.Context, token *db.PasswordRe
 	return nil
 }
 
-func (p *passwordResetTokenStore) GetByTokenHash(_ context.Context, tokenHash []byte) (*db.PasswordResetToken, error) {
+func (p *passwordResetTokenStore) GetByTokenHash(ctx context.Context, tokenHash []byte) (*db.PasswordResetToken, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	p.s.mu.RLock()
 	defer p.s.mu.RUnlock()
 
@@ -615,7 +716,10 @@ func (p *passwordResetTokenStore) GetByTokenHash(_ context.Context, tokenHash []
 	return clonePasswordResetToken(tok), nil
 }
 
-func (p *passwordResetTokenStore) Delete(_ context.Context, tokenHash []byte) (int64, error) {
+func (p *passwordResetTokenStore) Delete(ctx context.Context, tokenHash []byte) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 
@@ -627,7 +731,10 @@ func (p *passwordResetTokenStore) Delete(_ context.Context, tokenHash []byte) (i
 	return 1, nil
 }
 
-func (p *passwordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (p *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 
@@ -637,7 +744,10 @@ func (p *passwordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.
 	return nil
 }
 
-func (p *passwordResetTokenStore) ConsumeToken(_ context.Context, tokenHash []byte, now time.Time) (bool, error) {
+func (p *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 
@@ -654,7 +764,10 @@ func (p *passwordResetTokenStore) ConsumeToken(_ context.Context, tokenHash []by
 
 type oauthAccountStore struct{ s *Store }
 
-func (o *oauthAccountStore) Create(_ context.Context, account *db.OAuthAccount) error {
+func (o *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -682,7 +795,10 @@ func (o *oauthAccountStore) Create(_ context.Context, account *db.OAuthAccount) 
 	return nil
 }
 
-func (o *oauthAccountStore) GetByProvider(_ context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
+func (o *oauthAccountStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	o.s.mu.RLock()
 	defer o.s.mu.RUnlock()
 
@@ -696,7 +812,10 @@ func (o *oauthAccountStore) GetByProvider(_ context.Context, providerID, provide
 	return nil, apperrors.ErrNotFound
 }
 
-func (o *oauthAccountStore) GetByUserID(_ context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+func (o *oauthAccountStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	o.s.mu.RLock()
 	defer o.s.mu.RUnlock()
 
@@ -712,7 +831,10 @@ func (o *oauthAccountStore) GetByUserID(_ context.Context, userID uuid.UUID) ([]
 	return out, nil
 }
 
-func (o *oauthAccountStore) UpdateProviderUserID(_ context.Context, id uuid.UUID, providerUserID string) error {
+func (o *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, providerUserID string) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -733,7 +855,10 @@ func (o *oauthAccountStore) UpdateProviderUserID(_ context.Context, id uuid.UUID
 	return nil
 }
 
-func (o *oauthAccountStore) Delete(_ context.Context, id uuid.UUID) error {
+func (o *oauthAccountStore) Delete(ctx context.Context, id uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -741,7 +866,10 @@ func (o *oauthAccountStore) Delete(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (o *oauthAccountStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (o *oauthAccountStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -767,7 +895,10 @@ func applyOAuthAccess(acc *db.OAuthAccount, rec db.OAuthTokenRecord) {
 	acc.UpdatedAt = time.Now().UTC()
 }
 
-func (o *oauthAccountStore) SaveOAuthTokens(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+func (o *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -779,7 +910,10 @@ func (o *oauthAccountStore) SaveOAuthTokens(_ context.Context, id uuid.UUID, rec
 	return nil
 }
 
-func (o *oauthAccountStore) SaveOAuthTokensCAS(_ context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
+func (o *oauthAccountStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	if expectedFingerprint == "" {
 		return false, nil
 	}
@@ -794,7 +928,10 @@ func (o *oauthAccountStore) SaveOAuthTokensCAS(_ context.Context, id uuid.UUID, 
 	return true, nil
 }
 
-func (o *oauthAccountStore) SaveOAuthTokensIfUnset(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+func (o *oauthAccountStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -806,7 +943,10 @@ func (o *oauthAccountStore) SaveOAuthTokensIfUnset(_ context.Context, id uuid.UU
 	return true, nil
 }
 
-func (o *oauthAccountStore) SaveOAuthAccess(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+func (o *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -818,7 +958,10 @@ func (o *oauthAccountStore) SaveOAuthAccess(_ context.Context, id uuid.UUID, rec
 	return nil
 }
 
-func (o *oauthAccountStore) SaveOAuthAccessCAS(_ context.Context, id uuid.UUID, expectedCiphertext string, rec db.OAuthTokenRecord) (bool, error) {
+func (o *oauthAccountStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, expectedCiphertext string, rec db.OAuthTokenRecord) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	o.s.mu.Lock()
 	defer o.s.mu.Unlock()
 
@@ -830,7 +973,10 @@ func (o *oauthAccountStore) SaveOAuthAccessCAS(_ context.Context, id uuid.UUID, 
 	return true, nil
 }
 
-func (o *oauthAccountStore) ClearOAuthRefresh(_ context.Context, id uuid.UUID, expectedFingerprint string) (bool, error) {
+func (o *oauthAccountStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, expectedFingerprint string) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	if expectedFingerprint == "" {
 		return false, nil
 	}
@@ -847,7 +993,10 @@ func (o *oauthAccountStore) ClearOAuthRefresh(_ context.Context, id uuid.UUID, e
 	return true, nil
 }
 
-func (o *oauthAccountStore) SaveOAuthRefreshIfUnset(_ context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+func (o *oauthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	if rec.RefreshTokenFingerprint == "" {
 		return false, nil
 	}
@@ -871,7 +1020,10 @@ func (o *oauthAccountStore) SaveOAuthRefreshIfUnset(_ context.Context, id uuid.U
 
 type totpStore struct{ s *Store }
 
-func (t *totpStore) CreateSecret(_ context.Context, secret *db.TotpSecret) error {
+func (t *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -901,7 +1053,10 @@ func (t *totpStore) CreateSecret(_ context.Context, secret *db.TotpSecret) error
 	return nil
 }
 
-func (t *totpStore) GetSecretByUserID(_ context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	t.s.mu.RLock()
 	defer t.s.mu.RUnlock()
 
@@ -913,7 +1068,10 @@ func (t *totpStore) GetSecretByUserID(_ context.Context, userID uuid.UUID) (*db.
 	return nil, apperrors.ErrNotFound
 }
 
-func (t *totpStore) GetSecretByUserIDForUpdate(_ context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	t.s.mu.RLock()
 	defer t.s.mu.RUnlock()
 
@@ -925,7 +1083,10 @@ func (t *totpStore) GetSecretByUserIDForUpdate(_ context.Context, userID uuid.UU
 	return nil, apperrors.ErrNotFound
 }
 
-func (t *totpStore) ListSecretsForRewrap(_ context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -953,7 +1114,10 @@ func (t *totpStore) ListSecretsForRewrap(_ context.Context, afterID uuid.UUID, l
 	return items, nil
 }
 
-func (t *totpStore) UpdateSecretForRewrap(_ context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error) {
+func (t *totpStore) UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -967,7 +1131,10 @@ func (t *totpStore) UpdateSecretForRewrap(_ context.Context, id uuid.UUID, expec
 	return true, nil
 }
 
-func (t *totpStore) EnableSecret(_ context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+func (t *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -981,7 +1148,10 @@ func (t *totpStore) EnableSecret(_ context.Context, secretID uuid.UUID, backupCo
 	return nil
 }
 
-func (t *totpStore) UpdateBackupCodes(_ context.Context, userID uuid.UUID, backupCodes []string) error {
+func (t *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	rawJSON, err := json.Marshal(backupCodes)
 	if err != nil {
 		return err
@@ -998,7 +1168,10 @@ func (t *totpStore) UpdateBackupCodes(_ context.Context, userID uuid.UUID, backu
 	return nil
 }
 
-func (t *totpStore) UpdateBackupCodesJSON(_ context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+func (t *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1011,7 +1184,10 @@ func (t *totpStore) UpdateBackupCodesJSON(_ context.Context, secretID uuid.UUID,
 	return nil
 }
 
-func (t *totpStore) UpdateBackupCodesCAS(_ context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error) {
+func (t *totpStore) UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	expectedJSON, err := json.Marshal(expectedCodes)
 	if err != nil {
 		return false, err
@@ -1033,7 +1209,10 @@ func (t *totpStore) UpdateBackupCodesCAS(_ context.Context, userID uuid.UUID, ex
 	return false, nil
 }
 
-func (t *totpStore) DeleteSecret(_ context.Context, userID uuid.UUID) error {
+func (t *totpStore) DeleteSecret(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1043,7 +1222,10 @@ func (t *totpStore) DeleteSecret(_ context.Context, userID uuid.UUID) error {
 	return nil
 }
 
-func (t *totpStore) DeleteUnconfirmedSecret(_ context.Context, userID uuid.UUID) error {
+func (t *totpStore) DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1053,7 +1235,10 @@ func (t *totpStore) DeleteUnconfirmedSecret(_ context.Context, userID uuid.UUID)
 	return nil
 }
 
-func (t *totpStore) IsTotpEnabled(_ context.Context, userID uuid.UUID) (bool, error) {
+func (t *totpStore) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	t.s.mu.RLock()
 	defer t.s.mu.RUnlock()
 
@@ -1065,7 +1250,10 @@ func (t *totpStore) IsTotpEnabled(_ context.Context, userID uuid.UUID) (bool, er
 	return false, nil
 }
 
-func (t *totpStore) HasUsedCode(_ context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error) {
+func (t *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	t.s.mu.RLock()
 	defer t.s.mu.RUnlock()
 
@@ -1077,7 +1265,10 @@ func (t *totpStore) HasUsedCode(_ context.Context, userID uuid.UUID, codeHash []
 	return false, nil
 }
 
-func (t *totpStore) RecordUsedCode(_ context.Context, usedCode *db.TotpUsedCode) error {
+func (t *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1096,7 +1287,10 @@ func (t *totpStore) RecordUsedCode(_ context.Context, usedCode *db.TotpUsedCode)
 	return nil
 }
 
-func (t *totpStore) PruneUsedCodes(_ context.Context, userID uuid.UUID, before time.Time) error {
+func (t *totpStore) PruneUsedCodes(ctx context.Context, userID uuid.UUID, before time.Time) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1106,7 +1300,10 @@ func (t *totpStore) PruneUsedCodes(_ context.Context, userID uuid.UUID, before t
 	return nil
 }
 
-func (t *totpStore) CreateTwoFactorToken(_ context.Context, token *db.TwoFactorToken) error {
+func (t *totpStore) CreateTwoFactorToken(ctx context.Context, token *db.TwoFactorToken) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1125,7 +1322,10 @@ func (t *totpStore) CreateTwoFactorToken(_ context.Context, token *db.TwoFactorT
 	return nil
 }
 
-func (t *totpStore) GetTwoFactorToken(_ context.Context, tokenHash []byte) (*db.TwoFactorToken, error) {
+func (t *totpStore) GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*db.TwoFactorToken, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	t.s.mu.RLock()
 	defer t.s.mu.RUnlock()
 
@@ -1137,7 +1337,10 @@ func (t *totpStore) GetTwoFactorToken(_ context.Context, tokenHash []byte) (*db.
 	return nil, apperrors.ErrNotFound
 }
 
-func (t *totpStore) IncrementTwoFactorAttempts(_ context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error) {
+func (t *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1167,7 +1370,10 @@ func (t *totpStore) IncrementTwoFactorAttempts(_ context.Context, tokenHash []by
 	return newAttempts, nil
 }
 
-func (t *totpStore) ConsumeTwoFactorToken(_ context.Context, tokenHash []byte, maxAttempts int, now time.Time) (bool, error) {
+func (t *totpStore) ConsumeTwoFactorToken(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (bool, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, err
+	}
 	if maxAttempts <= 0 {
 		maxAttempts = 5
 	}
@@ -1187,7 +1393,10 @@ func (t *totpStore) ConsumeTwoFactorToken(_ context.Context, tokenHash []byte, m
 	return false, nil
 }
 
-func (t *totpStore) DeleteTwoFactorToken(_ context.Context, id uuid.UUID) (int64, error) {
+func (t *totpStore) DeleteTwoFactorToken(ctx context.Context, id uuid.UUID) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1198,7 +1407,10 @@ func (t *totpStore) DeleteTwoFactorToken(_ context.Context, id uuid.UUID) (int64
 	return 1, nil
 }
 
-func (t *totpStore) DeleteTwoFactorTokensByUserID(_ context.Context, userID uuid.UUID) error {
+func (t *totpStore) DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
@@ -1212,7 +1424,10 @@ func (t *totpStore) DeleteTwoFactorTokensByUserID(_ context.Context, userID uuid
 
 type claimedEmailStore struct{ s *Store }
 
-func (c *claimedEmailStore) Claim(_ context.Context, email string, ownerID uuid.UUID, verified bool) error {
+func (c *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uuid.UUID, verified bool) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	key, err := db.ClaimKey(email)
 	if err != nil {
 		return err
@@ -1246,7 +1461,10 @@ func (c *claimedEmailStore) Claim(_ context.Context, email string, ownerID uuid.
 	return nil
 }
 
-func (c *claimedEmailStore) Get(_ context.Context, email string) (*db.ClaimedEmail, error) {
+func (c *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedEmail, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	key, err := db.ClaimKey(email)
 	if err != nil || key == "" {
 		return nil, apperrors.ErrNotFound
@@ -1261,7 +1479,10 @@ func (c *claimedEmailStore) Get(_ context.Context, email string) (*db.ClaimedEma
 	return cloneClaimedEmail(claim), nil
 }
 
-func (c *claimedEmailStore) Release(_ context.Context, email string, ownerID uuid.UUID) error {
+func (c *claimedEmailStore) Release(ctx context.Context, email string, ownerID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	key := db.NormalizeEmail(email)
 	if key == "" {
 		return nil
@@ -1276,7 +1497,10 @@ func (c *claimedEmailStore) Release(_ context.Context, email string, ownerID uui
 	return nil
 }
 
-func (c *claimedEmailStore) ReleaseByUserID(_ context.Context, ownerID uuid.UUID) error {
+func (c *claimedEmailStore) ReleaseByUserID(ctx context.Context, ownerID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()
 
@@ -1342,4 +1566,32 @@ func (s *Store) CountUserSessions(userID uuid.UUID) int {
 		}
 	}
 	return n
+}
+
+// CountVerificationTokensByUserID returns the number of verification tokens for a user.
+func (s *Store) CountVerificationTokensByUserID(userID uuid.UUID) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	n := 0
+	for _, tok := range s.data.verificationTokens {
+		if tok.UserID == userID {
+			n++
+		}
+	}
+	return n
+}
+
+// CountPasswordResetTokens returns the number of stored password reset tokens.
+func (s *Store) CountPasswordResetTokens() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.data.passwordResetTokens)
+}
+
+// CountClaimedEmails returns the number of stored claimed emails.
+func (s *Store) CountClaimedEmails() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.data.claimedEmails)
 }

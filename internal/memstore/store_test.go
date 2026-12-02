@@ -249,3 +249,106 @@ func TestDeepCopyAndTotpRewrap(t *testing.T) {
 		t.Fatalf("idempotent Close failed: %v", err)
 	}
 }
+
+func TestContextCancellationAndNilContext(t *testing.T) {
+	t.Parallel()
+	s := New()
+
+	// Nil context must not panic and must succeed.
+	//nolint:staticcheck // SA1012: intentionally testing nil context safety
+	if err := s.Users().Create(nil, &db.User{Email: "nilctx@example.com", PasswordHash: "h"}); err != nil {
+		t.Fatalf("Create with nil ctx failed: %v", err)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := s.Users().Create(canceled, &db.User{Email: "c@example.com", PasswordHash: "h"}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("Users.Create: got %v, want context.Canceled", err)
+	}
+	if _, err := s.Users().GetByEmail(canceled, "nilctx@example.com"); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("Users.GetByEmail: got %v, want context.Canceled", err)
+	}
+	if err := s.Sessions().Create(canceled, &db.Session{UserID: uuid.New(), IDHash: "h"}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("Sessions.Create: got %v, want context.Canceled", err)
+	}
+	if err := s.VerificationTokens().Create(canceled, &db.VerificationToken{UserID: uuid.New(), TokenHash: []byte("vt")}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("VerificationTokens.Create: got %v, want context.Canceled", err)
+	}
+	if err := s.PasswordResetTokens().Create(canceled, &db.PasswordResetToken{UserID: uuid.New(), TokenHash: []byte("prt")}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("PasswordResetTokens.Create: got %v, want context.Canceled", err)
+	}
+	if err := s.OAuthAccounts().Create(canceled, &db.OAuthAccount{UserID: uuid.New(), ProviderID: "g", ProviderUserID: "1"}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("OAuthAccounts.Create: got %v, want context.Canceled", err)
+	}
+	if err := s.Totp().CreateSecret(canceled, &db.TotpSecret{UserID: uuid.New()}); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("Totp.CreateSecret: got %v, want context.Canceled", err)
+	}
+	if err := s.ClaimedEmails().Claim(canceled, "c@example.com", uuid.New(), true); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("ClaimedEmails.Claim: got %v, want context.Canceled", err)
+	}
+}
+
+func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+
+	target := &db.User{Email: "target@example.com", PasswordHash: "h"}
+	other := &db.User{Email: "other@example.com", PasswordHash: "h"}
+	if err := s.Users().Create(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Users().Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, u := range []*db.User{target, other} {
+		if err := s.ClaimedEmails().Claim(ctx, u.Email, u.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Sessions().Create(ctx, &db.Session{UserID: u.ID, IDHash: "sess-" + u.ID.String()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.VerificationTokens().Create(ctx, &db.VerificationToken{UserID: u.ID, TokenHash: []byte("vt-" + u.ID.String())}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PasswordResetTokens().Create(ctx, &db.PasswordResetToken{UserID: u.ID, TokenHash: []byte("prt-" + u.ID.String())}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.OAuthAccounts().Create(ctx, &db.OAuthAccount{UserID: u.ID, ProviderID: "google", ProviderUserID: u.ID.String()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Totp().CreateSecret(ctx, &db.TotpSecret{UserID: u.ID, EncryptedSecret: []byte("sec")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: u.ID, CodeHash: []byte("code"), UsedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Totp().CreateTwoFactorToken(ctx, &db.TwoFactorToken{UserID: u.ID, TokenHash: []byte("2fa-" + u.ID.String())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.Users().Delete(ctx, target.ID); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+
+	if s.CountUsers() != 1 || s.CountClaimedEmails() != 1 || s.CountSessions() != 1 || s.CountOAuthAccounts() != 1 || s.CountPasswordResetTokens() != 1 {
+		t.Fatalf("unexpected counts after delete: users=%d claims=%d sessions=%d oauth=%d prt=%d",
+			s.CountUsers(), s.CountClaimedEmails(), s.CountSessions(), s.CountOAuthAccounts(), s.CountPasswordResetTokens())
+	}
+	if s.CountVerificationTokensByUserID(target.ID) != 0 || s.CountVerificationTokensByUserID(other.ID) != 1 {
+		t.Fatalf("unexpected verification token counts: target=%d other=%d",
+			s.CountVerificationTokensByUserID(target.ID), s.CountVerificationTokensByUserID(other.ID))
+	}
+	if _, err := s.Totp().GetSecretByUserID(ctx, target.ID); !apperrors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected target TOTP secret deleted, got %v", err)
+	}
+	if ok, err := s.Totp().HasUsedCode(ctx, target.ID, []byte("code"), time.Time{}); err != nil || ok {
+		t.Fatalf("expected target used code deleted, got ok=%v err=%v", ok, err)
+	}
+	if _, err := s.Totp().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !apperrors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("expected target 2FA token deleted, got %v", err)
+	}
+}
