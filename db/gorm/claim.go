@@ -2,6 +2,7 @@ package gormstore
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 	"time"
 
@@ -65,6 +66,37 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 	}
 	if verified && !claim.Verified {
 		return tx.Model(&db.ClaimedEmail{}).Where("email = ? AND owner_user_id = ?", key, ownerID).Update("verified", true).Error
+	}
+	return nil
+}
+
+// AutoMigrate runs GORM AutoMigrate for models (or all go-auth models when none
+// are provided) and enforces MySQL utf8mb4_bin collation on claimed_emails.email
+// so claim keys remain byte-comparable.
+func AutoMigrate(database *gorm.DB, models ...any) error {
+	if database == nil {
+		return stderrors.New("gormstore: database is nil")
+	}
+	if len(models) == 0 {
+		models = []any{
+			&db.User{},
+			&db.Session{},
+			&db.VerificationToken{},
+			&db.PasswordResetToken{},
+			&db.OAuthAccount{},
+			&db.TotpSecret{},
+			&db.TotpUsedCode{},
+			&db.TwoFactorToken{},
+			&db.ClaimedEmail{},
+		}
+	}
+	if err := database.AutoMigrate(models...); err != nil {
+		return err
+	}
+	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&db.ClaimedEmail{}) {
+		return database.Exec(
+			"ALTER TABLE claimed_emails MODIFY COLUMN email VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL",
+		).Error
 	}
 	return nil
 }

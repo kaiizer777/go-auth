@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,68 @@ import (
 )
 
 const uuidCallbackName = "goauth:generate_uuid"
+
+func assignUUID(v any) {
+	switch m := v.(type) {
+	case *db.User:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.Session:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.OAuthAccount:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TotpSecret:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TotpUsedCode:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TwoFactorToken:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	}
+}
+
+func assignUUIDs(dest any) {
+	if dest == nil {
+		return
+	}
+	rv := reflect.ValueOf(dest)
+	if rv.Kind() == reflect.Ptr {
+		if rv.IsNil() {
+			return
+		}
+		elem := rv.Elem()
+		if elem.Kind() != reflect.Slice && elem.Kind() != reflect.Array {
+			assignUUID(dest)
+			return
+		}
+		rv = elem
+	}
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return
+	}
+	for i := range rv.Len() {
+		item := rv.Index(i)
+		if item.Kind() == reflect.Ptr {
+			if !item.IsNil() {
+				assignUUID(item.Interface())
+			}
+			continue
+		}
+		if item.CanAddr() {
+			assignUUID(item.Addr().Interface())
+		}
+	}
+}
 
 func registerUUIDCallback(database *gorm.DB) {
 	if database == nil {
@@ -27,32 +90,7 @@ func registerUUIDCallback(database *gorm.DB) {
 		if tx.Statement == nil || tx.Statement.Dest == nil {
 			return
 		}
-		switch v := tx.Statement.Dest.(type) {
-		case *db.User:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		case *db.Session:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		case *db.OAuthAccount:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		case *db.TotpSecret:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		case *db.TotpUsedCode:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		case *db.TwoFactorToken:
-			if v.ID == uuid.Nil {
-				v.ID = uuid.New()
-			}
-		}
+		assignUUIDs(tx.Statement.Dest)
 	})
 }
 
@@ -68,6 +106,9 @@ type userStore struct {
 }
 
 func (s *userStore) Create(ctx context.Context, user *db.User) error {
+	if user == nil {
+		return errors.New("gormstore: user is nil")
+	}
 	if user.ID == uuid.Nil {
 		user.ID = uuid.New()
 	}
@@ -103,6 +144,9 @@ func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 }
 
 func (s *userStore) Update(ctx context.Context, user *db.User) error {
+	if user == nil {
+		return errors.New("gormstore: user is nil")
+	}
 	res := s.db.WithContext(ctx).Model(&db.User{}).Where("id = ?", user.ID).Select("*").Omit("id", "created_at").Updates(user)
 	if res.Error != nil {
 		return NormalizeMySQLError(res.Error)
@@ -158,6 +202,9 @@ type sessionStore struct {
 }
 
 func (s *sessionStore) Create(ctx context.Context, session *db.Session) error {
+	if session == nil {
+		return errors.New("gormstore: session is nil")
+	}
 	if session.ID == uuid.Nil {
 		session.ID = uuid.New()
 	}
@@ -284,6 +331,9 @@ type oauthAccountStore struct {
 }
 
 func (s *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount) error {
+	if account == nil {
+		return errors.New("gormstore: oauth account is nil")
+	}
 	if account.ID == uuid.Nil {
 		account.ID = uuid.New()
 	}
@@ -500,6 +550,9 @@ type totpStore struct {
 }
 
 func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+	if secret == nil {
+		return errors.New("gormstore: totp secret is nil")
+	}
 	if secret.ID == uuid.Nil {
 		secret.ID = uuid.New()
 	}
@@ -677,6 +730,9 @@ func (s *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash 
 }
 
 func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+	if usedCode == nil {
+		return errors.New("gormstore: totp used code is nil")
+	}
 	if usedCode.ID == uuid.Nil {
 		usedCode.ID = uuid.New()
 	}
@@ -692,6 +748,9 @@ func (s *totpStore) PruneUsedCodes(ctx context.Context, userID uuid.UUID, before
 }
 
 func (s *totpStore) CreateTwoFactorToken(ctx context.Context, token *db.TwoFactorToken) error {
+	if token == nil {
+		return errors.New("gormstore: two-factor token is nil")
+	}
 	if token.ID == uuid.Nil {
 		token.ID = uuid.New()
 	}
