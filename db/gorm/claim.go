@@ -71,8 +71,8 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 }
 
 // AutoMigrate runs GORM AutoMigrate for models (or all go-auth models when none
-// are provided) and enforces MySQL utf8mb4_bin collation on claimed_emails.email
-// so claim keys remain byte-comparable.
+// are provided), enforces MySQL utf8mb4_bin collation on claimed_emails.email,
+// and ensures the migration-only totp_secrets.secret_kid column exists.
 func AutoMigrate(database *gorm.DB, models ...any) error {
 	if database == nil {
 		return stderrors.New("gormstore: database is nil")
@@ -94,9 +94,18 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 		return err
 	}
 	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&db.ClaimedEmail{}) {
-		return database.Exec(
+		if err := database.Exec(
 			"ALTER TABLE claimed_emails MODIFY COLUMN email VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL",
-		).Error
+		).Error; err != nil {
+			return err
+		}
+	}
+	if database.Migrator().HasTable(&db.TotpSecret{}) && !database.Migrator().HasColumn(&db.TotpSecret{}, "secret_kid") {
+		if err := database.Exec(
+			"ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''",
+		).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }

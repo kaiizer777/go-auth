@@ -37,9 +37,6 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 	if err := gormstore.AutoMigrate(database); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
-	if err := database.Exec("ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''").Error; err != nil {
-		t.Fatalf("add secret_kid: %v", err)
-	}
 
 	store := gormstore.New(database)
 	k1 := testRewrapKeyBase64(0x11)

@@ -3,14 +3,19 @@ package gormstore
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	gormdriver "gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 
 	"github.com/kaiizer777/go-auth/db"
 )
@@ -136,21 +141,100 @@ func TestAutoMigrate_DefaultModels(t *testing.T) {
 		t.Fatal("expected error for nil database")
 	}
 
-	database, err := gormdriver.Open(sqlite.Open("file:automigrate_test?mode=memory&cache=shared"), &gormdriver.Config{
+	dbName := fmt.Sprintf("file:automigrate_%s?mode=memory&cache=shared", uuid.New().String())
+	database, err := gormdriver.Open(sqlite.Open(dbName), &gormdriver.Config{
 		Logger: logger.Discard,
 	})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	sqlDB, err := database.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if closeErr := sqlDB.Close(); closeErr != nil {
+			t.Errorf("close sqlite db: %v", closeErr)
+		}
+	})
+
 	if err := AutoMigrate(database); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
+	}
+	if err := AutoMigrate(database); err != nil {
+		t.Fatalf("AutoMigrate idempotent: %v", err)
 	}
 	if !database.Migrator().HasTable(&db.ClaimedEmail{}) || !database.Migrator().HasTable(&db.User{}) {
 		t.Fatal("expected AutoMigrate to create default tables")
 	}
+	if !database.Migrator().HasColumn(&db.TotpSecret{}, "secret_kid") {
+		t.Fatal("expected AutoMigrate to add totp_secrets.secret_kid")
+	}
+
+	ctx := context.Background()
 	store := New(database)
 	u := &db.User{Email: "am@example.com", PasswordHash: "h", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
-	if err := store.Users().Create(context.Background(), u); err != nil {
+	if err := store.Users().Create(ctx, u); err != nil {
 		t.Fatalf("Users.Create after AutoMigrate: %v", err)
+	}
+
+	v1 := []byte("cipher-v1")
+	sec := &db.TotpSecret{
+		UserID:          u.ID,
+		EncryptedSecret: v1,
+		BackupCodes:     []byte("[]"),
+		Enabled:         true,
+	}
+	if err := store.Totp().CreateSecret(ctx, sec); err != nil {
+		t.Fatalf("CreateSecret after AutoMigrate: %v", err)
+	}
+	rows, err := store.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	if err != nil {
+		t.Fatalf("ListSecretsForRewrap after AutoMigrate: %v", err)
+	}
+	if len(rows) != 1 || rows[0].SecretKid != "" {
+		t.Fatalf("unexpected rewrap rows: %+v", rows)
+	}
+	updated, err := store.Totp().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("cipher-v2"), "k2")
+	if err != nil || !updated {
+		t.Fatalf("UpdateSecretForRewrap after AutoMigrate: updated=%v err=%v", updated, err)
+	}
+}
+
+func TestIndexedByteColumns_DialectTypes(t *testing.T) {
+	t.Parallel()
+	models := []struct {
+		name      string
+		model     any
+		fieldName string
+	}{
+		{"VerificationToken.TokenHash", &db.VerificationToken{}, "TokenHash"},
+		{"PasswordResetToken.TokenHash", &db.PasswordResetToken{}, "TokenHash"},
+		{"TotpUsedCode.CodeHash", &db.TotpUsedCode{}, "CodeHash"},
+		{"TwoFactorToken.TokenHash", &db.TwoFactorToken{}, "TokenHash"},
+	}
+
+	mysqlDialector := mysql.Dialector{}
+	postgresDialector := postgres.Dialector{}
+	cache := &sync.Map{}
+
+	for _, tc := range models {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := schema.Parse(tc.model, cache, schema.NamingStrategy{})
+			if err != nil {
+				t.Fatalf("schema.Parse: %v", err)
+			}
+			field := s.LookUpField(tc.fieldName)
+			if field == nil {
+				t.Fatalf("field %s not found", tc.fieldName)
+			}
+			if got := mysqlDialector.DataTypeOf(field); got != "varbinary(32)" {
+				t.Errorf("mysql DataTypeOf(%s) = %q; want varbinary(32)", tc.name, got)
+			}
+			if got := postgresDialector.DataTypeOf(field); got != "bytea" {
+				t.Errorf("postgres DataTypeOf(%s) = %q; want bytea", tc.name, got)
+			}
+		})
 	}
 }
