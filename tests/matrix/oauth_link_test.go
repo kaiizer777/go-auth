@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/errors"
@@ -132,8 +130,8 @@ func TestMatrix_OAuthLink(t *testing.T) {
 		_, err = store.OAuthAccounts().GetByProvider(ctx, providerID, "", providerUserID)
 		if err == nil {
 			t.Fatal("expected linked OAuth account to be deleted by cascade, but found it")
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, mongo.ErrNoDocuments) {
-			t.Fatalf("expected ErrRecordNotFound for linked OAuth account, got: %v", err)
+		} else if !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound for linked OAuth account, got: %v", err)
 		}
 
 		accounts, err := store.OAuthAccounts().GetByUserID(ctx, user.ID)

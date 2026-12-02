@@ -3,87 +3,40 @@ package handler
 import (
 	"bytes"
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"encoding/base64"
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-
-	"github.com/glebarez/sqlite"
 	"github.com/kaiizer777/go-auth/config"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
-var registerMockOnce sync.Once
-
-type mockDriver struct{}
-
-func (d *mockDriver) Open(name string) (driver.Conn, error) {
-	return &mockConn{healthy: name == "healthy"}, nil
-}
-
-type mockConn struct {
+type pingStore struct {
+	db.Store
 	healthy bool
 }
 
-func (c *mockConn) Prepare(query string) (driver.Stmt, error) {
-	return nil, stderrors.New("not implemented")
-}
-
-func (c *mockConn) Close() error {
-	return nil
-}
-
-func (c *mockConn) Begin() (driver.Tx, error) {
-	return nil, stderrors.New("not implemented")
-}
-
-func (c *mockConn) Ping(ctx context.Context) error {
+func (p *pingStore) Ping(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !c.healthy {
+	if !p.healthy {
 		return stderrors.New("database ping error")
 	}
 	return nil
 }
 
-func newMockGormDB(t *testing.T, healthy bool) *gorm.DB {
-	t.Helper()
-	registerMockOnce.Do(func() {
-		sql.Register("handler_mock_driver", &mockDriver{})
-	})
-	dsn := "unhealthy"
-	if healthy {
-		dsn = "healthy"
-	}
-	sqlDB, err := sql.Open("handler_mock_driver", dsn)
-	if err != nil {
-		t.Fatalf("failed to open mock db: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-	})
-	gormDB, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
-		DisableAutomaticPing: true,
-	})
-	if err != nil {
-		t.Fatalf("failed to open gorm db: %v", err)
-	}
-	return gormDB
+func newTestPingStore(healthy bool) db.Store {
+	return &pingStore{Store: memstore.New(), healthy: healthy}
 }
 
 func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 	cfg := config.DefaultConfig()
-	db := newMockGormDB(t, true)
-	h := New(db, cfg, nil)
+	h := New(cfg, nil, WithStore(newTestPingStore(true)))
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -103,8 +56,7 @@ func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	db := newMockGormDB(t, false)
-	h := New(db, cfg, nil)
+	h := New(cfg, nil, WithStore(newTestPingStore(false)))
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -125,7 +77,7 @@ func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(nil, cfg, nil)
+	h := New(cfg, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -146,8 +98,7 @@ func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 	cfg := config.DefaultConfig()
-	db := newMockGormDB(t, true)
-	h := New(db, cfg, nil)
+	h := New(cfg, nil, WithStore(newTestPingStore(true)))
 
 	req := httptest.NewRequest(http.MethodPost, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -168,7 +119,7 @@ func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 
 func TestNewHandler_NotFound(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(nil, cfg, nil)
+	h := New(cfg, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/non-existent-endpoint", nil)
 	rec := httptest.NewRecorder()
@@ -226,9 +177,8 @@ func TestStandaloneHandlers(t *testing.T) {
 func TestNewHandler_WrapsCORSMiddleware(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.AllowedOrigins = []string{"https://dashboard.example.com"}
-	db := newMockGormDB(t, true)
 
-	h := New(db, cfg, nil)
+	h := New(cfg, nil, WithStore(newTestPingStore(true)))
 
 	// Test GET with Origin
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -297,8 +247,7 @@ func TestResponseInterceptor_JSONContentTypeWithParameters(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_CanceledContext(t *testing.T) {
 	cfg := config.DefaultConfig()
-	db := newMockGormDB(t, true)
-	h := New(db, cfg, nil)
+	h := New(cfg, nil, WithStore(newTestPingStore(true)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -437,8 +386,7 @@ func TestResponseInterceptor_BufferingAndDoubleWrite(t *testing.T) {
 
 func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 	cfg := config.DefaultConfig()
-	db := newMockGormDB(t, true)
-	h := New(db, cfg, nil) // authSvc is nil
+	h := New(cfg, nil, WithStore(newTestPingStore(true))) // authSvc is nil
 
 	// Verify health route works
 	healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -579,13 +527,7 @@ func TestResponseInterceptor_UnwrapAndFlush(t *testing.T) {
 }
 
 func TestHandler_WithStore_MountsSessionAndTOTPRoutes(t *testing.T) {
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableAutomaticPing: true,
-	})
-	if err != nil {
-		t.Fatalf("failed to open sqlite: %v", err)
-	}
-	store := gormstore.New(sqliteDB)
+	store := memstore.New()
 
 	keyring := "k1:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 32))
 	tests := []struct {
@@ -606,7 +548,7 @@ func TestHandler_WithStore_MountsSessionAndTOTPRoutes(t *testing.T) {
 			cfg.TOTP.EncryptionKey = tt.encryptionKey
 			cfg.TOTP.Keyring = tt.keyring
 
-			h := New(nil, cfg, nil, WithStore(store))
+			h := New(cfg, nil, WithStore(store))
 
 			// Verify session route is mounted (should return 401 Unauthorized, not 404)
 			reqSession := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)

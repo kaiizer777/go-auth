@@ -3,60 +3,22 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
 
-func setupSessionTestDB(t *testing.T) *gorm.DB {
+func setupSessionTestStore(t *testing.T) *memstore.Store {
 	t.Helper()
-	dbName := fmt.Sprintf("file:mem_%d_%s?mode=memory&cache=shared", time.Now().UnixNano(), uuid.New().String())
-	database, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{
-		Logger: logger.Discard,
-	})
-	if err != nil {
-		t.Fatalf("failed to open sqlite db: %v", err)
-	}
-
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		id_hash CHAR(64) UNIQUE NOT NULL,
-		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie',
-		ip_address VARCHAR(45) NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT '',
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		last_active_at DATETIME NOT NULL,
-		absolute_expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	`
-	if err := database.Exec(ddl).Error; err != nil {
-		t.Fatalf("failed to create sessions schema: %v", err)
-	}
-
-	return database
+	return memstore.New()
 }
 
 func testSessionConfig() *config.Config {
@@ -66,26 +28,26 @@ func testSessionConfig() *config.Config {
 	return &cfg
 }
 
-func seedSessionTestUser(t *testing.T, database *gorm.DB, userID uuid.UUID) {
+func seedSessionTestUser(t *testing.T, store db.Store, userID uuid.UUID) {
 	t.Helper()
-	if err := database.Create(&db.User{
+	if err := store.Users().Create(context.Background(), &db.User{
 		ID:                userID,
 		Email:             userID.String() + "@seed.example",
 		PasswordHash:      "hash",
 		CredentialVersion: 0,
-	}).Error; err != nil {
+	}); err != nil {
 		t.Fatalf("failed to seed user: %v", err)
 	}
 }
 
 func TestSessionHandler_GetCurrentSession(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess, rawID, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "test-ua")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
@@ -126,10 +88,10 @@ func TestSessionHandler_GetCurrentSession(t *testing.T) {
 }
 
 func TestSessionHandler_GetCurrentSession_MissingContext(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	rec := httptest.NewRecorder()
@@ -141,13 +103,13 @@ func TestSessionHandler_GetCurrentSession_MissingContext(t *testing.T) {
 }
 
 func TestSessionHandler_Logout(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess, rawID, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "test-ua")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
@@ -198,13 +160,13 @@ func TestSessionHandler_Logout(t *testing.T) {
 }
 
 func TestSessionHandler_ListSessions(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess1, rawID1, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "device-1")
 	if err != nil {
 		t.Fatalf("failed to create sess1: %v", err)
@@ -224,7 +186,7 @@ func TestSessionHandler_ListSessions(t *testing.T) {
 		AbsoluteExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-3 * time.Hour),
 	}
-	_ = database.Create(&expiredSess).Error
+	_ = store.Sessions().Create(context.Background(), &expiredSess)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
 	ctx := context.WithValue(req.Context(), contextKeySession, sess1)
@@ -274,18 +236,16 @@ func TestSessionHandler_ListSessions(t *testing.T) {
 		t.Errorf("expected to find both sess1 and sess2 in output")
 	}
 
-	var expiredCount int64
-	database.Model(&db.Session{}).Where("id = ?", expiredSess.ID).Count(&expiredCount)
-	if expiredCount != 0 {
-		t.Errorf("expected expired session to be purged from database, found %d", expiredCount)
+	if _, err := store.Sessions().GetByID(context.Background(), expiredSess.ID); err == nil {
+		t.Errorf("expected expired session to be purged from database")
 	}
 }
 
 func TestSessionHandler_ListSessions_MissingContext(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
 	rec := httptest.NewRecorder()
@@ -297,13 +257,13 @@ func TestSessionHandler_ListSessions_MissingContext(t *testing.T) {
 }
 
 func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	_, rawID1, _ := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "device-1")
 	_, rawID2, _ := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeBearer, "127.0.0.2", "device-2")
 
@@ -328,10 +288,10 @@ func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
 }
 
 func TestSessionHandler_InvalidateAllSessions_MissingContext(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
 	rec := httptest.NewRecorder()
@@ -343,9 +303,9 @@ func TestSessionHandler_InvalidateAllSessions_MissingContext(t *testing.T) {
 }
 
 func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
-	database := setupSessionTestDB(t)
-	sessSvc := session.NewService(database, nil)
-	h := NewSessionHandler(sessSvc, database, nil)
+	store := setupSessionTestStore(t)
+	sessSvc := session.NewServiceWithStore(store, nil)
+	h := NewSessionHandlerWithStore(sessSvc, store, nil)
 
 	if h.cfg == nil {
 		t.Fatalf("expected default config to be set when cfg is nil")
@@ -356,13 +316,13 @@ func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
 }
 
 func TestSessionHandler_RotateSession(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess, rawID, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "device-1")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
@@ -420,13 +380,13 @@ func TestSessionHandler_RotateSession(t *testing.T) {
 }
 
 func TestSessionHandler_RotateSession_CookieNoTokenLeakOnHeaderOrQuery(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess, rawID, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "device-cookie")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
@@ -476,13 +436,13 @@ func TestSessionHandler_RotateSession_CookieNoTokenLeakOnHeaderOrQuery(t *testin
 }
 
 func TestSessionHandler_RotateSession_BearerReturnsToken(t *testing.T) {
-	database := setupSessionTestDB(t)
+	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewService(database, cfg)
-	h := NewSessionHandler(sessSvc, database, cfg)
+	sessSvc := session.NewServiceWithStore(store, cfg)
+	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
-	seedSessionTestUser(t, database, userID)
+	seedSessionTestUser(t, store, userID)
 	sess, rawID, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeBearer, "127.0.0.1", "device-bearer")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
@@ -518,7 +478,7 @@ func TestSessionHandler_RotateSession_BearerReturnsToken(t *testing.T) {
 }
 
 func TestRotateSession_NilSessionService_ReturnsInternalError(t *testing.T) {
-	h := NewSessionHandler(nil, nil, nil)
+	h := NewSessionHandlerWithStore(nil, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
 	ctx := context.WithValue(req.Context(), contextKeyRawID, "0123456789abcdef0123456789abcdef")
 	req = req.WithContext(ctx)
@@ -532,7 +492,7 @@ func TestRotateSession_NilSessionService_ReturnsInternalError(t *testing.T) {
 }
 
 func TestSessionHandler_ListSessions_NilSessionService_ReturnsInternalError(t *testing.T) {
-	h := NewSessionHandler(nil, nil, nil)
+	h := NewSessionHandlerWithStore(nil, nil, nil)
 	req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
 	ctx := context.WithValue(req.Context(), contextKeyUserID, uuid.New())
 	req = req.WithContext(ctx)

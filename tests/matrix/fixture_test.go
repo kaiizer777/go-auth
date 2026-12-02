@@ -170,12 +170,11 @@ func setupSQLiteAdapter(t *testing.T) TestAdapter {
 	}
 
 	cfg := baseConfig()
-	app, err := goauth.NewWithDB(database, cfg)
-	if err != nil {
-		t.Fatalf("goauth.NewWithDB failed for sqlite: %v", err)
-	}
-
 	store := gormstore.New(database)
+	app, err := goauth.NewWithStore(store, cfg)
+	if err != nil {
+		t.Fatalf("goauth.NewWithStore failed for sqlite: %v", err)
+	}
 
 	return TestAdapter{
 		Name:                 "SQLite",
@@ -217,20 +216,19 @@ func setupPostgresAdapter(t *testing.T, pgURL string) (TestAdapter, error) {
 	cfg.DatabaseType = config.DatabaseTypePostgres
 	cfg.DatabaseURL = pgURL
 
-	database, err := db.Connect(cfg)
+	database, err := gormstore.Connect(cfg)
 	if err != nil {
 		return TestAdapter{}, err
 	}
 
-	app, err := goauth.NewWithDB(database, cfg)
+	store := gormstore.New(database)
+	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		if sqlDB, dbErr := database.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
 		return TestAdapter{}, err
 	}
-
-	store := gormstore.New(database)
 
 	return TestAdapter{
 		Name:                 "PostgreSQL",
@@ -252,20 +250,19 @@ func setupMySQLAdapter(t *testing.T, dsn string) (TestAdapter, error) {
 	cfg.DatabaseType = config.DatabaseTypeMySQL
 	cfg.DatabaseURL = dsn
 
-	database, err := db.Connect(cfg)
+	database, err := gormstore.Connect(cfg)
 	if err != nil {
 		return TestAdapter{}, err
 	}
 
-	app, err := goauth.NewWithDB(database, cfg)
+	store := gormstore.New(database)
+	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		if sqlDB, dbErr := database.DB(); dbErr == nil {
 			_ = sqlDB.Close()
 		}
 		return TestAdapter{}, err
 	}
-
-	store := gormstore.New(database)
 
 	return TestAdapter{
 		Name:                 "MySQL",

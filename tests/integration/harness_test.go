@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 const defaultTestDBURL = "postgres://postgres:postgres@localhost:5432/goauth_test?sslmode=disable"
@@ -110,7 +110,7 @@ func testConfig(databaseURL string) config.Config {
 	return cfg
 }
 
-// setupDB initializes a real PostgreSQL database connection via db.Connect (which runs migrations)
+// setupDB initializes a real PostgreSQL database connection via gormstore.Connect (which runs migrations)
 // and returns the GORM handle and resolved config. If PostgreSQL is not reachable, the test is skipped.
 func setupDB(t *testing.T) (*gorm.DB, config.Config) {
 	t.Helper()
@@ -139,7 +139,7 @@ func setupDB(t *testing.T) (*gorm.DB, config.Config) {
 	_ = sqlDB.Close()
 
 	cfg := testConfig(dbURL)
-	database, err := db.Connect(cfg)
+	database, err := gormstore.Connect(cfg)
 	if err != nil {
 		t.Fatalf("failed to connect to test database: %v", err)
 	}

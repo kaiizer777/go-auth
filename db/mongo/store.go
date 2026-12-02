@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -269,7 +268,7 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -284,7 +283,7 @@ func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 		err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update).Decode(&doc)
 		if err != nil {
 			if errors.Is(err, mongo.ErrNoDocuments) {
-				return nil, gorm.ErrRecordNotFound
+				return nil, errors.ErrNotFound
 			}
 			return nil, NormalizeMongoError(err)
 		}
@@ -296,7 +295,7 @@ func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	trimmed := strings.TrimSpace(email)
 	if trimmed == "" {
-		return nil, gorm.ErrRecordNotFound
+		return nil, errors.ErrNotFound
 	}
 	filter := bson.D{{Key: "email", Value: trimmed}}
 	findOpts := options.FindOne().SetCollation(&options.Collation{
@@ -308,7 +307,7 @@ func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), filter, findOpts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -432,7 +431,7 @@ func (s *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, 
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -445,7 +444,7 @@ func (s *sessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Sess
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"id_hash": idHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -580,7 +579,7 @@ func (s *verificationTokenStore) GetByTokenHash(ctx context.Context, tokenHash [
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -627,7 +626,7 @@ func (s *passwordResetTokenStore) GetByTokenHash(ctx context.Context, tokenHash 
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -703,7 +702,7 @@ func (s *oauthAccountStore) GetByProvider(ctx context.Context, providerID, provi
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), filter).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -740,7 +739,7 @@ func (s *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UU
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return gorm.ErrRecordNotFound
+		return errors.ErrNotFound
 	}
 	return nil
 }
@@ -790,7 +789,7 @@ func (s *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, r
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return gorm.ErrRecordNotFound
+		return errors.ErrNotFound
 	}
 	return nil
 }
@@ -832,7 +831,7 @@ func (s *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, r
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return gorm.ErrRecordNotFound
+		return errors.ErrNotFound
 	}
 	return nil
 }
@@ -958,7 +957,7 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -970,7 +969,7 @@ func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -1210,7 +1209,7 @@ func (s *totpStore) GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*d
 	err := s.twoFactorTokens().FindOne(s.store.resolveCtx(ctx), bson.M{"token_hash": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}
@@ -1390,12 +1389,12 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 func (s *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedEmail, error) {
 	key, kerr := db.ClaimKey(email)
 	if kerr != nil || key == "" {
-		return nil, gorm.ErrRecordNotFound
+		return nil, errors.ErrNotFound
 	}
 	var doc ClaimedEmailDoc
 	if err := s.collection().FindOne(s.store.resolveCtx(ctx), claimFilter{ID: key}).Decode(&doc); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, gorm.ErrRecordNotFound
+			return nil, errors.ErrNotFound
 		}
 		return nil, err
 	}

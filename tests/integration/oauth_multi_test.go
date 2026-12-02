@@ -19,6 +19,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/tests/oauthmock"
@@ -149,7 +150,7 @@ func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {
 	// Cross-provider isolation: a provider_user_id from one provider must not
 	// resolve under a different provider_id (guards a provider_id-blind lookup).
 	crossUID := fmt.Sprintf("%s-uid-%d", providers[1], 1000+1)
-	if _, err := store.OAuthAccounts().GetByProvider(ctx, providers[0], "", crossUID); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.OAuthAccounts().GetByProvider(ctx, providers[0], "", crossUID); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("GetByProvider(%q, %q) = mismatched provider pair must not resolve, got err=%v", providers[0], crossUID, err)
 	}
 
@@ -219,7 +220,7 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-integration-test-state-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	sessSvc := session.NewService(database, &cfg)
+	sessSvc := session.NewServiceWithStore(store, &cfg)
 
 	reg := oauth.NewRegistry()
 

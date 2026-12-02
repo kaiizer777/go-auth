@@ -13,14 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	mongostore "github.com/kaiizer777/go-auth/db/mongo"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
@@ -32,7 +28,6 @@ import (
 
 // Auth is the main entry point for the authentication library.
 type Auth struct {
-	db              *gorm.DB
 	store           db.Store
 	cfg             config.Config
 	emailDispatcher *email.AsyncDispatcher
@@ -66,13 +61,6 @@ type Auth struct {
 	closeErr        error
 	closeOnce       sync.Once
 }
-
-var (
-	dbConnectFn    = db.Connect
-	mongoConnectFn = func(cfg config.Config) (db.Store, error) {
-		return mongostore.Connect(cfg)
-	}
-)
 
 // tokenKEKEnvVar is the only place the token keyring environment variable is read.
 const tokenKEKEnvVar = "GOAUTH_TOKEN_KEK"
@@ -110,6 +98,9 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	}
 	if err := requireProviderTokenKEK(&cfg); err != nil {
 		return nil, err
+	}
+	if store == nil {
+		return nil, errors.New(errors.CodeDatabaseError, "store is required", nil)
 	}
 
 	emailHooks := cfg.EmailHooks
@@ -214,7 +205,7 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	if totpLimiter != nil {
 		handlerOpts = append(handlerOpts, handler.WithTotpLimiter(totpLimiter))
 	}
-	h := handler.New(nil, cfg, authSvc, handlerOpts...)
+	h := handler.New(cfg, authSvc, handlerOpts...)
 
 	a := &Auth{
 		store: store,
@@ -262,62 +253,12 @@ func newOAuthProviders(cfg config.OAuthConfig) (map[string]oauth.Provider, error
 	return providers, nil
 }
 
-// NewWithDB initializes Auth using an existing GORM database connection.
-func NewWithDB(database *gorm.DB, cfg config.Config) (*Auth, error) {
-	adapter := gormstore.New(database)
-	a, err := NewWithStore(adapter, cfg)
-	if err != nil {
-		return nil, err
-	}
-	a.db = database
-	return a, nil
-}
-
-// New validates runtime configuration, establishes database connectivity,
-// runs pending migrations, and initializes the HTTP handler chain.
-func New(cfg config.Config) (*Auth, error) {
-	resolveTokenKEK(&cfg)
-	if err := cfg.Validate(); err != nil {
-		return nil, errors.Wrap(err, errors.CodeInvalidConfig, "goauth: invalid configuration")
-	}
-	if err := requireProviderTokenKEK(&cfg); err != nil {
-		return nil, err
-	}
-
-	switch cfg.DatabaseType {
-	case config.DatabaseTypePostgres, "", config.DatabaseTypeMySQL:
-		database, err := dbConnectFn(cfg)
-		if err != nil {
-			return nil, errors.Wrap(err, errors.CodeDatabaseError, "goauth: failed to connect to database")
-		}
-
-		a, err := NewWithDB(database, cfg)
-		if err != nil {
-			if sqlDB, dbErr := database.DB(); dbErr == nil {
-				_ = sqlDB.Close()
-			}
-			return nil, err
-		}
-		return a, nil
-	case config.DatabaseTypeMongo, "mongo":
-		store, err := mongoConnectFn(cfg)
-		if err != nil {
-			return nil, errors.Wrap(err, errors.CodeDatabaseError, "goauth: failed to connect to mongodb")
-		}
-		a, err := NewWithStore(store, cfg)
-		if err != nil {
-			_ = store.Close()
-			return nil, err
-		}
-		return a, nil
-	default:
-		return nil, errors.Wrap(errors.ErrDatabaseUnsupported, errors.CodeDatabaseUnsupported, "unsupported database type: "+string(cfg.DatabaseType))
-	}
-}
-
-// Close terminates the underlying database connection pool and background cleanups.
+// Close terminates the underlying storage connection and background cleanups.
 // It is fully idempotent; subsequent calls return the result of the first close.
 func (a *Auth) Close() error {
+	if a == nil {
+		return nil
+	}
 	a.closeOnce.Do(func() {
 		if a.limiterDone != nil {
 			close(a.limiterDone)
@@ -357,16 +298,6 @@ func (a *Auth) Close() error {
 		if a.store != nil {
 			if err := a.store.Close(); err != nil && a.closeErr == nil {
 				a.closeErr = err
-			}
-		} else if a.db != nil {
-			if sqlDB, err := a.db.DB(); err != nil {
-				if a.closeErr == nil {
-					a.closeErr = errors.New(errors.CodeDatabaseError, "failed to get sql.DB", err)
-				}
-			} else if err := sqlDB.Close(); err != nil {
-				if a.closeErr == nil {
-					a.closeErr = errors.New(errors.CodeDatabaseError, "failed to close database", err)
-				}
 			}
 		}
 	})

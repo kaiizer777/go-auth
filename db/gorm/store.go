@@ -4,22 +4,101 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/kaiizer777/go-auth/db"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
-func lockForUpdate(tx *gorm.DB) *gorm.DB {
-	if tx.Dialector != nil && strings.Contains(strings.ToLower(tx.Name()), "sqlite") {
-		return tx
+const uuidCallbackName = "goauth:generate_uuid"
+
+func assignUUID(v any) {
+	switch m := v.(type) {
+	case *db.User:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.Session:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.OAuthAccount:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TotpSecret:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TotpUsedCode:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
+	case *db.TwoFactorToken:
+		if m != nil && m.ID == uuid.Nil {
+			m.ID = uuid.New()
+		}
 	}
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"})
+}
+
+func assignUUIDs(dest any) {
+	if dest == nil {
+		return
+	}
+	rv := reflect.ValueOf(dest)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return
+		}
+		elem := rv.Elem()
+		if elem.Kind() != reflect.Slice && elem.Kind() != reflect.Array {
+			assignUUID(dest)
+			return
+		}
+		rv = elem
+	}
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return
+	}
+	for i := range rv.Len() {
+		item := rv.Index(i)
+		if item.Kind() == reflect.Pointer {
+			if !item.IsNil() {
+				assignUUID(item.Interface())
+			}
+			continue
+		}
+		if item.CanAddr() {
+			assignUUID(item.Addr().Interface())
+		}
+	}
+}
+
+func registerUUIDCallback(database *gorm.DB) {
+	if database == nil {
+		return
+	}
+	cb := database.Callback().Create()
+	if cb.Get(uuidCallbackName) != nil {
+		return
+	}
+	_ = cb.Before("gorm:create").Register(uuidCallbackName, func(tx *gorm.DB) {
+		if tx.Statement == nil || tx.Statement.Dest == nil {
+			return
+		}
+		assignUUIDs(tx.Statement.Dest)
+	})
+}
+
+func normalizeNotFound(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return apperrors.ErrNotFound
+	}
+	return err
 }
 
 type userStore struct {
@@ -27,9 +106,15 @@ type userStore struct {
 }
 
 func (s *userStore) Create(ctx context.Context, user *db.User) error {
+	if user == nil {
+		return errors.New("gormstore: user is nil")
+	}
+	if user.ID == uuid.Nil {
+		user.ID = uuid.New()
+	}
 	err := s.db.WithContext(ctx).Create(user).Error
 	if err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	return nil
 }
@@ -37,7 +122,7 @@ func (s *userStore) Create(ctx context.Context, user *db.User) error {
 func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	var u db.User
 	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&u).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &u, nil
 }
@@ -45,7 +130,7 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	var u db.User
 	if err := lockForUpdate(s.db.WithContext(ctx)).Where("id = ?", id).First(&u).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &u, nil
 }
@@ -53,18 +138,21 @@ func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	var u db.User
 	if err := s.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", email).First(&u).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &u, nil
 }
 
 func (s *userStore) Update(ctx context.Context, user *db.User) error {
+	if user == nil {
+		return errors.New("gormstore: user is nil")
+	}
 	res := s.db.WithContext(ctx).Model(&db.User{}).Where("id = ?", user.ID).Select("*").Omit("id", "created_at").Updates(user)
 	if res.Error != nil {
-		return db.NormalizeMySQLError(res.Error)
+		return NormalizeMySQLError(res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return apperrors.New(apperrors.CodeUserNotFound, "user not found", gorm.ErrRecordNotFound)
+		return apperrors.New(apperrors.CodeUserNotFound, "user not found", apperrors.ErrNotFound)
 	}
 	return nil
 }
@@ -114,13 +202,19 @@ type sessionStore struct {
 }
 
 func (s *sessionStore) Create(ctx context.Context, session *db.Session) error {
+	if session == nil {
+		return errors.New("gormstore: session is nil")
+	}
+	if session.ID == uuid.Nil {
+		session.ID = uuid.New()
+	}
 	return s.db.WithContext(ctx).Create(session).Error
 }
 
 func (s *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, error) {
 	var sess db.Session
 	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&sess).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &sess, nil
 }
@@ -128,7 +222,7 @@ func (s *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, 
 func (s *sessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Session, error) {
 	var sess db.Session
 	if err := s.db.WithContext(ctx).Where("id_hash = ?", idHash).First(&sess).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &sess, nil
 }
@@ -188,7 +282,7 @@ func (s *verificationTokenStore) Create(ctx context.Context, token *db.Verificat
 func (s *verificationTokenStore) GetByTokenHash(ctx context.Context, tokenHash []byte) (*db.VerificationToken, error) {
 	var tok db.VerificationToken
 	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&tok).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &tok, nil
 }
@@ -213,7 +307,7 @@ func (s *passwordResetTokenStore) Create(ctx context.Context, token *db.Password
 func (s *passwordResetTokenStore) GetByTokenHash(ctx context.Context, tokenHash []byte) (*db.PasswordResetToken, error) {
 	var tok db.PasswordResetToken
 	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&tok).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &tok, nil
 }
@@ -237,9 +331,15 @@ type oauthAccountStore struct {
 }
 
 func (s *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount) error {
+	if account == nil {
+		return errors.New("gormstore: oauth account is nil")
+	}
+	if account.ID == uuid.Nil {
+		account.ID = uuid.New()
+	}
 	err := s.db.WithContext(ctx).Create(account).Error
 	if err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	return nil
 }
@@ -247,7 +347,7 @@ func (s *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount
 func (s *oauthAccountStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	var acc db.OAuthAccount
 	if err := s.db.WithContext(ctx).Where("provider_id = ? AND provider_tenant_id = ? AND provider_user_id = ?", providerID, providerTenantID, providerUserID).First(&acc).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &acc, nil
 }
@@ -265,10 +365,10 @@ func (s *oauthAccountStore) GetByUserID(ctx context.Context, userID uuid.UUID) (
 func (s *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, providerUserID string) error {
 	res := s.db.WithContext(ctx).Model(&db.OAuthAccount{}).Where("id = ?", id).Update("provider_user_id", providerUserID)
 	if err := res.Error; err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+		return apperrors.ErrNotFound
 	}
 	return nil
 }
@@ -298,7 +398,7 @@ func oauthTokenUpdates(rec db.OAuthTokenRecord) map[string]any {
 func (s *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
 	res := s.db.WithContext(ctx).Model(&db.OAuthAccount{}).Where("id = ?", id).Updates(oauthTokenUpdates(rec))
 	if err := res.Error; err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	if res.RowsAffected > 0 {
 		return nil
@@ -309,10 +409,10 @@ func (s *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, r
 	// miss and the caller re-reads the winner's token, which is the same outcome.
 	var exists int64
 	if err := s.db.WithContext(ctx).Model(&db.OAuthAccount{}).Where("id = ?", id).Count(&exists).Error; err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	if exists == 0 {
-		return gorm.ErrRecordNotFound
+		return apperrors.ErrNotFound
 	}
 	return nil
 }
@@ -325,7 +425,7 @@ func (s *oauthAccountStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID
 		Where("id = ? AND refresh_token_fingerprint = ?", id, expectedFingerprint).
 		Updates(oauthTokenUpdates(rec))
 	if err := res.Error; err != nil {
-		return false, db.NormalizeMySQLError(err)
+		return false, NormalizeMySQLError(err)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -335,7 +435,7 @@ func (s *oauthAccountStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.
 		Where("id = ? AND refresh_token_fingerprint = ?", id, "").
 		Updates(oauthTokenUpdates(rec))
 	if err := res.Error; err != nil {
-		return false, db.NormalizeMySQLError(err)
+		return false, NormalizeMySQLError(err)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -354,7 +454,7 @@ func oauthAccessUpdates(rec db.OAuthTokenRecord) map[string]any {
 func (s *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
 	res := s.db.WithContext(ctx).Model(&db.OAuthAccount{}).Where("id = ?", id).Updates(oauthAccessUpdates(rec))
 	if err := res.Error; err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	if res.RowsAffected > 0 {
 		return nil
@@ -363,10 +463,10 @@ func (s *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, r
 	// not prove the account is missing.
 	var exists int64
 	if err := s.db.WithContext(ctx).Model(&db.OAuthAccount{}).Where("id = ?", id).Count(&exists).Error; err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	if exists == 0 {
-		return gorm.ErrRecordNotFound
+		return apperrors.ErrNotFound
 	}
 	return nil
 }
@@ -380,7 +480,7 @@ func (s *oauthAccountStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID
 		Where("id = ? AND access_token_ciphertext = ?", id, expectedCiphertext).
 		Updates(oauthAccessUpdates(rec))
 	if err := res.Error; err != nil {
-		return false, db.NormalizeMySQLError(err)
+		return false, NormalizeMySQLError(err)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -399,7 +499,7 @@ func (s *oauthAccountStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID,
 			"updated_at":                time.Now().UTC(),
 		})
 	if err := res.Error; err != nil {
-		return false, db.NormalizeMySQLError(err)
+		return false, NormalizeMySQLError(err)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -428,7 +528,7 @@ func (s *oauthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid
 			"updated_at":                time.Now().UTC(),
 		})
 	if err := res.Error; err != nil {
-		return false, db.NormalizeMySQLError(err)
+		return false, NormalizeMySQLError(err)
 	}
 	if res.RowsAffected == 0 {
 		return false, nil
@@ -440,7 +540,7 @@ func (s *oauthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid
 		Where("id = ? AND access_token_ciphertext = ?", id, "").
 		Updates(oauthAccessUpdates(rec))
 	if err := access.Error; err != nil {
-		return true, db.NormalizeMySQLError(err)
+		return true, NormalizeMySQLError(err)
 	}
 	return true, nil
 }
@@ -450,9 +550,15 @@ type totpStore struct {
 }
 
 func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+	if secret == nil {
+		return errors.New("gormstore: totp secret is nil")
+	}
+	if secret.ID == uuid.Nil {
+		secret.ID = uuid.New()
+	}
 	err := s.db.WithContext(ctx).Create(secret).Error
 	if err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	return nil
 }
@@ -460,7 +566,7 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) err
 func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
 	var sec db.TotpSecret
 	if err := s.db.WithContext(ctx).Where("user_id = ?", userID).First(&sec).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &sec, nil
 }
@@ -468,7 +574,7 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
 	var sec db.TotpSecret
 	if err := lockForUpdate(s.db.WithContext(ctx)).Where("user_id = ? AND enabled = true", userID).First(&sec).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &sec, nil
 }
@@ -497,7 +603,7 @@ func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 		Limit(limit).
 		Scan(&rows).Error
 	if err != nil {
-		return nil, db.NormalizeMySQLError(err)
+		return nil, NormalizeMySQLError(err)
 	}
 
 	secrets := make([]db.TotpSecretRewrap, 0, len(rows))
@@ -518,7 +624,7 @@ func (s *totpStore) UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, exp
 		newCiphertext, newKid, time.Now().UTC(), id.String(), expectedCiphertext,
 	)
 	if res.Error != nil {
-		return false, db.NormalizeMySQLError(res.Error)
+		return false, NormalizeMySQLError(res.Error)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -624,9 +730,15 @@ func (s *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash 
 }
 
 func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+	if usedCode == nil {
+		return errors.New("gormstore: totp used code is nil")
+	}
+	if usedCode.ID == uuid.Nil {
+		usedCode.ID = uuid.New()
+	}
 	err := s.db.WithContext(ctx).Create(usedCode).Error
 	if err != nil {
-		return db.NormalizeMySQLError(err)
+		return NormalizeMySQLError(err)
 	}
 	return nil
 }
@@ -636,13 +748,19 @@ func (s *totpStore) PruneUsedCodes(ctx context.Context, userID uuid.UUID, before
 }
 
 func (s *totpStore) CreateTwoFactorToken(ctx context.Context, token *db.TwoFactorToken) error {
+	if token == nil {
+		return errors.New("gormstore: two-factor token is nil")
+	}
+	if token.ID == uuid.Nil {
+		token.ID = uuid.New()
+	}
 	return s.db.WithContext(ctx).Create(token).Error
 }
 
 func (s *totpStore) GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*db.TwoFactorToken, error) {
 	var tok db.TwoFactorToken
 	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&tok).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &tok, nil
 }
@@ -712,17 +830,17 @@ type claimedEmailStore struct {
 }
 
 func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uuid.UUID, verified bool) error {
-	return db.ClaimWithin(ctx, s.db, email, ownerID, verified)
+	return ClaimWithin(ctx, s.db, email, ownerID, verified)
 }
 
 func (s *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedEmail, error) {
 	key, kerr := db.ClaimKey(email)
 	if kerr != nil || key == "" {
-		return nil, gorm.ErrRecordNotFound
+		return nil, apperrors.ErrNotFound
 	}
 	var claim db.ClaimedEmail
 	if err := s.db.WithContext(ctx).Where("email = ?", key).First(&claim).Error; err != nil {
-		return nil, err
+		return nil, normalizeNotFound(err)
 	}
 	return &claim, nil
 }
@@ -758,6 +876,7 @@ func New(database *gorm.DB) db.Store {
 	if database == nil {
 		return nil
 	}
+	registerUUIDCallback(database)
 	return &gormStore{
 		db:                 database,
 		users:              &userStore{db: database},

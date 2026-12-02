@@ -12,11 +12,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
@@ -32,20 +30,10 @@ func rotatedKeyring(t *testing.T) string {
 	return testKeyringSpec("k2", 0x42) + "," + legacyKeyID + ":" + base64.StdEncoding.EncodeToString(raw)
 }
 
-func gormstoreOf(t *testing.T, database *gorm.DB) db.Store {
+func seedSecret(t *testing.T, store db.Store, email string, blob []byte, enabled bool) *db.TotpSecret {
 	t.Helper()
 
-	store := gormstore.New(database)
-	if store == nil {
-		t.Fatal("gorm store is nil")
-	}
-	return store
-}
-
-func seedSecret(t *testing.T, database *gorm.DB, store db.Store, email string, blob []byte, enabled bool) *db.TotpSecret {
-	t.Helper()
-
-	user := createTestUser(t, database, email, true)
+	user := createTestUser(t, store, email, true)
 	return seedSecretFor(t, store, user.ID, blob, enabled)
 }
 
@@ -75,25 +63,30 @@ func storedBlob(t *testing.T, store db.Store, userID uuid.UUID) []byte {
 	return record.EncryptedSecret
 }
 
-func storedHint(t *testing.T, database *gorm.DB, secretID uuid.UUID) string {
+func storedHint(t *testing.T, store db.Store, secretID uuid.UUID) string {
 	t.Helper()
 
-	var hint string
-	if err := database.Raw("SELECT secret_kid FROM totp_secrets WHERE id = ?", secretID.String()).Row().Scan(&hint); err != nil {
+	rows, err := store.Totp().ListSecretsForRewrap(context.Background(), uuid.Nil, 1000)
+	if err != nil {
 		t.Fatalf("read secret_kid: %v", err)
 	}
-	return hint
+	for _, r := range rows {
+		if r.ID == secretID {
+			return r.SecretKid
+		}
+	}
+	t.Fatalf("secret %s not found", secretID)
+	return ""
 }
 
 func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
-	enabledRow := seedSecret(t, database, store, "rewrap-enabled@example.com", legacyBlob, true)
-	pendingRow := seedSecret(t, database, store, "rewrap-pending@example.com", readLegacyFixture(t, "legacy_secret_brace.hex"), false)
+	enabledRow := seedSecret(t, store, "rewrap-enabled@example.com", legacyBlob, true)
+	pendingRow := seedSecret(t, store, "rewrap-pending@example.com", readLegacyFixture(t, "legacy_secret_brace.hex"), false)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	rewritten, err := RewrapSecrets(context.Background(), store, cfg, nil)
@@ -114,7 +107,7 @@ func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
 		if !ok || kid != legacyKeyID {
 			t.Fatalf("row %s = (kid %q, envelope %v), want an envelope under %q", row.ID, kid, ok, legacyKeyID)
 		}
-		if hint := storedHint(t, database, row.ID); hint != legacyKeyID {
+		if hint := storedHint(t, store, row.ID); hint != legacyKeyID {
 			t.Errorf("row %s hint = %q, want %q", row.ID, hint, legacyKeyID)
 		}
 		plaintext, err := crypt.Decrypt(row.UserID, blob)
@@ -133,9 +126,8 @@ func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
 func TestRewrapSecrets_IsIdempotent(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
-	row := seedSecret(t, database, store, "rewrap-idempotent@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
+	store := setupTestStore(t)
+	row := seedSecret(t, store, "rewrap-idempotent@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	if _, err := RewrapSecrets(context.Background(), store, cfg, nil); err != nil {
@@ -158,8 +150,7 @@ func TestRewrapSecrets_IsIdempotent(t *testing.T) {
 func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	oldCrypto, err := NewCrypto(config.TOTPConfig{EncryptionKey: validTestHexKey()})
 	if err != nil {
@@ -169,7 +160,7 @@ func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 		t.Fatalf("old active kid = %q", oldCrypto.ActiveKeyID())
 	}
 
-	user := createTestUser(t, database, "rewrap-rotated@example.com", true)
+	user := createTestUser(t, store, "rewrap-rotated@example.com", true)
 	envelope, err := oldCrypto.Encrypt(user.ID, []byte(legacyFixtureSecret))
 	if err != nil {
 		t.Fatalf("seal under retired kid: %v", err)
@@ -221,15 +212,14 @@ func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 func TestRewrapSecrets_SkipsRowsAlreadyOnActiveKid(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
-	user := createTestUser(t, database, "rewrap-skip@example.com", true)
+	user := createTestUser(t, store, "rewrap-skip@example.com", true)
 	sealed, err := crypt.Encrypt(user.ID, []byte(legacyFixtureSecret))
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -251,15 +241,14 @@ func TestRewrapSecrets_SkipsRowsAlreadyOnActiveKid(t *testing.T) {
 func TestRewrapSecrets_CorruptRowClaimingActiveKidAborts(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
-	user := createTestUser(t, database, "rewrap-corrupt-kid@example.com", true)
+	user := createTestUser(t, store, "rewrap-corrupt-kid@example.com", true)
 	sealed, err := crypt.Encrypt(user.ID, []byte(legacyFixtureSecret))
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -320,12 +309,11 @@ func corruptSealedCiphertext(t *testing.T, envelope []byte) []byte {
 func TestRewrapSecrets_UnopenableRowAbortsAndPreservesBytes(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	broken := []byte("not-a-secret-blob")
-	brokenRow := seedSecret(t, database, store, "rewrap-broken@example.com", broken, true)
-	goodRow := seedSecret(t, database, store, "rewrap-good@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
+	brokenRow := seedSecret(t, store, "rewrap-broken@example.com", broken, true)
+	goodRow := seedSecret(t, store, "rewrap-good@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	crypt, err := NewCrypto(cfg)
@@ -357,14 +345,13 @@ func TestRewrapSecrets_UnopenableRowAbortsAndPreservesBytes(t *testing.T) {
 func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	base := gormstoreOf(t, database)
+	base := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
 	rows := []*db.TotpSecret{
-		seedSecret(t, database, base, "rewrap-cancel-1@example.com", legacyBlob, true),
-		seedSecret(t, database, base, "rewrap-cancel-2@example.com", legacyBlob, true),
-		seedSecret(t, database, base, "rewrap-cancel-3@example.com", legacyBlob, true),
+		seedSecret(t, base, "rewrap-cancel-1@example.com", legacyBlob, true),
+		seedSecret(t, base, "rewrap-cancel-2@example.com", legacyBlob, true),
+		seedSecret(t, base, "rewrap-cancel-3@example.com", legacyBlob, true),
 	}
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
@@ -414,10 +401,9 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 func TestRewrapSecrets_CASMissSkips(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	base := gormstoreOf(t, database)
+	base := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
-	row := seedSecret(t, database, base, "rewrap-cas@example.com", legacyBlob, true)
+	row := seedSecret(t, base, "rewrap-cas@example.com", legacyBlob, true)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	rewritten, err := RewrapSecrets(context.Background(), &casMissStore{Store: base}, cfg, nil)
@@ -435,8 +421,7 @@ func TestRewrapSecrets_CASMissSkips(t *testing.T) {
 func TestRewrapSecrets_NoRows(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	rewritten, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
 	if err != nil {
@@ -450,8 +435,7 @@ func TestRewrapSecrets_NoRows(t *testing.T) {
 func TestRewrapSecrets_RequiresConfiguredKeys(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 
 	if _, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{}, nil); !errors.Is(err, apperrors.ErrTOTPEncryptionKeyInvalid) {
 		t.Fatalf("RewrapSecrets without a key error = %v, want ErrTOTPEncryptionKeyInvalid", err)
@@ -461,14 +445,13 @@ func TestRewrapSecrets_RequiresConfiguredKeys(t *testing.T) {
 func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 	t.Parallel()
 
-	database := setupTestDB(t)
-	store := gormstoreOf(t, database)
+	store := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
 	const rows = 4
 	seeded := make([]*db.TotpSecret, 0, rows)
 	for i := 0; i < rows; i++ {
-		seeded = append(seeded, seedSecret(t, database, store, "rewrap-batch-"+uuid.New().String()+"@example.com", legacyBlob, i%2 == 0))
+		seeded = append(seeded, seedSecret(t, store, "rewrap-batch-"+uuid.New().String()+"@example.com", legacyBlob, i%2 == 0))
 	}
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}

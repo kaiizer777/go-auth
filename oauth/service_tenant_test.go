@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
@@ -17,9 +16,9 @@ import (
 
 // loginMicrosoft drives one callback through the real linking decision tree with
 // the given Microsoft identity and returns the minted session.
-func loginMicrosoft(t *testing.T, database *gorm.DB, cfg *config.Config, info *UserInfo) *session.Session {
+func loginMicrosoft(t *testing.T, store db.Store, cfg *config.Config, info *UserInfo) *session.Session {
 	t.Helper()
-	svc := NewService(database, session.NewService(database, cfg),
+	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -40,7 +39,7 @@ func loginMicrosoft(t *testing.T, database *gorm.DB, cfg *config.Config, info *U
 // resolve to two distinct accounts and never cross over.
 func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 	t.Parallel()
-	database := serviceTestDB(t)
+	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
 
 	const sharedSub = "pairwise-shared-sub"
@@ -54,7 +53,7 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 
 	owners := make(map[string]uuid.UUID, len(tenants))
 	for _, tt := range tenants {
-		sess := loginMicrosoft(t, database, cfg, &UserInfo{
+		sess := loginMicrosoft(t, store, cfg, &UserInfo{
 			ProviderID:       "microsoft",
 			ProviderTenantID: tt.tenant,
 			ProviderUserID:   sharedSub,
@@ -67,26 +66,22 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 		t.Fatalf("two tenants presenting sub %q resolved the same account %s", sharedSub, owners["tenant-a"])
 	}
 
-	var links []db.OAuthAccount
-	if err := database.Order("provider_tenant_id").Find(&links).Error; err != nil {
-		t.Fatalf("load links: %v", err)
+	if n := store.CountOAuthAccounts(); n != 2 {
+		t.Fatalf("oauth links = %d; want one per tenant", n)
 	}
-	if len(links) != 2 {
-		t.Fatalf("oauth links = %d; want one per tenant", len(links))
-	}
-	for i, tt := range tenants {
-		link := links[i]
-		if link.ProviderTenantID != tt.tenant || link.ProviderUserID != sharedSub {
-			t.Fatalf("link %d keys on (%q, %q); want (%q, %q)", i, link.ProviderTenantID, link.ProviderUserID, tt.tenant, sharedSub)
+	for _, tt := range tenants {
+		link, err := store.OAuthAccounts().GetByProvider(context.Background(), "microsoft", tt.tenant, sharedSub)
+		if err != nil {
+			t.Fatalf("load link for %q: %v", tt.tenant, err)
 		}
 		if link.UserID != owners[tt.tenant] {
-			t.Fatalf("link %d owner = %s; want %s", i, link.UserID, owners[tt.tenant])
+			t.Fatalf("link %q owner = %s; want %s", tt.tenant, link.UserID, owners[tt.tenant])
 		}
 	}
 
 	// A repeat login must resolve its own tenant's account, not the neighbour's.
 	for _, tt := range tenants {
-		sess := loginMicrosoft(t, database, cfg, &UserInfo{
+		sess := loginMicrosoft(t, store, cfg, &UserInfo{
 			ProviderID:       "microsoft",
 			ProviderTenantID: tt.tenant,
 			ProviderUserID:   sharedSub,
@@ -97,7 +92,7 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 			t.Fatalf("repeat login in %s resolved %s; want %s", tt.tenant, sess.UserID, owners[tt.tenant])
 		}
 	}
-	if n := countRows(t, database, &db.OAuthAccount{}); n != 2 {
+	if n := store.CountOAuthAccounts(); n != 2 {
 		t.Fatalf("oauth links after repeat logins = %d; want 2", n)
 	}
 }
@@ -106,12 +101,13 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 // one tenant must not be reachable, migrated, or signed in from another.
 func TestOIDFallbackIsTenantScoped(t *testing.T) {
 	t.Parallel()
-	database := serviceTestDB(t)
+	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
+	ctx := context.Background()
 
 	const sharedOID = "shared-directory-oid"
 	owner := db.User{ID: uuid.New(), Email: "tenant-a@example.com", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := store.Users().Create(ctx, &owner); err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
 	legacy := db.OAuthAccount{
@@ -123,11 +119,11 @@ func TestOIDFallbackIsTenantScoped(t *testing.T) {
 		Email:            owner.Email,
 		Verified:         true,
 	}
-	if err := database.Create(&legacy).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &legacy); err != nil {
 		t.Fatalf("create legacy link: %v", err)
 	}
 
-	sess := loginMicrosoft(t, database, cfg, &UserInfo{
+	sess := loginMicrosoft(t, store, cfg, &UserInfo{
 		ProviderID:       "microsoft",
 		ProviderTenantID: "tenant-b",
 		ProviderUserID:   "tenant-b-sub",
@@ -139,22 +135,16 @@ func TestOIDFallbackIsTenantScoped(t *testing.T) {
 		t.Fatal("tenant B resolved tenant A's account through the oid fallback")
 	}
 
-	var preserved db.OAuthAccount
-	if err := database.Where("id = ?", legacy.ID).First(&preserved).Error; err != nil {
+	preserved, err := store.GetOAuthAccountByID(legacy.ID)
+	if err != nil {
 		t.Fatalf("load legacy link: %v", err)
 	}
 	if preserved.ProviderUserID != sharedOID || preserved.UserID != owner.ID {
 		t.Fatalf("legacy link mutated to (%q, %s); want (%q, %s)", preserved.ProviderUserID, preserved.UserID, sharedOID, owner.ID)
 	}
 
-	var tenantBLinks int64
-	if err := database.Model(&db.OAuthAccount{}).
-		Where("provider_tenant_id = ? AND provider_user_id = ?", "tenant-b", "tenant-b-sub").
-		Count(&tenantBLinks).Error; err != nil {
-		t.Fatalf("count tenant B links: %v", err)
-	}
-	if tenantBLinks != 1 {
-		t.Fatalf("tenant B links = %d; want its own identity", tenantBLinks)
+	if _, err := store.OAuthAccounts().GetByProvider(ctx, "microsoft", "tenant-b", "tenant-b-sub"); err != nil {
+		t.Fatalf("tenant B link missing (%v); want its own identity", err)
 	}
 }
 
@@ -163,12 +153,13 @@ func TestOIDFallbackIsTenantScoped(t *testing.T) {
 // same-subject row belonging to another tenant.
 func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 	t.Parallel()
-	database := serviceTestDB(t)
+	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
+	ctx := context.Background()
 
 	const sharedSub = "pairwise-shared-sub"
 	owner := db.User{ID: uuid.New(), Email: "tenant-a@example.com", EmailVerified: true}
-	if err := database.Create(&owner).Error; err != nil {
+	if err := store.Users().Create(ctx, &owner); err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
 	trusted := db.OAuthAccount{
@@ -180,11 +171,11 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 		Email:            owner.Email,
 		Verified:         true,
 	}
-	if err := database.Create(&trusted).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &trusted); err != nil {
 		t.Fatalf("create link: %v", err)
 	}
 	tenantBOwner := db.User{ID: uuid.New(), Email: "tenant-b@example.com", EmailVerified: true}
-	if err := database.Create(&tenantBOwner).Error; err != nil {
+	if err := store.Users().Create(ctx, &tenantBOwner); err != nil {
 		t.Fatalf("create tenant B owner: %v", err)
 	}
 	untrustedRow := db.OAuthAccount{
@@ -196,11 +187,11 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 		Email:            tenantBOwner.Email,
 		Verified:         true,
 	}
-	if err := database.Create(&untrustedRow).Error; err != nil {
+	if err := store.OAuthAccounts().Create(ctx, &untrustedRow); err != nil {
 		t.Fatalf("create tenant B link: %v", err)
 	}
 
-	svc := NewService(database, session.NewService(database, cfg), map[string]Provider{"microsoft": &stubProvider{
+	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg), map[string]Provider{"microsoft": &stubProvider{
 		id: "microsoft",
 		info: &UserInfo{
 			ProviderID:       "microsoft",
@@ -215,7 +206,7 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
 	req.AddCookie(cookie)
 
-	sess, _, _, err := svc.HandleCallback(context.Background(), httptest.NewRecorder(), req, "microsoft", "code", state, db.SessionTypeCookie)
+	sess, _, _, err := svc.HandleCallback(ctx, httptest.NewRecorder(), req, "microsoft", "code", state, db.SessionTypeCookie)
 	if sess != nil {
 		t.Fatalf("session issued for an untrusted tenant: %+v", sess)
 	}
@@ -223,23 +214,11 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 		t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 	}
 
-	var evicted int64
-	if err := database.Model(&db.OAuthAccount{}).
-		Where("provider_tenant_id = ? AND provider_user_id = ?", "tenant-b", sharedSub).
-		Count(&evicted).Error; err != nil {
-		t.Fatalf("count tenant B links: %v", err)
-	}
-	if evicted != 0 {
-		t.Fatalf("tenant B links = %d; an untrusted tenant must lose the row it owns", evicted)
+	if _, err := store.OAuthAccounts().GetByProvider(ctx, "microsoft", "tenant-b", sharedSub); err == nil {
+		t.Fatal("tenant B link still exists; an untrusted tenant must lose the row it owns")
 	}
 
-	var survived int64
-	if err := database.Model(&db.OAuthAccount{}).
-		Where("provider_tenant_id = ? AND provider_user_id = ?", "tenant-a", sharedSub).
-		Count(&survived).Error; err != nil {
-		t.Fatalf("count tenant A links: %v", err)
-	}
-	if survived != 1 {
-		t.Fatalf("tenant A links = %d; an untrusted tenant must not delete another tenant's row", survived)
+	if _, err := store.OAuthAccounts().GetByProvider(ctx, "microsoft", "tenant-a", sharedSub); err != nil {
+		t.Fatalf("tenant A link missing (%v); an untrusted tenant must not delete another tenant's row", err)
 	}
 }

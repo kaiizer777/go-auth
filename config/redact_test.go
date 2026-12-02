@@ -31,6 +31,31 @@ func TestRedactMySQLDSN_PasswordsWithNetworkAddressPatterns(t *testing.T) {
 			rawDSN:   "user:p@ss@tcp(host)word@/auth_db",
 			expected: "user:REDACTED@/auth_db",
 		},
+		{
+			name:     "tcp4 network with @ in password",
+			rawDSN:   "user:p@ss@tcp4(internal)word@tcp4(127.0.0.1:3306)/auth_db",
+			expected: "user:REDACTED@tcp4(127.0.0.1:3306)/auth_db",
+		},
+		{
+			name:     "tcp6 network with @ in password",
+			rawDSN:   "user:p@ss@word@tcp6([::1]:3306)/auth_db",
+			expected: "user:REDACTED@tcp6([::1]:3306)/auth_db",
+		},
+		{
+			name:     "unixpacket network",
+			rawDSN:   "user:secret@unixpacket(/var/run/mysqld/mysqld.sock)/auth_db",
+			expected: "user:REDACTED@unixpacket(/var/run/mysqld/mysqld.sock)/auth_db",
+		},
+		{
+			name:     "custom registered network",
+			rawDSN:   "user:secret@cloudsql-mysql(proj:reg:inst)/auth_db?parseTime=true",
+			expected: "user:REDACTED@cloudsql-mysql(proj:reg:inst)/auth_db?parseTime=true",
+		},
+		{
+			name:     "tcp4 with @tcp4 pattern in query param",
+			rawDSN:   "user:p@ss@word@tcp4(127.0.0.1:3306)/auth_db?note=@tcp4(1.2.3.4)&secret=sensitive",
+			expected: "user:REDACTED@tcp4(127.0.0.1:3306)/auth_db?note=@tcp4(1.2.3.4)&secret=REDACTED",
+		},
 	}
 
 	for _, tt := range tests {
@@ -91,5 +116,63 @@ func TestRedactMySQLDSN_QueryParamWithNetworkPattern(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "user:REDACTED@tcp(127.0.0.1:3306)/auth_db") {
 		t.Errorf("network address corrupted: %s", got)
+	}
+}
+
+func TestRedactMySQLDSN_EdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		rawDSN   string
+		want     string
+		wantBool bool
+	}{
+		{
+			name:     "empty string",
+			rawDSN:   "",
+			want:     "",
+			wantBool: false,
+		},
+		{
+			name:     "non-DSN string",
+			rawDSN:   "localhost:3306/auth_db",
+			want:     "localhost:3306/auth_db",
+			wantBool: false,
+		},
+		{
+			name:     "standard user and password with tcp",
+			rawDSN:   "root:s3cr3t@tcp(127.0.0.1:3306)/auth_db?parseTime=true",
+			want:     "root:REDACTED@tcp(127.0.0.1:3306)/auth_db?parseTime=true",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless tcp with secret query param",
+			rawDSN:   "user@tcp(127.0.0.1:3306)/auth_db?secret=topsecret&parseTime=true",
+			want:     "user@tcp(127.0.0.1:3306)/auth_db?secret=REDACTED&parseTime=true",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless unix with secret query param",
+			rawDSN:   "user@unix(/var/run/mysqld/mysqld.sock)/auth_db?token=tok123",
+			want:     "user@unix(/var/run/mysqld/mysqld.sock)/auth_db?token=REDACTED",
+			wantBool: true,
+		},
+		{
+			name:     "passwordless default socket with secret query param",
+			rawDSN:   "user@/auth_db?client_secret=cs123",
+			want:     "user@/auth_db?client_secret=REDACTED",
+			wantBool: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := RedactMySQLDSN(tt.rawDSN)
+			if ok != tt.wantBool || got != tt.want {
+				t.Errorf("RedactMySQLDSN(%q) = (%q, %v), want (%q, %v)", tt.rawDSN, got, ok, tt.want, tt.wantBool)
+			}
+		})
 	}
 }

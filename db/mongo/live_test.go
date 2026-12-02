@@ -16,10 +16,10 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/errors"
 )
 
 // requireMongoURI returns the live MongoDB DSN. The mongodb build tag opts this
@@ -781,11 +781,11 @@ func TestUserStore_Delete_Cascade(t *testing.T) {
 	}
 
 	_, err = store.VerificationTokens().GetByTokenHash(ctx, []byte("vtok_hash_1"))
-	if !stderrors.Is(err, gorm.ErrRecordNotFound) && err == nil {
-		t.Fatal("expected verification token to be deleted by cascade, but found it")
+	if err == nil || !stderrors.Is(err, errors.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after cascade delete, got err = %v", err)
 	}
 
-	if _, err := store.ClaimedEmails().Get(ctx, "link-only@example.com"); !stderrors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := store.ClaimedEmails().Get(ctx, "link-only@example.com"); !stderrors.Is(err, errors.ErrNotFound) {
 		t.Fatalf("claim survived its owner's deletion, err = %v", err)
 	}
 }
@@ -906,7 +906,7 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	}
 
 	// Missing accounts: the unconditional path reports not-found, CAS misses.
-	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, gorm.ErrRecordNotFound) {
+	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, errors.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthTokens = %v; want ErrRecordNotFound", err)
 	}
 	if won, err := oauth.SaveOAuthTokensCAS(ctx, uuid.New(), winner, db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {
@@ -967,7 +967,7 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	if accessOnly.TokenExpiresAt == nil || !accessOnly.TokenExpiresAt.Equal(accessExpiry) {
 		t.Fatalf("access-only expiry = %v; want %v", accessOnly.TokenExpiresAt, accessExpiry)
 	}
-	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, gorm.ErrRecordNotFound) {
+	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, errors.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthAccess = %v; want ErrRecordNotFound", err)
 	}
 	if won, err := oauth.SaveOAuthTokensIfUnset(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {

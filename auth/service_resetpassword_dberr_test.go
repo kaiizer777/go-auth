@@ -18,9 +18,9 @@ import (
 // hash update error in the transaction.
 func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("cheap-gate lookup DB error returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -30,16 +30,14 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("failed to generate token: %v", gerr)
 		}
 
-		if err := database.Exec("DROP TABLE password_reset_tokens").Error; err != nil {
-			t.Fatalf("failed to drop password_reset_tokens: %v", err)
-		}
+		faults.failResetGet = true
 
 		_, err = svc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
 			Token:       rawToken,
 			NewPassword: "BrandNewPassword#2026!",
 		})
 		if err == nil {
-			t.Fatal("expected error on table drop, got nil")
+			t.Fatal("expected error on reset token lookup failure, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
@@ -48,9 +46,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	})
 
 	t.Run("expired token (count>0 path) returns CodeTokenExpired", func(t *testing.T) {
-		database := setupTestDB(t)
+		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -75,14 +73,14 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 		rawBytes, _ := hex.DecodeString(rawToken)
 		tokenHash := sha256.Sum256(rawBytes)
 
-		// Expire the token: cheap gate's time.Now().After(tok.ExpiresAt) fires →
-		// deletes token and returns CodeTokenExpired (count>0 branch).
-		past := time.Now().UTC().Add(-1 * time.Hour)
-		if err := database.Exec(
-			"UPDATE password_reset_tokens SET expires_at = ? WHERE token_hash = ?",
-			past, tokenHash[:],
-		).Error; err != nil {
-			t.Fatalf("failed to expire token: %v", err)
+		tok, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
+		if err != nil {
+			t.Fatalf("failed to get reset token: %v", err)
+		}
+		_, _ = store.PasswordResetTokens().Delete(ctx, tokenHash[:])
+		tok.ExpiresAt = time.Now().UTC().Add(-1 * time.Hour)
+		if err := store.PasswordResetTokens().Create(ctx, tok); err != nil {
+			t.Fatalf("failed to re-create expired token: %v", err)
 		}
 
 		_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{
@@ -99,9 +97,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	})
 
 	t.Run("consumed token (count==0 path) returns CodeInvalidToken", func(t *testing.T) {
-		database := setupTestDB(t)
+		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -131,8 +129,7 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("first ResetPassword failed: %v", err)
 		}
 
-		// Second attempt: cheap-gate First() finds no row → CodeInvalidToken
-		// (observable outcome of concurrent token consumption / count==0 path).
+		// Second attempt: token is gone -> CodeInvalidToken.
 		_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{
 			Token:       rawToken,
 			NewPassword: "AnotherNewPassword#2026!",
@@ -147,9 +144,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	})
 
 	t.Run("password hash update error in transaction returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -171,19 +168,14 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("RequestPasswordReset failed: %v", err)
 		}
 
-		// Drop users table: cheap-gate First() on password_reset_tokens succeeds,
-		// transaction DELETE on password_reset_tokens succeeds (RowsAffected>0),
-		// then UPDATE on users fails → wrapped CodeDatabaseError.
-		if err := database.Exec("DROP TABLE users").Error; err != nil {
-			t.Fatalf("failed to drop users table: %v", err)
-		}
+		faults.failUserUpdatePassword = true
 
 		_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{
 			Token:       rawToken,
 			NewPassword: "BrandNewPassword#2026!",
 		})
 		if err == nil {
-			t.Fatal("expected error when users table is dropped, got nil")
+			t.Fatal("expected error when password update fails, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {

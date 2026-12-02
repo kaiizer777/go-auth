@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -26,7 +26,7 @@ import (
 func TestInitiateFlowRequiresTokenSealer(t *testing.T) {
 	cfg := serviceTestConfig()
 	cfg.OAuth.TokenKEK = ""
-	svc := NewService(serviceTestDB(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, cfg)
+	svc := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, cfg)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
@@ -48,7 +48,7 @@ func TestHandleCallbackRequiresTokenSealer(t *testing.T) {
 
 	noKEK := serviceTestConfig()
 	noKEK.OAuth.TokenKEK = ""
-	bare := NewService(database, session.NewService(database, noKEK), map[string]Provider{"google": stub}, noKEK)
+	bare := NewServiceWithStore(database, session.NewServiceWithStore(database, noKEK), map[string]Provider{"google": stub}, noKEK)
 
 	rec, req := callbackRequest(state, cookie)
 	_, _, _, err := bare.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -122,13 +122,13 @@ func tokenTestSealer(t *testing.T) *crypto.TokenSealer {
 	return crypto.NewTokenSealer(ring)
 }
 
-func loadTokenLink(t *testing.T, database *gorm.DB, providerUserID string) db.OAuthAccount {
+func loadTokenLink(t *testing.T, store *memstore.Store, providerUserID string) db.OAuthAccount {
 	t.Helper()
-	var link db.OAuthAccount
-	if err := database.Where("provider_id = ? AND provider_user_id = ?", "google", providerUserID).First(&link).Error; err != nil {
+	link, err := store.OAuthAccounts().GetByProvider(context.Background(), "google", "", providerUserID)
+	if err != nil {
 		t.Fatalf("load link: %v", err)
 	}
-	return link
+	return *link
 }
 
 // openStoredGrant decrypts with the row's own persisted provider id and id: a
@@ -189,10 +189,10 @@ func TestTokenPersistence(t *testing.T) {
 		})
 		stub.token = tokenTestGrant()
 		owner := db.User{ID: uuid.New(), Email: "owner@work.example", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
-		_, rawSession, err := session.NewService(database, cfg).
+		_, rawSession, err := session.NewServiceWithStore(database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -423,7 +423,7 @@ func TestTokenPersistence(t *testing.T) {
 		svc := rawSvc.(*service)
 		const addr = "raced-pending@example.com"
 		pending := db.User{ID: uuid.New(), Email: addr}
-		if err := database.Create(&pending).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &pending); err != nil {
 			t.Fatalf("seed pending user: %v", err)
 		}
 		winner := db.OAuthAccount{ID: uuid.New(), UserID: pending.ID, ProviderID: "google",
@@ -433,7 +433,7 @@ func TestTokenPersistence(t *testing.T) {
 			t.Fatalf("seal winner grant: %v", err)
 		}
 		applyTokenRecord(&winner, rec)
-		if err := database.Create(&winner).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &winner); err != nil {
 			t.Fatalf("seed winner link: %v", err)
 		}
 
@@ -454,7 +454,7 @@ func TestTokenPersistence(t *testing.T) {
 		svc := rawSvc.(*service)
 		const addr = "raced-stored@example.com"
 		pending := db.User{ID: uuid.New(), Email: addr}
-		if err := database.Create(&pending).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &pending); err != nil {
 			t.Fatalf("seed pending user: %v", err)
 		}
 		winner := db.OAuthAccount{ID: uuid.New(), UserID: pending.ID, ProviderID: "google",
@@ -465,7 +465,7 @@ func TestTokenPersistence(t *testing.T) {
 			t.Fatalf("seal winner grant: %v", err)
 		}
 		applyTokenRecord(&winner, rec)
-		if err := database.Create(&winner).Error; err != nil {
+		if err := database.OAuthAccounts().Create(context.Background(), &winner); err != nil {
 			t.Fatalf("seed winner link: %v", err)
 		}
 
@@ -484,7 +484,7 @@ func TestTokenPersistence(t *testing.T) {
 		})
 		stub.token = tokenTestGrant()
 		owner := db.User{ID: uuid.New(), Email: "merged@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&owner).Error; err != nil {
+		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
 
@@ -595,16 +595,14 @@ func TestTokenPersistence(t *testing.T) {
 		runCallback(t, svc, cfg)
 		link := loadTokenLink(t, database, "sub-123")
 
-		var raw struct {
-			Access  string `gorm:"column:access_token_ciphertext"`
-			Refresh string `gorm:"column:refresh_token_ciphertext"`
+		storedAccount, err := database.GetOAuthAccountByID(link.ID)
+		if err != nil {
+			t.Fatalf("read stored account: %v", err)
 		}
-		if err := database.Raw(
-			"SELECT access_token_ciphertext, refresh_token_ciphertext FROM oauth_accounts WHERE id = ?",
-			link.ID.String()).Scan(&raw).Error; err != nil {
-			t.Fatalf("read raw columns: %v", err)
-		}
-		for name, stored := range map[string]string{"access": raw.Access, "refresh": raw.Refresh} {
+		for name, stored := range map[string]string{
+			"access":  storedAccount.AccessTokenCiphertext,
+			"refresh": storedAccount.RefreshTokenCiphertext,
+		} {
 			if stored == "" {
 				t.Fatalf("%s column is empty", name)
 			}

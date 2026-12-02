@@ -7,10 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/oauth"
 )
 
@@ -39,47 +37,6 @@ func validatedOAuthConfig(t *testing.T, mutate func(*config.Config)) config.Conf
 		t.Fatalf("Validate = %v", err)
 	}
 	return cfg
-}
-
-func openTestSQLite(t *testing.T) *gorm.DB {
-	t.Helper()
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableAutomaticPing: true})
-	if err != nil {
-		t.Fatalf("failed to open sqlite: %v", err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, dbErr := sqliteDB.DB(); dbErr == nil {
-			_ = sqlDB.Close()
-		}
-	})
-
-	ddl := `
-	CREATE TABLE IF NOT EXISTS users (
-		id TEXT PRIMARY KEY,
-		email TEXT UNIQUE NOT NULL,
-		password_hash TEXT NOT NULL,
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		email_verified INTEGER NOT NULL DEFAULT 0,
-		created_at DATETIME,
-		updated_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS sessions (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		id_hash CHAR(64) UNIQUE NOT NULL,
-		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie',
-		ip_address VARCHAR(45) NOT NULL DEFAULT '',
-		user_agent TEXT NOT NULL DEFAULT '',
-		credential_version INTEGER NOT NULL DEFAULT 0,
-		last_active_at DATETIME NOT NULL,
-		absolute_expires_at DATETIME NOT NULL,
-		created_at DATETIME
-	);
-	`
-	if err := sqliteDB.Exec(ddl).Error; err != nil {
-		t.Fatalf("failed to execute sqlite ddl: %v", err)
-	}
-	return sqliteDB
 }
 
 func microsoftAuthority(t *testing.T, p oauth.Provider) string {
@@ -278,9 +235,9 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 			t.Fatalf("unmarshal config: %v", err)
 		}
 
-		a, err := NewWithDB(openTestSQLite(t), cfg)
+		a, err := NewWithStore(memstore.New(), cfg)
 		if err != nil {
-			t.Fatalf("NewWithDB = %v", err)
+			t.Fatalf("NewWithStore = %v", err)
 		}
 		defer func() { _ = a.Close() }()
 
@@ -387,9 +344,9 @@ func TestNewWithDB_RegistersTypedOAuthProviders(t *testing.T) {
 		RedirectURI:    "https://auth.example.com/auth/oauth/microsoft/callback",
 	}
 
-	a, err := NewWithDB(openTestSQLite(t), cfg)
+	a, err := NewWithStore(memstore.New(), cfg)
 	if err != nil {
-		t.Fatalf("NewWithDB = %v", err)
+		t.Fatalf("NewWithStore = %v", err)
 	}
 	defer func() { _ = a.Close() }()
 

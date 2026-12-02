@@ -25,6 +25,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/totp"
 )
@@ -136,9 +137,9 @@ func setupTotpSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goa
 		fn(&cfg)
 	}
 
-	app, err := goauth.NewWithDB(database, cfg)
+	app, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.NewWithDB failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = app.Close()

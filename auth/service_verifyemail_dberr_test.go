@@ -14,9 +14,9 @@ import (
 // and RowsAffected==0 (concurrent token consumption).
 func TestService_VerifyEmail_DBErrors(t *testing.T) {
 	t.Run("token lookup DB error returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -26,13 +26,11 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 			t.Fatalf("failed to generate token: %v", gerr)
 		}
 
-		if err := database.Exec("DROP TABLE verification_tokens").Error; err != nil {
-			t.Fatalf("failed to drop verification_tokens: %v", err)
-		}
+		faults.failVerifyGet = true
 
 		_, err = svc.VerifyEmail(context.Background(), db.VerifyEmailRequest{Token: rawToken})
 		if err == nil {
-			t.Fatal("expected error on table drop, got nil")
+			t.Fatal("expected error on token lookup failure, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
@@ -41,9 +39,9 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 	})
 
 	t.Run("user update DB error returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -58,15 +56,11 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 			t.Fatalf("signup failed: %v", err)
 		}
 
-		// Drop users so the UPDATE email_verified call inside the transaction fails.
-		// The token still exists, so First() finds it, Delete succeeds, then Update fails.
-		if err := database.Exec("DROP TABLE users").Error; err != nil {
-			t.Fatalf("failed to drop users table: %v", err)
-		}
+		faults.failUserSetEmailVerified = true
 
 		_, err = svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken})
 		if err == nil {
-			t.Fatal("expected error when users table is dropped, got nil")
+			t.Fatal("expected error when user email_verified update fails, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
@@ -75,9 +69,9 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 	})
 
 	t.Run("RowsAffected==0 on delete returns CodeInvalidToken (token pre-consumed)", func(t *testing.T) {
-		database := setupTestDB(t)
+		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -97,8 +91,7 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 			t.Fatalf("first VerifyEmail failed unexpectedly: %v", verr)
 		}
 
-		// Second attempt: token is gone → CodeInvalidToken (observable outcome of
-		// concurrent token consumption / RowsAffected==0 path).
+		// Second attempt: token is gone -> CodeInvalidToken.
 		_, err = svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken})
 		if err == nil {
 			t.Fatal("expected CodeInvalidToken on replay, got nil")

@@ -1,4 +1,4 @@
-package db
+package gormstore
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"github.com/kaiizer777/go-auth/db"
 )
 
 // claimBackfillBatchSize is the number of source rows read per page and written
@@ -103,14 +105,14 @@ type claimRow struct {
 }
 
 func loadUserClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, error) {
-	var users []User
+	var users []db.User
 	if err := tx.Select("id", "email", "email_verified").
 		Where("id > ?", cursor).Order("id ASC").Limit(limit).Find(&users).Error; err != nil {
 		return nil, err
 	}
 	rows := make([]claimRow, 0, len(users))
 	for _, user := range users {
-		key, kerr := ClaimKey(user.Email)
+		key, kerr := db.ClaimKey(user.Email)
 		rows = append(rows, claimRow{
 			id:       user.ID,
 			owner:    user.ID,
@@ -123,14 +125,14 @@ func loadUserClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, er
 }
 
 func loadLinkClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, error) {
-	var links []OAuthAccount
+	var links []db.OAuthAccount
 	if err := tx.Select("id", "user_id", "email", "verified").
 		Where("id > ?", cursor).Order("id ASC").Limit(limit).Find(&links).Error; err != nil {
 		return nil, err
 	}
 	rows := make([]claimRow, 0, len(links))
 	for _, link := range links {
-		key, kerr := ClaimKey(link.Email)
+		key, kerr := db.ClaimKey(link.Email)
 		rows = append(rows, claimRow{
 			id:       link.ID,
 			owner:    link.UserID,
@@ -219,12 +221,12 @@ func applyClaimPage(ctx context.Context, tx *gorm.DB, page []claimRow) (ClaimBac
 
 	// One read for the page, so every conflict is reported and nothing is written
 	// when one exists.
-	var existing []ClaimedEmail
+	var existing []db.ClaimedEmail
 	if err := tx.Select("email", "owner_user_id", "verified").
 		Where("email IN ?", keys).Find(&existing).Error; err != nil {
 		return ClaimBackfillResult{}, err
 	}
-	existingByKey := make(map[string]ClaimedEmail, len(existing))
+	existingByKey := make(map[string]db.ClaimedEmail, len(existing))
 	for _, claim := range existing {
 		key := string(claim.Email)
 		existingByKey[key] = claim

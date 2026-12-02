@@ -25,6 +25,7 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
@@ -94,9 +95,10 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	store := gormstore.New(database)
+	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	for _, m := range mocks {
 		t.Cleanup(m.Close)
@@ -105,10 +107,12 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	for id, m := range mocks {
 		providers[id] = m
 	}
-	sessionSvc := session.NewService(database, &cfg)
-	oauthSvc := oauth.NewService(database, sessionSvc, providers, &cfg)
-	h := handler.New(database, cfg, authSvc,
+	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	h := handler.New(cfg, authSvc,
+		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthService(oauthSvc, providers),
 	)
 	return h, database, cfg
@@ -338,9 +342,9 @@ func TestOAuthSecurity_OAuthOnlyLoginDummyHashCost(t *testing.T) {
 
 func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email, pass string) db.User {
 	t.Helper()
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, gormstore.New(database), cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New: %v", err)
+		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	user, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
 	if err != nil {
@@ -431,7 +435,8 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		database, cfg := secServiceDB(t)
 		stub := oauthmock.New("google", "sub-x", "x@example.com", true)
 		defer stub.Close()
-		svc := oauth.NewService(database, session.NewService(database, &cfg),
+		store := gormstore.New(database)
+		svc := oauth.NewServiceWithStore(store, session.NewServiceWithStore(store, &cfg),
 			map[string]oauth.Provider{"google": stub}, &cfg)
 
 		expiredCfg := cfg

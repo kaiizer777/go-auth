@@ -12,14 +12,15 @@ import (
 
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 func TestInvalidateAllUserSessions_BumpsVersion_Postgres(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 
@@ -74,9 +75,9 @@ func TestInvalidateAllUserSessions_BumpsVersion_Postgres(t *testing.T) {
 func TestInvalidateAllUserSessions_RaceWithRotate_Postgres(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 

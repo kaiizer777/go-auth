@@ -22,6 +22,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -63,18 +64,20 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 		fn(&cfg)
 	}
 
-	authSvc, err := auth.New(cfg, database, cfg.EmailHooks)
+	store := gormstore.New(database)
+	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
-		t.Fatalf("auth.New failed: %v", err)
+		t.Fatalf("auth.NewWithStore failed: %v", err)
 	}
-	sessionSvc := session.NewService(database, &cfg)
+	sessionSvc := session.NewServiceWithStore(store, &cfg)
 
 	reg := oauth.NewRegistry()
-	store := gormstore.New(database)
 	oauthSvc := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
 
-	oauthHandler := handler.New(database, cfg, authSvc,
+	oauthHandler := handler.New(cfg, authSvc,
+		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
 		handler.WithOAuthService(oauthSvc, nil),
 	)
@@ -769,7 +772,8 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			Update("token_expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
 			t.Fatalf("expire x link: %v", err)
 		}
-		accessor := oauth.NewServiceWithRegistry(gormstore.New(dbConn), session.NewService(dbConn, &cfg), *pReg, &cfg)
+		store := gormstore.New(dbConn)
+		accessor := oauth.NewServiceWithRegistry(store, session.NewServiceWithStore(store, &cfg), *pReg, &cfg)
 		refreshedAt := time.Now()
 		token, err := accessor.LinkedAccountToken(context.Background(), seededUser.ID, "x")
 		if err != nil {
@@ -1064,7 +1068,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatalf("delete user failed: %v", err)
 		}
 
-		if _, err := store.Users().GetByID(ctx, u.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, err := store.Users().GetByID(ctx, u.ID); !errors.Is(err, apperrors.ErrNotFound) {
 			t.Fatalf("expected user to be gone, got err=%v", err)
 		}
 		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 0 {
@@ -1461,9 +1465,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		// Once password signup claims the address, the unverified link is deleted.
-		authSvc, err := auth.New(cfg, dbConn, cfg.EmailHooks)
+		authSvc, err := auth.NewWithStore(cfg, gormstore.New(dbConn), cfg.EmailHooks)
 		if err != nil {
-			t.Fatalf("auth.New: %v", err)
+			t.Fatalf("auth.NewWithStore: %v", err)
 		}
 		if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
 			t.Fatalf("password signup: %v", err)

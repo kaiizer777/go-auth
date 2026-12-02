@@ -4,9 +4,6 @@ import (
 	stderrors "errors"
 	"testing"
 
-	"github.com/go-sql-driver/mysql"
-	"gorm.io/gorm"
-
 	"github.com/kaiizer777/go-auth/errors"
 )
 
@@ -22,24 +19,14 @@ func TestIsUniqueViolation_MySQL(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "gorm ErrDuplicatedKey",
-			err:  gorm.ErrDuplicatedKey,
+			name: "ErrDuplicateKey domain error",
+			err:  errors.ErrDuplicateKey,
 			want: true,
 		},
 		{
 			name: "ErrOAuthAccountAlreadyLinked domain error",
 			err:  errors.ErrOAuthAccountAlreadyLinked,
 			want: true,
-		},
-		{
-			name: "mysql 1062 driver error",
-			err:  &mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'provider-123' for key 'uq_oauth_accounts_provider_uid'"},
-			want: true,
-		},
-		{
-			name: "mysql other error number",
-			err:  &mysql.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax"},
-			want: false,
 		},
 		{
 			name: "raw error containing 1062",

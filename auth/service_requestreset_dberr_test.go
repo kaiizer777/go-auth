@@ -13,22 +13,20 @@ import (
 // and token creation.
 func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 	t.Run("user lookup DB error returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
-		if err := database.Exec("DROP TABLE users").Error; err != nil {
-			t.Fatalf("failed to drop users table: %v", err)
-		}
+		faults.failUserGetByEmail = true
 
 		_, err = svc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{
 			Email: "anyone@example.com",
 		})
 		if err == nil {
-			t.Fatal("expected error on users table drop, got nil")
+			t.Fatal("expected error on user lookup failure, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
@@ -37,9 +35,9 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 	})
 
 	t.Run("token create DB error returns CodeDatabaseError", func(t *testing.T) {
-		database := setupTestDB(t)
+		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := New(cfg, database, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, email.Hooks{})
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -54,16 +52,13 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 			t.Fatalf("signup failed: %v", err)
 		}
 
-		// Drop the reset tokens table so Create(&resetToken) fails.
-		if err := database.Exec("DROP TABLE password_reset_tokens").Error; err != nil {
-			t.Fatalf("failed to drop password_reset_tokens: %v", err)
-		}
+		faults.failResetCreate = true
 
 		_, err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 			Email: "tokcreateerr@example.com",
 		})
 		if err == nil {
-			t.Fatal("expected error on password_reset_tokens drop, got nil")
+			t.Fatal("expected error on reset token create failure, got nil")
 		}
 		var appErr *errors.Error
 		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {

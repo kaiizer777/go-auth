@@ -22,6 +22,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 // newMigrator creates a golang-migrate instance backed by embedded migrations and pgx driver.
@@ -49,7 +50,7 @@ func newMigrator(t *testing.T, dbURL string) (*migrate.Migrate, *sql.DB) {
 		t.Fatalf("failed to init postgres driver: %v", err)
 	}
 
-	srcDriver, err := iofs.New(db.MigrationsFS(), "migrations")
+	srcDriver, err := iofs.New(gormstore.MigrationsFS(), "migrations")
 	if err != nil {
 		_ = driver.Close()
 		_ = sqlDB.Close()

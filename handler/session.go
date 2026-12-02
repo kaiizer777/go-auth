@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
@@ -19,22 +17,8 @@ import (
 // SessionHandler exposes HTTP endpoints for session querying and revocation.
 type SessionHandler struct {
 	sessionSvc session.Service
-	db         *gorm.DB
 	store      db.Store
 	cfg        *config.Config
-}
-
-// NewSessionHandler constructs a concrete SessionHandler.
-func NewSessionHandler(sessionSvc session.Service, gormDB *gorm.DB, cfg *config.Config) *SessionHandler {
-	if cfg == nil {
-		defaultCfg := config.DefaultConfig()
-		cfg = &defaultCfg
-	}
-	return &SessionHandler{
-		sessionSvc: sessionSvc,
-		db:         gormDB,
-		cfg:        cfg,
-	}
 }
 
 // NewSessionHandlerWithStore constructs a concrete SessionHandler backed by a db.Store.

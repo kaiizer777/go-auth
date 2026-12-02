@@ -17,6 +17,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/totp"
@@ -103,7 +104,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 		AttemptWindow:        5 * time.Minute,
 	}
 	limiter := ratelimit.NewLimiter(time.Minute, 10)
-	svc := totp.NewService(database, cfg, limiter, nil)
+	svc := totp.NewServiceWithStore(gormstore.New(database), cfg, limiter, nil)
 
 	ctx := context.Background()
 

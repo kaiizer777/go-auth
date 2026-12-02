@@ -13,9 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	apperrors "github.com/kaiizer777/go-auth/errors"
-	"gorm.io/gorm"
 )
 
 // Service defines session management operations.
@@ -44,14 +42,6 @@ func NewServiceWithStore(store db.Store, cfg *config.Config) Service {
 		cfg = &defaultCfg
 	}
 	return &service{store: store, cfg: cfg}
-}
-
-// NewService constructs a concrete session Service backed by a GORM DB.
-func NewService(gormDB *gorm.DB, cfg *config.Config) Service {
-	if gormDB == nil {
-		panic("session: nil gorm.DB")
-	}
-	return NewServiceWithStore(gormstore.New(gormDB), cfg)
 }
 
 // generateRawID creates a cryptographically random 128-bit session ID.
@@ -116,7 +106,7 @@ func (s *service) CreateSession(
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		user, uerr := txStore.Users().GetByIDForUpdate(ctx, userID)
 		if uerr != nil {
-			if errors.Is(uerr, gorm.ErrRecordNotFound) || errors.Is(uerr, apperrors.ErrUserNotFound) {
+			if errors.Is(uerr, apperrors.ErrNotFound) || errors.Is(uerr, apperrors.ErrUserNotFound) {
 				slog.InfoContext(ctx, "session_invalidated",
 					"user_id", userID.String(),
 					"reason", "missing_user_at_mint",
@@ -165,7 +155,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 
 	record, err := s.store.Sessions().GetByIDHash(ctx, idHash)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, apperrors.ErrSessionInvalid
 		}
 		return nil, apperrors.New(apperrors.CodeInternalError, "failed to query session", err)
@@ -173,7 +163,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 
 	user, uerr := s.store.Users().GetByID(ctx, record.UserID)
 	if uerr != nil {
-		if errors.Is(uerr, gorm.ErrRecordNotFound) {
+		if errors.Is(uerr, apperrors.ErrNotFound) {
 			_ = s.store.Sessions().Delete(ctx, record.ID)
 			slog.InfoContext(ctx, "session_invalidated",
 				"user_id", record.UserID.String(),
@@ -203,7 +193,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 		if affected == 0 {
 			reloaded, err := s.store.Sessions().GetByID(ctx, record.ID)
 			if err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
+				if errors.Is(err, apperrors.ErrNotFound) {
 					return nil, apperrors.ErrSessionExpired
 				}
 				return nil, apperrors.New(apperrors.CodeInternalError, "failed to reload session", err)
@@ -311,7 +301,7 @@ func (s *service) RotateSession(
 	oldHash := hashID(oldRawID)
 	oldRecord, err := s.store.Sessions().GetByIDHash(ctx, oldHash)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperrors.ErrNotFound) {
 			return nil, "", apperrors.ErrSessionInvalid
 		}
 		return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to rotate session", err)
@@ -326,7 +316,7 @@ func (s *service) RotateSession(
 		if affected == 0 {
 			reloaded, err := s.store.Sessions().GetByIDHash(ctx, oldHash)
 			if err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
+				if errors.Is(err, apperrors.ErrNotFound) {
 					return nil, "", apperrors.ErrSessionExpired
 				}
 				return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to reload session", err)
@@ -377,7 +367,7 @@ func (s *service) RotateSession(
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		user, uerr := txStore.Users().GetByIDForUpdate(ctx, oldRecord.UserID)
 		if uerr != nil {
-			if errors.Is(uerr, gorm.ErrRecordNotFound) {
+			if errors.Is(uerr, apperrors.ErrNotFound) {
 				_, _ = txStore.Sessions().DeleteByIDHash(ctx, oldHash)
 				slog.InfoContext(ctx, "session_invalidated",
 					"user_id", oldRecord.UserID.String(),

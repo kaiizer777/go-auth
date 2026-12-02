@@ -1,4 +1,4 @@
-package db
+package gormstore
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/kaiizer777/go-auth/db"
 )
 
 // wantPageSize mirrors the documented page size (500 rows per page). It is a
@@ -58,9 +60,10 @@ func setupClaimBackfillDBWithCounter(t *testing.T) (*gorm.DB, *claimPageCounter)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := database.AutoMigrate(&User{}, &OAuthAccount{}, &ClaimedEmail{}); err != nil {
+	if err := database.AutoMigrate(&db.User{}, &db.OAuthAccount{}, &db.ClaimedEmail{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
+	registerUUIDCallback(database)
 	return database, counter
 }
 
@@ -73,9 +76,9 @@ func claimTestID(i int) uuid.UUID {
 // seedLegacyUser inserts a row without the store, standing in for an address
 // written before the claim table existed: its case and padding are whatever the
 // caller supplied.
-func seedLegacyUser(t *testing.T, database *gorm.DB, id uuid.UUID, email string, verified bool) User {
+func seedLegacyUser(t *testing.T, database *gorm.DB, id uuid.UUID, email string, verified bool) db.User {
 	t.Helper()
-	user := User{ID: id, Email: email, EmailVerified: verified}
+	user := db.User{ID: id, Email: email, EmailVerified: verified}
 	if err := database.Create(&user).Error; err != nil {
 		t.Fatalf("seed user %q: %v", email, err)
 	}
@@ -85,7 +88,7 @@ func seedLegacyUser(t *testing.T, database *gorm.DB, id uuid.UUID, email string,
 // seedLegacyLink inserts a provider row whose address is not its owner's own.
 func seedLegacyLink(t *testing.T, database *gorm.DB, id, userID uuid.UUID, email string, verified bool) {
 	t.Helper()
-	link := OAuthAccount{
+	link := db.OAuthAccount{
 		ID:             id,
 		UserID:         userID,
 		ProviderID:     "google",
@@ -98,10 +101,10 @@ func seedLegacyLink(t *testing.T, database *gorm.DB, id, userID uuid.UUID, email
 	}
 }
 
-func loadClaim(t *testing.T, database *gorm.DB, email string) *ClaimedEmail {
+func loadClaim(t *testing.T, database *gorm.DB, email string) *db.ClaimedEmail {
 	t.Helper()
-	var claim ClaimedEmail
-	if err := database.Where("email = ?", NormalizeEmail(email)).First(&claim).Error; err != nil {
+	var claim db.ClaimedEmail
+	if err := database.Where("email = ?", db.NormalizeEmail(email)).First(&claim).Error; err != nil {
 		t.Fatalf("load claim %q: %v", email, err)
 	}
 	return &claim
@@ -110,7 +113,7 @@ func loadClaim(t *testing.T, database *gorm.DB, email string) *ClaimedEmail {
 func countClaims(t *testing.T, database *gorm.DB) int64 {
 	t.Helper()
 	var claims int64
-	if err := database.Model(&ClaimedEmail{}).Count(&claims).Error; err != nil {
+	if err := database.Model(&db.ClaimedEmail{}).Count(&claims).Error; err != nil {
 		t.Fatalf("count claims: %v", err)
 	}
 	return claims
@@ -151,7 +154,7 @@ func TestBackfillClaimedEmails_WritesTheApplicationKey(t *testing.T) {
 		}
 	}
 	// The stored key is the application's key, not the raw column value.
-	var rows []ClaimedEmail
+	var rows []db.ClaimedEmail
 	if err := database.Order("email").Find(&rows).Error; err != nil {
 		t.Fatalf("load claims: %v", err)
 	}
@@ -181,16 +184,16 @@ func TestBackfillClaimedEmails_PagesAcrossBatches(t *testing.T) {
 	ctx := context.Background()
 
 	const rows = 2*wantPageSize + 5
-	users := make([]User, 0, rows)
-	links := make([]OAuthAccount, 0, rows)
+	users := make([]db.User, 0, rows)
+	links := make([]db.OAuthAccount, 0, rows)
 	for i := 0; i < rows; i++ {
-		users = append(users, User{
-			ID:    claimTestID(i),
+		users = append(users, db.User{
+			ID:    claimTestID(i + 1),
 			Email: fmt.Sprintf("user%04d@example.com", i),
 		})
-		links = append(links, OAuthAccount{
-			ID:             claimTestID(i),
-			UserID:         claimTestID(i),
+		links = append(links, db.OAuthAccount{
+			ID:             claimTestID(i + 1),
+			UserID:         claimTestID(i + 1),
 			ProviderID:     "google",
 			ProviderUserID: fmt.Sprintf("sub-%04d", i),
 			Email:          fmt.Sprintf("alias%04d@example.com", i),
@@ -222,10 +225,10 @@ func TestBackfillClaimedEmails_PagesAcrossBatches(t *testing.T) {
 		t.Fatalf("claim rows = %d; want %d", got, 2*rows)
 	}
 	// A row from the last page of each source is present, so paging reached the end.
-	if claim := loadClaim(t, database, fmt.Sprintf("user%04d@example.com", rows-1)); claim.OwnerUserID != claimTestID(rows-1) {
+	if claim := loadClaim(t, database, fmt.Sprintf("user%04d@example.com", rows-1)); claim.OwnerUserID != claimTestID(rows) {
 		t.Fatalf("last user page claim owner = %v", claim.OwnerUserID)
 	}
-	if claim := loadClaim(t, database, fmt.Sprintf("alias%04d@example.com", rows-1)); claim.OwnerUserID != claimTestID(rows-1) {
+	if claim := loadClaim(t, database, fmt.Sprintf("alias%04d@example.com", rows-1)); claim.OwnerUserID != claimTestID(rows) {
 		t.Fatalf("last link page claim owner = %v", claim.OwnerUserID)
 	}
 
@@ -249,10 +252,10 @@ func TestBackfillClaimedEmails_MidRunFailureWritesNothingAtTheBatchBoundary(t *t
 	ctx := context.Background()
 
 	const rows = 2*wantPageSize + 5
-	users := make([]User, 0, rows)
+	users := make([]db.User, 0, rows)
 	for i := 0; i < rows; i++ {
-		users = append(users, User{
-			ID:    claimTestID(i),
+		users = append(users, db.User{
+			ID:    claimTestID(i + 1),
 			Email: fmt.Sprintf("user%04d@example.com", i),
 		})
 	}
@@ -277,7 +280,7 @@ func TestBackfillClaimedEmails_MidRunFailureWritesNothingAtTheBatchBoundary(t *t
 		t.Fatalf("claim rows after the failed run = %d; want the first page only (%d)", got, wantPageSize)
 	}
 	var boomClaims int64
-	if err := database.Model(&ClaimedEmail{}).Where("email = ?", boom).Count(&boomClaims).Error; err != nil {
+	if err := database.Model(&db.ClaimedEmail{}).Where("email = ?", boom).Count(&boomClaims).Error; err != nil {
 		t.Fatalf("count boom claim: %v", err)
 	}
 	if boomClaims != 0 {
@@ -352,14 +355,14 @@ func TestBackfillClaimedEmails_AbortsOnInPageOwnerConflict(t *testing.T) {
 		}
 	}
 	var written int64
-	if cerr := database.Model(&ClaimedEmail{}).Where("email = ?", "shared@example.com").Count(&written).Error; cerr != nil {
+	if cerr := database.Model(&db.ClaimedEmail{}).Where("email = ?", "shared@example.com").Count(&written).Error; cerr != nil {
 		t.Fatalf("count claims: %v", cerr)
 	}
 	if written != 0 {
 		t.Fatalf("claim rows for the conflicting address = %d; want none", written)
 	}
 	// Neither holder is overwritten: the users page still owns its own addresses.
-	for _, owner := range []User{first, second} {
+	for _, owner := range []db.User{first, second} {
 		claim := loadClaim(t, database, owner.Email)
 		if claim.OwnerUserID != owner.ID {
 			t.Errorf("claim for %q owner = %v; want %v", owner.Email, claim.OwnerUserID, owner.ID)
@@ -422,7 +425,7 @@ func TestBackfillClaimedEmails_CountsUnclaimableAddresses(t *testing.T) {
 	}
 	loadClaim(t, database, good.Email)
 	var bad int64
-	if err := database.Model(&ClaimedEmail{}).Where("email = ?", "not-an-address").Count(&bad).Error; err != nil {
+	if err := database.Model(&db.ClaimedEmail{}).Where("email = ?", "not-an-address").Count(&bad).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if bad != 0 {

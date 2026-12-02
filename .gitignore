@@ -31,3 +31,7 @@ vendor/
 # Operating System Files
 .DS_Store
 Thumbs.db
+
+# Local Go workspace files (use go.work.example as template)
+go.work
+go.work.sum

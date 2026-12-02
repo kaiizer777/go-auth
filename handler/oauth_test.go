@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -65,42 +64,25 @@ func oauthTestConfig() config.Config {
 	return cfg
 }
 
-func oauthTestEnv(t *testing.T, info *oauth.UserInfo, opts ...Option) (*gorm.DB, http.Handler) {
+func oauthTestEnv(t *testing.T, info *oauth.UserInfo, opts ...Option) (*memstore.Store, http.Handler) {
 	t.Helper()
-	database := setupTestDB(t)
-	if err := database.Exec(`CREATE TABLE IF NOT EXISTS oauth_accounts (
-		id TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		provider_id VARCHAR(32) NOT NULL,
-		provider_tenant_id VARCHAR(64) NOT NULL,
-		provider_user_id VARCHAR(255) NOT NULL,
-		email VARCHAR(255) NOT NULL,
-		verified INTEGER NOT NULL DEFAULT 0,
-		access_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_ciphertext TEXT NOT NULL DEFAULT '',
-		refresh_token_fingerprint CHAR(64) NOT NULL DEFAULT '',
-		token_expires_at DATETIME,
-		token_scope TEXT NOT NULL DEFAULT '',
-		created_at DATETIME,
-		updated_at DATETIME
-	)`).Error; err != nil {
-		t.Fatalf("create oauth_accounts: %v", err)
-	}
+	store := setupTestStore(t)
 	cfg := oauthTestConfig()
 	stub := &stubOAuthProvider{id: "google", info: info}
 	appleInfo := *info
 	appleInfo.ProviderID = "apple"
 	appleStub := &stubOAuthProvider{id: "apple", info: &appleInfo}
 	providers := map[string]oauth.Provider{"google": stub, "apple": appleStub}
-	sessionSvc := session.NewService(database, &cfg)
-	oauthSvc := oauth.NewService(database, sessionSvc, providers, &cfg)
+	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
 	args := []Option{
+		WithStore(store),
 		WithSessionService(sessionSvc),
 		WithOAuthService(oauthSvc, providers),
 	}
 	args = append(args, opts...)
-	h := New(database, cfg, nil, args...)
-	return database, h
+	h := New(cfg, nil, args...)
+	return store, h
 }
 
 // attachBrowserCookies forwards initiate cookies the way a browser would: Lax
@@ -206,32 +188,32 @@ func TestOAuthInitiateRoute(t *testing.T) {
 
 	t.Run("attached provider map dispatches", func(t *testing.T) {
 		cfg := oauthTestConfig()
-		database := setupTestDB(t)
+		store := setupTestStore(t)
 		custom := &stubOAuthProvider{id: "custom-map", info: &oauth.UserInfo{
 			ProviderID: "custom-map", ProviderUserID: "map-sub", Email: "map@example.com", EmailVerified: true}}
 		providers := map[string]oauth.Provider{"custom-map": custom}
-		oauthSvc := oauth.NewService(database, session.NewService(database, &cfg), providers, &cfg)
-		h := New(database, cfg, nil, WithOAuthService(oauthSvc, providers))
+		oauthSvc := oauth.NewServiceWithStore(store, session.NewServiceWithStore(store, &cfg), providers, &cfg)
+		h := New(cfg, nil, WithStore(store), WithOAuthService(oauthSvc, providers))
 		driveInitiate(t, h, "/auth/oauth/custom-map")
 	})
 
 	t.Run("attached registry dispatches dynamic providers", func(t *testing.T) {
 		cfg := oauthTestConfig()
-		database := setupTestDB(t)
+		store := setupTestStore(t)
 		reg := oauth.NewRegistry()
 		if err := reg.Register(&stubOAuthProvider{id: "custom-idp", info: &oauth.UserInfo{
 			ProviderID: "custom-idp", ProviderUserID: "reg-sub", Email: "reg@example.com", EmailVerified: true}}); err != nil {
 			t.Fatalf("register provider: %v", err)
 		}
-		oauthSvc := oauth.NewServiceWithRegistry(gormstore.New(database), session.NewService(database, &cfg), reg, &cfg)
-		h := New(database, cfg, nil, WithOAuthRegistry(oauthSvc, reg))
+		oauthSvc := oauth.NewServiceWithRegistry(store, session.NewServiceWithStore(store, &cfg), reg, &cfg)
+		h := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		driveInitiate(t, h, "/auth/oauth/custom-idp")
 	})
 
 	t.Run("attached providers without a service report the wiring bug", func(t *testing.T) {
 		cfg := oauthTestConfig()
 		providers := map[string]oauth.Provider{"google": &stubOAuthProvider{id: "google"}}
-		h := New(nil, cfg, nil, WithOAuthService(nil, providers))
+		h := New(cfg, nil, WithOAuthService(nil, providers))
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -265,7 +247,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 	}
 
 	t.Run("tampered state 403s without touching DB", func(t *testing.T) {
-		database, h := oauthTestEnv(t, callbackInfo())
+		store, h := oauthTestEnv(t, callbackInfo())
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state+"-bad", nil)
 		req.AddCookie(stateCookie(t, cookies))
@@ -277,14 +259,16 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if code := decodeErrCode(t, rec); code != errors.CodeOAuthStateInvalid {
 			t.Fatalf("code = %s; want OAUTH_STATE_INVALID", code)
 		}
-		var n int64
-		if err := database.Model(&db.User{}).Count(&n).Error; err != nil || n != 0 {
-			t.Fatalf("users = %d, err = %v; want 0", n, err)
+		if _, err := store.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-1"); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("unexpected oauth link created: err = %v", err)
+		}
+		if _, err := store.Users().GetByEmail(context.Background(), "jane@example.com"); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("unexpected user created: err = %v", err)
 		}
 	})
 
 	t.Run("unverified email registers unverified user", func(t *testing.T) {
-		database, h := oauthTestEnv(t,
+		store, h := oauthTestEnv(t,
 			&oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-9", Email: "new@example.com"})
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
@@ -294,34 +278,31 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusFound {
 			t.Fatalf("status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 		}
-		var user db.User
-		if err := database.Where("email = ?", "new@example.com").First(&user).Error; err != nil {
+		user, err := store.Users().GetByEmail(context.Background(), "new@example.com")
+		if err != nil {
 			t.Fatalf("load user: %v", err)
 		}
 		if user.EmailVerified {
 			t.Fatal("user EmailVerified = true; want false")
 		}
-		var links, sessions int64
-		if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil || links != 1 {
-			t.Fatalf("links = %d, err = %v; want 1 unverified link", links, err)
+		links, err := store.OAuthAccounts().GetByUserID(context.Background(), user.ID)
+		if err != nil || len(links) != 1 {
+			t.Fatalf("links = %d, err = %v; want 1 unverified link", len(links), err)
 		}
-		var link db.OAuthAccount
-		if err := database.First(&link).Error; err != nil {
-			t.Fatalf("load link: %v", err)
-		}
-		if link.Verified {
+		if links[0].Verified {
 			t.Fatal("link Verified = true; want false for an unattested address")
 		}
-		if err := database.Model(&db.Session{}).Count(&sessions).Error; err != nil || sessions != 1 {
-			t.Fatalf("sessions = %d, err = %v; want 1", sessions, err)
+		sessions, err := store.Sessions().ListByUserID(context.Background(), user.ID)
+		if err != nil || len(sessions) != 1 {
+			t.Fatalf("sessions = %d, err = %v; want 1", len(sessions), err)
 		}
 	})
 
 	t.Run("unverified email cannot merge into existing account", func(t *testing.T) {
-		database, h := oauthTestEnv(t,
+		store, h := oauthTestEnv(t,
 			&oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-10", Email: "victim@example.com"})
 		victim := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&victim).Error; err != nil {
+		if err := store.Users().Create(context.Background(), &victim); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
@@ -335,17 +316,14 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if code := decodeErrCode(t, rec); code != errors.CodeOAuthEmailUnverified {
 			t.Fatalf("code = %s; want OAUTH_EMAIL_UNVERIFIED", code)
 		}
-		for _, m := range []struct {
-			model any
-			want  int64
-		}{{&db.User{}, 1}, {&db.OAuthAccount{}, 0}, {&db.Session{}, 0}} {
-			var n int64
-			if err := database.Model(m.model).Count(&n).Error; err != nil || n != m.want {
-				t.Fatalf("model %T count = %d, err = %v; want %d", m.model, n, err, m.want)
-			}
+		if links, err := store.OAuthAccounts().GetByUserID(context.Background(), victim.ID); err != nil || len(links) != 0 {
+			t.Fatalf("links = %d, err = %v; want 0", len(links), err)
 		}
-		var after db.User
-		if err := database.Where("id = ?", victim.ID).First(&after).Error; err != nil {
+		if sessions, err := store.Sessions().ListByUserID(context.Background(), victim.ID); err != nil || len(sessions) != 0 {
+			t.Fatalf("sessions = %d, err = %v; want 0", len(sessions), err)
+		}
+		after, err := store.Users().GetByID(context.Background(), victim.ID)
+		if err != nil {
 			t.Fatalf("victim missing: %v", err)
 		}
 		if after.PasswordHash != "hash" || !after.EmailVerified {
@@ -354,7 +332,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 	})
 
 	t.Run("verified email creates user then 302s", func(t *testing.T) {
-		database, h := oauthTestEnv(t, callbackInfo())
+		store, h := oauthTestEnv(t, callbackInfo())
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
 		req.AddCookie(stateCookie(t, cookies))
@@ -366,12 +344,8 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if loc := rec.Header().Get("Location"); loc != "/" {
 			t.Fatalf("Location = %q; want /", loc)
 		}
-		var users int64
-		if err := database.Model(&db.User{}).Count(&users).Error; err != nil || users != 1 {
-			t.Fatalf("users = %d, err = %v; want 1", users, err)
-		}
-		var user db.User
-		if err := database.First(&user).Error; err != nil {
+		user, err := store.Users().GetByEmail(context.Background(), "jane@example.com")
+		if err != nil {
 			t.Fatalf("load user: %v", err)
 		}
 		if !user.EmailVerified || user.PasswordHash != "" {
@@ -380,9 +354,9 @@ func TestOAuthCallbackRoute(t *testing.T) {
 	})
 
 	t.Run("verified email links existing user without dup", func(t *testing.T) {
-		database, h := oauthTestEnv(t, callbackInfo())
+		store, h := oauthTestEnv(t, callbackInfo())
 		existing := db.User{ID: uuid.New(), Email: "jane@example.com", PasswordHash: "hash", EmailVerified: true}
-		if err := database.Create(&existing).Error; err != nil {
+		if err := store.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
@@ -393,18 +367,14 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusFound {
 			t.Fatalf("status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 		}
-		var users int64
-		if err := database.Model(&db.User{}).Count(&users).Error; err != nil || users != 1 {
-			t.Fatalf("users = %d, err = %v; want 1", users, err)
-		}
-		var links int64
-		if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil || links != 1 {
-			t.Fatalf("links = %d, err = %v; want 1", links, err)
+		links, err := store.OAuthAccounts().GetByUserID(context.Background(), existing.ID)
+		if err != nil || len(links) != 1 {
+			t.Fatalf("links = %d, err = %v; want 1", len(links), err)
 		}
 	})
 
 	t.Run("repeat login reuses link with fresh session", func(t *testing.T) {
-		database, h := oauthTestEnv(t, callbackInfo())
+		store, h := oauthTestEnv(t, callbackInfo())
 		for i := 0; i < 2; i++ {
 			state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
@@ -415,12 +385,14 @@ func TestOAuthCallbackRoute(t *testing.T) {
 				t.Fatalf("login %d: status = %d (%s)", i, rec.Code, rec.Body.String())
 			}
 		}
-		var users, links, sessions int64
-		_ = database.Model(&db.User{}).Count(&users)
-		_ = database.Model(&db.OAuthAccount{}).Count(&links)
-		_ = database.Model(&db.Session{}).Count(&sessions)
-		if users != 1 || links != 1 || sessions != 2 {
-			t.Fatalf("users=%d links=%d sessions=%d; want 1/1/2", users, links, sessions)
+		user, err := store.Users().GetByEmail(context.Background(), "jane@example.com")
+		if err != nil {
+			t.Fatalf("load user: %v", err)
+		}
+		links, _ := store.OAuthAccounts().GetByUserID(context.Background(), user.ID)
+		sessions, _ := store.Sessions().ListByUserID(context.Background(), user.ID)
+		if len(links) != 1 || len(sessions) != 2 {
+			t.Fatalf("links=%d sessions=%d; want 1/2", len(links), len(sessions))
 		}
 	})
 
@@ -546,9 +518,9 @@ func TestOAuthCallbackRoute(t *testing.T) {
 	})
 
 	t.Run("unverified local blocks link with 409", func(t *testing.T) {
-		database, h := oauthTestEnv(t, callbackInfo())
+		store, h := oauthTestEnv(t, callbackInfo())
 		local := db.User{ID: uuid.New(), Email: "jane@example.com", PasswordHash: "hash", EmailVerified: false}
-		if err := database.Create(&local).Error; err != nil {
+		if err := store.Users().Create(context.Background(), &local); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
@@ -580,7 +552,7 @@ func TestOAuthCallbackBearerBranch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			database, h := oauthTestEnv(t, bearerInfo)
+			store, h := oauthTestEnv(t, bearerInfo)
 			state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
 			tc.apply(req)
@@ -613,7 +585,7 @@ func TestOAuthCallbackBearerBranch(t *testing.T) {
 					t.Fatal("bearer branch must not set a session cookie")
 				}
 			}
-			svc := session.NewService(database, &cfg)
+			svc := session.NewServiceWithStore(store, &cfg)
 			sess, err := svc.GetSession(context.Background(), body.Token)
 			if err != nil {
 				t.Fatalf("bearer token rejected: %v", err)
@@ -745,9 +717,9 @@ func TestOAuthCallbackRedirectSetsNoStore(t *testing.T) {
 }
 
 func TestOAuthCallbackFailureHasNoCacheHeaders(t *testing.T) {
-	database, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-nostore-fail", Email: "nostore-fail@example.com"})
+	store, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-nostore-fail", Email: "nostore-fail@example.com"})
 	existing := db.User{ID: uuid.New(), Email: "nostore-fail@example.com", PasswordHash: "hash", EmailVerified: true}
-	if err := database.Create(&existing).Error; err != nil {
+	if err := store.Users().Create(context.Background(), &existing); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
@@ -841,7 +813,7 @@ func TestOAuthRateLimited(t *testing.T) {
 				return nil, "", "", &oauth.RateLimitError{RetryAfter: 42, Err: errors.ErrOAuthRateLimitExceeded}
 			},
 		}
-		h := New(nil, config.DefaultConfig(), nil, WithOAuthService(mockSvc, map[string]oauth.Provider{"x": &stubOAuthProvider{id: "x"}}))
+		h := New(config.DefaultConfig(), nil, WithOAuthService(mockSvc, map[string]oauth.Provider{"x": &stubOAuthProvider{id: "x"}}))
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/x/callback?code=c&state=s", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -901,7 +873,7 @@ func TestOAuthTransportSelection(t *testing.T) {
 	})
 
 	t.Run("post form_post bearer query mints bearer session", func(t *testing.T) {
-		database, h := oauthTestEnv(t,
+		store, h := oauthTestEnv(t,
 			&oauth.UserInfo{ProviderID: "apple", ProviderUserID: "sub-post-bearer", Email: "post-bearer@example.com", EmailVerified: true})
 		state, cookies, _ := driveInitiate(t, h, "/api/auth/oauth/apple")
 		req := httptest.NewRequest(http.MethodPost, "https://example.com/api/auth/oauth/apple/callback?type=bearer",
@@ -928,9 +900,13 @@ func TestOAuthTransportSelection(t *testing.T) {
 				t.Fatal("bearer branch must not set a session cookie")
 			}
 		}
-		var sessions int64
-		if err := database.Model(&db.Session{}).Count(&sessions).Error; err != nil || sessions != 1 {
-			t.Fatalf("sessions = %d, err = %v; want 1", sessions, err)
+		user, err := store.Users().GetByEmail(context.Background(), "post-bearer@example.com")
+		if err != nil {
+			t.Fatalf("load user: %v", err)
+		}
+		sessions, err := store.Sessions().ListByUserID(context.Background(), user.ID)
+		if err != nil || len(sessions) != 1 {
+			t.Fatalf("sessions = %d, err = %v; want 1", len(sessions), err)
 		}
 	})
 }

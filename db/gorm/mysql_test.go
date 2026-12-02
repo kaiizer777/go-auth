@@ -1,4 +1,4 @@
-package db
+package gormstore
 
 import (
 	"context"
@@ -357,9 +357,9 @@ func TestNormalizeMySQLError(t *testing.T) {
 			wantErr: errors.ErrUserNotFound,
 		},
 		{
-			name:    "unmapped 1062 key returns original error",
+			name:    "unmapped 1062 key returns ErrDuplicateKey",
 			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'foo' for key 'other_table.idx_foo'"),
-			wantErr: stderrors.New("Error 1062 (23000): Duplicate entry 'foo' for key 'other_table.idx_foo'"),
+			wantErr: errors.ErrDuplicateKey,
 		},
 		{
 			name:    "non-1062 error returns original error",

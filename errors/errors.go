@@ -384,6 +384,8 @@ var (
 	ErrDatabaseUnsupported             = New(CodeDatabaseUnsupported, "unsupported database type", nil)
 	ErrTransactionUnsupported          = New(CodeTransactionUnsupported, "transactions not supported by storage engine", nil)
 	ErrDatabaseAdapterFailed           = New(CodeDatabaseAdapterFailed, "failed to initialize database adapter", nil)
+	ErrNotFound                        = New(CodeNotFound, "record not found", nil)
+	ErrDuplicateKey                    = New(CodeDatabaseError, "duplicate key", nil)
 
 	// Predefined sentinel errors for Phase 3 Core Auth.
 	ErrInvalidCredentials = New(CodeInvalidCredentials, "invalid email or password", nil)

@@ -33,12 +33,12 @@ An embedder upgrading a database that already contains users or links must run t
 import once, after migrating:
 
 ```go
-if _, err := db.BackfillClaimedEmails(ctx, gormDB); err != nil {
+if _, err := gormstore.BackfillClaimedEmails(ctx, gormDB); err != nil {
 	// resolve the conflicts named in the error, then re-run
 }
 ```
 
-- SQL: `db.BackfillClaimedEmails` pages `users` and `oauth_accounts` by primary
+- SQL (`github.com/kaiizer777/go-auth/db/gorm`): `gormstore.BackfillClaimedEmails` pages `users` and `oauth_accounts` by primary
   key (500 rows per page), reads the page's existing claims in one statement, and
   writes each page inside one short transaction. A failed page commits nothing.
   Rows whose address `ClaimKey` rejects are counted in `Skipped`, not imported.
@@ -76,5 +76,5 @@ Remedy:
 1. Decide which account owns the address.
 2. Delete the losing `oauth_accounts` rows (or correct their `email`), or correct
    the offending `users.email` if that is the stale one.
-3. Re-run `db.BackfillClaimedEmails`. Pages already imported are a no-op, and the
+3. Re-run `gormstore.BackfillClaimedEmails`. Pages already imported are a no-op, and the
    run continues from there.

@@ -21,6 +21,7 @@ import (
 
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/config"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
 )
 
@@ -173,8 +174,15 @@ func setupE2EServerWithConfig(t *testing.T, mutate func(*config.Config)) (*httpt
 		mutate(&cfg)
 	}
 
-	app, err := goauth.New(cfg)
+	database, err := gormstore.Connect(cfg)
 	if err != nil {
+		t.Fatalf("failed to connect database: %v", err)
+	}
+	app, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	if err != nil {
+		if rawDB, dbErr := database.DB(); dbErr == nil {
+			_ = rawDB.Close()
+		}
 		t.Fatalf("failed to initialize goauth: %v", err)
 	}
 

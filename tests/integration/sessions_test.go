@@ -13,14 +13,15 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 
@@ -94,11 +95,11 @@ func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 }
 
 func TestSessions_LogoutContract(t *testing.T) {
-	_, cfg := setupDB(t)
+	database, cfg := setupDB(t)
 
-	authInst, err := goauth.New(cfg)
+	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
 	if err != nil {
-		t.Fatalf("goauth.New failed: %v", err)
+		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 	defer authInst.Close()
 
