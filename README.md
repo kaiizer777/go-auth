@@ -43,6 +43,6 @@
 ## 🚀 Install
 
 ```bash
-go get github.com/kaiizer777/go-auth@v0.1.0
+go get github.com/kaiizer777/go-auth@v0.2.0
 ```
 
