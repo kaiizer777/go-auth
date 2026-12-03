@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -363,6 +364,9 @@ func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 	user, ok := u.s.data.users[userID]
 	if !ok {
 		return 0, nil
+	}
+	if user.CredentialVersion < 0 || user.CredentialVersion >= math.MaxUint32 {
+		return 0, apperrors.New(apperrors.CodeInternalError, "credential version out of range", nil)
 	}
 	user.CredentialVersion++
 	user.UpdatedAt = time.Now().UTC()

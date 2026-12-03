@@ -50,6 +50,7 @@ func newTestTOTPCrypto(t *testing.T, cfg config.TOTPConfig) *Crypto {
 func readLegacyFixture(t *testing.T, name string) []byte {
 	t.Helper()
 
+	// #nosec G304 -- test helper reading static fixture from testdata/.
 	encoded, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatalf("read fixture %s: %v", name, err)

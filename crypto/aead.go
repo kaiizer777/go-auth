@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/kaiizer777/go-auth/errors"
 )
@@ -112,9 +113,14 @@ func (s *TokenSealer) RefreshTokenFingerprint(token string) (string, error) {
 		return "", ErrEmptyRefreshToken
 	}
 
+	if len(token) > math.MaxUint32 {
+		return "", ErrPlaintextTooLarge
+	}
+
 	input := make([]byte, 0, len(refreshFingerprintLabel)+4+len(token))
 	input = append(input, refreshFingerprintLabel...)
 	var length [4]byte
+	// #nosec G115 -- guarded above: 0 <= len(token) <= math.MaxUint32.
 	binary.BigEndian.PutUint32(length[:], uint32(len(token)))
 	input = append(input, length[:]...)
 	input = append(input, token...)
@@ -289,7 +295,11 @@ func envelopeAAD(label, kid string, components []string) []byte {
 }
 
 func appendLengthPrefixed(dst []byte, value string) []byte {
+	if len(value) > math.MaxUint32 {
+		panic("crypto: aad component exceeds uint32 length")
+	}
 	var length [4]byte
+	// #nosec G115 -- guarded above: 0 <= len(value) <= math.MaxUint32.
 	binary.BigEndian.PutUint32(length[:], uint32(len(value)))
 	dst = append(dst, length[:]...)
 	return append(dst, value...)

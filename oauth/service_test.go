@@ -196,6 +196,7 @@ func requireCode(t *testing.T, err error, want errors.Code, status int) {
 // response can no longer be written.
 func writeFixture(t *testing.T, w http.ResponseWriter, format string, args ...any) {
 	t.Helper()
+	// #nosec G705 -- test helper writing controlled fixture data to httptest.ResponseWriter.
 	if _, err := fmt.Fprintf(w, format, args...); err != nil {
 		t.Errorf("write fixture: %v", err)
 	}

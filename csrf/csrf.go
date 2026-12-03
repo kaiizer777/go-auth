@@ -203,6 +203,7 @@ func setCSRFCookie(w http.ResponseWriter, token string, cfg *config.Config) {
 	if maxAge == 0 {
 		maxAge = 24 * time.Hour // documented default; writers may bypass Validate
 	}
+	// #nosec G124 -- HttpOnly=false is required for Double Submit Cookie; Secure follows cfg.SessionCookieSecure.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.CSRFCookieName,
 		Value:    token,
@@ -218,6 +219,7 @@ func setCSRFCookie(w http.ResponseWriter, token string, cfg *config.Config) {
 // ClearCookie invalidates the CSRF token cookie immediately.
 func ClearCookie(w http.ResponseWriter, cfg *config.Config) {
 	cfg = ensureConfig(cfg)
+	// #nosec G124 -- HttpOnly=false matches the issued CSRF cookie; Secure follows cfg.SessionCookieSecure.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.CSRFCookieName,
 		Value:    "",
