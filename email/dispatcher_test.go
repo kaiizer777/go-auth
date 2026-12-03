@@ -710,3 +710,73 @@ func TestDispatch_PendingWorkerDrainsCallbackIfClosedAfterAccept(t *testing.T) {
 		t.Fatal("expected pending worker to drain callback when closed after acceptance")
 	}
 }
+
+func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 2 * time.Second,
+	}, captureLogger(&bytes.Buffer{}))
+
+	d.sem = make(chan struct{}, 1)
+	d.pendingSem = make(chan struct{}, 1)
+
+	activeStarted := make(chan struct{})
+	releaseActive := make(chan struct{})
+	var activeDone, pendingDone atomic.Bool
+
+	d.sendVerification = func(ctx context.Context, p VerificationEmailPayload) error {
+		switch p.To {
+		case "active@example.com":
+			close(activeStarted)
+			<-releaseActive
+			activeDone.Store(true)
+		case "pending@example.com":
+			pendingDone.Store(true)
+		}
+		return nil
+	}
+
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
+	<-activeStarted
+
+	// Acquired pendingSem synchronously while active slot is held.
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+
+	shutdownErrCh := make(chan error, 1)
+	go func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		shutdownErrCh <- d.Shutdown(shutdownCtx)
+	}()
+
+	// Wait until Shutdown has marked the dispatcher closed before releasing the active slot.
+	for {
+		d.mu.RLock()
+		closed := d.closed
+		d.mu.RUnlock()
+		if closed {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := d.Dispatch(context.Background(), "post-shutdown", func(ctx context.Context) error {
+		return nil
+	}); !errors.Is(err, ErrDispatcherClosed) {
+		t.Fatalf("expected ErrDispatcherClosed after shutdown started, got %v", err)
+	}
+
+	close(releaseActive)
+
+	if err := <-shutdownErrCh; err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if !activeDone.Load() {
+		t.Fatal("expected active dispatch to complete before shutdown returned")
+	}
+	if !pendingDone.Load() {
+		t.Fatal("expected accepted pending dispatch to drain during shutdown")
+	}
+	if len(d.sem) != 0 || len(d.pendingSem) != 0 {
+		t.Fatalf("expected semaphores to drain to 0, got sem=%d, pendingSem=%d", len(d.sem), len(d.pendingSem))
+	}
+}
