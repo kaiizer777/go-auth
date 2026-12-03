@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,9 +33,22 @@ type service struct {
 	cfg   *config.Config
 }
 
+func isNilStore(store db.Store) bool {
+	if store == nil {
+		return true
+	}
+	rv := reflect.ValueOf(store)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // NewServiceWithStore constructs a concrete session Service backed by a db.Store.
 func NewServiceWithStore(store db.Store, cfg *config.Config) (Service, error) {
-	if store == nil {
+	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {
