@@ -172,7 +172,7 @@ func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 			}
 			return err
 		}
-		if u.CredentialVersion < 0 || int64(u.CredentialVersion) >= math.MaxUint32 {
+		if u.CredentialVersion < 0 || int64(u.CredentialVersion) >= math.MaxInt32 {
 			return apperrors.New(apperrors.CodeDatabaseError, "credential version out of range", nil)
 		}
 		newVersion = uint32(u.CredentialVersion + 1)

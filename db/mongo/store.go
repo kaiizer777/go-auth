@@ -364,22 +364,37 @@ func (s *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHa
 	return err
 }
 
+func incrementCredentialVersionFilter(userID uuid.UUID) bson.M {
+	return bson.M{
+		"_id":                userID.String(),
+		"credential_version": bson.M{"$gte": 0, "$lt": math.MaxInt32},
+	}
+}
+
 func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
-	filter := bson.M{"_id": userID.String()}
+	cCtx := s.store.resolveCtx(ctx)
+	filter := incrementCredentialVersionFilter(userID)
 	update := bson.M{
 		"$inc": bson.M{"credential_version": 1},
 		"$set": bson.M{"updated_at": time.Now().UTC()},
 	}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
 	var updated UserDoc
-	err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update, opts).Decode(&updated)
+	err := s.collection().FindOneAndUpdate(cCtx, filter, update, opts).Decode(&updated)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return 0, nil
+			count, countErr := s.collection().CountDocuments(cCtx, bson.M{"_id": userID.String()}, options.Count().SetLimit(1))
+			if countErr != nil {
+				return 0, countErr
+			}
+			if count == 0 {
+				return 0, nil
+			}
+			return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
 		}
 		return 0, err
 	}
-	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxUint32 {
+	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxInt32 {
 		return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
 	}
 	return uint32(updated.CredentialVersion), nil

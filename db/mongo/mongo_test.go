@@ -3,6 +3,7 @@ package mongostore
 import (
 	"context"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -1072,5 +1073,20 @@ func TestOAuthPartialTokenWrites(t *testing.T) {
 		if !ok || exists["$exists"] != false {
 			t.Fatalf("%s absent filter does not match a missing column: %v", field, or[1])
 		}
+	}
+}
+
+func TestIncrementCredentialVersionFilter_PreMutationBounds(t *testing.T) {
+	uid := uuid.New()
+	filter := incrementCredentialVersionFilter(uid)
+	if filter["_id"] != uid.String() {
+		t.Fatalf("filter _id = %v, want %s", filter["_id"], uid.String())
+	}
+	bounds, ok := filter["credential_version"].(bson.M)
+	if !ok {
+		t.Fatalf("credential_version filter = %T, want bson.M", filter["credential_version"])
+	}
+	if bounds["$gte"] != 0 || bounds["$lt"] != math.MaxInt32 {
+		t.Fatalf("credential_version bounds = %v, want {$gte: 0, $lt: %d}", bounds, math.MaxInt32)
 	}
 }

@@ -392,6 +392,7 @@ func TestUserStore_IncrementCredentialVersion_OutOfRange(t *testing.T) {
 		version int64
 	}{
 		{name: "negative", version: -1},
+		{name: "max_int32", version: math.MaxInt32},
 		{name: "max_uint32", version: math.MaxUint32},
 	}
 

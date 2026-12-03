@@ -383,8 +383,9 @@ func TestIncrementCredentialVersion_Bounds(t *testing.T) {
 			s.mu.Unlock()
 
 			got, err := s.Users().IncrementCredentialVersion(ctx, u.ID)
-			if err == nil || got != 0 {
-				t.Fatalf("IncrementCredentialVersion(%d) = (%d, %v), want (0, error)", tc.initial, got, err)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Code() != apperrors.CodeDatabaseError || got != 0 {
+				t.Fatalf("IncrementCredentialVersion(%d) = (%d, %v), want (0, CodeDatabaseError)", tc.initial, got, err)
 			}
 		})
 	}
