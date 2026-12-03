@@ -113,7 +113,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -182,7 +182,7 @@ func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, prov
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}

@@ -68,7 +68,7 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore failed: %v", err)
 	}
@@ -1494,7 +1494,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("gormstore.New: %v", err)
 		}
-		authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+		authSvc, err := auth.NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}

@@ -613,7 +613,7 @@ func TestSecurity_AntiEnumerationDummyHashRunsOnce(t *testing.T) {
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore failed: %v", err)
 	}

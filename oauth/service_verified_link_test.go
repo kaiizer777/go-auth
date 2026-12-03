@@ -32,7 +32,7 @@ func loginViaGoogle(t *testing.T, svc Service, cfg *config.Config) (*session.Ses
 // binds a caller-supplied password to an existing unverified row.
 func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
-	authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{})
+	authSvc, err := auth.NewWithStore(*cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -47,17 +47,18 @@ func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, add
 func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
 	tokens := make(chan string, 1)
-	authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{
-		SendVerificationEmail: func(_ context.Context, recipient, token string) error {
-			if recipient == addr {
+	authSvc, err := auth.NewWithStore(*cfg, store, email.NewAsyncDispatcher(email.DispatcherConfig{
+		DisableAsyncEmailDispatch: true,
+		SendVerificationEmail: func(_ context.Context, payload email.VerificationEmailPayload) error {
+			if payload.To == addr {
 				select {
-				case tokens <- token:
+				case tokens <- payload.Token:
 				default:
 				}
 			}
 			return nil
 		},
-	})
+	}, nil))
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	if after.CredentialVersion <= squatter.CredentialVersion {
 		t.Errorf("credential version = %d; want it bumped past %d", after.CredentialVersion, squatter.CredentialVersion)
 	}
-	authSvc, aerr := auth.NewWithStore(*cfg, database, email.Hooks{})
+	authSvc, aerr := auth.NewWithStore(*cfg, database, nil)
 	if aerr != nil {
 		t.Fatalf("auth.NewWithStore: %v", aerr)
 	}
@@ -567,7 +568,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if _, err := loginViaGoogle(t, svc, cfg); err != nil {
 			t.Fatalf("unverified login = %v", err)
 		}
-		authSvc, err := auth.NewWithStore(*cfg, database, email.Hooks{})
+		authSvc, err := auth.NewWithStore(*cfg, database, nil)
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}

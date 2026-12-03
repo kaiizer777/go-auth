@@ -38,17 +38,12 @@ func newEmailCapture() *emailCapture {
 	}
 }
 
-func (c *emailCapture) Hooks() email.Hooks {
-	return email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			c.verificationTokens <- token
-			return nil
-		},
-		SendPasswordResetEmail: func(ctx context.Context, recipient, token string) error {
-			c.resetTokens <- token
-			return nil
-		},
-	}
+func (c *emailCapture) DispatchVerification(_ context.Context, payload email.VerificationEmailPayload) {
+	c.verificationTokens <- payload.Token
+}
+
+func (c *emailCapture) DispatchPasswordReset(_ context.Context, payload email.PasswordResetEmailPayload) {
+	c.resetTokens <- payload.Token
 }
 
 func (c *emailCapture) nextVerificationToken(t *testing.T) string {
@@ -104,7 +99,7 @@ func setupTestEnv(t *testing.T, modifyCfg ...func(*config.Config)) (*memstore.St
 		fn(&cfg)
 	}
 	capture := newEmailCapture()
-	svc, err := auth.NewWithStore(cfg, store, capture.Hooks())
+	svc, err := auth.NewWithStore(cfg, store, capture)
 	if err != nil {
 		t.Fatalf("failed to create auth.Service: %v", err)
 	}

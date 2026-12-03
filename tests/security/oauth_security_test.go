@@ -100,7 +100,7 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -359,7 +359,7 @@ func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email,
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}

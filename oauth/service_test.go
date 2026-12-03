@@ -21,7 +21,6 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -614,7 +613,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	// password to the pending row and drops its sessions.
 	passwordSignup := func(t *testing.T, store *memstore.Store, cfg *config.Config) {
 		t.Helper()
-		authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{})
+		authSvc, err := auth.NewWithStore(*cfg, store, nil)
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
