@@ -412,15 +412,15 @@ func TestValidatePassword(t *testing.T) {
 }
 
 func TestValidatePassword_SentinelErrorsAndExtensibility(t *testing.T) {
-	// Verify sentinel errors match via autherr.Is
+	// Verify sentinel errors match via errors.Is
 	if !errors.Is(ValidatePassword("short", 8, 64), ErrPasswordTooShort) {
-		t.Error("expected ErrPasswordTooShort via autherr.Is")
+		t.Error("expected ErrPasswordTooShort via errors.Is")
 	}
 	if !errors.Is(ValidatePassword(strings.Repeat("a", 65), 8, 64), ErrPasswordTooLong) {
-		t.Error("expected ErrPasswordTooLong via autherr.Is")
+		t.Error("expected ErrPasswordTooLong via errors.Is")
 	}
 	if !errors.Is(ValidatePassword("password", 8, 64), ErrPasswordTooCommon) {
-		t.Error("expected ErrPasswordTooCommon via autherr.Is")
+		t.Error("expected ErrPasswordTooCommon via errors.Is")
 	}
 
 	// Test extraBlocked parameter in ValidatePassword

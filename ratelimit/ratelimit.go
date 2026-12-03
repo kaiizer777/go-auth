@@ -302,7 +302,7 @@ func (l *Limiter) RetryAfter(key string) time.Duration {
 	return 0
 }
 
-// WriteRateLimitError writes a 429 response using errors.WriteHTTP and sets the Retry-After header.
+// WriteRateLimitError writes a 429 response using autherr.WriteHTTP and sets the Retry-After header.
 func WriteRateLimitError(w http.ResponseWriter, retryAfter time.Duration) {
 	if retryAfter > 0 {
 		seconds := int(math.Ceil(retryAfter.Seconds()))
