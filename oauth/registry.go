@@ -36,6 +36,7 @@ func NewRegistry() *ProviderRegistry {
 	}
 }
 
+// Register associates a provider with the registry using its canonical ID.
 func (r *ProviderRegistry) Register(p Provider) error {
 	if p == nil {
 		return autherr.New(autherr.CodeInvalidConfig, "cannot register nil oauth provider", nil)
@@ -53,6 +54,7 @@ func (r *ProviderRegistry) Register(p Provider) error {
 	return nil
 }
 
+// Get retrieves a registered provider by canonical slug.
 func (r *ProviderRegistry) Get(providerID string) (Provider, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -63,6 +65,7 @@ func (r *ProviderRegistry) Get(providerID string) (Provider, error) {
 	return p, nil
 }
 
+// List returns a sorted slice of all registered provider IDs.
 func (r *ProviderRegistry) List() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
