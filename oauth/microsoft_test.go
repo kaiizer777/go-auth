@@ -24,7 +24,6 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/session"
 )
 
 // helper to mint a valid test RSA key and generate RS256 JWTs
@@ -1623,7 +1622,7 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 		t.Fatalf("create link: %v", err)
 	}
 
-	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
+	svc := NewServiceWithStore(store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)

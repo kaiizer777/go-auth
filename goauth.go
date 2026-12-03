@@ -128,7 +128,10 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		return nil, err
 	}
 
-	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	loginLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginMax)
 	loginIPLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginIPMax)
@@ -205,7 +208,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	if totpLimiter != nil {
 		handlerOpts = append(handlerOpts, handler.WithTotpLimiter(totpLimiter))
 	}
-	h := handler.New(cfg, authSvc, handlerOpts...)
+	h, err := handler.New(cfg, authSvc, handlerOpts...)
+	if err != nil {
+		close(limiterDone)
+		return nil, err
+	}
 
 	a := &Auth{
 		store: store,

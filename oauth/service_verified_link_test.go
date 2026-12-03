@@ -98,7 +98,7 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 		t.Fatalf("squatted account verified=%v hasPassword=%v; want an unverified password row",
 			squatter.EmailVerified, squatter.PasswordHash != "")
 	}
-	sessSvc := session.NewServiceWithStore(database, cfg)
+	sessSvc := mustNewSessionService(t, database, cfg)
 	_, squatterSession, err := sessSvc.CreateSession(ctx, squatter.ID, squatter.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -181,7 +181,7 @@ func signIn(t *testing.T, store *memstore.Store, cfg *config.Config, addr string
 	if err != nil {
 		t.Fatalf("load %s: %v", addr, err)
 	}
-	_, raw, err := session.NewServiceWithStore(store, cfg).
+	_, raw, err := mustNewSessionService(t, store, cfg).
 		CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("create session for %s: %v", addr, err)
@@ -254,7 +254,7 @@ func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 	const addr = "self-owned@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg), map[string]Provider{
+	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg), map[string]Provider{
 		"google": &stubProvider{id: "google", info: &UserInfo{
 			ProviderID: "google", ProviderUserID: "sub-self-google", Email: addr, EmailVerified: true}},
 		"facebook": &stubProvider{id: "facebook", info: &UserInfo{
@@ -292,7 +292,7 @@ func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 	const addr = "subject-only-owner@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg), map[string]Provider{
+	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg), map[string]Provider{
 		"apple": &stubProvider{id: "apple", info: &UserInfo{
 			ProviderID: "apple", ProviderUserID: "sub-subject-apple"}},
 		"x": &stubProvider{id: "x", info: &UserInfo{
@@ -430,7 +430,7 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 			base := rawSvc.(*service).store
 			svc := NewServiceWithStore(
 				&storeEmailFault{Store: base, err: tc.storeErr},
-				session.NewServiceWithStore(database, cfg), map[string]Provider{"google": stub}, cfg)
+				mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 			sess, err := linkIdentity(t, svc, cfg, "google", rawSession)
 			if tc.wantCode != "" {
@@ -689,7 +689,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		cfg := serviceTestConfig()
 		google := &stubProvider{id: "google", info: &UserInfo{ProviderID: "google", ProviderUserID: "shared-sub", Email: addr}}
 		facebook := &stubProvider{id: "facebook", info: &UserInfo{ProviderID: "facebook", ProviderUserID: "shared-sub", Email: addr}}
-		svc := NewServiceWithStore(database, session.NewServiceWithStore(database, cfg),
+		svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"google": google, "facebook": facebook}, cfg)
 
 		owner := db.User{ID: uuid.New(), Email: addr, PasswordHash: "hash", EmailVerified: true}
@@ -720,7 +720,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		_, rawSession, err := session.NewServiceWithStore(database, cfg).
+		_, rawSession, err := mustNewSessionService(t, database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -744,7 +744,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		_, rawSession, err := session.NewServiceWithStore(database, cfg).
+		_, rawSession, err := mustNewSessionService(t, database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)

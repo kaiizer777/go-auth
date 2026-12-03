@@ -105,14 +105,20 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	for id, m := range mocks {
 		providers[id] = m
 	}
-	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
-	h := handler.New(cfg, authSvc,
+	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
 		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthService(oauthSvc, providers),
 	)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 	return h, database, cfg
 }
 

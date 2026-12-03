@@ -9,7 +9,6 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/session"
 )
 
 // nonceProvider is an OIDC provider with no per-login option channel: the only
@@ -70,7 +69,7 @@ func TestOIDCNonceContract(t *testing.T) {
 		t.Helper()
 		store := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
+		svc := NewServiceWithStore(store, mustNewSessionService(t, store, cfg),
 			map[string]Provider{p.ID(): p}, cfg)
 
 		rec := httptest.NewRecorder()

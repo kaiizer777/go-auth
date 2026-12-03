@@ -36,7 +36,10 @@ func newTestPingStore(healthy bool) db.Store {
 
 func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -56,7 +59,10 @@ func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil, WithStore(newTestPingStore(false)))
+	h, err := New(cfg, nil, WithStore(newTestPingStore(false)))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -77,7 +83,10 @@ func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil)
+	h, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -98,7 +107,10 @@ func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -119,7 +131,10 @@ func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 
 func TestNewHandler_NotFound(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil)
+	h, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/non-existent-endpoint", nil)
 	rec := httptest.NewRecorder()
@@ -178,7 +193,10 @@ func TestNewHandler_WrapsCORSMiddleware(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.AllowedOrigins = []string{"https://dashboard.example.com"}
 
-	h := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	// Test GET with Origin
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -247,7 +265,10 @@ func TestResponseInterceptor_JSONContentTypeWithParameters(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_CanceledContext(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -386,7 +407,10 @@ func TestResponseInterceptor_BufferingAndDoubleWrite(t *testing.T) {
 
 func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h := New(cfg, nil, WithStore(newTestPingStore(true))) // authSvc is nil
+	h, err := New(cfg, nil, WithStore(newTestPingStore(true))) // authSvc is nil
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	// Verify health route works
 	healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -548,7 +572,10 @@ func TestHandler_WithStore_MountsSessionAndTOTPRoutes(t *testing.T) {
 			cfg.TOTP.EncryptionKey = tt.encryptionKey
 			cfg.TOTP.Keyring = tt.keyring
 
-			h := New(cfg, nil, WithStore(store))
+			h, err := New(cfg, nil, WithStore(store))
+			if err != nil {
+				t.Fatalf("handler.New: %v", err)
+			}
 
 			// Verify session route is mounted (should return 401 Unauthorized, not 404)
 			reqSession := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)

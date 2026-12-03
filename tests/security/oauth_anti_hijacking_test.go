@@ -87,7 +87,10 @@ func TestSecurity_PreHijackingUnverifiedClaimTakeover(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	// 1. Attacker pre-creates local account with victim's email (email_verified = false)
 	victimEmail := "victim@target-corporation.com"
@@ -176,7 +179,10 @@ func TestSecurity_PreHijackingVerifiedClaimConflict(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	victimEmail := "proved-victim@target-corporation.com"
 	squatter := &db.User{
@@ -233,7 +239,10 @@ func TestSecurity_Microsoft_nOauth_UntrustedTenantTakeover(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	// External untrusted tenant ID attempting to claim victim@company.com without domain verification.
 	// Verified email pins the test to the tenant gate: the email gate must
@@ -314,7 +323,10 @@ func TestSecurity_UntrustedTenantNotLinkedForActiveSession(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	active := db.User{ID: uuid.New(), Email: "active@company.com", PasswordHash: "hash", EmailVerified: true}
 	if err := database.Create(&active).Error; err != nil {
@@ -367,7 +379,10 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	owner := db.User{ID: uuid.New(), Email: "linked@company.com", PasswordHash: "hash", EmailVerified: true}
 	if err := database.Create(&owner).Error; err != nil {
@@ -443,7 +458,10 @@ func TestSecurity_MissingEmailFailClosed(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	// Provider returns empty email
 	mockX := oauthmock.New("x", "x-user-missing-email", "", false)
@@ -494,7 +512,10 @@ func TestSecurity_StateCookieTamperingAndReplay(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-anti-hijack-test-state-key-32b"
 	cfg.OAuth.TokenKEK = secTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	mockGoogle := oauthmock.New("google", "google-sub-safe", "user@example.com", true)
 	defer mockGoogle.Close()

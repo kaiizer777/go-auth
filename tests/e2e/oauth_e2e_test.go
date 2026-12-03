@@ -69,18 +69,24 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	if err != nil {
 		t.Fatalf("auth.NewWithStore failed: %v", err)
 	}
-	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	reg := oauth.NewRegistry()
 	oauthSvc := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
 
-	oauthHandler := handler.New(cfg, authSvc,
+	oauthHandler, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
 		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
 		handler.WithOAuthService(oauthSvc, nil),
 	)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	return oauthHandler, database, &reg, cfg
 }
@@ -773,7 +779,11 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatalf("expire x link: %v", err)
 		}
 		store := gormstore.New(dbConn)
-		accessor := oauth.NewServiceWithRegistry(store, session.NewServiceWithStore(store, &cfg), *pReg, &cfg)
+		sessSvc, err := session.NewServiceWithStore(store, &cfg)
+		if err != nil {
+			t.Fatalf("session.NewServiceWithStore: %v", err)
+		}
+		accessor := oauth.NewServiceWithRegistry(store, sessSvc, *pReg, &cfg)
 		refreshedAt := time.Now()
 		token, err := accessor.LinkedAccountToken(context.Background(), seededUser.ID, "x")
 		if err != nil {

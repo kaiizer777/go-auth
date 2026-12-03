@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/session"
 )
 
 // legacyProvider implements only the pre-option Provider contract. It must keep
@@ -61,7 +60,7 @@ func TestInitiateFlowLegacyProvider(t *testing.T) {
 			t.Parallel()
 			store := serviceTestStore(t)
 			cfg := serviceTestConfig()
-			svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
+			svc := NewServiceWithStore(store, mustNewSessionService(t, store, cfg),
 				map[string]Provider{"legacy": tt.provider}, cfg)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/legacy", nil)

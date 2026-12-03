@@ -108,14 +108,20 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	for id, m := range mocks {
 		providers[id] = m
 	}
-	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
-	h := handler.New(cfg, authSvc,
+	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
 		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
 		handler.WithOAuthService(oauthSvc, providers),
 	)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 	return h, database, cfg
 }
 
@@ -437,7 +443,11 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		stub := oauthmock.New("google", "sub-x", "x@example.com", true)
 		defer stub.Close()
 		store := gormstore.New(database)
-		svc := oauth.NewServiceWithStore(store, session.NewServiceWithStore(store, &cfg),
+		sessSvc, err := session.NewServiceWithStore(store, &cfg)
+		if err != nil {
+			t.Fatalf("session.NewServiceWithStore: %v", err)
+		}
+		svc := oauth.NewServiceWithStore(store, sessSvc,
 			map[string]oauth.Provider{"google": stub}, &cfg)
 
 		expiredCfg := cfg

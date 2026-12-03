@@ -54,7 +54,7 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
 			&UserInfo{ProviderID: "google", ProviderUserID: "sub-new", Email: "newuser@example.com", EmailVerified: true})
-		sessSvc := session.NewServiceWithStore(store, cfg)
+		sessSvc := mustNewSessionService(t, store, cfg)
 		user := db.User{ID: uuid.New(), Email: "signedin@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -147,7 +147,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
 			&UserInfo{ProviderID: "google", ProviderUserID: "sub-fix", Email: "fix@example.com", EmailVerified: true})
-		sessSvc := session.NewServiceWithStore(store, cfg)
+		sessSvc := mustNewSessionService(t, store, cfg)
 		mkUser := func(email string) (db.User, string) {
 			t.Helper()
 			u := db.User{ID: uuid.New(), Email: email, PasswordHash: "hash", EmailVerified: true}
@@ -176,7 +176,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
 			&UserInfo{ProviderID: "google", ProviderUserID: "sub-fb", Email: "fallback@example.com", EmailVerified: true})
-		sessSvc := session.NewServiceWithStore(store, cfg)
+		sessSvc := mustNewSessionService(t, store, cfg)
 		user := db.User{ID: uuid.New(), Email: "gone@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -201,7 +201,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 	t.Run("failing store at callback is 500", func(t *testing.T) {
 		t.Parallel()
 		store, cfg, stub, svc := setupServiceTest(t, verifiedInfo())
-		sessSvc := session.NewServiceWithStore(store, cfg)
+		sessSvc := mustNewSessionService(t, store, cfg)
 		user := db.User{ID: uuid.New(), Email: "cb500@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &user); err != nil {
 			t.Fatalf("seed user: %v", err)

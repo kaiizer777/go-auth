@@ -17,7 +17,6 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
-	"github.com/kaiizer777/go-auth/session"
 )
 
 // TestInitiateFlowRequiresTokenSealer pins the fail-closed gate: without a
@@ -48,7 +47,7 @@ func TestHandleCallbackRequiresTokenSealer(t *testing.T) {
 
 	noKEK := serviceTestConfig()
 	noKEK.OAuth.TokenKEK = ""
-	bare := NewServiceWithStore(database, session.NewServiceWithStore(database, noKEK), map[string]Provider{"google": stub}, noKEK)
+	bare := NewServiceWithStore(database, mustNewSessionService(t, database, noKEK), map[string]Provider{"google": stub}, noKEK)
 
 	rec, req := callbackRequest(state, cookie)
 	_, _, _, err := bare.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -192,7 +191,7 @@ func TestTokenPersistence(t *testing.T) {
 		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
-		_, rawSession, err := session.NewServiceWithStore(database, cfg).
+		_, rawSession, err := mustNewSessionService(t, database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
