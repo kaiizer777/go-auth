@@ -99,6 +99,24 @@ type Store struct {
 	data *storeData
 }
 
+var (
+	_ db.Store                   = (*Store)(nil)
+	_ db.UserStore               = (*userStore)(nil)
+	_ db.SessionStore            = (*sessionStore)(nil)
+	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
+	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
+	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
+	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
+	_ db.TotpStore               = (*totpStore)(nil)
+	_ db.TotpSecretStore         = (*totpStore)(nil)
+	_ db.TotpBackupCodeStore     = (*totpStore)(nil)
+	_ db.TotpRewrapStore         = (*totpStore)(nil)
+	_ db.TotpReplayStore         = (*totpStore)(nil)
+	_ db.TotpChallengeStore      = (*totpStore)(nil)
+	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+)
+
 // New constructs an empty in-memory db.Store.
 func New() *Store {
 	return newWithData(newStoreData())
@@ -1163,42 +1181,6 @@ func (t *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 		return autherr.ErrTOTPAlreadyEnabled
 	}
 	rec.secret.Enabled = true
-	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
-	rec.secret.UpdatedAt = time.Now().UTC()
-	return nil
-}
-
-func (t *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
-	if err := checkCtx(ctx); err != nil {
-		return err
-	}
-	rawJSON, err := json.Marshal(backupCodes)
-	if err != nil {
-		return err
-	}
-	t.s.mu.Lock()
-	defer t.s.mu.Unlock()
-
-	for _, rec := range t.s.data.totpSecrets {
-		if rec.secret.UserID == userID && rec.secret.Enabled {
-			rec.secret.BackupCodes = rawJSON
-			rec.secret.UpdatedAt = time.Now().UTC()
-		}
-	}
-	return nil
-}
-
-func (t *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	if err := checkCtx(ctx); err != nil {
-		return err
-	}
-	t.s.mu.Lock()
-	defer t.s.mu.Unlock()
-
-	rec, ok := t.s.data.totpSecrets[secretID]
-	if !ok || !rec.secret.Enabled {
-		return autherr.ErrTOTPNotEnrolled
-	}
 	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
 	rec.secret.UpdatedAt = time.Now().UTC()
 	return nil

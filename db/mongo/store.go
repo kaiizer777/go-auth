@@ -38,8 +38,32 @@ type MongoStore struct {
 	claimedEmails      *claimedEmailStore
 }
 
+var (
+	_ db.Store                   = (*MongoStore)(nil)
+	_ db.UserStore               = (*userStore)(nil)
+	_ db.SessionStore            = (*sessionStore)(nil)
+	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
+	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
+	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
+	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
+	_ db.TotpStore               = (*totpStore)(nil)
+	_ db.TotpSecretStore         = (*totpStore)(nil)
+	_ db.TotpBackupCodeStore     = (*totpStore)(nil)
+	_ db.TotpRewrapStore         = (*totpStore)(nil)
+	_ db.TotpReplayStore         = (*totpStore)(nil)
+	_ db.TotpChallengeStore      = (*totpStore)(nil)
+	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+)
+
 // New creates a new MongoStore instance wrapping a MongoDB client and database.
-func New(client *mongo.Client, database *mongo.Database, allowNonTransactional bool) *MongoStore {
+func New(client *mongo.Client, database *mongo.Database, allowNonTransactional bool) (*MongoStore, error) {
+	if client == nil {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo client cannot be nil", autherr.ErrInvalidConfig)
+	}
+	if database == nil {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo database cannot be nil", autherr.ErrInvalidConfig)
+	}
 	store := &MongoStore{
 		client:                client,
 		database:              database,
@@ -52,7 +76,7 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
-	return store
+	return store, nil
 }
 
 func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
@@ -261,7 +285,7 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		return nil, err
 	}
 
-	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo), nil
+	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
 }
 
 // ==========================================
@@ -1112,46 +1136,6 @@ func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 	}
 	if res.MatchedCount == 0 {
 		return autherr.ErrTOTPAlreadyEnabled
-	}
-	return nil
-}
-
-func (s *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
-	rawJSON, err := json.Marshal(backupCodes)
-	if err != nil {
-		return err
-	}
-	filter := bson.M{
-		"user_id": userID.String(),
-		"enabled": true,
-	}
-	update := bson.M{
-		"$set": bson.M{
-			"backup_codes": rawJSON,
-			"updated_at":   time.Now().UTC(),
-		},
-	}
-	_, err = s.secrets().UpdateOne(s.store.resolveCtx(ctx), filter, update)
-	return err
-}
-
-func (s *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	filter := bson.M{
-		"_id":     secretID.String(),
-		"enabled": true,
-	}
-	update := bson.M{
-		"$set": bson.M{
-			"backup_codes": backupCodesJSON,
-			"updated_at":   time.Now().UTC(),
-		},
-	}
-	res, err := s.secrets().UpdateOne(s.store.resolveCtx(ctx), filter, update)
-	if err != nil {
-		return err
-	}
-	if res.MatchedCount == 0 {
-		return autherr.ErrTOTPNotEnrolled
 	}
 	return nil
 }
