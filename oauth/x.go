@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"mime"
@@ -135,7 +136,8 @@ func parseDelaySeconds(raw string) (int, bool) {
 	// All digits: only a magnitude beyond int64 can fail, and that still clamps.
 	// ErrSyntax would mean non-digits slipped past the scan above, so it falls
 	// through as unusable input.
-	if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
+	var numErr *strconv.NumError
+	if stderrors.As(err, &numErr) && stderrors.Is(numErr.Err, strconv.ErrRange) {
 		return maxRetryAfterSeconds, true
 	}
 	return 0, false

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -575,7 +576,7 @@ func TestRecovery_RePanicsErrAbortHandler(t *testing.T) {
 		mw.ServeHTTP(rec, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
 	}
 
@@ -619,7 +620,7 @@ func TestRecovery_RePanicsWhenResponseCommitted_WriteHeader(t *testing.T) {
 		mw.ServeHTTP(rec, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
 	}
 
@@ -652,7 +653,7 @@ func TestRecovery_RePanicsWhenResponseCommitted_Write(t *testing.T) {
 		mw.ServeHTTP(rec, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
 	}
 
@@ -687,7 +688,7 @@ func TestRecovery_RePanicsWhenResponseCommitted_Interceptor(t *testing.T) {
 		mw.ServeHTTP(interceptor, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
 	}
 
@@ -761,7 +762,7 @@ func TestRecovery_Flush_FlusherCommitsAndRePanics(t *testing.T) {
 		mw.ServeHTTP(rec, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
 	}
 	if !rec.flushed {
@@ -836,8 +837,36 @@ func TestRecovery_SwitchingProtocols101_CommitsAndRePanics(t *testing.T) {
 		mw.ServeHTTP(rec, req)
 	}()
 
-	if panickedVal != http.ErrAbortHandler {
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("expected re-panic with http.ErrAbortHandler, got: %v", panickedVal)
+	}
+}
+
+func TestRecovery_RePanicsOnWrappedErrAbortHandler(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	wrapped := fmt.Errorf("wrapped abort: %w", http.ErrAbortHandler)
+
+	mw := Recovery(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic(wrapped)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/wrapped-abort", nil)
+	rec := httptest.NewRecorder()
+
+	var panickedVal any
+	func() {
+		defer func() {
+			panickedVal = recover()
+		}()
+		mw.ServeHTTP(rec, req)
+	}()
+
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+		t.Fatalf("expected re-panic wrapping http.ErrAbortHandler, got: %v", panickedVal)
+	}
+	if strings.Contains(logBuf.String(), "panic recovered in http handler") {
+		t.Errorf("expected no recovery log for wrapped http.ErrAbortHandler, got: %s", logBuf.String())
 	}
 }
 

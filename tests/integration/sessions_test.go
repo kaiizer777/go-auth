@@ -23,7 +23,11 @@ func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -101,7 +105,11 @@ func TestSessions_LogoutContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 

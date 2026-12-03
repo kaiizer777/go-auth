@@ -27,6 +27,7 @@ func createAndVerifyUser(t *testing.T, client *http.Client, serverURL string, ca
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("signup expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -35,6 +36,7 @@ func createAndVerifyUser(t *testing.T, client *http.Client, serverURL string, ca
 	resp, body = postJSON(t, client, serverURL+"/auth/verify", map[string]string{
 		"token": verToken,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("verify email expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -92,6 +94,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -101,6 +104,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 
 	// 3. Verify initial TOTP status is false
 	resp, body = getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -110,6 +114,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 
 	// 4. Enroll TOTP
 	resp, body = postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("enroll expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -132,6 +137,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 	resp, body = postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{
 		"code": setupCode,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("confirm expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -145,12 +151,14 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 
 	// Status must now be true
 	resp, body = getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["enabled"] != true {
 		t.Fatalf("expected enabled=true after confirm, got %v", body)
 	}
 
 	// 6. Logout of session A
 	resp, _ = postJSON(t, client, server.URL+"/auth/logout", nil)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("logout expected 200, got %d", resp.StatusCode)
 	}
@@ -160,6 +168,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login intercepted expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -174,6 +183,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 
 	// Verify protected route rejected before TOTP completion
 	resp, _ = getJSON(t, client, server.URL+"/auth/session")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on /auth/session before TOTP completion, got %d", resp.StatusCode)
 	}
@@ -187,6 +197,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 		"challenge_token": challengeToken,
 		"code":            validCode,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("totp verify expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -196,6 +207,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 
 	// 9. Access protected route /auth/session -> 200 OK (Session B validated)
 	resp, body = getJSON(t, client, server.URL+"/auth/session")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("session validation expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -219,23 +231,28 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 
 	// Signup & Verify Email & Login
 	createAndVerifyUser(t, client, server.URL, capture, email, password)
-	postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	resp, _ := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	_ = resp.Body.Close()
 
 	// Enroll & Confirm
-	_, enrollBody := postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	resp, enrollBody := postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	_ = resp.Body.Close()
 	secret := enrollBody["secret"].(string)
 	setupCode, _ := ptotp.GenerateCode(secret, time.Now().UTC().Add(-30*time.Second))
-	_, confirmBody := postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{"code": setupCode})
+	resp, confirmBody := postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{"code": setupCode})
+	_ = resp.Body.Close()
 
 	rawBackupCodes := confirmBody["backup_codes"].([]any)
 	backupCode1 := rawBackupCodes[0].(string)
 	backupCode2 := rawBackupCodes[1].(string)
 
 	// Logout
-	postJSON(t, client, server.URL+"/auth/logout", nil)
+	resp, _ = postJSON(t, client, server.URL+"/auth/logout", nil)
+	_ = resp.Body.Close()
 
 	// Intercepted Login 1
-	_, loginBody1 := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	resp, loginBody1 := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	_ = resp.Body.Close()
 	challengeToken1 := loginBody1["challenge_token"].(string)
 
 	// Recovery with backup code 1
@@ -243,21 +260,25 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 		"challenge_token": challengeToken1,
 		"backup_code":     backupCode1,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["user_id"] == nil {
 		t.Fatalf("backup verify expected 200, got %d: %v", resp.StatusCode, body)
 	}
 
 	// Verify session active
 	resp, body = getJSON(t, client, server.URL+"/auth/session")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["session"] == nil {
 		t.Fatalf("expected active session, got status %d: %v", resp.StatusCode, body)
 	}
 
 	// Logout
-	postJSON(t, client, server.URL+"/auth/logout", nil)
+	resp, _ = postJSON(t, client, server.URL+"/auth/logout", nil)
+	_ = resp.Body.Close()
 
 	// Intercepted Login 2
-	_, loginBody2 := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	resp, loginBody2 := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	_ = resp.Body.Close()
 	challengeToken2 := loginBody2["challenge_token"].(string)
 
 	// Attempt to REUSE backup code 1 -> must fail with 400 BACKUP_CODE_INVALID
@@ -265,6 +286,7 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 		"challenge_token": challengeToken2,
 		"backup_code":     backupCode1,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 on reused backup code, got %d: %v", resp.StatusCode, body)
 	}
@@ -277,6 +299,7 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 		"challenge_token": challengeToken2,
 		"backup_code":     backupCode2,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["user_id"] == nil {
 		t.Fatalf("expected backup code 2 to succeed, got %d: %v", resp.StatusCode, body)
 	}
@@ -297,16 +320,20 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 
 	// Signup, Verify Email & Login
 	createAndVerifyUser(t, client, server.URL, capture, email, password)
-	postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	resp, _ := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	_ = resp.Body.Close()
 
 	// Initial Enroll & Confirm
-	_, enrollBody := postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	resp, enrollBody := postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	_ = resp.Body.Close()
 	secret1 := enrollBody["secret"].(string)
 	setupCode1, _ := ptotp.GenerateCode(secret1, time.Now().UTC().Add(-30*time.Second))
-	postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{"code": setupCode1})
+	resp, _ = postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{"code": setupCode1})
+	_ = resp.Body.Close()
 
 	// Verify status is true
-	_, statusBody := getJSON(t, client, server.URL+"/auth/totp/status")
+	resp, statusBody := getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if statusBody["enabled"] != true {
 		t.Fatalf("expected enabled=true")
 	}
@@ -315,24 +342,28 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 	resp, body := deleteJSON(t, client, server.URL+"/auth/totp", map[string]string{
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["disabled"] != true {
 		t.Fatalf("expected 200 disabled=true, got %d: %v", resp.StatusCode, body)
 	}
 
 	// Verify status is false
-	_, statusBody = getJSON(t, client, server.URL+"/auth/totp/status")
+	resp, statusBody = getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if statusBody["enabled"] != false {
 		t.Fatalf("expected enabled=false after disable")
 	}
 
 	// Logout
-	postJSON(t, client, server.URL+"/auth/logout", nil)
+	resp, _ = postJSON(t, client, server.URL+"/auth/logout", nil)
+	_ = resp.Body.Close()
 
 	// Normal Login succeeds DIRECTLY without interception
 	resp, body = postJSON(t, client, server.URL+"/auth/login", map[string]string{
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on direct login, got %d: %v", resp.StatusCode, body)
 	}
@@ -342,12 +373,14 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 
 	// Verify session is valid immediately
 	resp, body = getJSON(t, client, server.URL+"/auth/session")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["session"] == nil {
 		t.Fatalf("expected active session after direct login, got %d", resp.StatusCode)
 	}
 
 	// Re-enroll fresh TOTP
 	resp, enrollBody2 := postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on re-enroll, got %d: %v", resp.StatusCode, enrollBody2)
 	}
@@ -358,12 +391,14 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 	resp, body = postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{
 		"code": setupCode2,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["confirmed"] != true {
 		t.Fatalf("expected confirmed=true on re-enroll, got %d: %v", resp.StatusCode, body)
 	}
 
 	// Status is true again
-	_, statusBody = getJSON(t, client, server.URL+"/auth/totp/status")
+	resp, statusBody = getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if statusBody["enabled"] != true {
 		t.Fatalf("expected enabled=true after re-confirm")
 	}
@@ -383,7 +418,8 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 
 	// Signup, Verify Email & Login to obtain session
 	createAndVerifyUser(t, client, server.URL, capture, email, password)
-	postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	loginResp, _ := postJSON(t, client, server.URL+"/auth/login", map[string]string{"email": email, "password": password})
+	_ = loginResp.Body.Close()
 
 	endpoints := []string{
 		"/auth/totp/enroll",
@@ -396,8 +432,12 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 		// 1. Missing CSRF header -> 403 CSRF_TOKEN_MISSING
 		req, _ := http.NewRequest(http.MethodPost, targetURL, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
-		resp, _ := client.Do(req)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: client.Do failed: %v", ep, err)
+		}
 		data := readJSONBody(t, resp)
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s: expected 403 on missing CSRF token, got %d: %v", ep, resp.StatusCode, data)
 		}
@@ -409,8 +449,12 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 		req, _ = http.NewRequest(http.MethodPost, targetURL, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-CSRF-Token", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-		resp, _ = client.Do(req)
+		resp, err = client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: client.Do failed: %v", ep, err)
+		}
 		data = readJSONBody(t, resp)
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s: expected 403 on invalid CSRF token, got %d: %v", ep, resp.StatusCode, data)
 		}
@@ -420,6 +464,7 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 
 		// 3. Valid CSRF -> 200 OK
 		resp, data = postJSON(t, client, targetURL, nil)
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: expected 200 with valid CSRF, got %d: %v", ep, resp.StatusCode, data)
 		}
@@ -428,6 +473,7 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 	// Status GET endpoints work without CSRF headers on both canonical and alias
 	for _, statusPath := range []string{"/auth/totp/status", "/api/auth/totp/status"} {
 		resp, data := getJSON(t, client, server.URL+statusPath)
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: expected 200, got %d: %v", statusPath, resp.StatusCode, data)
 		}
@@ -464,11 +510,13 @@ func TestE2E_TOTPJourney_KeyringOnly(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login expected 200, got %d: %v", resp.StatusCode, body)
 	}
 
 	resp, body = postJSON(t, client, server.URL+"/auth/totp/enroll", nil)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("enroll expected 200 with a keyring-only config, got %d: %v", resp.StatusCode, body)
 	}
@@ -484,11 +532,13 @@ func TestE2E_TOTPJourney_KeyringOnly(t *testing.T) {
 	resp, body = postJSON(t, client, server.URL+"/auth/totp/confirm", map[string]string{
 		"code": setupCode,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("confirm expected 200, got %d: %v", resp.StatusCode, body)
 	}
 
 	resp, body = getJSON(t, client, server.URL+"/auth/totp/status")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || body["enabled"] != true {
 		t.Fatalf("expected enabled=true after confirm, got %d: %v", resp.StatusCode, body)
 	}

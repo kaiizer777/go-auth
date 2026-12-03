@@ -11,6 +11,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 )
 
+// Backup code generation defaults.
 const (
 	BackupCodeCount   = 10
 	BackupCodeLength  = 8

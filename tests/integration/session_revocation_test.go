@@ -22,7 +22,11 @@ func TestInvalidateAllUserSessions_BumpsVersion_Postgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -79,7 +83,11 @@ func TestInvalidateAllUserSessions_RaceWithRotate_Postgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 

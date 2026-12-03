@@ -9,6 +9,7 @@ import (
 // MicrosoftTenantType defines tenant scoping for Microsoft Entra ID.
 type MicrosoftTenantType string
 
+// Supported Microsoft Entra ID tenant types.
 const (
 	TenantCommon        MicrosoftTenantType = "common"
 	TenantOrganizations MicrosoftTenantType = "organizations"

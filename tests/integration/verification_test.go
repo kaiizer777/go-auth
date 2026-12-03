@@ -24,7 +24,11 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -98,7 +102,11 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -152,7 +160,11 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 

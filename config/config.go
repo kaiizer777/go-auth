@@ -17,10 +17,16 @@ import (
 	"github.com/kaiizer777/go-auth/email"
 )
 
-// Re-exported payload and hook types owned by email package.
+// VerificationEmailPayload is re-exported from the email package.
 type VerificationEmailPayload = email.VerificationEmailPayload
+
+// PasswordResetEmailPayload is re-exported from the email package.
 type PasswordResetEmailPayload = email.PasswordResetEmailPayload
+
+// SendVerificationEmailFunc is re-exported from the email package.
 type SendVerificationEmailFunc = email.SendVerificationEmailFunc
+
+// SendPasswordResetEmailFunc is re-exported from the email package.
 type SendPasswordResetEmailFunc = email.SendPasswordResetEmailFunc
 
 // Argon2Config defines cryptographic parameters for Argon2id password hashing.
@@ -276,6 +282,7 @@ func (t TOTPConfig) KeyringSpec() (string, error) {
 // DatabaseType specifies the supported persistence backend dialect.
 type DatabaseType string
 
+// Supported persistence backend dialects.
 const (
 	DatabaseTypePostgres DatabaseType = "postgres"
 	DatabaseTypeMySQL    DatabaseType = "mysql"

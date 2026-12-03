@@ -108,9 +108,9 @@ func initiateOAuth(t *testing.T, h http.Handler, provider, query string, cookies
 	return loc, rec.Result().Cookies()
 }
 
-// authorizeAtIdP plays the browser: it visits the adapter's authorize URL at the
+// authorizeAtIDP plays the browser: it visits the adapter's authorize URL at the
 // loopback IdP and returns the callback URL carrying the issued code.
-func authorizeAtIdP(t *testing.T, authorizeURL *url.URL) *url.URL {
+func authorizeAtIDP(t *testing.T, authorizeURL *url.URL) *url.URL {
 	t.Helper()
 	client := &http.Client{
 		Timeout: 10 * time.Second,
@@ -170,7 +170,7 @@ func probeIdentity(t *testing.T, p oauth.Provider) *oauth.UserInfo {
 	if err != nil {
 		t.Fatalf("parse probe authorize URL: %v", err)
 	}
-	callback := authorizeAtIdP(t, authorizeURL)
+	callback := authorizeAtIDP(t, authorizeURL)
 	tokens, err := p.ExchangeCode(context.Background(), callback.Query().Get("code"), pkce.Verifier)
 	if err != nil {
 		t.Fatalf("%s ExchangeCode: %v", p.ID(), err)
@@ -209,7 +209,7 @@ func assertErrorCode(t *testing.T, rec *httptest.ResponseRecorder, want string) 
 	}
 }
 
-func microsoftEndpoints(idp *oauthmock.MicrosoftIdP) oauth.EndpointOverride {
+func microsoftEndpoints(idp *oauthmock.MicrosoftIDP) oauth.EndpointOverride {
 	return oauth.EndpointOverride{
 		AuthorizeURL: idp.Server.URL + "/authorize",
 		TokenURL:     idp.Server.URL + "/token",
@@ -218,7 +218,7 @@ func microsoftEndpoints(idp *oauthmock.MicrosoftIdP) oauth.EndpointOverride {
 	}
 }
 
-func facebookEndpoints(idp *oauthmock.FacebookIdP) oauth.EndpointOverride {
+func facebookEndpoints(idp *oauthmock.FacebookIDP) oauth.EndpointOverride {
 	return oauth.EndpointOverride{
 		AuthorizeURL: idp.Server.URL + "/v19.0/dialog/oauth",
 		TokenURL:     idp.Server.URL + "/v19.0/oauth/access_token",
@@ -241,9 +241,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
 		const tenant = "22222222-2222-2222-2222-222222222222"
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.TenantID = tenant
@@ -283,7 +283,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if authorizeURL.Host != idp.Server.Listener.Addr().String() {
 			t.Fatalf("authorize host = %q; want loopback IdP %q", authorizeURL.Host, idp.Server.Listener.Addr())
 		}
-		callback := authorizeAtIdP(t, authorizeURL)
+		callback := authorizeAtIDP(t, authorizeURL)
 		cbRec := callbackOAuth(t, h, callback, cookies...)
 		if cbRec.Code != http.StatusFound {
 			t.Fatalf("callback = %d (%s); want 302", cbRec.Code, cbRec.Body.String())
@@ -336,36 +336,36 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 2: discord account linking to active session", func(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-		msIdP, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		msIDP, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
-		defer msIdP.Close()
-		msIdP.TenantID = oauth.MicrosoftConsumerTenantGUID
-		msIdP.OID = "ms-user-oid-2"
-		msIdP.Subject = "ms-user-sub-2"
-		msIdP.Email = "existing-user@example.com"
+		defer msIDP.Close()
+		msIDP.TenantID = oauth.MicrosoftConsumerTenantGUID
+		msIDP.OID = "ms-user-oid-2"
+		msIDP.Subject = "ms-user-sub-2"
+		msIDP.Email = "existing-user@example.com"
 
 		msProvider := oauth.NewMicrosoftProvider(config.MicrosoftConfig{
-			ClientID:       msIdP.ClientID,
-			ClientSecret:   msIdP.ClientSecret,
+			ClientID:       msIDP.ClientID,
+			ClientSecret:   msIDP.ClientSecret,
 			RedirectURI:    cfg.BaseURL + "/auth/oauth/microsoft/callback",
-			TrustedTenants: []string{msIdP.TenantID},
-		}, oauth.WithEndpoints(microsoftEndpoints(msIdP)))
+			TrustedTenants: []string{msIDP.TenantID},
+		}, oauth.WithEndpoints(microsoftEndpoints(msIDP)))
 
-		discordIdP := oauthmock.NewDiscordIdP(cfg.BaseURL + "/auth/oauth/discord/callback")
-		defer discordIdP.Close()
-		discordIdP.UserID = "discord-snowflake-888"
-		discordIdP.Email = "linked-discord-user@example.com"
+		discordIDP := oauthmock.NewDiscordIDP(cfg.BaseURL + "/auth/oauth/discord/callback")
+		defer discordIDP.Close()
+		discordIDP.UserID = "discord-snowflake-888"
+		discordIDP.Email = "linked-discord-user@example.com"
 
 		discordProvider := oauth.NewDiscordProvider(config.DiscordConfig{
-			ClientID:     discordIdP.ClientID,
-			ClientSecret: discordIdP.ClientSecret,
+			ClientID:     discordIDP.ClientID,
+			ClientSecret: discordIDP.ClientSecret,
 			RedirectURI:  cfg.BaseURL + "/auth/oauth/discord/callback",
 		}, oauth.WithEndpoints(oauth.EndpointOverride{
-			AuthorizeURL: discordIdP.Server.URL + "/oauth2/authorize",
-			TokenURL:     discordIdP.Server.URL + "/api/v10/oauth2/token",
-			UserInfoURL:  discordIdP.Server.URL + "/api/v10/users/@me",
+			AuthorizeURL: discordIDP.Server.URL + "/oauth2/authorize",
+			TokenURL:     discordIDP.Server.URL + "/api/v10/oauth2/token",
+			UserInfoURL:  discordIDP.Server.URL + "/api/v10/users/@me",
 		}))
 
 		for _, p := range []oauth.Provider{msProvider, discordProvider} {
@@ -376,7 +376,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// Create the user and active session through a real Microsoft login.
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
 		if sessionCookie == nil {
 			t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
@@ -385,7 +385,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// The providers present different addresses, so email matching cannot
 		// produce the outcome below: only the active session can attach Discord.
 		var sessionUser db.User
-		if err := dbConn.Where("email = ?", msIdP.Email).First(&sessionUser).Error; err != nil {
+		if err := dbConn.Where("email = ?", msIDP.Email).First(&sessionUser).Error; err != nil {
 			t.Fatalf("microsoft-created user not found: %v", err)
 		}
 
@@ -393,10 +393,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// callback must resolve the same live session. The caller-supplied
 		// redirect must survive into the success Location.
 		linkAuthorizeURL, linkCookies := initiateOAuth(t, h, "discord", "?link=true&redirect_url=/settings/links", sessionCookie)
-		if linkAuthorizeURL.Host != discordIdP.Server.Listener.Addr().String() {
-			t.Fatalf("discord authorize host = %q; want loopback IdP %q", linkAuthorizeURL.Host, discordIdP.Server.Listener.Addr())
+		if linkAuthorizeURL.Host != discordIDP.Server.Listener.Addr().String() {
+			t.Fatalf("discord authorize host = %q; want loopback IdP %q", linkAuthorizeURL.Host, discordIDP.Server.Listener.Addr())
 		}
-		linkCallback := authorizeAtIdP(t, linkAuthorizeURL)
+		linkCallback := authorizeAtIDP(t, linkAuthorizeURL)
 		linkRec := callbackOAuth(t, h, linkCallback, append(linkCookies, sessionCookie)...)
 		if linkRec.Code != http.StatusFound {
 			t.Fatalf("discord link callback = %d (%s); want 302", linkRec.Code, linkRec.Body.String())
@@ -452,36 +452,36 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		t.Run("discord link is refused when the address is owned elsewhere", func(t *testing.T) {
 			h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-			msIdP, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+			msIDP, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 			if err != nil {
-				t.Fatalf("NewMicrosoftIdP: %v", err)
+				t.Fatalf("NewMicrosoftIDP: %v", err)
 			}
-			defer msIdP.Close()
-			msIdP.TenantID = oauth.MicrosoftConsumerTenantGUID
-			msIdP.OID = "ms-user-oid-2b"
-			msIdP.Subject = "ms-user-sub-2b"
-			msIdP.Email = "session-linker@example.com"
+			defer msIDP.Close()
+			msIDP.TenantID = oauth.MicrosoftConsumerTenantGUID
+			msIDP.OID = "ms-user-oid-2b"
+			msIDP.Subject = "ms-user-sub-2b"
+			msIDP.Email = "session-linker@example.com"
 
 			msProvider := oauth.NewMicrosoftProvider(config.MicrosoftConfig{
-				ClientID:       msIdP.ClientID,
-				ClientSecret:   msIdP.ClientSecret,
+				ClientID:       msIDP.ClientID,
+				ClientSecret:   msIDP.ClientSecret,
 				RedirectURI:    cfg.BaseURL + "/auth/oauth/microsoft/callback",
-				TrustedTenants: []string{msIdP.TenantID},
-			}, oauth.WithEndpoints(microsoftEndpoints(msIdP)))
+				TrustedTenants: []string{msIDP.TenantID},
+			}, oauth.WithEndpoints(microsoftEndpoints(msIDP)))
 
-			discordIdP := oauthmock.NewDiscordIdP(cfg.BaseURL + "/auth/oauth/discord/callback")
-			defer discordIdP.Close()
-			discordIdP.UserID = "discord-snowflake-999"
-			discordIdP.Email = "address-owner@example.com"
+			discordIDP := oauthmock.NewDiscordIDP(cfg.BaseURL + "/auth/oauth/discord/callback")
+			defer discordIDP.Close()
+			discordIDP.UserID = "discord-snowflake-999"
+			discordIDP.Email = "address-owner@example.com"
 
 			discordProvider := oauth.NewDiscordProvider(config.DiscordConfig{
-				ClientID:     discordIdP.ClientID,
-				ClientSecret: discordIdP.ClientSecret,
+				ClientID:     discordIDP.ClientID,
+				ClientSecret: discordIDP.ClientSecret,
 				RedirectURI:  cfg.BaseURL + "/auth/oauth/discord/callback",
 			}, oauth.WithEndpoints(oauth.EndpointOverride{
-				AuthorizeURL: discordIdP.Server.URL + "/oauth2/authorize",
-				TokenURL:     discordIdP.Server.URL + "/api/v10/oauth2/token",
-				UserInfoURL:  discordIdP.Server.URL + "/api/v10/users/@me",
+				AuthorizeURL: discordIDP.Server.URL + "/oauth2/authorize",
+				TokenURL:     discordIDP.Server.URL + "/api/v10/oauth2/token",
+				UserInfoURL:  discordIDP.Server.URL + "/api/v10/users/@me",
 			}))
 
 			for _, p := range []oauth.Provider{msProvider, discordProvider} {
@@ -491,14 +491,14 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 
 			authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-			cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+			cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 			sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
 			if sessionCookie == nil {
 				t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
 			}
 
 			var sessionUser db.User
-			if err := dbConn.Where("email = ?", msIdP.Email).First(&sessionUser).Error; err != nil {
+			if err := dbConn.Where("email = ?", msIDP.Email).First(&sessionUser).Error; err != nil {
 				t.Fatalf("microsoft-created user not found: %v", err)
 			}
 
@@ -506,7 +506,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			// password; the link must not claim it on the session user's behalf.
 			owner := db.User{
 				ID:            uuid.New(),
-				Email:         discordIdP.Email,
+				Email:         discordIDP.Email,
 				PasswordHash:  "address-owner-password-hash",
 				EmailVerified: true,
 			}
@@ -515,7 +515,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 
 			linkAuthorizeURL, linkCookies := initiateOAuth(t, h, "discord", "?link=true&redirect_url=/settings/links", sessionCookie)
-			linkCallback := authorizeAtIdP(t, linkAuthorizeURL)
+			linkCallback := authorizeAtIDP(t, linkAuthorizeURL)
 			linkRec := callbackOAuth(t, h, linkCallback, append(linkCookies, sessionCookie)...)
 			if linkRec.Code != http.StatusConflict {
 				t.Fatalf("discord link callback = %d (%s); want 409", linkRec.Code, linkRec.Body.String())
@@ -568,36 +568,36 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		t.Run("discord identity linked elsewhere is refused", func(t *testing.T) {
 			h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-			msIdP, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+			msIDP, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 			if err != nil {
-				t.Fatalf("NewMicrosoftIdP: %v", err)
+				t.Fatalf("NewMicrosoftIDP: %v", err)
 			}
-			defer msIdP.Close()
-			msIdP.TenantID = oauth.MicrosoftConsumerTenantGUID
-			msIdP.OID = "ms-user-oid-2c"
-			msIdP.Subject = "ms-user-sub-2c"
-			msIdP.Email = "session-linker-refused@example.com"
+			defer msIDP.Close()
+			msIDP.TenantID = oauth.MicrosoftConsumerTenantGUID
+			msIDP.OID = "ms-user-oid-2c"
+			msIDP.Subject = "ms-user-sub-2c"
+			msIDP.Email = "session-linker-refused@example.com"
 
 			msProvider := oauth.NewMicrosoftProvider(config.MicrosoftConfig{
-				ClientID:       msIdP.ClientID,
-				ClientSecret:   msIdP.ClientSecret,
+				ClientID:       msIDP.ClientID,
+				ClientSecret:   msIDP.ClientSecret,
 				RedirectURI:    cfg.BaseURL + "/auth/oauth/microsoft/callback",
-				TrustedTenants: []string{msIdP.TenantID},
-			}, oauth.WithEndpoints(microsoftEndpoints(msIdP)))
+				TrustedTenants: []string{msIDP.TenantID},
+			}, oauth.WithEndpoints(microsoftEndpoints(msIDP)))
 
-			discordIdP := oauthmock.NewDiscordIdP(cfg.BaseURL + "/auth/oauth/discord/callback")
-			defer discordIdP.Close()
-			discordIdP.UserID = "discord-snowflake-777"
-			discordIdP.Email = "already-linked@example.com"
+			discordIDP := oauthmock.NewDiscordIDP(cfg.BaseURL + "/auth/oauth/discord/callback")
+			defer discordIDP.Close()
+			discordIDP.UserID = "discord-snowflake-777"
+			discordIDP.Email = "already-linked@example.com"
 
 			discordProvider := oauth.NewDiscordProvider(config.DiscordConfig{
-				ClientID:     discordIdP.ClientID,
-				ClientSecret: discordIdP.ClientSecret,
+				ClientID:     discordIDP.ClientID,
+				ClientSecret: discordIDP.ClientSecret,
 				RedirectURI:  cfg.BaseURL + "/auth/oauth/discord/callback",
 			}, oauth.WithEndpoints(oauth.EndpointOverride{
-				AuthorizeURL: discordIdP.Server.URL + "/oauth2/authorize",
-				TokenURL:     discordIdP.Server.URL + "/api/v10/oauth2/token",
-				UserInfoURL:  discordIdP.Server.URL + "/api/v10/users/@me",
+				AuthorizeURL: discordIDP.Server.URL + "/oauth2/authorize",
+				TokenURL:     discordIDP.Server.URL + "/api/v10/oauth2/token",
+				UserInfoURL:  discordIDP.Server.URL + "/api/v10/users/@me",
 			}))
 
 			for _, p := range []oauth.Provider{msProvider, discordProvider} {
@@ -607,14 +607,14 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 
 			authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-			cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+			cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 			sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
 			if sessionCookie == nil {
 				t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
 			}
 
 			var sessionUser db.User
-			if err := dbConn.Where("email = ?", msIdP.Email).First(&sessionUser).Error; err != nil {
+			if err := dbConn.Where("email = ?", msIDP.Email).First(&sessionUser).Error; err != nil {
 				t.Fatalf("microsoft-created user not found: %v", err)
 			}
 
@@ -631,7 +631,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				ID:             uuid.New(),
 				UserID:         owner.ID,
 				ProviderID:     "discord",
-				ProviderUserID: discordIdP.UserID,
+				ProviderUserID: discordIDP.UserID,
 				Email:          "discord-owner@example.com",
 				Verified:       true,
 			}).Error; err != nil {
@@ -639,7 +639,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 
 			linkAuthorizeURL, linkCookies := initiateOAuth(t, h, "discord", "?link=true", sessionCookie)
-			linkCallback := authorizeAtIdP(t, linkAuthorizeURL)
+			linkCallback := authorizeAtIDP(t, linkAuthorizeURL)
 			linkRec := callbackOAuth(t, h, linkCallback, append(linkCookies, sessionCookie)...)
 			if linkRec.Code != http.StatusConflict {
 				t.Fatalf("discord link callback = %d (%s); want 409", linkRec.Code, linkRec.Body.String())
@@ -693,7 +693,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "x", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusBadRequest {
 			t.Fatalf("unauthenticated X registration without email = %d (%s); want 400", cbRec.Code, cbRec.Body.String())
 		}
@@ -728,7 +728,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		retAuthorizeURL, retCookies := initiateOAuth(t, h, "x", "")
-		retRec := callbackOAuth(t, h, authorizeAtIdP(t, retAuthorizeURL), retCookies...)
+		retRec := callbackOAuth(t, h, authorizeAtIDP(t, retAuthorizeURL), retCookies...)
 		if retRec.Code != http.StatusFound {
 			t.Fatalf("returning X callback = %d (%s); want 302", retRec.Code, retRec.Body.String())
 		}
@@ -832,7 +832,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 4: facebook login", func(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-		idp := oauthmock.NewFacebookIdP(cfg.BaseURL + "/auth/oauth/facebook/callback")
+		idp := oauthmock.NewFacebookIDP(cfg.BaseURL + "/auth/oauth/facebook/callback")
 		defer idp.Close()
 		idp.UserID = "fb-app-scoped-uid-444"
 		idp.Email = "fb-user@example.com"
@@ -858,7 +858,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "facebook", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusFound {
 			t.Fatalf("facebook callback = %d (%s); want 302", cbRec.Code, cbRec.Body.String())
 		}
@@ -895,7 +895,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 5: facebook unverified email cannot merge", func(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-		idp := oauthmock.NewFacebookIdP(cfg.BaseURL + "/auth/oauth/facebook/callback")
+		idp := oauthmock.NewFacebookIDP(cfg.BaseURL + "/auth/oauth/facebook/callback")
 		defer idp.Close()
 		idp.UserID = "fb-unverified-uid-555"
 		idp.Email = "squatted@example.com"
@@ -927,7 +927,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "facebook", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusBadRequest {
 			t.Fatalf("unverified merge callback = %d (%s); want 400", cbRec.Code, cbRec.Body.String())
 		}
@@ -956,9 +956,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		const trustedTenant = "44444444-4444-4444-4444-444444444444"
 		const attackerTenant = "55555555-5555-5555-5555-555555555555"
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.TenantID = attackerTenant
@@ -1001,7 +1001,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusBadRequest {
 			t.Fatalf("untrusted tenant callback = %d (%s); want 400", cbRec.Code, cbRec.Body.String())
 		}
@@ -1085,9 +1085,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
 		const tenant = "66666666-6666-6666-6666-666666666666"
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.TenantID = tenant
@@ -1128,7 +1128,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusBadRequest {
 			t.Fatalf("unattested merge callback = %d (%s); want 400", cbRec.Code, cbRec.Body.String())
 		}
@@ -1142,7 +1142,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// unattested tenant registers unverified rather than failing.
 		idp.Email = "fresh-ms@example.com"
 		freshAuthorizeURL, freshCookies := initiateOAuth(t, h, "microsoft", "")
-		freshRec := callbackOAuth(t, h, authorizeAtIdP(t, freshAuthorizeURL), freshCookies...)
+		freshRec := callbackOAuth(t, h, authorizeAtIDP(t, freshAuthorizeURL), freshCookies...)
 		if freshRec.Code != http.StatusFound {
 			t.Fatalf("unattested registration = %d (%s); want 302", freshRec.Code, freshRec.Body.String())
 		}
@@ -1169,9 +1169,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 9: microsoft userinfo-only rejected without a pinned tenant", func(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.OmitIDToken = true
@@ -1194,7 +1194,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusInternalServerError {
 			t.Fatalf("userinfo-only callback = %d (%s); want 500", cbRec.Code, cbRec.Body.String())
 		}
@@ -1214,9 +1214,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
 		const tenant = "88888888-8888-8888-8888-888888888888"
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.OmitIDToken = true
@@ -1251,7 +1251,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusFound {
 			t.Fatalf("userinfo-only callback = %d (%s); want 302", cbRec.Code, cbRec.Body.String())
 		}
@@ -1280,9 +1280,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
 		const tenant = "77777777-7777-7777-7777-777777777777"
-		idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+		idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		defer idp.Close()
 		idp.OmitIDToken = true
@@ -1304,7 +1304,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// CodeInvalidConfig detail to INTERNAL_ERROR, so the 500 plus the zero
 		// rows below are the observable fail-closed signal.
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-		cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusInternalServerError {
 			t.Fatalf("tenant-scoped userinfo-only callback = %d (%s); want 500", cbRec.Code, cbRec.Body.String())
 		}
@@ -1331,7 +1331,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-				idp := oauthmock.NewFacebookIdP(cfg.BaseURL + "/auth/oauth/facebook/callback")
+				idp := oauthmock.NewFacebookIDP(cfg.BaseURL + "/auth/oauth/facebook/callback")
 				defer idp.Close()
 				idp.Email = "confused-deputy@example.com"
 				idp.Debug = tc.debug
@@ -1346,7 +1346,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				}
 
 				authorizeURL, cookies := initiateOAuth(t, h, "facebook", "")
-				cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+				cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 				if cbRec.Code != http.StatusBadGateway {
 					t.Fatalf("confused-deputy callback = %d (%s); want 502", cbRec.Code, cbRec.Body.String())
 				}
@@ -1379,9 +1379,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
 				const tenant = "88888888-8888-8888-8888-888888888888"
-				idp, err := oauthmock.NewMicrosoftIdP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
+				idp, err := oauthmock.NewMicrosoftIDP(cfg.BaseURL + "/auth/oauth/microsoft/callback")
 				if err != nil {
-					t.Fatalf("NewMicrosoftIdP: %v", err)
+					t.Fatalf("NewMicrosoftIDP: %v", err)
 				}
 				defer idp.Close()
 				idp.TenantID = tenant
@@ -1400,7 +1400,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				}
 
 				authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
-				cbRec := callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+				cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 				if cbRec.Code != tc.wantStatus {
 					t.Fatalf("%s callback = %d (%s); want %d", tc.name, cbRec.Code, cbRec.Body.String(), tc.wantStatus)
 				}
@@ -1425,7 +1425,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		})
 
 		const addr = "pending-fb@example.com"
-		idp := oauthmock.NewFacebookIdP(cfg.BaseURL + "/auth/oauth/facebook/callback")
+		idp := oauthmock.NewFacebookIDP(cfg.BaseURL + "/auth/oauth/facebook/callback")
 		defer idp.Close()
 		idp.UserID = "fb-pending-uid-13"
 		idp.Email = addr
@@ -1441,7 +1441,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		login := func() *httptest.ResponseRecorder {
 			authorizeURL, cookies := initiateOAuth(t, h, "facebook", "")
-			return callbackOAuth(t, h, authorizeAtIdP(t, authorizeURL), cookies...)
+			return callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		}
 
 		// Fails if the unverified link stops signing in its owner while the

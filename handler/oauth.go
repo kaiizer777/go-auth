@@ -34,6 +34,7 @@ func (h *Handler) OAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteHTTP(w, err)
 		return
 	}
+	// #nosec G710 -- authURL is built from configured OAuth provider endpoints, not user input.
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -143,6 +144,7 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	// #nosec G710 -- safeOAuthRedirect restricts redirect targets to same-origin relative paths.
 	http.Redirect(w, r, safeOAuthRedirect(redirect), http.StatusFound)
 }
 

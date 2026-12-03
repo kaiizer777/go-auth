@@ -56,7 +56,7 @@ func TestError_Unwrap(t *testing.T) {
 	cause := errors.New("root cause")
 	err := New(CodeDatabaseError, "wrapper error", cause)
 
-	if got := err.Unwrap(); got != cause {
+	if got := err.Unwrap(); !errors.Is(got, cause) {
 		t.Fatalf("Unwrap() = %v, want %v", got, cause)
 	}
 
@@ -332,7 +332,7 @@ func TestSentinels(t *testing.T) {
 
 func TestWrap(t *testing.T) {
 	t.Run("nil cause returns true nil interface", func(t *testing.T) {
-		var err error = Wrap(nil, CodeDatabaseError, "wrapped")
+		err := Wrap(nil, CodeDatabaseError, "wrapped")
 		if err != nil {
 			t.Fatalf("expected nil interface, got non-nil: %v", err)
 		}
@@ -351,7 +351,7 @@ func TestWrap(t *testing.T) {
 		if appErr.Message() != "failed to read" {
 			t.Errorf("got message %q, want %q", appErr.Message(), "failed to read")
 		}
-		if appErr.Unwrap() != cause {
+		if !errors.Is(appErr.Unwrap(), cause) {
 			t.Errorf("got cause %v, want %v", appErr.Unwrap(), cause)
 		}
 	})

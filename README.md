@@ -40,6 +40,8 @@
 > [!NOTE]
 > Go <1.26 automatically switches the toolchain to `go1.26.11` on the first build.
 
+> 🚀 **Road to `v1.0.0` :** Core auth, OAuth, and 2FA flows are tested and ready to build with. We're in the final polish stretch before locking public Go interfaces for `v1.0.0`.
+
 ## 🚀 Install
 
 ```bash

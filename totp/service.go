@@ -63,7 +63,7 @@ type Service interface {
 }
 
 // TotpService is an exported alias for Service to support alternate naming conventions.
-type TotpService = Service
+type TotpService = Service //nolint:revive // exported public API alias; renaming would break callers
 
 type totpService struct {
 	store     db.Store

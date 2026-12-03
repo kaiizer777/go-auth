@@ -71,6 +71,7 @@ func (ClaimedEmail) TableName() string { return "claimed_emails" }
 // SessionType represents the session transport type enum.
 type SessionType string
 
+// Supported session transport types.
 const (
 	SessionTypeCookie SessionType = "cookie"
 	SessionTypeBearer SessionType = "bearer"

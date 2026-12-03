@@ -14,6 +14,7 @@ import (
 // HttpOnly is HARDCODED to true — callers cannot opt out.
 // This is intentional: a session cookie must never be readable by JavaScript.
 func SetSessionCookie(w http.ResponseWriter, rawID string, cfg *config.Config) {
+	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite are intentionally configurable for local HTTP dev.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.SessionCookieName,
 		Value:    rawID,
@@ -33,6 +34,7 @@ func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt t
 	if remaining <= 0 {
 		remaining = -1
 	}
+	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite are intentionally configurable for local HTTP dev.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.SessionCookieName,
 		Value:    rawID,
@@ -50,6 +52,7 @@ func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt t
 // which instructs the browser to delete it immediately.
 // MaxAge=-1 means "delete now". MaxAge=0 means "session cookie" in some browsers — never use 0 for deletion.
 func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
+	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite match the issued session cookie.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.SessionCookieName,
 		Value:    "",
