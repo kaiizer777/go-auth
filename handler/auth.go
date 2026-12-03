@@ -227,13 +227,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.totpSvc != nil {
-		enabled, err := h.totpSvc.Status(r.Context(), user.ID.String())
+		enabled, err := h.totpSvc.Status(r.Context(), user.ID)
 		if err != nil {
 			autherr.WriteJSON(w, err)
 			return
 		}
 		if enabled {
-			challengeToken, err := h.totpSvc.CreateChallengeToken(r.Context(), user.ID.String())
+			challengeToken, err := h.totpSvc.CreateChallengeToken(r.Context(), user.ID)
 			if err != nil {
 				autherr.WriteJSON(w, err)
 				return

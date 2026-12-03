@@ -59,7 +59,7 @@ func (h *Handler) HandleTotpEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.totpSvc.Enroll(r.Context(), userID.String())
+	res, err := h.totpSvc.Enroll(r.Context(), userID)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return
@@ -109,7 +109,7 @@ func (h *Handler) HandleTotpConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupCodes, err := h.totpSvc.ConfirmEnrollment(r.Context(), userID.String(), code)
+	backupCodes, err := h.totpSvc.ConfirmEnrollment(r.Context(), userID, code)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return
@@ -178,7 +178,7 @@ func (h *Handler) HandleTotpVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the TOTP code (VerifyCode validates user-level rate limit and code)
-	if err := h.totpSvc.VerifyCode(r.Context(), token.UserID.String(), code, ""); err != nil {
+	if err := h.totpSvc.VerifyCode(r.Context(), token.UserID, code, ""); err != nil {
 		if _, attemptErr := h.totpSvc.RecordTokenAttempt(r.Context(), tokenStr); attemptErr != nil {
 			autherr.WriteHTTP(w, attemptErr)
 			return
@@ -247,7 +247,7 @@ func (h *Handler) HandleTotpBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the backup code (VerifyBackupCode validates user-level rate limit and code)
-	if err := h.totpSvc.VerifyBackupCode(r.Context(), token.UserID.String(), backupCode, ""); err != nil {
+	if err := h.totpSvc.VerifyBackupCode(r.Context(), token.UserID, backupCode, ""); err != nil {
 		if _, attemptErr := h.totpSvc.RecordTokenAttempt(r.Context(), tokenStr); attemptErr != nil {
 			autherr.WriteHTTP(w, attemptErr)
 			return
@@ -315,7 +315,7 @@ func (h *Handler) HandleTotpDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.totpSvc.DisableTOTP(r.Context(), userID.String(), password, code); err != nil {
+	if err := h.totpSvc.DisableTOTP(r.Context(), userID, password, code); err != nil {
 		autherr.WriteHTTP(w, err)
 		return
 	}
@@ -348,7 +348,7 @@ func (h *Handler) HandleTotpStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	enabled, err := h.totpSvc.Status(r.Context(), userID.String())
+	enabled, err := h.totpSvc.Status(r.Context(), userID)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return
