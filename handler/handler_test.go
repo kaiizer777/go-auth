@@ -9,16 +9,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
 type pingStore struct {
-	db.Store
 	healthy bool
 }
+
+var _ Pinger = (*pingStore)(nil)
 
 func (p *pingStore) Ping(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -30,13 +32,9 @@ func (p *pingStore) Ping(ctx context.Context) error {
 	return nil
 }
 
-func newTestPingStore(healthy bool) db.Store {
-	return &pingStore{Store: memstore.New(), healthy: healthy}
-}
-
 func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -59,7 +57,7 @@ func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithStore(newTestPingStore(false)))
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: false}))
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -107,7 +105,7 @@ func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -193,7 +191,7 @@ func TestNewHandler_WrapsCORSMiddleware(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.AllowedOrigins = []string{"https://dashboard.example.com"}
 
-	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -265,7 +263,7 @@ func TestResponseInterceptor_JSONContentTypeWithParameters(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_CanceledContext(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithStore(newTestPingStore(true)))
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -407,7 +405,7 @@ func TestResponseInterceptor_BufferingAndDoubleWrite(t *testing.T) {
 
 func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithStore(newTestPingStore(true))) // authSvc is nil
+	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true})) // authSvc is nil
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)
 	}
@@ -595,4 +593,62 @@ func TestHandler_WithStore_MountsSessionAndTOTPRoutes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
+	t.Run("nil handler close is safe", func(t *testing.T) {
+		var h *Handler
+		h.Close()
+	})
+
+	t.Run("owned limiters are tracked and idempotently closed", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 5
+		cfg.RateLimitOAuthWindow = time.Minute
+		cfg.TOTP.MaxAttemptsPerWindow = 5
+		cfg.TOTP.AttemptWindow = time.Minute
+		cfg.RateLimitCleanupTick = 0
+
+		h := &Handler{
+			mux:     http.NewServeMux(),
+			cfg:     cfg,
+			authSvc: nil,
+		}
+		cleanupTick := rateLimitCleanupTick(&h.cfg)
+		h.oauthIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitOAuthWindow, h.cfg.RateLimitOAuthIPMax)
+		h.oauthIPLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.oauthIPLimiter)
+
+		h.totpLimiter = ratelimit.NewLimiter(h.cfg.TOTP.AttemptWindow, h.cfg.TOTP.MaxAttemptsPerWindow)
+		h.totpLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.totpLimiter)
+
+		if len(h.ownedLimiters) != 2 {
+			t.Fatalf("ownedLimiters = %d; want 2", len(h.ownedLimiters))
+		}
+		h.Close()
+		h.Close()
+	})
+
+	t.Run("injected limiters are not owned by Handler", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 5
+		cfg.TOTP.MaxAttemptsPerWindow = 5
+
+		injectedOAuth := ratelimit.NewLimiter(time.Minute, 5)
+		defer injectedOAuth.Close()
+		injectedTOTP := ratelimit.NewLimiter(time.Minute, 5)
+		defer injectedTOTP.Close()
+
+		h := &Handler{
+			mux:            http.NewServeMux(),
+			cfg:            cfg,
+			oauthIPLimiter: injectedOAuth,
+			totpLimiter:    injectedTOTP,
+		}
+		if len(h.ownedLimiters) != 0 {
+			t.Fatalf("expected 0 ownedLimiters when caller injects limiters, got %d", len(h.ownedLimiters))
+		}
+		h.Close()
+	})
 }
