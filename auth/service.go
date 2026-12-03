@@ -599,12 +599,18 @@ func (s *authService) dispatchVerificationEmail(ctx context.Context, payload ema
 	if isNilValue(s.emailDispatcher) {
 		return
 	}
-	s.emailDispatcher.DispatchVerification(ctx, payload)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.emailDispatcher.DispatchVerification(context.WithoutCancel(ctx), payload)
 }
 
 func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) {
 	if isNilValue(s.emailDispatcher) {
 		return
 	}
-	s.emailDispatcher.DispatchPasswordReset(ctx, payload)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.emailDispatcher.DispatchPasswordReset(context.WithoutCancel(ctx), payload)
 }
