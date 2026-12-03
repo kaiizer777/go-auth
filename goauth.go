@@ -103,27 +103,28 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
-	emailHooks := cfg.EmailHooks
-	if emailHooks.SendVerificationEmail == nil && cfg.SendVerificationEmail != nil {
-		emailHooks.SendVerificationEmail = func(ctx context.Context, recipient, token string) error {
-			return cfg.SendVerificationEmail(ctx, email.VerificationEmailPayload{
-				To:    recipient,
-				Token: token,
-				URL:   email.BuildVerificationURL(cfg.BaseURL, token),
-			})
+	sendVerification := cfg.SendVerificationEmail
+	if cfg.EmailHooks.SendVerificationEmail != nil {
+		sendVerification = func(ctx context.Context, payload email.VerificationEmailPayload) error {
+			return cfg.EmailHooks.SendVerificationEmail(ctx, payload.To, payload.Token)
 		}
 	}
-	if emailHooks.SendPasswordResetEmail == nil && cfg.SendPasswordResetEmail != nil {
-		emailHooks.SendPasswordResetEmail = func(ctx context.Context, recipient, token string) error {
-			return cfg.SendPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
-				To:    recipient,
-				Token: token,
-				URL:   email.BuildResetURL(cfg.BaseURL, token),
-			})
+	sendPasswordReset := cfg.SendPasswordResetEmail
+	if cfg.EmailHooks.SendPasswordResetEmail != nil {
+		sendPasswordReset = func(ctx context.Context, payload email.PasswordResetEmailPayload) error {
+			return cfg.EmailHooks.SendPasswordResetEmail(ctx, payload.To, payload.Token)
 		}
 	}
 
-	authSvc, err := auth.NewWithStore(cfg, store, emailHooks)
+	emailDispatcher := email.NewAsyncDispatcher(email.DispatcherConfig{
+		BaseURL:                   cfg.BaseURL,
+		DisableAsyncEmailDispatch: cfg.DisableAsyncEmailDispatch,
+		EmailDispatchTimeout:      cfg.EmailDispatchTimeout,
+		SendVerificationEmail:     sendVerification,
+		SendPasswordResetEmail:    sendPasswordReset,
+	}, slog.Default())
+
+	authSvc, err := auth.NewWithStore(cfg, store, emailDispatcher)
 	if err != nil {
 		return nil, err
 	}
@@ -223,15 +224,9 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	}
 
 	a := &Auth{
-		store: store,
-		cfg:   cfg,
-		emailDispatcher: email.NewAsyncDispatcher(email.DispatcherConfig{
-			BaseURL:                   cfg.BaseURL,
-			DisableAsyncEmailDispatch: cfg.DisableAsyncEmailDispatch,
-			EmailDispatchTimeout:      cfg.EmailDispatchTimeout,
-			SendVerificationEmail:     cfg.SendVerificationEmail,
-			SendPasswordResetEmail:    cfg.SendPasswordResetEmail,
-		}, slog.Default()),
+		store:           store,
+		cfg:             cfg,
+		emailDispatcher: emailDispatcher,
 		Handler:         h,
 		Auth:            authSvc,
 		Session:         sessionSvc,
