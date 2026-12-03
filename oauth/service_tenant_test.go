@@ -17,9 +17,9 @@ import (
 
 // loginMicrosoft drives one callback through the real linking decision tree with
 // the given Microsoft identity and returns the minted session.
-func loginMicrosoft(t *testing.T, store db.Store, cfg *config.Config, info *UserInfo) *session.Session {
+func loginMicrosoft(t *testing.T, store db.Store, cfg *config.Config, info *OAuthUser) *session.Session {
 	t.Helper()
-	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
+	svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -54,7 +54,7 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 
 	owners := make(map[string]uuid.UUID, len(tenants))
 	for _, tt := range tenants {
-		sess := loginMicrosoft(t, store, cfg, &UserInfo{
+		sess := loginMicrosoft(t, store, cfg, &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: tt.tenant,
 			ProviderUserID:   sharedSub,
@@ -82,7 +82,7 @@ func TestLinkOrCreateQualifiesIdentityByTenant(t *testing.T) {
 
 	// A repeat login must resolve its own tenant's account, not the neighbour's.
 	for _, tt := range tenants {
-		sess := loginMicrosoft(t, store, cfg, &UserInfo{
+		sess := loginMicrosoft(t, store, cfg, &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: tt.tenant,
 			ProviderUserID:   sharedSub,
@@ -124,7 +124,7 @@ func TestOIDFallbackIsTenantScoped(t *testing.T) {
 		t.Fatalf("create legacy link: %v", err)
 	}
 
-	sess := loginMicrosoft(t, store, cfg, &UserInfo{
+	sess := loginMicrosoft(t, store, cfg, &OAuthUser{
 		ProviderID:       "microsoft",
 		ProviderTenantID: "tenant-b",
 		ProviderUserID:   "tenant-b-sub",
@@ -192,9 +192,9 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 		t.Fatalf("create tenant B link: %v", err)
 	}
 
-	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg), map[string]Provider{"microsoft": &stubProvider{
+	svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg), map[string]Provider{"microsoft": &stubProvider{
 		id: "microsoft",
-		info: &UserInfo{
+		info: &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-b",
 			ProviderUserID:   sharedSub,

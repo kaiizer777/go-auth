@@ -201,7 +201,9 @@ func TestProviderRegistry(t *testing.T) {
 		reg := NewRegistry()
 		_ = reg.Register(&dummyProvider{id: "google"})
 
-		svc := mustNewServiceWithRegistry(t, serviceTestStore(t), nil, reg, serviceTestConfig())
+		store := serviceTestStore(t)
+		cfg := serviceTestConfig()
+		svc := mustNewServiceWithRegistry(t, store, mustNewSessionService(t, store, cfg), reg, cfg)
 		s, ok := svc.(*service)
 		if !ok {
 			t.Fatalf("expected *service, got %T", svc)

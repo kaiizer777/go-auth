@@ -54,7 +54,7 @@ func (p *stubRefreshProvider) calls() int {
 func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresAt *time.Time) (*memstore.Store, *service, db.OAuthAccount, db.User) {
 	t.Helper()
 	store := serviceTestStore(t)
-	svc := mustNewServiceWithStore(t, store, nil, map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
+	svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, serviceTestConfig()), map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
 	owner := db.User{ID: uuid.New(), Email: "access-owner@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := store.Users().Create(context.Background(), &owner); err != nil {
 		t.Fatalf("seed owner: %v", err)
@@ -84,7 +84,9 @@ func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresA
 func keyringlessService(store db.Store, provider Provider) Service {
 	cfg := serviceTestConfig()
 	cfg.OAuth.TokenKEK = ""
-	return &service{store: store, providers: map[string]Provider{"google": provider}, cfg: cfg}
+	reg := NewRegistry()
+	_ = reg.Register(provider)
+	return &service{store: store, registry: reg, cfg: cfg}
 }
 
 func reloadTokenLink(t *testing.T, store *memstore.Store, id uuid.UUID) db.OAuthAccount {
@@ -496,12 +498,20 @@ func requireClearedGrant(t *testing.T, link db.OAuthAccount) {
 // readCountingOAuthStore signals every account read, so the concurrency test
 // can tell that both callers finished their pre-read.
 type readCountingOAuthStore struct {
-	db.OAuthAccountStore
-	mu     sync.Mutex
-	reads  int
-	onRead func(count int)
+	OAuthAccountStore db.OAuthAccountStore
+	mu                sync.Mutex
+	reads             int
+	onRead            func(count int)
 }
 
+var _ db.OAuthAccountStore = (*readCountingOAuthStore)(nil)
+
+func (s *readCountingOAuthStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
+func (s *readCountingOAuthStore) GetByProvider(ctx context.Context, p, t, u string) (*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByProvider(ctx, p, t, u)
+}
 func (s *readCountingOAuthStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
 	s.mu.Lock()
 	s.reads++
@@ -512,14 +522,49 @@ func (s *readCountingOAuthStore) GetByUserID(ctx context.Context, userID uuid.UU
 	}
 	return s.OAuthAccountStore.GetByUserID(ctx, userID)
 }
+func (s *readCountingOAuthStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (s *readCountingOAuthStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *readCountingOAuthStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *readCountingOAuthStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (s *readCountingOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (s *readCountingOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (s *readCountingOAuthStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (s *readCountingOAuthStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (s *readCountingOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *readCountingOAuthStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
+}
 
 // interceptReadOAuthStore runs onRead after a successful identity lookup, so a
 // test can land a competing write between a caller's reread and its write.
 type interceptReadOAuthStore struct {
-	db.OAuthAccountStore
-	onRead func(ctx context.Context, row db.OAuthAccount)
+	OAuthAccountStore db.OAuthAccountStore
+	onRead            func(ctx context.Context, row db.OAuthAccount)
 }
 
+var _ db.OAuthAccountStore = (*interceptReadOAuthStore)(nil)
+
+func (s *interceptReadOAuthStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
 func (s *interceptReadOAuthStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	row, err := s.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 	if err == nil && row != nil && s.onRead != nil {
@@ -527,35 +572,98 @@ func (s *interceptReadOAuthStore) GetByProvider(ctx context.Context, providerID,
 	}
 	return row, err
 }
+func (s *interceptReadOAuthStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (s *interceptReadOAuthStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (s *interceptReadOAuthStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *interceptReadOAuthStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *interceptReadOAuthStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (s *interceptReadOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (s *interceptReadOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (s *interceptReadOAuthStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (s *interceptReadOAuthStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (s *interceptReadOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *interceptReadOAuthStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
+}
 
 // failingWriteOAuthStore faults the next guarded token writes of each kind: the
 // shape of a transient store fault on the rotation path.
 type failingWriteOAuthStore struct {
-	db.OAuthAccountStore
-	mu              sync.Mutex
-	casFailures     int
-	ifUnsetFailures int
+	OAuthAccountStore db.OAuthAccountStore
+	mu                sync.Mutex
+	casFailures       int
+	ifUnsetFailures   int
 }
 
+var _ db.OAuthAccountStore = (*failingWriteOAuthStore)(nil)
+
+func (s *failingWriteOAuthStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
+func (s *failingWriteOAuthStore) GetByProvider(ctx context.Context, p, t, u string) (*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByProvider(ctx, p, t, u)
+}
+func (s *failingWriteOAuthStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (s *failingWriteOAuthStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (s *failingWriteOAuthStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *failingWriteOAuthStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *failingWriteOAuthStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
 func (s *failingWriteOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.casFailures) {
 		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, expectedFingerprint, rec)
 }
-
 func (s *failingWriteOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.ifUnsetFailures) {
 		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
 }
-
+func (s *failingWriteOAuthStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (s *failingWriteOAuthStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
 func (s *failingWriteOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.ifUnsetFailures) {
 		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *failingWriteOAuthStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
 }
 
 // fail consumes one armed fault. Callers hold no lock: the mutex guards both the
@@ -574,10 +682,12 @@ func (s *failingWriteOAuthStore) fail(armed *int) bool {
 // ordering a concurrent writer produces between a caller's pre-read and its
 // write, which the single-connection test store cannot produce on its own.
 type interleavingOAuthStore struct {
-	db.OAuthAccountStore
-	once   sync.Once
-	before func(ctx context.Context)
+	OAuthAccountStore db.OAuthAccountStore
+	once              sync.Once
+	before            func(ctx context.Context)
 }
+
+var _ db.OAuthAccountStore = (*interleavingOAuthStore)(nil)
 
 func (s *interleavingOAuthStore) run(ctx context.Context) {
 	s.once.Do(func() {
@@ -586,15 +696,46 @@ func (s *interleavingOAuthStore) run(ctx context.Context) {
 		}
 	})
 }
-
+func (s *interleavingOAuthStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
+func (s *interleavingOAuthStore) GetByProvider(ctx context.Context, p, t, u string) (*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByProvider(ctx, p, t, u)
+}
+func (s *interleavingOAuthStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (s *interleavingOAuthStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (s *interleavingOAuthStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *interleavingOAuthStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *interleavingOAuthStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (s *interleavingOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
+	s.run(ctx)
+	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, expectedFingerprint, rec)
+}
+func (s *interleavingOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (s *interleavingOAuthStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
 func (s *interleavingOAuthStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, expectedFingerprint string) (bool, error) {
 	s.run(ctx)
 	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, expectedFingerprint)
 }
-
-func (s *interleavingOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
-	s.run(ctx)
-	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, expectedFingerprint, rec)
+func (s *interleavingOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *interleavingOAuthStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
 }
 
 func TestLinkedAccountToken_Refresh(t *testing.T) {

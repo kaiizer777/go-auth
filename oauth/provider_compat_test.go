@@ -60,7 +60,7 @@ func TestInitiateFlowLegacyProvider(t *testing.T) {
 			t.Parallel()
 			store := serviceTestStore(t)
 			cfg := serviceTestConfig()
-			svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
+			svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg),
 				map[string]Provider{"legacy": tt.provider}, cfg)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/legacy", nil)

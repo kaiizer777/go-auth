@@ -17,12 +17,37 @@ import (
 
 // failGetSessionSvc errors every session lookup to simulate a store outage.
 type failGetSessionSvc struct {
-	session.Service
 	err error
+}
+
+var _ session.Service = (*failGetSessionSvc)(nil)
+
+func (f *failGetSessionSvc) CreateSession(_ context.Context, _ uuid.UUID, _ int, _ db.SessionType, _, _ string) (*session.Session, string, error) {
+	return nil, "", f.err
 }
 
 func (f *failGetSessionSvc) GetSession(_ context.Context, _ string) (*session.Session, error) {
 	return nil, f.err
+}
+
+func (f *failGetSessionSvc) InvalidateSession(_ context.Context, _ string) error {
+	return f.err
+}
+
+func (f *failGetSessionSvc) InvalidateAllUserSessions(_ context.Context, _ uuid.UUID) error {
+	return f.err
+}
+
+func (f *failGetSessionSvc) RotateSession(_ context.Context, _, _, _ string) (*session.Session, string, error) {
+	return nil, "", f.err
+}
+
+func (f *failGetSessionSvc) ListSessions(_ context.Context, _ uuid.UUID) ([]*session.Session, error) {
+	return nil, f.err
+}
+
+func (f *failGetSessionSvc) PurgeExpired(_ context.Context) (int64, error) {
+	return 0, f.err
 }
 
 func signedInitiate(t *testing.T, svc Service, cfg *config.Config, providerID, path, rawToken string) (string, *http.Cookie) {
@@ -53,7 +78,7 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 	t.Run("signed-in bare login stays login", func(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-new", Email: "newuser@example.com", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-new", Email: "newuser@example.com", EmailVerified: true})
 		sessSvc := mustNewSessionService(t, store, cfg)
 		user := db.User{ID: uuid.New(), Email: "signedin@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &user); err != nil {
@@ -88,7 +113,7 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, _ := setupServiceTest(t, verifiedInfo())
 		broken := &failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)}
-		svc := mustNewServiceWithStore(t, store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
+		svc := mustNewServiceWithProviders(t, store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)
 		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
 		_, err := svc.InitiateFlow(httptest.NewRecorder(), req, "google")
@@ -122,7 +147,7 @@ func TestLinkOrCreateFailClosed(t *testing.T) {
 		store, _, _, svc := setupServiceTest(t, verifiedInfo())
 		inner, ok := svc.(*service)
 		if !ok {
-			t.Fatal("NewServiceWithStore did not return *service")
+			t.Fatal("NewServiceWithRegistry did not return *service")
 		}
 		_, _, _, err := inner.linkOrCreate(context.Background(), "google", verifiedInfo(), "not-a-uuid", nil)
 		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
@@ -134,7 +159,7 @@ func TestLinkOrCreateFailClosed(t *testing.T) {
 		store, _, _, svc := setupServiceTest(t, verifiedInfo())
 		inner, ok := svc.(*service)
 		if !ok {
-			t.Fatal("NewServiceWithStore did not return *service")
+			t.Fatal("NewServiceWithRegistry did not return *service")
 		}
 		_, _, _, err := inner.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
 		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
@@ -146,7 +171,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 	t.Run("swapped session rejects link with 409", func(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-fix", Email: "fix@example.com", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-fix", Email: "fix@example.com", EmailVerified: true})
 		sessSvc := mustNewSessionService(t, store, cfg)
 		mkUser := func(email string) (db.User, string) {
 			t.Helper()
@@ -175,7 +200,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 	t.Run("expired session falls back to login", func(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-fb", Email: "fallback@example.com", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-fb", Email: "fallback@example.com", EmailVerified: true})
 		sessSvc := mustNewSessionService(t, store, cfg)
 		user := db.User{ID: uuid.New(), Email: "gone@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &user); err != nil {
@@ -211,7 +236,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 			t.Fatalf("create session: %v", err)
 		}
 		state, cookie := signedInitiate(t, svc, cfg, "google", "/auth/oauth/google?link=true", rawToken)
-		broken := mustNewServiceWithStore(t, store,
+		broken := mustNewServiceWithProviders(t, store,
 			&failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)},
 			map[string]Provider{"google": stub}, cfg)
 		rec, req := callbackRequest(state, cookie)

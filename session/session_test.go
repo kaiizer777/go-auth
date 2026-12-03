@@ -49,33 +49,77 @@ func seedTestUser(t *testing.T, store db.Store, userID uuid.UUID) {
 }
 
 type bumpBeforeDeleteStore struct {
-	db.Store
+	base      db.Store
 	sessStore db.SessionStore
 }
 
-func (s *bumpBeforeDeleteStore) Sessions() db.SessionStore { return s.sessStore }
+var _ db.Store = (*bumpBeforeDeleteStore)(nil)
+
+func (s *bumpBeforeDeleteStore) Users() db.UserStore                              { return s.base.Users() }
+func (s *bumpBeforeDeleteStore) Sessions() db.SessionStore                        { return s.sessStore }
+func (s *bumpBeforeDeleteStore) VerificationTokens() db.VerificationTokenStore    { return s.base.VerificationTokens() }
+func (s *bumpBeforeDeleteStore) PasswordResetTokens() db.PasswordResetTokenStore  { return s.base.PasswordResetTokens() }
+func (s *bumpBeforeDeleteStore) OAuthAccounts() db.OAuthAccountStore              { return s.base.OAuthAccounts() }
+func (s *bumpBeforeDeleteStore) Totp() db.TotpStore                                { return s.base.Totp() }
+func (s *bumpBeforeDeleteStore) ClaimedEmails() db.ClaimedEmailStore              { return s.base.ClaimedEmails() }
+func (s *bumpBeforeDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
+	return s.base.Transaction(ctx, fn)
+}
+func (s *bumpBeforeDeleteStore) Ping(ctx context.Context) error { return s.base.Ping(ctx) }
+func (s *bumpBeforeDeleteStore) Close() error                   { return s.base.Close() }
 
 type bumpBeforeDeleteSessionStore struct {
-	db.SessionStore
+	base   db.SessionStore
 	bumped bool
 }
 
+var _ db.SessionStore = (*bumpBeforeDeleteSessionStore)(nil)
+
+func (s *bumpBeforeDeleteSessionStore) Create(ctx context.Context, sess *db.Session) error {
+	return s.base.Create(ctx, sess)
+}
+func (s *bumpBeforeDeleteSessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, error) {
+	return s.base.GetByID(ctx, id)
+}
+func (s *bumpBeforeDeleteSessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Session, error) {
+	return s.base.GetByIDHash(ctx, idHash)
+}
+func (s *bumpBeforeDeleteSessionStore) ListByUserID(ctx context.Context, userID uuid.UUID) ([]*db.Session, error) {
+	return s.base.ListByUserID(ctx, userID)
+}
+func (s *bumpBeforeDeleteSessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error {
+	return s.base.UpdateLastActive(ctx, id, lastActive)
+}
+func (s *bumpBeforeDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.base.Delete(ctx, id)
+}
+func (s *bumpBeforeDeleteSessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
+	return s.base.DeleteByIDHash(ctx, idHash)
+}
 func (s *bumpBeforeDeleteSessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
 	if !s.bumped {
 		s.bumped = true
-		_ = s.UpdateLastActive(ctx, id, time.Now().UTC())
+		_ = s.base.UpdateLastActive(ctx, id, time.Now().UTC())
 	}
-	return s.SessionStore.DeleteIfStale(ctx, id, lastActive)
+	return s.base.DeleteIfStale(ctx, id, lastActive)
 }
-
 func (s *bumpBeforeDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
 	if !s.bumped {
 		s.bumped = true
-		if sess, err := s.GetByIDHash(ctx, idHash); err == nil {
-			_ = s.UpdateLastActive(ctx, sess.ID, time.Now().UTC())
+		if sess, err := s.base.GetByIDHash(ctx, idHash); err == nil {
+			_ = s.base.UpdateLastActive(ctx, sess.ID, time.Now().UTC())
 		}
 	}
-	return s.SessionStore.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
+	return s.base.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
+}
+func (s *bumpBeforeDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.base.DeleteByUserID(ctx, userID)
+}
+func (s *bumpBeforeDeleteSessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
+	return s.base.DeleteExpired(ctx, now, idleCutoff)
+}
+func (s *bumpBeforeDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+	return s.base.DeleteExpiredByUserID(ctx, userID, now, idleCutoff)
 }
 
 func TestGenerateRawID_Entropy(t *testing.T) {
@@ -137,6 +181,18 @@ func TestNewService_NilGuards(t *testing.T) {
 
 	t.Run("nil DB returns error", func(t *testing.T) {
 		svc, err := NewServiceWithStore(nil, cfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("typed-nil DB returns error", func(t *testing.T) {
+		var typedNil *memstore.Store
+		svc, err := NewServiceWithStore(typedNil, cfg)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("err = %v, want CodeDatabaseError", err)
@@ -487,8 +543,8 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	baseStore := setupTestStore(t)
 	cfg := testConfig()
 	store := &bumpBeforeDeleteStore{
-		Store:     baseStore,
-		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
+		base:      baseStore,
+		sessStore: &bumpBeforeDeleteSessionStore{base: baseStore.Sessions()},
 	}
 	svc := mustNewService(t, store, cfg)
 
@@ -972,8 +1028,8 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	baseStore := setupTestStore(t)
 	cfg := testConfig()
 	store := &bumpBeforeDeleteStore{
-		Store:     baseStore,
-		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
+		base:      baseStore,
+		sessStore: &bumpBeforeDeleteSessionStore{base: baseStore.Sessions()},
 	}
 	svc := mustNewService(t, store, cfg)
 
@@ -1304,28 +1360,74 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 }
 
 type noopDeleteSessionStore struct {
-	db.SessionStore
+	base db.SessionStore
 }
 
+var _ db.SessionStore = (*noopDeleteSessionStore)(nil)
+
+func (s *noopDeleteSessionStore) Create(ctx context.Context, sess *db.Session) error {
+	return s.base.Create(ctx, sess)
+}
+func (s *noopDeleteSessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, error) {
+	return s.base.GetByID(ctx, id)
+}
+func (s *noopDeleteSessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Session, error) {
+	return s.base.GetByIDHash(ctx, idHash)
+}
+func (s *noopDeleteSessionStore) ListByUserID(ctx context.Context, userID uuid.UUID) ([]*db.Session, error) {
+	return s.base.ListByUserID(ctx, userID)
+}
+func (s *noopDeleteSessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error {
+	return s.base.UpdateLastActive(ctx, id, lastActive)
+}
+func (s *noopDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.base.Delete(ctx, id)
+}
+func (s *noopDeleteSessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
+	return s.base.DeleteByIDHash(ctx, idHash)
+}
+func (s *noopDeleteSessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error) {
+	return s.base.DeleteIfStale(ctx, id, lastActive)
+}
+func (s *noopDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
+	return s.base.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
+}
+func (s *noopDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.base.DeleteByUserID(ctx, userID)
+}
+func (s *noopDeleteSessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
+	return s.base.DeleteExpired(ctx, now, idleCutoff)
+}
 func (s *noopDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
 	return nil
 }
 
 type noopDeleteStore struct {
-	db.Store
+	base      db.Store
 	sessStore db.SessionStore
 }
 
-func (s *noopDeleteStore) Sessions() db.SessionStore {
-	return s.sessStore
+var _ db.Store = (*noopDeleteStore)(nil)
+
+func (s *noopDeleteStore) Users() db.UserStore                             { return s.base.Users() }
+func (s *noopDeleteStore) Sessions() db.SessionStore                       { return s.sessStore }
+func (s *noopDeleteStore) VerificationTokens() db.VerificationTokenStore   { return s.base.VerificationTokens() }
+func (s *noopDeleteStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.base.PasswordResetTokens() }
+func (s *noopDeleteStore) OAuthAccounts() db.OAuthAccountStore             { return s.base.OAuthAccounts() }
+func (s *noopDeleteStore) Totp() db.TotpStore                              { return s.base.Totp() }
+func (s *noopDeleteStore) ClaimedEmails() db.ClaimedEmailStore             { return s.base.ClaimedEmails() }
+func (s *noopDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
+	return s.base.Transaction(ctx, fn)
 }
+func (s *noopDeleteStore) Ping(ctx context.Context) error { return s.base.Ping(ctx) }
+func (s *noopDeleteStore) Close() error                   { return s.base.Close() }
 
 func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 	baseStore := setupTestStore(t)
 	cfg := testConfig()
 	wrappedStore := &noopDeleteStore{
-		Store:     baseStore,
-		sessStore: &noopDeleteSessionStore{SessionStore: baseStore.Sessions()},
+		base:      baseStore,
+		sessStore: &noopDeleteSessionStore{base: baseStore.Sessions()},
 	}
 	svc := mustNewService(t, wrappedStore, cfg)
 	userID := uuid.New()

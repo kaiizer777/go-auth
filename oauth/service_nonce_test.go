@@ -69,7 +69,7 @@ func TestOIDCNonceContract(t *testing.T) {
 		t.Helper()
 		store := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
+		svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg),
 			map[string]Provider{p.ID(): p}, cfg)
 
 		rec := httptest.NewRecorder()
