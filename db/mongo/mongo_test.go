@@ -511,7 +511,7 @@ func TestNormalizeMongoError(t *testing.T) {
 	}
 
 	genericErr := fmt.Errorf("connection refused")
-	if err := NormalizeMongoError(genericErr); err != genericErr {
+	if err := NormalizeMongoError(genericErr); !errors.Is(err, genericErr) {
 		t.Fatalf("expected generic error to pass through, got: %v", err)
 	}
 

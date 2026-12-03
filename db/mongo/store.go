@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -77,17 +78,27 @@ func (s *MongoStore) resolveCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
+// Users returns the user store.
 func (s *MongoStore) Users() db.UserStore                             { return s.users }
+// Sessions returns the session store.
 func (s *MongoStore) Sessions() db.SessionStore                       { return s.sessions }
+// VerificationTokens returns the verification token store.
 func (s *MongoStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
+// PasswordResetTokens returns the password reset token store.
 func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+// OAuthAccounts returns the OAuth account store.
 func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
+// Totp returns the TOTP store.
 func (s *MongoStore) Totp() db.TotpStore                              { return s.totp }
+// ClaimedEmails returns the claimed email store.
 func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
 
+// Client returns the underlying MongoDB client.
 func (s *MongoStore) Client() *mongo.Client     { return s.client }
+// Database returns the underlying MongoDB database.
 func (s *MongoStore) Database() *mongo.Database { return s.database }
 
+// Ping verifies connectivity to the MongoDB primary.
 func (s *MongoStore) Ping(ctx context.Context) error {
 	if s.client == nil {
 		return errors.ErrDatabaseUnsupported
@@ -95,6 +106,7 @@ func (s *MongoStore) Ping(ctx context.Context) error {
 	return s.client.Ping(ctx, readpref.Primary())
 }
 
+// Close disconnects the underlying MongoDB client.
 func (s *MongoStore) Close() error {
 	if s.client == nil {
 		return nil
@@ -102,6 +114,8 @@ func (s *MongoStore) Close() error {
 	return s.client.Disconnect(context.Background())
 }
 
+// Transaction executes fn within a MongoDB session transaction, or falls back to
+// non-transactional execution when configured.
 func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	if s.client == nil {
 		return errors.ErrTransactionUnsupported
@@ -357,6 +371,9 @@ func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 			return 0, nil
 		}
 		return 0, err
+	}
+	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxUint32 {
+		return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
 	}
 	return uint32(updated.CredentialVersion), nil
 }
