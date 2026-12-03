@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"time"
 
@@ -29,10 +30,7 @@ type EnrollmentResponse struct {
 	BackupCodes []string `json:"backup_codes,omitempty"`
 }
 
-// EnrollmentResult is an alias for EnrollmentResponse to maintain parity across internal conventions.
-type EnrollmentResult = EnrollmentResponse
-
-// Limiter represents the rate limiter contract consumed by TotpService.
+// Limiter represents the rate limiter contract consumed by Service.
 // *ratelimit.Limiter implements this interface.
 type Limiter interface {
 	Allow(key string) bool
@@ -41,29 +39,17 @@ type Limiter interface {
 
 // Service defines the core business logic operations for TOTP two-factor authentication.
 type Service interface {
-	Enroll(ctx context.Context, userID string) (*EnrollmentResponse, error)
-	ConfirmEnrollment(ctx context.Context, userID, code string) ([]string, error)
-	CreateChallengeToken(ctx context.Context, userID string) (string, error)
+	Enroll(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error)
+	ConfirmEnrollment(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
+	CreateChallengeToken(ctx context.Context, userID uuid.UUID) (string, error)
 	ValidateChallengeToken(ctx context.Context, rawToken string) (*db.TwoFactorToken, error)
 	RecordTokenAttempt(ctx context.Context, rawToken string) (int, error)
-	VerifyCode(ctx context.Context, userID, code, clientIP string) error
-	VerifyBackupCode(ctx context.Context, userID, backupCode, clientIP string) error
+	VerifyCode(ctx context.Context, userID uuid.UUID, code, clientIP string) error
+	VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error
 	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error)
-	DisableTOTP(ctx context.Context, userID, password, code string) error
-	Status(ctx context.Context, userID string) (bool, error)
-
-	// UUID-friendly helper methods
-	IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error)
-	EnrollTotp(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error)
-	VerifyTotp(ctx context.Context, userID uuid.UUID, code string) error
-	GenerateTwoFactorToken(ctx context.Context, userID uuid.UUID) (string, error)
-	ValidateTwoFactorToken(ctx context.Context, rawToken string) (uuid.UUID, error)
-	ConsumeTwoFactorToken(ctx context.Context, rawToken string) error
-	DisableTotp(ctx context.Context, userID uuid.UUID, password, code string) error
+	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
+	Status(ctx context.Context, userID uuid.UUID) (bool, error)
 }
-
-// TotpService is an exported alias for Service to support alternate naming conventions.
-type TotpService = Service //nolint:revive // exported public API alias; renaming would break callers
 
 type totpService struct {
 	store   db.Store
@@ -73,9 +59,22 @@ type totpService struct {
 	logger  *slog.Logger
 }
 
-// NewServiceWithStore constructs a concrete TotpService instance backed by db.Store.
-func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
+func isNilStore(store any) bool {
 	if store == nil {
+		return true
+	}
+	rv := reflect.ValueOf(store)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+// NewServiceWithStore constructs a concrete Service instance backed by db.Store.
+func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
+	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if logger == nil {
@@ -108,28 +107,13 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 	}, nil
 }
 
-// NewTotpServiceWithStore is an alias for NewServiceWithStore.
-func NewTotpServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
-	return NewServiceWithStore(store, cfg, limiter, logger)
-}
-
-// parseUUID validates and parses a string UUID into uuid.UUID.
-func (s *totpService) parseUUID(userID string) (uuid.UUID, error) {
-	uid, err := uuid.Parse(userID)
-	if err != nil {
-		return uuid.Nil, autherr.ErrUserNotFound
-	}
-	return uid, nil
-}
-
 // Enroll initiates TOTP setup for a user.
-func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentResponse, error) {
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return nil, err
+func (s *totpService) Enroll(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error) {
+	if userID == uuid.Nil {
+		return nil, autherr.ErrUserNotFound
 	}
 
-	user, err := s.store.Users().GetByID(ctx, uid)
+	user, err := s.store.Users().GetByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return nil, autherr.ErrUserNotFound
@@ -141,13 +125,13 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 		return nil, autherr.ErrEmailNotVerified
 	}
 
-	existing, err := s.store.Totp().GetSecretByUserID(ctx, uid)
+	existing, err := s.store.Totp().GetSecretByUserID(ctx, userID)
 	if err == nil {
 		if existing.Enabled {
 			return nil, autherr.ErrTOTPAlreadyEnabled
 		}
 		// Clear pending unconfirmed secret to allow idempotency/retry
-		if err := s.store.Totp().DeleteUnconfirmedSecret(ctx, uid); err != nil {
+		if err := s.store.Totp().DeleteUnconfirmedSecret(ctx, userID); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, autherr.ErrNotFound) {
@@ -159,7 +143,7 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 		return nil, err
 	}
 
-	encSecret, err := s.crypto.Encrypt(uid, []byte(key.Secret()))
+	encSecret, err := s.crypto.Encrypt(userID, []byte(key.Secret()))
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +155,7 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 
 	secretRecord := db.TotpSecret{
 		ID:              uuid.New(),
-		UserID:          uid,
+		UserID:          userID,
 		EncryptedSecret: encSecret,
 		BackupCodes:     []byte("[]"),
 		Enabled:         false,
@@ -188,19 +172,18 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 }
 
 // ConfirmEnrollment verifies the initial code, enables TOTP, and returns 10 backup codes.
-func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string) ([]string, error) {
-	if userID != "" && s.limiter != nil {
-		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID)) {
+func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, code string) ([]string, error) {
+	if userID != uuid.Nil && s.limiter != nil {
+		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID.String())) {
 			return nil, autherr.ErrTOTPRateLimitExceeded
 		}
 	}
 
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return nil, err
+	if userID == uuid.Nil {
+		return nil, autherr.ErrUserNotFound
 	}
 
-	pending, err := s.store.Totp().GetSecretByUserID(ctx, uid)
+	pending, err := s.store.Totp().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return nil, autherr.ErrTOTPNotEnrolled
@@ -211,7 +194,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 		return nil, autherr.ErrTOTPAlreadyEnabled
 	}
 
-	rawSecretBytes, err := s.crypto.Decrypt(uid, pending.EncryptedSecret)
+	rawSecretBytes, err := s.crypto.Decrypt(userID, pending.EncryptedSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -222,9 +205,9 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 		return nil, autherr.ErrTOTPCodeInvalid
 	}
 
-	codeHash := CodeHash(trimmedCode, uid.String())
+	codeHash := CodeHash(trimmedCode, userID.String())
 	cutoff := time.Now().Add(-90 * time.Second)
-	used, err := s.store.Totp().HasUsedCode(ctx, uid, codeHash, cutoff)
+	used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -244,13 +227,13 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.Totp().PruneUsedCodes(ctx, uid, cutoff); err != nil {
+		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 			return err
 		}
 
 		usedRecord := db.TotpUsedCode{
 			ID:       uuid.New(),
-			UserID:   uid,
+			UserID:   userID,
 			CodeHash: codeHash,
 			UsedAt:   time.Now(),
 		}
@@ -267,23 +250,22 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 		return nil, err
 	}
 
-	if s.limiter != nil && userID != "" {
-		s.limiter.Reset(ratelimit.TOTPUserKey(userID))
+	if s.limiter != nil && userID != uuid.Nil {
+		s.limiter.Reset(ratelimit.TOTPUserKey(userID.String()))
 	}
 
-	s.logger.InfoContext(ctx, "totp enrollment confirmed", slog.String("event", "totp_confirmed"), slog.String("user_id", uid.String()))
+	s.logger.InfoContext(ctx, "totp enrollment confirmed", slog.String("event", "totp_confirmed"), slog.String("user_id", userID.String()))
 
 	return backupCodes, nil
 }
 
 // CreateChallengeToken generates and persists an ephemeral challenge token.
-func (s *totpService) CreateChallengeToken(ctx context.Context, userID string) (string, error) {
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return "", err
+func (s *totpService) CreateChallengeToken(ctx context.Context, userID uuid.UUID) (string, error) {
+	if userID == uuid.Nil {
+		return "", autherr.ErrUserNotFound
 	}
 
-	_, err = s.store.Users().GetByID(ctx, uid)
+	_, err := s.store.Users().GetByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return "", autherr.ErrUserNotFound
@@ -307,7 +289,7 @@ func (s *totpService) CreateChallengeToken(ctx context.Context, userID string) (
 
 	tokenRecord := db.TwoFactorToken{
 		ID:        uuid.New(),
-		UserID:    uid,
+		UserID:    userID,
 		TokenHash: tokenHash[:],
 		ExpiresAt: expiresAt,
 		Attempts:  0,
@@ -370,24 +352,23 @@ func (s *totpService) RecordTokenAttempt(ctx context.Context, rawToken string) (
 }
 
 // VerifyCode verifies a TOTP code against the user's active secret.
-func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP string) error {
+func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, clientIP string) error {
 	if clientIP != "" && s.limiter != nil {
 		if !s.limiter.Allow(ratelimit.TOTPIPKey(clientIP)) {
 			return autherr.ErrTOTPRateLimitExceeded
 		}
 	}
-	if userID != "" && s.limiter != nil {
-		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID)) {
+	if userID != uuid.Nil && s.limiter != nil {
+		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID.String())) {
 			return autherr.ErrTOTPRateLimitExceeded
 		}
 	}
 
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return err
+	if userID == uuid.Nil {
+		return autherr.ErrUserNotFound
 	}
 
-	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, uid)
+	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return autherr.ErrTOTPNotEnrolled
@@ -399,10 +380,10 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 	}
 
 	trimmedCode := strings.TrimSpace(code)
-	codeHash := CodeHash(trimmedCode, uid.String())
+	codeHash := CodeHash(trimmedCode, userID.String())
 
 	cutoff := time.Now().Add(-90 * time.Second)
-	used, err := s.store.Totp().HasUsedCode(ctx, uid, codeHash, cutoff)
+	used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
 	if err != nil {
 		return err
 	}
@@ -410,7 +391,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 		return autherr.ErrTOTPCodeReplayed
 	}
 
-	rawSecretBytes, err := s.crypto.Decrypt(uid, secretRecord.EncryptedSecret)
+	rawSecretBytes, err := s.crypto.Decrypt(userID, secretRecord.EncryptedSecret)
 	if err != nil {
 		return err
 	}
@@ -422,13 +403,13 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.Totp().PruneUsedCodes(ctx, uid, cutoff); err != nil {
+		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 			return err
 		}
 
 		usedRecord := db.TotpUsedCode{
 			ID:       uuid.New(),
-			UserID:   uid,
+			UserID:   userID,
 			CodeHash: codeHash,
 			UsedAt:   time.Now(),
 		}
@@ -448,12 +429,12 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 		if clientIP != "" {
 			s.limiter.Reset(ratelimit.TOTPIPKey(clientIP))
 		}
-		if userID != "" {
-			s.limiter.Reset(ratelimit.TOTPUserKey(userID))
+		if userID != uuid.Nil {
+			s.limiter.Reset(ratelimit.TOTPUserKey(userID.String()))
 		}
 	}
 
-	s.logger.InfoContext(ctx, "totp code verified", slog.String("event", "totp_verified"), slog.String("user_id", uid.String()))
+	s.logger.InfoContext(ctx, "totp code verified", slog.String("event", "totp_verified"), slog.String("user_id", userID.String()))
 
 	return nil
 }
@@ -510,21 +491,20 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 }
 
 // VerifyBackupCode validates and consumes a backup code.
-func (s *totpService) VerifyBackupCode(ctx context.Context, userID, backupCode, clientIP string) error {
+func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error {
 	if clientIP != "" && s.limiter != nil {
 		if !s.limiter.Allow(ratelimit.TOTPIPKey(clientIP)) {
 			return autherr.ErrTOTPRateLimitExceeded
 		}
 	}
-	if userID != "" && s.limiter != nil {
-		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID)) {
+	if userID != uuid.Nil && s.limiter != nil {
+		if !s.limiter.Allow(ratelimit.TOTPUserKey(userID.String())) {
 			return autherr.ErrTOTPRateLimitExceeded
 		}
 	}
 
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return err
+	if userID == uuid.Nil {
+		return autherr.ErrUserNotFound
 	}
 
 	trimmedCode := strings.TrimSpace(backupCode)
@@ -532,8 +512,8 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID, backupCode, 
 		return autherr.ErrBackupCodeInvalid
 	}
 
-	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		secretRecord, err := txStore.Totp().GetSecretByUserIDForUpdate(ctx, uid)
+	err := s.store.Transaction(ctx, func(txStore db.Store) error {
+		secretRecord, err := txStore.Totp().GetSecretByUserIDForUpdate(ctx, userID)
 		if err != nil {
 			if errors.Is(err, autherr.ErrNotFound) {
 				return autherr.ErrTOTPNotEnrolled
@@ -559,7 +539,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID, backupCode, 
 			return err
 		}
 
-		ok, err := txStore.Totp().UpdateBackupCodesCAS(ctx, uid, currentCodes, updatedCodes)
+		ok, err := txStore.Totp().UpdateBackupCodesCAS(ctx, userID, currentCodes, updatedCodes)
 		if err != nil {
 			return err
 		}
@@ -577,24 +557,23 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID, backupCode, 
 		if clientIP != "" {
 			s.limiter.Reset(ratelimit.TOTPIPKey(clientIP))
 		}
-		if userID != "" {
-			s.limiter.Reset(ratelimit.TOTPUserKey(userID))
+		if userID != uuid.Nil {
+			s.limiter.Reset(ratelimit.TOTPUserKey(userID.String()))
 		}
 	}
 
-	s.logger.InfoContext(ctx, "backup code consumed", slog.String("event", "backup_code_used"), slog.String("user_id", uid.String()))
+	s.logger.InfoContext(ctx, "backup code consumed", slog.String("event", "backup_code_used"), slog.String("user_id", userID.String()))
 
 	return nil
 }
 
 // DisableTOTP verifies user credentials and removes 2FA configuration.
-func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code string) error {
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return err
+func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error {
+	if userID == uuid.Nil {
+		return autherr.ErrUserNotFound
 	}
 
-	user, err := s.store.Users().GetByID(ctx, uid)
+	user, err := s.store.Users().GetByID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return autherr.ErrUserNotFound
@@ -602,7 +581,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 		return err
 	}
 
-	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, uid)
+	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return autherr.ErrTOTPNotEnrolled
@@ -629,13 +608,13 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 	var codeUsed bool
 	var codeHash []byte
 	if !authed && trimmedCode != "" {
-		rawSecretBytes, err := s.crypto.Decrypt(uid, secretRecord.EncryptedSecret)
+		rawSecretBytes, err := s.crypto.Decrypt(userID, secretRecord.EncryptedSecret)
 		if err == nil {
 			valid, err := ValidateCode(trimmedCode, string(rawSecretBytes))
 			if err == nil && valid {
-				codeHash = CodeHash(trimmedCode, uid.String())
+				codeHash = CodeHash(trimmedCode, userID.String())
 				cutoff := time.Now().Add(-90 * time.Second)
-				used, err := s.store.Totp().HasUsedCode(ctx, uid, codeHash, cutoff)
+				used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
 				if err != nil {
 					return err
 				}
@@ -653,17 +632,17 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 	}
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		if err := txStore.Totp().DeleteSecret(ctx, uid); err != nil {
+		if err := txStore.Totp().DeleteSecret(ctx, userID); err != nil {
 			return err
 		}
 		cutoff := time.Now().Add(-90 * time.Second)
-		if err := txStore.Totp().PruneUsedCodes(ctx, uid, cutoff); err != nil {
+		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 			return err
 		}
 		if codeUsed {
 			usedRecord := db.TotpUsedCode{
 				ID:       uuid.New(),
-				UserID:   uid,
+				UserID:   userID,
 				CodeHash: codeHash,
 				UsedAt:   time.Now(),
 			}
@@ -674,65 +653,24 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 				return err
 			}
 		}
-		return txStore.Totp().DeleteTwoFactorTokensByUserID(ctx, uid)
+		return txStore.Totp().DeleteTwoFactorTokensByUserID(ctx, userID)
 	})
 	if err != nil {
 		return err
 	}
 
-	s.logger.InfoContext(ctx, "totp disabled", slog.String("event", "totp_disabled"), slog.String("user_id", uid.String()))
+	s.logger.InfoContext(ctx, "totp disabled", slog.String("event", "totp_disabled"), slog.String("user_id", userID.String()))
 
 	return nil
 }
 
 // Status checks whether TOTP is enabled for a user.
-func (s *totpService) Status(ctx context.Context, userID string) (bool, error) {
-	uid, err := s.parseUUID(userID)
-	if err != nil {
-		return false, err
+func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if userID == uuid.Nil {
+		return false, autherr.ErrUserNotFound
 	}
 
-	return s.store.Totp().IsTotpEnabled(ctx, uid)
-}
-
-// IsTotpEnabled is a UUID-friendly helper for Status.
-func (s *totpService) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
-	return s.Status(ctx, userID.String())
-}
-
-// EnrollTotp is a UUID-friendly helper for Enroll.
-func (s *totpService) EnrollTotp(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error) {
-	return s.Enroll(ctx, userID.String())
-}
-
-// VerifyTotp is a helper for VerifyCode without client IP.
-func (s *totpService) VerifyTotp(ctx context.Context, userID uuid.UUID, code string) error {
-	return s.VerifyCode(ctx, userID.String(), code, "")
-}
-
-// GenerateTwoFactorToken is an alias for CreateChallengeToken.
-func (s *totpService) GenerateTwoFactorToken(ctx context.Context, userID uuid.UUID) (string, error) {
-	return s.CreateChallengeToken(ctx, userID.String())
-}
-
-// ValidateTwoFactorToken is a helper returning uuid.UUID directly.
-func (s *totpService) ValidateTwoFactorToken(ctx context.Context, rawToken string) (uuid.UUID, error) {
-	token, err := s.ValidateChallengeToken(ctx, rawToken)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return token.UserID, nil
-}
-
-// ConsumeTwoFactorToken is a helper that ignores the user return value.
-func (s *totpService) ConsumeTwoFactorToken(ctx context.Context, rawToken string) error {
-	_, err := s.ConsumeChallengeToken(ctx, rawToken)
-	return err
-}
-
-// DisableTotp is a UUID-friendly helper for DisableTOTP.
-func (s *totpService) DisableTotp(ctx context.Context, userID uuid.UUID, password, code string) error {
-	return s.DisableTOTP(ctx, userID.String(), password, code)
+	return s.store.Totp().IsTotpEnabled(ctx, userID)
 }
 
 func isTOTPReplayError(err error) bool {
