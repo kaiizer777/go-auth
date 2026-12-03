@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,24 +13,28 @@ import (
 	"time"
 )
 
-func TestDispatch_ContextCancelledOnSaturatedSemaphore(t *testing.T) {
+func TestDispatch_NonBlockingOnSaturatedSemaphore_QueueAndDrain(t *testing.T) {
 	const capacity = emailDispatchSemaphoreSize // 128
 	var startedWg sync.WaitGroup
+	var completedWg sync.WaitGroup
 	startedWg.Add(capacity)
+	completedWg.Add(capacity + 1)
 	releaseHooks := make(chan struct{})
+	var completed atomic.Int32
 
 	hook := func(ctx context.Context, p VerificationEmailPayload) error {
-		startedWg.Done()
-		<-releaseHooks
+		if completed.Add(1) <= capacity {
+			startedWg.Done()
+			<-releaseHooks
+		}
+		completedWg.Done()
 		return nil
 	}
 
-	var logBuf bytes.Buffer
-	logger := captureLogger(&logBuf)
 	d := NewAsyncDispatcher(DispatcherConfig{
 		SendVerificationEmail: hook,
 		EmailDispatchTimeout:  5 * time.Second,
-	}, logger)
+	}, captureLogger(&bytes.Buffer{}))
 
 	payload := VerificationEmailPayload{
 		UserID: "user-test",
@@ -37,35 +42,241 @@ func TestDispatch_ContextCancelledOnSaturatedSemaphore(t *testing.T) {
 		Token:  "token-test",
 	}
 
-	// Saturate semaphore
 	for i := 0; i < capacity; i++ {
 		d.DispatchVerification(context.Background(), payload)
 	}
 	startedWg.Wait()
 
-	// 129th dispatch with short context deadline should abort cleanly without hanging
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-
+	// 129th dispatch must return immediately without blocking the caller.
 	dispatchDone := make(chan struct{})
 	go func() {
-		d.DispatchVerification(ctx, payload)
+		d.DispatchVerification(context.Background(), payload)
 		close(dispatchDone)
 	}()
 
 	select {
 	case <-dispatchDone:
-		// Succeeded immediately on context cancellation
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("dispatch failed to return after context cancellation")
+		t.Fatal("129th dispatch blocked caller on saturated semaphore")
 	}
 
 	close(releaseHooks)
-	_ = d.Shutdown(context.Background())
-
-	if !strings.Contains(logBuf.String(), "email dispatch cancelled before acquisition") {
-		t.Fatalf("expected cancellation log, got: %s", logBuf.String())
+	completedWg.Wait()
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
 	}
+
+	if got := completed.Load(); got != capacity+1 {
+		t.Fatalf("completed = %d, want %d", got, capacity+1)
+	}
+}
+
+func TestDispatch_SaturationOverflowAndPendingRelease(t *testing.T) {
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 200 * time.Millisecond,
+	}, slog.New(slog.NewTextHandler(&safeBuffer{buf: &logBuf, mu: &logMu}, nil)))
+
+	// Scale down semaphores for fast, deterministic saturation testing:
+	// 2 active slots, 2 pending slots (overflow threshold = 4).
+	d.sem = make(chan struct{}, 2)
+	d.pendingSem = make(chan struct{}, 2)
+
+	activeBlockCh := make(chan struct{})
+	var activeStarted sync.WaitGroup
+	activeStarted.Add(2)
+
+	d.sendVerification = func(ctx context.Context, p VerificationEmailPayload) error {
+		if strings.HasPrefix(p.To, "active") {
+			activeStarted.Done()
+			<-activeBlockCh
+		}
+		return nil
+	}
+
+	ctx := context.Background()
+	d.DispatchVerification(ctx, VerificationEmailPayload{To: "active1@example.com"})
+	d.DispatchVerification(ctx, VerificationEmailPayload{To: "active2@example.com"})
+	activeStarted.Wait()
+
+	if len(d.sem) != 2 {
+		t.Fatalf("expected 2 active slots held, got %d", len(d.sem))
+	}
+
+	d.DispatchVerification(ctx, VerificationEmailPayload{To: "pending1@example.com"})
+	d.DispatchVerification(ctx, VerificationEmailPayload{To: "pending2@example.com"})
+
+	var pendingHeld bool
+	for start := time.Now(); time.Since(start) < 2*time.Second; {
+		if len(d.pendingSem) == 2 {
+			pendingHeld = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !pendingHeld {
+		t.Fatalf("expected 2 pending slots held, got %d", len(d.pendingSem))
+	}
+
+	// 5th dispatch exceeds active (2) + pending (2); must drop immediately.
+	var droppedExecuted atomic.Bool
+	_ = d.Dispatch(ctx, "overflow", func(ctx context.Context) error {
+		droppedExecuted.Store(true)
+		return nil
+	})
+	if droppedExecuted.Load() {
+		t.Fatal("overflow dispatch should have been dropped immediately")
+	}
+	logMu.Lock()
+	overflowLogs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(overflowLogs, "email dispatch queue overflow, dropping") {
+		t.Fatalf("expected overflow drop log, got: %s", overflowLogs)
+	}
+
+	close(activeBlockCh)
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if len(d.sem) != 0 || len(d.pendingSem) != 0 {
+		t.Fatalf("expected semaphores to drain to 0, got sem=%d, pendingSem=%d", len(d.sem), len(d.pendingSem))
+	}
+}
+
+func TestDispatch_PendingTimeoutSlotRelease(t *testing.T) {
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 50 * time.Millisecond,
+	}, slog.New(slog.NewTextHandler(&safeBuffer{buf: &logBuf, mu: &logMu}, nil)))
+
+	d.sem = make(chan struct{}, 1)
+	d.pendingSem = make(chan struct{}, 1)
+
+	activeHoldCh := make(chan struct{})
+	defer close(activeHoldCh)
+
+	activeStarted := make(chan struct{})
+	d.sendVerification = func(ctx context.Context, p VerificationEmailPayload) error {
+		if p.To == "active@example.com" {
+			close(activeStarted)
+			<-activeHoldCh
+		}
+		return nil
+	}
+
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
+	<-activeStarted
+
+	// Park 1 waiter in pending slot while active slot is held.
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+
+	var pendingReleased bool
+	for start := time.Now(); time.Since(start) < 2*time.Second; {
+		if len(d.pendingSem) == 0 {
+			pendingReleased = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !pendingReleased {
+		t.Fatalf("expected pending slot to be released upon timeout, got pendingSem=%d", len(d.pendingSem))
+	}
+	logMu.Lock()
+	timeoutLogs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(timeoutLogs, "email dispatch queue saturated, giving up") {
+		t.Fatalf("expected saturation timeout log, got: %s", timeoutLogs)
+	}
+}
+
+func TestDispatch_AsyncPanicRecovery(t *testing.T) {
+	const secret = "super-secret-panic-token"
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+
+	d := NewAsyncDispatcher(DispatcherConfig{
+		SendVerificationEmail: func(ctx context.Context, p VerificationEmailPayload) error {
+			panic(secret)
+		},
+		EmailDispatchTimeout: 2 * time.Second,
+	}, slog.New(slog.NewTextHandler(&safeBuffer{buf: &logBuf, mu: &logMu}, nil)))
+
+	d.sem = make(chan struct{}, 4)
+
+	const total = 12
+	for i := 0; i < total; i++ {
+		d.DispatchVerification(context.Background(), VerificationEmailPayload{
+			To:    "panic-user@example.com",
+			Token: secret,
+		})
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := d.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown hung or failed after async panics: %v", err)
+	}
+
+	if len(d.sem) != 0 {
+		t.Fatalf("expected semaphore slots released after panics, got %d", len(d.sem))
+	}
+
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(logs, "email dispatch panicked") {
+		t.Fatalf("expected panic log, got: %s", logs)
+	}
+	if !strings.Contains(logs, "string") {
+		t.Fatalf("expected panic type in log, got: %s", logs)
+	}
+	if strings.Contains(logs, secret) || strings.Contains(logs, "panic-user@example.com") {
+		t.Fatalf("secret or recipient leaked into panic log: %s", logs)
+	}
+}
+
+func TestDispatch_ContextDetachedInAsyncExecution(t *testing.T) {
+	started := make(chan struct{})
+	proceed := make(chan struct{})
+	var hookCtxErr atomic.Value
+
+	d := NewAsyncDispatcher(DispatcherConfig{
+		SendVerificationEmail: func(ctx context.Context, p VerificationEmailPayload) error {
+			close(started)
+			<-proceed
+			if err := ctx.Err(); err != nil {
+				hookCtxErr.Store(err)
+			}
+			return nil
+		},
+		EmailDispatchTimeout: 2 * time.Second,
+	}, captureLogger(&bytes.Buffer{}))
+
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	d.DispatchVerification(callerCtx, VerificationEmailPayload{To: "detach@example.com"})
+	<-started
+	cancelCaller()
+	close(proceed)
+
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if err := hookCtxErr.Load(); err != nil {
+		t.Fatalf("expected detached hook context to remain active after caller cancel, got %v", err)
+	}
+}
+
+type safeBuffer struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
 }
 
 func TestDispatch_GracefulShutdown(t *testing.T) {

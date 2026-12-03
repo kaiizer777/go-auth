@@ -489,58 +489,37 @@ func TestDispatch_SemaphoreSaturation(t *testing.T) {
 		Token:  "tok-saturation",
 	}
 
-	// Dispatch 128 items to saturate the semaphore channel capacity.
 	for i := 0; i < capacity; i++ {
 		d.DispatchVerification(context.Background(), payload)
 	}
-
-	// Wait until all 128 goroutines have acquired a slot and started running.
 	startedWg.Wait()
 
 	if got := len(d.sem); got != capacity {
 		t.Fatalf("expected semaphore to be fully saturated at %d, got %d", capacity, got)
 	}
 
-	// Dispatch the 129th item in a separate goroutine.
-	// Because semaphore capacity is 128, DispatchVerification should block attempting to send to d.sem.
-	dispatch129Acquiring := make(chan struct{})
-	d.beforeAcquireSem = func() {
-		close(dispatch129Acquiring)
-	}
-	dispatch129Finished := make(chan struct{})
-
+	// 129th dispatch must not block the caller; it parks in pendingSem until a slot frees.
+	dispatch129Returned := make(chan struct{})
 	go func() {
 		d.DispatchVerification(context.Background(), payload)
-		close(dispatch129Finished)
+		close(dispatch129Returned)
 	}()
 
 	select {
-	case <-dispatch129Acquiring:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for 129th dispatch to reach semaphore acquisition")
+	case <-dispatch129Returned:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("129th dispatch blocked caller instead of queuing in pendingSem")
 	}
 
-	// Verify the 129th dispatch is indeed blocked on semaphore saturation.
-	select {
-	case <-dispatch129Finished:
-		t.Fatal("expected 129th dispatch to block on saturated semaphore, but it returned prematurely")
-	case <-time.After(50 * time.Millisecond):
-		// Block confirmed.
-	}
-
-	// Release blocked workers so semaphore slots are freed.
 	close(releaseHooks)
-
-	// Verify the 129th dispatch now unblocks and finishes.
-	select {
-	case <-dispatch129Finished:
-		// Succeeded unblocking.
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for 129th dispatch to complete after releasing semaphore")
-	}
-
-	// Wait for all 129 goroutines to finish.
 	completedWg.Wait()
+
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if len(d.sem) != 0 || len(d.pendingSem) != 0 {
+		t.Fatalf("expected semaphores to drain to 0, got sem=%d pendingSem=%d", len(d.sem), len(d.pendingSem))
+	}
 }
 
 func TestBuildURL_AdversarialEscaping(t *testing.T) {
