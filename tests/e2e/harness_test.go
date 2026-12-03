@@ -356,6 +356,7 @@ func TestHarness_Smoke(t *testing.T) {
 	server, client, _, _ := setupE2EServer(t)
 
 	resp, body := getJSON(t, client, server.URL+"/health")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected status 200 from /health, got %d", resp.StatusCode)
 	}

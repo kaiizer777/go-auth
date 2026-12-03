@@ -3,6 +3,7 @@ package mongostore
 import (
 	"context"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -511,7 +512,7 @@ func TestNormalizeMongoError(t *testing.T) {
 	}
 
 	genericErr := fmt.Errorf("connection refused")
-	if err := NormalizeMongoError(genericErr); err != genericErr {
+	if err := NormalizeMongoError(genericErr); !errors.Is(err, genericErr) {
 		t.Fatalf("expected generic error to pass through, got: %v", err)
 	}
 
@@ -1072,5 +1073,44 @@ func TestOAuthPartialTokenWrites(t *testing.T) {
 		if !ok || exists["$exists"] != false {
 			t.Fatalf("%s absent filter does not match a missing column: %v", field, or[1])
 		}
+	}
+}
+
+func TestIncrementCredentialVersionFilter_PreMutationBounds(t *testing.T) {
+	uid := uuid.New()
+	filter := incrementCredentialVersionFilter(uid)
+	if filter["_id"] != uid.String() {
+		t.Fatalf("filter _id = %v, want %s", filter["_id"], uid.String())
+	}
+	if _, hasDirect := filter["credential_version"]; hasDirect {
+		t.Fatalf("credential_version must be inside $or, got top-level %v", filter["credential_version"])
+	}
+	or, ok := filter["$or"].(bson.A)
+	if !ok || len(or) != 2 {
+		t.Fatalf("$or filter = %#v, want 2-element bson.A", filter["$or"])
+	}
+
+	boundsDoc, ok := or[0].(bson.M)
+	if !ok {
+		t.Fatalf("$or[0] = %T, want bson.M", or[0])
+	}
+	bounds, ok := boundsDoc["credential_version"].(bson.M)
+	if !ok {
+		t.Fatalf("$or[0].credential_version = %T, want bson.M", boundsDoc["credential_version"])
+	}
+	if bounds["$gte"] != 0 || bounds["$lt"] != math.MaxInt32 {
+		t.Fatalf("credential_version bounds = %v, want {$gte: 0, $lt: %d}", bounds, math.MaxInt32)
+	}
+
+	missingDoc, ok := or[1].(bson.M)
+	if !ok {
+		t.Fatalf("$or[1] = %T, want bson.M", or[1])
+	}
+	missing, ok := missingDoc["credential_version"].(bson.M)
+	if !ok {
+		t.Fatalf("$or[1].credential_version = %T, want bson.M", missingDoc["credential_version"])
+	}
+	if exists, ok := missing["$exists"].(bool); !ok || exists {
+		t.Fatalf("credential_version missing clause = %v, want {$exists: false}", missing)
 	}
 }

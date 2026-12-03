@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -65,21 +66,24 @@ func rawIDFromContext(ctx context.Context) string {
 	return ""
 }
 
-// Exported helpers for host applications and external consumers
+// UserIDFromContext returns the authenticated user ID from ctx.
 func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	v, ok := ctx.Value(contextKeyUserID).(uuid.UUID)
 	return v, ok && v != uuid.Nil
 }
 
+// SessionFromContext returns the authenticated session from ctx, or nil.
 func SessionFromContext(ctx context.Context) *session.Session {
 	return sessionFromContext(ctx)
 }
 
+// SessionIDFromContext returns the authenticated session ID from ctx.
 func SessionIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	v, ok := ctx.Value(contextKeySessionID).(uuid.UUID)
 	return v, ok && v != uuid.Nil
 }
 
+// RawSessionIDFromContext returns the raw session token from ctx.
 func RawSessionIDFromContext(ctx context.Context) (string, bool) {
 	if v, ok := ctx.Value(contextKeyRawID).(redactedToken); ok && v != "" {
 		return string(v), true
@@ -90,6 +94,7 @@ func RawSessionIDFromContext(ctx context.Context) (string, bool) {
 	return "", false
 }
 
+// RawIDFromContext returns the raw session token from ctx.
 func RawIDFromContext(ctx context.Context) (string, bool) {
 	return RawSessionIDFromContext(ctx)
 }
@@ -165,7 +170,7 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 			rw := &recoveryResponseWriter{ResponseWriter: w}
 			defer func() {
 				if rec := recover(); rec != nil {
-					if rec == http.ErrAbortHandler {
+					if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 						panic(rec)
 					}
 					logger.Error("panic recovered in http handler",

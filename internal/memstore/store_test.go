@@ -3,6 +3,7 @@ package memstore
 import (
 	"context"
 	stderrors "errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -350,5 +351,42 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 	}
 	if _, err := s.Totp().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !apperrors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("expected target 2FA token deleted, got %v", err)
+	}
+}
+
+func TestIncrementCredentialVersion_Bounds(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+
+	u := &db.User{Email: "credver@example.com", PasswordHash: "h"}
+	if err := s.Users().Create(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+
+	ver, err := s.Users().IncrementCredentialVersion(ctx, u.ID)
+	if err != nil || ver != 1 {
+		t.Fatalf("IncrementCredentialVersion = (%d, %v), want (1, nil)", ver, err)
+	}
+
+	tests := []struct {
+		name    string
+		initial int
+	}{
+		{name: "negative", initial: -1},
+		{name: "max int32", initial: math.MaxInt32},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s.mu.Lock()
+			s.data.users[u.ID].CredentialVersion = tc.initial
+			s.mu.Unlock()
+
+			got, err := s.Users().IncrementCredentialVersion(ctx, u.ID)
+			var appErr *apperrors.Error
+			if !stderrors.As(err, &appErr) || appErr.Code() != apperrors.CodeDatabaseError || got != 0 {
+				t.Fatalf("IncrementCredentialVersion(%d) = (%d, %v), want (0, CodeDatabaseError)", tc.initial, got, err)
+			}
+		})
 	}
 }

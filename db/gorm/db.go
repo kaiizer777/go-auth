@@ -189,7 +189,7 @@ func runMigrations(databaseURL, migrationsPath string) error {
 		_ = db.Close()
 	}()
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !stderrors.Is(err, migrate.ErrNoChange) {
 		return errors.New(errors.CodeMigrationFailed, "execute migrations failed", err)
 	}
 	return nil
@@ -273,7 +273,7 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 		_ = db.Close()
 	}()
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !stderrors.Is(err, migrate.ErrNoChange) {
 		return errors.New(errors.CodeMigrationFailed, "execute migrations failed", err)
 	}
 	return nil

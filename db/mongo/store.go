@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -77,17 +78,34 @@ func (s *MongoStore) resolveCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-func (s *MongoStore) Users() db.UserStore                             { return s.users }
-func (s *MongoStore) Sessions() db.SessionStore                       { return s.sessions }
-func (s *MongoStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
-func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
-func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
-func (s *MongoStore) Totp() db.TotpStore                              { return s.totp }
-func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
+// Users returns the user store.
+func (s *MongoStore) Users() db.UserStore { return s.users }
 
-func (s *MongoStore) Client() *mongo.Client     { return s.client }
+// Sessions returns the session store.
+func (s *MongoStore) Sessions() db.SessionStore { return s.sessions }
+
+// VerificationTokens returns the verification token store.
+func (s *MongoStore) VerificationTokens() db.VerificationTokenStore { return s.verificationTokens }
+
+// PasswordResetTokens returns the password reset token store.
+func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+
+// OAuthAccounts returns the OAuth account store.
+func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
+
+// Totp returns the TOTP store.
+func (s *MongoStore) Totp() db.TotpStore { return s.totp }
+
+// ClaimedEmails returns the claimed email store.
+func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
+
+// Client returns the underlying MongoDB client.
+func (s *MongoStore) Client() *mongo.Client { return s.client }
+
+// Database returns the underlying MongoDB database.
 func (s *MongoStore) Database() *mongo.Database { return s.database }
 
+// Ping verifies connectivity to the MongoDB primary.
 func (s *MongoStore) Ping(ctx context.Context) error {
 	if s.client == nil {
 		return errors.ErrDatabaseUnsupported
@@ -95,6 +113,7 @@ func (s *MongoStore) Ping(ctx context.Context) error {
 	return s.client.Ping(ctx, readpref.Primary())
 }
 
+// Close disconnects the underlying MongoDB client.
 func (s *MongoStore) Close() error {
 	if s.client == nil {
 		return nil
@@ -102,6 +121,8 @@ func (s *MongoStore) Close() error {
 	return s.client.Disconnect(context.Background())
 }
 
+// Transaction executes fn within a MongoDB session transaction, or falls back to
+// non-transactional execution when configured.
 func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	if s.client == nil {
 		return errors.ErrTransactionUnsupported
@@ -343,20 +364,41 @@ func (s *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHa
 	return err
 }
 
+func incrementCredentialVersionFilter(userID uuid.UUID) bson.M {
+	return bson.M{
+		"_id": userID.String(),
+		"$or": bson.A{
+			bson.M{"credential_version": bson.M{"$gte": 0, "$lt": math.MaxInt32}},
+			bson.M{"credential_version": bson.M{"$exists": false}},
+		},
+	}
+}
+
 func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
-	filter := bson.M{"_id": userID.String()}
+	cCtx := s.store.resolveCtx(ctx)
+	filter := incrementCredentialVersionFilter(userID)
 	update := bson.M{
 		"$inc": bson.M{"credential_version": 1},
 		"$set": bson.M{"updated_at": time.Now().UTC()},
 	}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
 	var updated UserDoc
-	err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update, opts).Decode(&updated)
+	err := s.collection().FindOneAndUpdate(cCtx, filter, update, opts).Decode(&updated)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return 0, nil
+			count, countErr := s.collection().CountDocuments(cCtx, bson.M{"_id": userID.String()}, options.Count().SetLimit(1))
+			if countErr != nil {
+				return 0, countErr
+			}
+			if count == 0 {
+				return 0, nil
+			}
+			return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
 		}
 		return 0, err
+	}
+	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxInt32 {
+		return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
 	}
 	return uint32(updated.CredentialVersion), nil
 }

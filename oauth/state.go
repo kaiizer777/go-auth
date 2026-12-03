@@ -18,7 +18,7 @@ import (
 )
 
 // OAuthStatePayload bundles the state token with the PKCE verifier for callback validation.
-type OAuthStatePayload struct {
+type OAuthStatePayload struct { //nolint:revive // exported public API type; renaming would break callers
 	Token        string    `json:"t"`
 	ProviderID   string    `json:"p"`
 	CodeVerifier string    `json:"v"`
@@ -213,6 +213,7 @@ func SetStateCookieWithUserAndNonce(w http.ResponseWriter, cfg *config.Config, p
 		return "", err
 	}
 	secure, sameSite := stateCookiePolicy(cfg, providerID)
+	// #nosec G124 -- Secure and SameSite are dynamically set by stateCookiePolicy (e.g., SameSiteNone for Apple form_post).
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.OAuth.StateCookieName,
 		Value:    signed,
@@ -285,6 +286,7 @@ func ValidateState(w http.ResponseWriter, r *http.Request, cfg *config.Config, p
 func ClearStateCookie(w http.ResponseWriter, cfg *config.Config, providerID string) {
 	cfg = ensureOAuthConfig(cfg)
 	secure, sameSite := stateCookiePolicy(cfg, providerID)
+	// #nosec G124 -- Secure and SameSite match the issued cookie via stateCookiePolicy.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.OAuth.StateCookieName,
 		Value:    "",

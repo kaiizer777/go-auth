@@ -83,6 +83,7 @@ func TestRouting_StandardizedNotFoundAndMethodNotAllowed(t *testing.T) {
 
 	// 1. Non-existent route -> 404 NOT_FOUND JSON
 	resp404, body404 := getJSON(t, client, server.URL+"/auth/does-not-exist")
+	_ = resp404.Body.Close()
 	if resp404.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown route, got %d", resp404.StatusCode)
 	}
@@ -92,6 +93,7 @@ func TestRouting_StandardizedNotFoundAndMethodNotAllowed(t *testing.T) {
 
 	// 2. Method not allowed (GET on POST /auth/signup) -> 405 METHOD_NOT_ALLOWED JSON
 	resp405, body405 := getJSON(t, client, server.URL+"/auth/signup")
+	_ = resp405.Body.Close()
 	if resp405.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405 for GET on signup, got %d", resp405.StatusCode)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -378,6 +379,38 @@ func TestUserStore_IncrementCredentialVersion_Concurrent(t *testing.T) {
 	}
 	if uint32(finalUser.CredentialVersion) != uint32(1+goroutines) {
 		t.Fatalf("final CredentialVersion = %d, want %d", finalUser.CredentialVersion, 1+goroutines)
+	}
+}
+
+func TestUserStore_IncrementCredentialVersion_OutOfRange(t *testing.T) {
+	gdb, store := setupTestDB(t)
+	ctx := context.Background()
+	users := store.Users()
+
+	tests := []struct {
+		name    string
+		version int64
+	}{
+		{name: "negative", version: -1},
+		{name: "max_int32", version: math.MaxInt32},
+		{name: "max_uint32", version: math.MaxUint32},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &db.User{Email: fmt.Sprintf("%s@example.com", tc.name), CredentialVersion: 1}
+			if err := users.Create(ctx, u); err != nil {
+				t.Fatalf("Create user failed: %v", err)
+			}
+			if err := gdb.Model(&db.User{}).Where("id = ?", u.ID).Update("credential_version", tc.version).Error; err != nil {
+				t.Fatalf("seed credential_version failed: %v", err)
+			}
+			ver, err := users.IncrementCredentialVersion(ctx, u.ID)
+			var appErr *apperrors.Error
+			if !errors.As(err, &appErr) || appErr.Code() != apperrors.CodeDatabaseError {
+				t.Fatalf("IncrementCredentialVersion(%d): got ver=%d, err=%v; want CodeDatabaseError", tc.version, ver, err)
+			}
+		})
 	}
 }
 
@@ -1643,7 +1676,7 @@ func TestNormalizeMySQLError_StoreIntegration(t *testing.T) {
 	}
 
 	generic := errors.New("table does not exist")
-	if got := NormalizeMySQLError(generic); got != generic {
+	if got := NormalizeMySQLError(generic); !errors.Is(got, generic) {
 		t.Fatalf("expected generic error to pass through, got %v", got)
 	}
 

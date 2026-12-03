@@ -9,6 +9,33 @@ linters:
     - staticcheck
     - unused
     - ineffassign
+    - gosec
+    - errorlint
+    - bodyclose
+    - revive
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: .*
+          pkg: ^math/rand(/v2)?$
+          msg: Use crypto/rand instead of math/rand
+      analyze-types: true
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    gosec:
+      severity: medium
+      confidence: medium
+    revive:
+      rules:
+        - name: exported
+        - name: var-naming
+        - name: error-naming
+        - name: context-as-argument
+        - name: redefines-builtin-id
+        - name: var-declaration
   exclusions:
     generated: lax
     paths:
@@ -20,6 +47,10 @@ linters:
         linters:
           - staticcheck
         text: "omit type"
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: "G101|G104|G115|G117|G124|G404"
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

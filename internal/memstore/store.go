@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -110,14 +111,27 @@ func newWithData(data *storeData) *Store {
 	}
 }
 
-func (s *Store) Users() db.UserStore                           { return &userStore{s: s} }
-func (s *Store) Sessions() db.SessionStore                     { return &sessionStore{s: s} }
+// Users returns the in-memory UserStore.
+func (s *Store) Users() db.UserStore { return &userStore{s: s} }
+
+// Sessions returns the in-memory SessionStore.
+func (s *Store) Sessions() db.SessionStore { return &sessionStore{s: s} }
+
+// VerificationTokens returns the in-memory VerificationTokenStore.
 func (s *Store) VerificationTokens() db.VerificationTokenStore { return &verificationTokenStore{s: s} }
+
+// PasswordResetTokens returns the in-memory PasswordResetTokenStore.
 func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore {
 	return &passwordResetTokenStore{s: s}
 }
+
+// OAuthAccounts returns the in-memory OAuthAccountStore.
 func (s *Store) OAuthAccounts() db.OAuthAccountStore { return &oauthAccountStore{s: s} }
-func (s *Store) Totp() db.TotpStore                  { return &totpStore{s: s} }
+
+// Totp returns the in-memory TotpStore.
+func (s *Store) Totp() db.TotpStore { return &totpStore{s: s} }
+
+// ClaimedEmails returns the in-memory ClaimedEmailStore.
 func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore{s: s} }
 
 func checkCtx(ctx context.Context) error {
@@ -127,6 +141,7 @@ func checkCtx(ctx context.Context) error {
 	return nil
 }
 
+// Transaction executes fn against an isolated store snapshot and commits on success.
 func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	if err := checkCtx(ctx); err != nil {
 		return err
@@ -145,10 +160,12 @@ func (s *Store) Transaction(ctx context.Context, fn func(txStore db.Store) error
 	return nil
 }
 
+// Ping checks context cancellation for store availability.
 func (s *Store) Ping(ctx context.Context) error {
 	return checkCtx(ctx)
 }
 
+// Close releases store resources.
 func (s *Store) Close() error {
 	return nil
 }
@@ -363,6 +380,9 @@ func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 	user, ok := u.s.data.users[userID]
 	if !ok {
 		return 0, nil
+	}
+	if user.CredentialVersion < 0 || int64(user.CredentialVersion) >= math.MaxInt32 {
+		return 0, apperrors.New(apperrors.CodeDatabaseError, "credential version out of range", nil)
 	}
 	user.CredentialVersion++
 	user.UpdatedAt = time.Now().UTC()

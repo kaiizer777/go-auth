@@ -67,9 +67,9 @@ func idpAuthorizeRequest(t *testing.T, authorizeURL, clientID, redirectURI, scop
 
 func TestIdPRejectsUnregisteredRedirectURI(t *testing.T) {
 	t.Parallel()
-	idp, err := NewMicrosoftIdP()
+	idp, err := NewMicrosoftIDP()
 	if err != nil {
-		t.Fatalf("NewMicrosoftIdP: %v", err)
+		t.Fatalf("NewMicrosoftIDP: %v", err)
 	}
 	t.Cleanup(idp.Close)
 
@@ -83,9 +83,9 @@ func TestIdPRejectsUnregisteredRedirectURI(t *testing.T) {
 
 func TestIdPRejectsScopeMissingEmail(t *testing.T) {
 	t.Parallel()
-	idp, err := NewMicrosoftIdP()
+	idp, err := NewMicrosoftIDP()
 	if err != nil {
-		t.Fatalf("NewMicrosoftIdP: %v", err)
+		t.Fatalf("NewMicrosoftIDP: %v", err)
 	}
 	t.Cleanup(idp.Close)
 
@@ -99,9 +99,9 @@ func TestIdPRejectsScopeMissingEmail(t *testing.T) {
 
 func TestIdPRejectsScopeMissingOpenID(t *testing.T) {
 	t.Parallel()
-	idp, err := NewMicrosoftIdP()
+	idp, err := NewMicrosoftIDP()
 	if err != nil {
-		t.Fatalf("NewMicrosoftIdP: %v", err)
+		t.Fatalf("NewMicrosoftIDP: %v", err)
 	}
 	t.Cleanup(idp.Close)
 
@@ -131,11 +131,11 @@ func idpPostForm(t *testing.T, endpoint string, form url.Values, header map[stri
 	return resp.StatusCode
 }
 
-func TestMicrosoftIdPRejectsBadVerifierAndSecret(t *testing.T) {
+func TestMicrosoftIDPRejectsBadVerifierAndSecret(t *testing.T) {
 	t.Parallel()
-	idp, err := NewMicrosoftIdP()
+	idp, err := NewMicrosoftIDP()
 	if err != nil {
-		t.Fatalf("NewMicrosoftIdP: %v", err)
+		t.Fatalf("NewMicrosoftIDP: %v", err)
 	}
 	t.Cleanup(idp.Close)
 
@@ -168,9 +168,9 @@ func TestMicrosoftIdPRejectsBadVerifierAndSecret(t *testing.T) {
 	}
 }
 
-func TestFacebookIdPRequiresAppSecretProof(t *testing.T) {
+func TestFacebookIDPRequiresAppSecretProof(t *testing.T) {
 	t.Parallel()
-	idp := NewFacebookIdP()
+	idp := NewFacebookIDP()
 	t.Cleanup(idp.Close)
 
 	code := idpAuthorizeScope(t, idp.Server.URL+"/"+facebookGraphVersion+"/dialog/oauth", idp.AppID, "email public_profile")
@@ -386,9 +386,9 @@ func TestScopeGrantedMatchesWholeElements(t *testing.T) {
 	}
 }
 
-func TestDiscordIdPRejectsWrongBearer(t *testing.T) {
+func TestDiscordIDPRejectsWrongBearer(t *testing.T) {
 	t.Parallel()
-	idp := NewDiscordIdP()
+	idp := NewDiscordIDP()
 	t.Cleanup(idp.Close)
 
 	req, err := http.NewRequest(http.MethodGet, idp.Server.URL+"/api/v10/users/@me", nil)
@@ -437,11 +437,11 @@ func idpPostFormJSON(t *testing.T, endpoint string, form url.Values, header map[
 	return resp.StatusCode, body
 }
 
-func TestMicrosoftIdPTokenLegBindsRedirectAndScope(t *testing.T) {
+func TestMicrosoftIDPTokenLegBindsRedirectAndScope(t *testing.T) {
 	t.Parallel()
-	idp, err := NewMicrosoftIdP()
+	idp, err := NewMicrosoftIDP()
 	if err != nil {
-		t.Fatalf("NewMicrosoftIdP: %v", err)
+		t.Fatalf("NewMicrosoftIDP: %v", err)
 	}
 	t.Cleanup(idp.Close)
 
@@ -478,10 +478,10 @@ func TestMicrosoftIdPTokenLegBindsRedirectAndScope(t *testing.T) {
 	}
 }
 
-func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
+func TestMicrosoftIDPTokenResponseKnobs(t *testing.T) {
 	t.Parallel()
 
-	claims := func(t *testing.T, idp *MicrosoftIdP) map[string]any {
+	claims := func(t *testing.T, idp *MicrosoftIDP) map[string]any {
 		t.Helper()
 		code := idpAuthorize(t, idp.Server.URL+"/authorize", idp.ClientID)
 		body := idpPostJSON(t, idp.Server.URL+"/token", url.Values{
@@ -509,9 +509,9 @@ func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
 	}
 
 	t.Run("unattested by default, attested on opt-in", func(t *testing.T) {
-		idp, err := NewMicrosoftIdP()
+		idp, err := NewMicrosoftIDP()
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		t.Cleanup(idp.Close)
 
@@ -525,9 +525,9 @@ func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
 	})
 
 	t.Run("omit id_token", func(t *testing.T) {
-		idp, err := NewMicrosoftIdP()
+		idp, err := NewMicrosoftIDP()
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		t.Cleanup(idp.Close)
 		idp.OmitIDToken = true
@@ -572,9 +572,9 @@ func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
 		},
 	} {
 		t.Run(string(tc.fault), func(t *testing.T) {
-			idp, err := NewMicrosoftIdP()
+			idp, err := NewMicrosoftIDP()
 			if err != nil {
-				t.Fatalf("NewMicrosoftIdP: %v", err)
+				t.Fatalf("NewMicrosoftIDP: %v", err)
 			}
 			t.Cleanup(idp.Close)
 			idp.Fault = tc.fault
@@ -584,9 +584,9 @@ func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
 	}
 
 	t.Run("bad signature", func(t *testing.T) {
-		idp, err := NewMicrosoftIdP()
+		idp, err := NewMicrosoftIDP()
 		if err != nil {
-			t.Fatalf("NewMicrosoftIdP: %v", err)
+			t.Fatalf("NewMicrosoftIDP: %v", err)
 		}
 		t.Cleanup(idp.Close)
 		idp.Fault = FaultBadSignature
@@ -604,9 +604,9 @@ func TestMicrosoftIdPTokenResponseKnobs(t *testing.T) {
 	})
 }
 
-func TestFacebookIdPDebugTokenVerdict(t *testing.T) {
+func TestFacebookIDPDebugTokenVerdict(t *testing.T) {
 	t.Parallel()
-	idp := NewFacebookIdP()
+	idp := NewFacebookIDP()
 	t.Cleanup(idp.Close)
 
 	debugForm := func() url.Values {

@@ -391,8 +391,8 @@ func TestLimiter_Allow_PruneHandoffRace(t *testing.T) {
 	const iterations = 50
 	for it := 0; it < iterations; it++ {
 		window := 50 * time.Millisecond
-		max := 3
-		limiter := NewLimiter(window, max)
+		maxAttempts := 3
+		limiter := NewLimiter(window, maxAttempts)
 		key := fmt.Sprintf("race-key-%d", it)
 
 		var wg sync.WaitGroup
@@ -418,8 +418,8 @@ func TestLimiter_Allow_PruneHandoffRace(t *testing.T) {
 
 		wg.Wait()
 
-		if allowedCount > int64(max) {
-			t.Fatalf("iteration %d: allowed %d requests within window, exceeded max %d", it, allowedCount, max)
+		if allowedCount > int64(maxAttempts) {
+			t.Fatalf("iteration %d: allowed %d requests within window, exceeded max %d", it, allowedCount, maxAttempts)
 		}
 	}
 }

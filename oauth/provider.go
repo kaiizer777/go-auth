@@ -60,7 +60,7 @@ func NonceOption(nonce string) AuthCodeOption {
 }
 
 // OAuthToken encapsulates the token response returned by an OAuth 2.0 provider.
-type OAuthToken struct {
+type OAuthToken struct { //nolint:revive // exported public API type; renaming would break callers
 	AccessToken  string         `json:"access_token"`
 	TokenType    string         `json:"token_type"`
 	RefreshToken string         `json:"refresh_token,omitempty"`
@@ -74,7 +74,7 @@ type OAuthToken struct {
 type TokenResponse = OAuthToken
 
 // OAuthUser represents normalized profile data retrieved from an OAuth provider.
-type OAuthUser struct {
+type OAuthUser struct { //nolint:revive // exported public API type; renaming would break callers
 	ProviderID string `json:"provider_id"`
 	// ProviderTenantID scopes the identity to the tenant that issued it. It is
 	// empty for providers without a tenant namespace, and required for a

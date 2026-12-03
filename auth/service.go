@@ -649,7 +649,7 @@ func (s *authService) dispatchEmailAsync(ctx context.Context, recipient, token, 
 		if s.emailPendingSem != nil {
 			defer func() { <-s.emailPendingSem }()
 		}
-		wait, cancel := context.WithTimeout(context.Background(), s.emailHookTimeout())
+		wait, cancel := context.WithTimeout(detached, s.emailHookTimeout())
 		defer cancel()
 		select {
 		case s.emailSem <- struct{}{}:
