@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
+	"reflect"
 	"sync"
 	"time"
 
@@ -27,31 +27,41 @@ type Service interface {
 	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error)
 }
 
-const emailDispatchSemaphoreSize = 128
-
-// emailDispatchPendingSize bounds the number of dispatch goroutines that may
-// park waiting for a semaphore slot, preventing unbounded goroutine/memory
-// growth under sustained saturated dispatch traffic.
-const emailDispatchPendingSize = 256
+// EmailDispatcher dispatches verification and password reset emails.
+type EmailDispatcher interface {
+	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload)
+	DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload)
+}
 
 type authService struct {
 	cfg               config.Config
 	store             db.Store
-	hooks             email.Hooks
+	emailDispatcher   EmailDispatcher
 	dummyHash         string
 	hashParams        crypto.HashParams
-	emailSem          chan struct{}
-	emailPendingSem   chan struct{}
 	recoveryMu        sync.Mutex
 	onPreRecoveryLock func()
 }
 
-// NewWithStore constructs a new concrete auth Service using an abstract db.Store.
-func NewWithStore(cfg config.Config, store db.Store, hooks email.Hooks) (Service, error) {
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+// NewWithStore constructs a new auth Service using an abstract db.Store.
+func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher) (Service, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
-	if store == nil {
+	if isNilValue(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
@@ -71,11 +81,9 @@ func NewWithStore(cfg config.Config, store db.Store, hooks email.Hooks) (Service
 	return &authService{
 		cfg:             cfg,
 		store:           store,
-		hooks:           hooks,
+		emailDispatcher: dispatcher,
 		dummyHash:       dummyHash,
 		hashParams:      hashParams,
-		emailSem:        make(chan struct{}, emailDispatchSemaphoreSize),
-		emailPendingSem: make(chan struct{}, emailDispatchPendingSize),
 	}, nil
 }
 
@@ -121,6 +129,7 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 				}
 				now := time.Now().UTC()
 				var updated bool
+				var tokenExpiresAt time.Time
 				if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
 					user, err := txStore.Users().GetByIDForUpdate(ctx, existing.ID)
 					if err != nil {
@@ -153,13 +162,19 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 					if err := txStore.VerificationTokens().Create(ctx, &tok); err != nil {
 						return err
 					}
+					tokenExpiresAt = tok.ExpiresAt
 					updated = true
 					return nil
 				}); terr != nil {
 					return nil, "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to update unverified account")
 				}
 				if updated {
-					s.dispatchVerificationEmail(ctx, existing.Email, rawToken)
+					s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+						UserID:    existing.ID.String(),
+						To:        existing.Email,
+						Token:     rawToken,
+						ExpiresAt: tokenExpiresAt,
+					})
 				}
 				// Recovery already performed real hashing; return immediately without redundant dummy hash.
 				return nil, "", nil
@@ -233,7 +248,12 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		return nil, "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
 	}
 
-	s.dispatchVerificationEmail(ctx, user.Email, rawToken)
+	s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+		UserID:    user.ID.String(),
+		To:        user.Email,
+		Token:     rawToken,
+		ExpiresAt: tok.ExpiresAt,
+	})
 
 	return &user, rawToken, nil
 }
@@ -400,6 +420,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 	}
 
 	var rawToken string
+	var tokenExpiresAt time.Time
 	// Invalidate prior unconsumed reset tokens. Serialize per-user via a row lock
 	// on the user record so concurrent requests under READ COMMITTED cannot race.
 	if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
@@ -423,13 +444,19 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 			ExpiresAt: now.Add(s.cfg.PasswordResetTokenExpiry),
 			CreatedAt: now,
 		}
+		tokenExpiresAt = resetToken.ExpiresAt
 
 		return txStore.PasswordResetTokens().Create(ctx, &resetToken)
 	}); terr != nil {
 		return "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
 	}
 
-	s.dispatchPasswordResetEmail(ctx, user.Email, rawToken)
+	s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
+		UserID:    user.ID.String(),
+		To:        user.Email,
+		Token:     rawToken,
+		ExpiresAt: tokenExpiresAt,
+	})
 
 	return rawToken, nil
 }
@@ -568,112 +595,16 @@ func purgeUnverifiedLinks(ctx context.Context, store db.Store, userID uuid.UUID)
 	return nil
 }
 
-// emailHookTimeout returns the bound for email hook execution, defaulting to
-// 10s when the configuration carries no positive timeout.
-func (s *authService) emailHookTimeout() time.Duration {
-	if s.cfg.EmailDispatchTimeout > 0 {
-		return s.cfg.EmailDispatchTimeout
-	}
-	return 10 * time.Second
-}
-
-// tryAcquireEmailSlot non-blockingly acquires a dispatch slot so request
-// handlers never stall on a saturated semaphore; it reports whether the
-// caller must release the slot after dispatch.
-func (s *authService) tryAcquireEmailSlot(recipient string) bool {
-	if s.emailSem == nil {
-		return false
-	}
-	select {
-	case s.emailSem <- struct{}{}:
-		return true
-	default:
-		slog.Info("email: dispatch queue saturated, parking bounded retry", slog.String("recipient", recipient))
-		return false
-	}
-}
-
-// dispatchEmailAsync runs send on a semaphore slot without blocking the caller.
-// When the semaphore is saturated it parks a bounded waiter that retries
-// acquisition, so verification and reset work is retained instead of silently
-// dropped; the request path still returns immediately.
-func (s *authService) dispatchEmailAsync(ctx context.Context, recipient, token, op string, send func(context.Context, string, string) error) {
-	detached := context.Background()
-	if ctx != nil {
-		detached = context.WithoutCancel(ctx)
-	}
-	run := func() {
-		timeoutCtx, cancel := context.WithTimeout(detached, s.emailHookTimeout())
-		defer cancel()
-		if s.emailSem != nil {
-			defer func() { <-s.emailSem }()
-		}
-		defer func() {
-			if r := recover(); r != nil {
-				slog.ErrorContext(timeoutCtx, "email: panic recovered in email dispatch",
-					slog.String("operation", op),
-					slog.String("recipient", recipient),
-					slog.Any("panic", r),
-				)
-			}
-		}()
-		if err := send(timeoutCtx, recipient, token); err != nil {
-			slog.WarnContext(timeoutCtx, "email: failed to send email",
-				slog.String("operation", op),
-				slog.String("recipient", recipient),
-				slog.String("error", err.Error()),
-			)
-		}
-	}
-	if s.emailSem == nil {
-		go run()
+func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) {
+	if isNilValue(s.emailDispatcher) {
 		return
 	}
-	if s.tryAcquireEmailSlot(recipient) {
-		go run()
-		return
-	}
-	// Bound pending dispatch work: only a fixed number of goroutines may park
-	// waiting for a slot; overflow is dropped instead of accumulating.
-	if s.emailPendingSem != nil {
-		select {
-		case s.emailPendingSem <- struct{}{}:
-		default:
-			slog.Warn("email: dispatch queue overflow, dropping",
-				slog.String("operation", op),
-				slog.String("recipient", recipient),
-			)
-			return
-		}
-	}
-	go func() {
-		if s.emailPendingSem != nil {
-			defer func() { <-s.emailPendingSem }()
-		}
-		wait, cancel := context.WithTimeout(detached, s.emailHookTimeout())
-		defer cancel()
-		select {
-		case s.emailSem <- struct{}{}:
-			run()
-		case <-wait.Done():
-			slog.Warn("email: dispatch queue saturated, giving up",
-				slog.String("operation", op),
-				slog.String("recipient", recipient),
-			)
-		}
-	}()
+	s.emailDispatcher.DispatchVerification(ctx, payload)
 }
 
-func (s *authService) dispatchVerificationEmail(ctx context.Context, recipient, token string) {
-	if s.hooks.SendVerificationEmail == nil {
+func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) {
+	if isNilValue(s.emailDispatcher) {
 		return
 	}
-	s.dispatchEmailAsync(ctx, recipient, token, "verification", s.hooks.SendVerificationEmail)
-}
-
-func (s *authService) dispatchPasswordResetEmail(ctx context.Context, recipient, token string) {
-	if s.hooks.SendPasswordResetEmail == nil {
-		return
-	}
-	s.dispatchEmailAsync(ctx, recipient, token, "password reset", s.hooks.SendPasswordResetEmail)
+	s.emailDispatcher.DispatchPasswordReset(ctx, payload)
 }
