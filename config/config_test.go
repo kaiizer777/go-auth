@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -1635,7 +1636,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	badFrame.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	badFrame.BaseURL = "https://example.com"
 	badFrame.SecurityHeaders.FrameOptions = `ALLOW`
-	if err := badFrame.Validate(); err != errors.ErrFrameOptionsInvalid {
+	if err := badFrame.Validate(); !stderrors.Is(err, errors.ErrFrameOptionsInvalid) {
 		t.Errorf(`FrameOptions err = %v`, err)
 	}
 
@@ -1643,7 +1644,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	negHSTS.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	negHSTS.BaseURL = "https://example.com"
 	negHSTS.SecurityHeaders.HSTSMaxAge = -time.Second
-	if err := negHSTS.Validate(); err != errors.ErrHSTSMaxAgeNegative {
+	if err := negHSTS.Validate(); !stderrors.Is(err, errors.ErrHSTSMaxAgeNegative) {
 		t.Errorf(`HSTSMaxAge err = %v`, err)
 	}
 
@@ -1651,7 +1652,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	subSecondHSTS.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	subSecondHSTS.BaseURL = "https://example.com"
 	subSecondHSTS.SecurityHeaders.HSTSMaxAge = 500 * time.Millisecond
-	if err := subSecondHSTS.Validate(); err != errors.ErrHSTSMaxAgeTooSmall {
+	if err := subSecondHSTS.Validate(); !stderrors.Is(err, errors.ErrHSTSMaxAgeTooSmall) {
 		t.Errorf(`sub-second HSTSMaxAge err = %v`, err)
 	}
 
@@ -1659,7 +1660,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	badRef.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	badRef.BaseURL = "https://example.com"
 	badRef.SecurityHeaders.ReferrerPolicy = `nope`
-	if err := badRef.Validate(); err != errors.ErrReferrerPolicyInvalid {
+	if err := badRef.Validate(); !stderrors.Is(err, errors.ErrReferrerPolicyInvalid) {
 		t.Errorf(`ReferrerPolicy err = %v`, err)
 	}
 
@@ -1667,7 +1668,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	zeroCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	zeroCSRF.BaseURL = "https://example.com"
 	zeroCSRF.CSRFCookieMaxAge = -time.Second
-	if err := zeroCSRF.Validate(); err != errors.ErrCSRFCookieMaxAgeInvalid {
+	if err := zeroCSRF.Validate(); !stderrors.Is(err, errors.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`CSRFCookieMaxAge err = %v`, err)
 	}
 
@@ -1675,7 +1676,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	subSecondCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	subSecondCSRF.BaseURL = "https://example.com"
 	subSecondCSRF.CSRFCookieMaxAge = 500 * time.Millisecond
-	if err := subSecondCSRF.Validate(); err != errors.ErrCSRFCookieMaxAgeInvalid {
+	if err := subSecondCSRF.Validate(); !stderrors.Is(err, errors.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`sub-second CSRFCookieMaxAge err = %v`, err)
 	}
 }

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -165,7 +166,7 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 			rw := &recoveryResponseWriter{ResponseWriter: w}
 			defer func() {
 				if rec := recover(); rec != nil {
-					if rec == http.ErrAbortHandler {
+					if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 						panic(rec)
 					}
 					logger.Error("panic recovered in http handler",

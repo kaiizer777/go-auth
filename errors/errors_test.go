@@ -56,7 +56,7 @@ func TestError_Unwrap(t *testing.T) {
 	cause := stderrors.New("root cause")
 	err := New(CodeDatabaseError, "wrapper error", cause)
 
-	if got := err.Unwrap(); got != cause {
+	if got := err.Unwrap(); !stderrors.Is(got, cause) {
 		t.Fatalf("Unwrap() = %v, want %v", got, cause)
 	}
 
@@ -351,7 +351,7 @@ func TestWrap(t *testing.T) {
 		if appErr.Message() != "failed to read" {
 			t.Errorf("got message %q, want %q", appErr.Message(), "failed to read")
 		}
-		if appErr.Unwrap() != cause {
+		if !stderrors.Is(appErr.Unwrap(), cause) {
 			t.Errorf("got cause %v, want %v", appErr.Unwrap(), cause)
 		}
 	})
