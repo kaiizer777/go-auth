@@ -9,6 +9,24 @@ linters:
     - staticcheck
     - unused
     - ineffassign
+    - gosec
+    - errorlint
+    - bodyclose
+    - revive
+    - forbidigo
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: ^math/rand(/v2)?(\..*)?$
+          msg: Use crypto/rand instead of math/rand
+      analyze-types: true
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    gosec:
+      severity: medium
+      confidence: medium
   exclusions:
     generated: lax
     paths:
