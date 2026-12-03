@@ -102,12 +102,13 @@ func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload Veri
 		return
 	}
 
+	if d.sendVerification == nil {
+		d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "verification", func(c context.Context) error {
-		if d.sendVerification == nil {
-			d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendVerification(c, payload)
 	})
 }
@@ -127,12 +128,13 @@ func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload Pas
 		return
 	}
 
+	if d.sendPasswordReset == nil {
+		d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildResetURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "password_reset", func(c context.Context) error {
-		if d.sendPasswordReset == nil {
-			d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendPasswordReset(c, payload)
 	})
 }
@@ -170,6 +172,13 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 	if err := ctx.Err(); err != nil {
 		d.logger.Error("email dispatch cancelled before acquisition", "op", op, "err", err)
 		return err
+	}
+	d.mu.RLock()
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed {
+		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
+		return ErrDispatcherClosed
 	}
 	if d.async {
 		select {
@@ -229,6 +238,13 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			case d.sem <- struct{}{}:
 				releasePending()
 				defer func() { <-d.sem }()
+				d.mu.RLock()
+				closed := d.closed
+				d.mu.RUnlock()
+				if closed {
+					d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
+					return
+				}
 				d.runWithRecovery(ctx, op, run)
 			case <-d.closeChan:
 				d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
