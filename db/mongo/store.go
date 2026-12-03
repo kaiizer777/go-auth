@@ -366,8 +366,11 @@ func (s *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHa
 
 func incrementCredentialVersionFilter(userID uuid.UUID) bson.M {
 	return bson.M{
-		"_id":                userID.String(),
-		"credential_version": bson.M{"$gte": 0, "$lt": math.MaxInt32},
+		"_id": userID.String(),
+		"$or": bson.A{
+			bson.M{"credential_version": bson.M{"$gte": 0, "$lt": math.MaxInt32}},
+			bson.M{"credential_version": bson.M{"$exists": false}},
+		},
 	}
 }
 
