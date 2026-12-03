@@ -887,14 +887,28 @@ func New(database *gorm.DB) (*GormStore, error) {
 	}, nil
 }
 
-func (s *GormStore) Users() db.UserStore                             { return s.users }
-func (s *GormStore) Sessions() db.SessionStore                       { return s.sessions }
-func (s *GormStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
-func (s *GormStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
-func (s *GormStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
-func (s *GormStore) Totp() db.TotpStore                              { return s.totp }
-func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
+// Users returns the GORM-backed user store.
+func (s *GormStore) Users() db.UserStore { return s.users }
 
+// Sessions returns the GORM-backed session store.
+func (s *GormStore) Sessions() db.SessionStore { return s.sessions }
+
+// VerificationTokens returns the GORM-backed verification token store.
+func (s *GormStore) VerificationTokens() db.VerificationTokenStore { return s.verificationTokens }
+
+// PasswordResetTokens returns the GORM-backed password reset token store.
+func (s *GormStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+
+// OAuthAccounts returns the GORM-backed OAuth account store.
+func (s *GormStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
+
+// Totp returns the GORM-backed TOTP store.
+func (s *GormStore) Totp() db.TotpStore { return s.totp }
+
+// ClaimedEmails returns the GORM-backed claimed email store.
+func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
+
+// Transaction executes fn inside a database transaction with a transaction-scoped store.
 func (s *GormStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txStore, err := New(tx)
@@ -905,6 +919,7 @@ func (s *GormStore) Transaction(ctx context.Context, fn func(txStore db.Store) e
 	})
 }
 
+// Ping verifies database connectivity.
 func (s *GormStore) Ping(ctx context.Context) error {
 	sqlDB, err := s.db.DB()
 	if err != nil {
@@ -913,6 +928,7 @@ func (s *GormStore) Ping(ctx context.Context) error {
 	return sqlDB.PingContext(ctx)
 }
 
+// Close closes the underlying SQL database connection pool.
 func (s *GormStore) Close() error {
 	sqlDB, err := s.db.DB()
 	if err != nil {
@@ -921,6 +937,7 @@ func (s *GormStore) Close() error {
 	return sqlDB.Close()
 }
 
+// DB returns the underlying *gorm.DB instance.
 func (s *GormStore) DB() *gorm.DB {
 	return s.db
 }
