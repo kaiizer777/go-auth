@@ -428,7 +428,7 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 			signupPasswordVerified(t, database, cfg, addr, "StoreFault#2026!")
 			_, rawSession := signIn(t, database, cfg, addr)
 			base := rawSvc.(*service).store
-			svc := mustNewServiceWithStore(t, 
+			svc := mustNewServiceWithStore(t,
 				&storeEmailFault{Store: base, err: tc.storeErr},
 				mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 

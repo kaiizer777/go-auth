@@ -1644,7 +1644,7 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, holder.ID, true); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := mustNewServiceWithStore(t, 
+	svc := mustNewServiceWithStore(t,
 		&createRejectsUserStore{Store: base, email: db.NormalizeEmail(addr)},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
@@ -3454,6 +3454,25 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("typed-nil store returns database error", func(t *testing.T) {
+		var typedNil *memstore.Store
+		svc, err := NewServiceWithStore(typedNil, nil, nil, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("NewServiceWithStore(typedNil) err = %v, want CodeDatabaseError", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+		regSvc, regErr := NewServiceWithRegistry(typedNil, nil, NewRegistry(), validCfg)
+		if !errors.As(regErr, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("NewServiceWithRegistry(typedNil) err = %v, want CodeDatabaseError", regErr)
+		}
+		if regSvc != nil {
+			t.Fatalf("expected nil service, got %v", regSvc)
 		}
 	})
 

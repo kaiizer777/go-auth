@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 
@@ -96,8 +97,21 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 	return crypto.NewTokenSealer(ring), nil
 }
 
-func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
+func isNilStore(store db.Store) bool {
 	if store == nil {
+		return true
+	}
+	rv := reflect.ValueOf(store)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
+func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
+	if isNilStore(store) {
 		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {
