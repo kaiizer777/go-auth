@@ -40,7 +40,6 @@ type AsyncDispatcher struct {
 	logger            *slog.Logger
 	sem               chan struct{}
 	pendingSem        chan struct{}
-	closeChan         chan struct{}
 	shutdownDone      chan struct{}
 	wg                sync.WaitGroup
 	mu                sync.RWMutex
@@ -56,7 +55,6 @@ func NewAsyncDispatcher(opts DispatcherConfig, logger *slog.Logger) *AsyncDispat
 		async:        !opts.DisableAsyncEmailDispatch,
 		sem:          make(chan struct{}, emailDispatchSemaphoreSize),
 		pendingSem:   make(chan struct{}, emailDispatchPendingSize),
-		closeChan:    make(chan struct{}),
 		shutdownDone: make(chan struct{}),
 	}
 	if logger != nil {
@@ -144,7 +142,6 @@ func (d *AsyncDispatcher) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
 	if !d.closed {
 		d.closed = true
-		close(d.closeChan)
 		go func() {
 			d.wg.Wait()
 			close(d.shutdownDone)
@@ -238,16 +235,7 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			case d.sem <- struct{}{}:
 				releasePending()
 				defer func() { <-d.sem }()
-				d.mu.RLock()
-				closed := d.closed
-				d.mu.RUnlock()
-				if closed {
-					d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
-					return
-				}
 				d.runWithRecovery(ctx, op, run)
-			case <-d.closeChan:
-				d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
 			case <-waitCtx.Done():
 				d.logger.Warn("email dispatch queue saturated, giving up", "op", op, "code", string(autherr.CodeEmailDispatchTimeout))
 			}

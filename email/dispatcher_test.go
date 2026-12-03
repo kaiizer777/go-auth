@@ -677,7 +677,7 @@ func TestDispatch_ClosedWithFullQueuesReturnsErrDispatcherClosed(t *testing.T) {
 	}
 }
 
-func TestDispatch_PendingWorkerSkipsCallbackIfClosedAfterSemAcquire(t *testing.T) {
+func TestDispatch_PendingWorkerDrainsCallbackIfClosedAfterAccept(t *testing.T) {
 	d := NewAsyncDispatcher(DispatcherConfig{
 		EmailDispatchTimeout: 2 * time.Second,
 	}, captureLogger(&bytes.Buffer{}))
@@ -694,7 +694,7 @@ func TestDispatch_PendingWorkerSkipsCallbackIfClosedAfterSemAcquire(t *testing.T
 		t.Fatalf("dispatch failed: %v", err)
 	}
 
-	// Mark closed without closing closeChan so the pending worker takes the d.sem branch.
+	// Mark closed after acceptance so the pending worker still drains once d.sem opens.
 	d.mu.Lock()
 	d.closed = true
 	d.mu.Unlock()
@@ -706,7 +706,7 @@ func TestDispatch_PendingWorkerSkipsCallbackIfClosedAfterSemAcquire(t *testing.T
 		<-d.sem
 	}
 
-	if called.Load() {
-		t.Fatal("expected pending worker not to invoke callback when closed after acquiring d.sem")
+	if !called.Load() {
+		t.Fatal("expected pending worker to drain callback when closed after acceptance")
 	}
 }
