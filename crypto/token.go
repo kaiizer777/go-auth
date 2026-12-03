@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // randReader is the CSPRNG entropy source, package-scoped to allow mock injection during unit tests.
@@ -14,9 +14,9 @@ var randReader io.Reader = rand.Reader
 
 // Predefined sentinel errors for token operations.
 var (
-	ErrInvalidTokenLength   = errors.New(errors.CodeInvalidToken, "invalid token length: must be 64 hex characters", nil)
-	ErrInvalidTokenEncoding = errors.New(errors.CodeInvalidToken, "invalid token hex encoding", nil)
-	ErrEntropyReadFailed    = errors.New(errors.CodeInternalError, "failed to generate token entropy", nil)
+	ErrInvalidTokenLength   = autherr.New(autherr.CodeInvalidToken, "invalid token length: must be 64 hex characters", nil)
+	ErrInvalidTokenEncoding = autherr.New(autherr.CodeInvalidToken, "invalid token hex encoding", nil)
+	ErrEntropyReadFailed    = autherr.New(autherr.CodeInternalError, "failed to generate token entropy", nil)
 )
 
 // GenerateToken generates 32 bytes of CSPRNG entropy, returning a 64-character lowercase

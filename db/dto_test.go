@@ -2,12 +2,13 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func TestValidateEmail(t *testing.T) {
@@ -15,29 +16,29 @@ func TestValidateEmail(t *testing.T) {
 		name      string
 		email     string
 		wantError bool
-		wantCode  errors.Code
+		wantCode  autherr.Code
 	}{
 		{name: "valid standard email", email: "user@example.com", wantError: false},
 		{name: "valid with tag and subdomain", email: "user+tag@sub.domain.co", wantError: false},
 		{name: "valid with multiple subdomains", email: "alice.smith+filter@mail.internal.example.org", wantError: false},
 		{name: "valid numeric local part", email: "12345@domain.com", wantError: false},
 		{name: "quoted local-part with @", email: "\"foo@bar\"@example.com", wantError: false},
-		{name: "empty email", email: "", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "missing at symbol", email: "userexample.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "spaces in email", email: "user @example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "spaces around email", email: " user@example.com ", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "spaces in domain", email: "user@exam ple.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "no dot in domain", email: "user@localhost", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "trailing dot in domain", email: "user@example.", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "leading dot in domain", email: "user@.example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "consecutive dots in domain", email: "user@example..com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "missing local part", email: "@example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "whitespace only spaces", email: "   ", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "whitespace only tabs", email: "\t\t", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "whitespace only mixed", email: " \t \r\n ", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "tab in email", email: "user\t@example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "newline in email", email: "user\n@example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
-		{name: "exceeds max length of 255", email: strings.Repeat("a", 250) + "@example.com", wantError: true, wantCode: errors.CodeInvalidEmail},
+		{name: "empty email", email: "", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "missing at symbol", email: "userexample.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "spaces in email", email: "user @example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "spaces around email", email: " user@example.com ", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "spaces in domain", email: "user@exam ple.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "no dot in domain", email: "user@localhost", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "trailing dot in domain", email: "user@example.", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "leading dot in domain", email: "user@.example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "consecutive dots in domain", email: "user@example..com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "missing local part", email: "@example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "whitespace only spaces", email: "   ", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "whitespace only tabs", email: "\t\t", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "whitespace only mixed", email: " \t \r\n ", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "tab in email", email: "user\t@example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "newline in email", email: "user\n@example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
+		{name: "exceeds max length of 255", email: strings.Repeat("a", 250) + "@example.com", wantError: true, wantCode: autherr.CodeInvalidEmail},
 	}
 
 	for _, tc := range tests {
@@ -52,9 +53,9 @@ func TestValidateEmail(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ValidateEmail(%q) expected error, got nil", tc.email)
 			}
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) {
-				t.Fatalf("ValidateEmail(%q) expected *errors.Error, got %T", tc.email, err)
+				t.Fatalf("ValidateEmail(%q) expected *autherr.Error, got %T", tc.email, err)
 			}
 			if appErr.Code() != tc.wantCode {
 				t.Fatalf("ValidateEmail(%q) error code = %v; want %v", tc.email, appErr.Code(), tc.wantCode)
@@ -93,12 +94,12 @@ func TestValidateToken(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ValidateToken(%q) expected error, got nil", tc.token)
 			}
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) {
-				t.Fatalf("ValidateToken(%q) expected *errors.Error, got %T", tc.token, err)
+				t.Fatalf("ValidateToken(%q) expected *autherr.Error, got %T", tc.token, err)
 			}
-			if appErr.Code() != errors.CodeInvalidToken {
-				t.Fatalf("ValidateToken(%q) error code = %v; want %v", tc.token, appErr.Code(), errors.CodeInvalidToken)
+			if appErr.Code() != autherr.CodeInvalidToken {
+				t.Fatalf("ValidateToken(%q) error code = %v; want %v", tc.token, appErr.Code(), autherr.CodeInvalidToken)
 			}
 		})
 	}
@@ -118,9 +119,9 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("SignupRequest.Validate() expected error for invalid email")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
-			t.Fatalf("SignupRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidEmail)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+			t.Fatalf("SignupRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidEmail)
 		}
 
 		emptyPasswordReq := SignupRequest{Email: "user@example.com", Password: ""}
@@ -128,8 +129,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("SignupRequest.Validate() expected error for empty password")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeValidationError {
-			t.Fatalf("SignupRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeValidationError)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeValidationError {
+			t.Fatalf("SignupRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeValidationError)
 		}
 	})
 
@@ -144,9 +145,9 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("LoginRequest.Validate() expected error for invalid email")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
-			t.Fatalf("LoginRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidEmail)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+			t.Fatalf("LoginRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidEmail)
 		}
 
 		emptyPasswordReq := LoginRequest{Email: "user@example.com", Password: ""}
@@ -154,8 +155,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("LoginRequest.Validate() expected error for empty password")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeValidationError {
-			t.Fatalf("LoginRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeValidationError)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeValidationError {
+			t.Fatalf("LoginRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeValidationError)
 		}
 	})
 
@@ -170,9 +171,9 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("VerifyEmailRequest.Validate() expected error")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("VerifyEmailRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("VerifyEmailRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 	})
 
@@ -187,9 +188,9 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetRequest.Validate() expected error")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
-			t.Fatalf("PasswordResetRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidEmail)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+			t.Fatalf("PasswordResetRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidEmail)
 		}
 	})
 
@@ -204,9 +205,9 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for bad token")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 
 		emptyTokenReq := PasswordResetConfirmRequest{Token: "", NewPassword: "NewSecurePassword123"}
@@ -214,8 +215,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for empty token")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 
 		whitespaceTokenReq := PasswordResetConfirmRequest{Token: "   ", NewPassword: "NewSecurePassword123"}
@@ -223,8 +224,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for whitespace token")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 
 		nonHexTokenReq := PasswordResetConfirmRequest{Token: strings.Repeat("z", 64), NewPassword: "NewSecurePassword123"}
@@ -232,8 +233,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for non-hex token")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 
 		emptyPasswordReq := PasswordResetConfirmRequest{Token: validToken, NewPassword: ""}
@@ -241,8 +242,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for empty password")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeValidationError {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeValidationError)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeValidationError {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeValidationError)
 		}
 
 		missingBothReq := PasswordResetConfirmRequest{Token: "", NewPassword: ""}
@@ -250,8 +251,8 @@ func TestRequestDTOValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("PasswordResetConfirmRequest.Validate() expected error for missing both fields")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
-			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), errors.CodeInvalidToken)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
+			t.Fatalf("PasswordResetConfirmRequest.Validate() got error code %v, want %v", appErr.Code(), autherr.CodeInvalidToken)
 		}
 	})
 }

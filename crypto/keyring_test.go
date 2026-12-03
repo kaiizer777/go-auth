@@ -3,12 +3,11 @@ package crypto
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func keyringKey(fill byte) string {

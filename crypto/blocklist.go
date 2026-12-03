@@ -6,7 +6,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 //go:embed passwords.txt
@@ -19,9 +19,9 @@ var (
 
 // Predefined sentinel errors for password validation.
 var (
-	ErrPasswordTooShort  = errors.New(errors.CodePasswordTooShort, "password is too short", nil)
-	ErrPasswordTooLong   = errors.New(errors.CodePasswordTooLong, "password is too long", nil)
-	ErrPasswordTooCommon = errors.New(errors.CodePasswordTooCommon, "password is too common", nil)
+	ErrPasswordTooShort  = autherr.New(autherr.CodePasswordTooShort, "password is too short", nil)
+	ErrPasswordTooLong   = autherr.New(autherr.CodePasswordTooLong, "password is too long", nil)
+	ErrPasswordTooCommon = autherr.New(autherr.CodePasswordTooCommon, "password is too common", nil)
 )
 
 // parseBlocklist parses newline-separated passwords, handling CRLF (\r\n), LF (\n), and CR (\r).

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // Re-exported payload and hook types owned by email package.
@@ -264,7 +264,7 @@ func (t TOTPConfig) KeyringSpec() (string, error) {
 	}
 	key, err := hex.DecodeString(t.EncryptionKey)
 	if err != nil || len(key) != 32 {
-		return "", errors.ErrTOTPEncryptionKeyInvalid
+		return "", autherr.ErrTOTPEncryptionKeyInvalid
 	}
 	entry := legacyTOTPKeyID + ":" + base64.StdEncoding.EncodeToString(key)
 	if t.Keyring == "" {
@@ -534,41 +534,41 @@ func (c *Config) validate() error {
 	switch c.DatabaseType {
 	case DatabaseTypePostgres:
 		if c.DatabaseURL == "" {
-			return errors.ErrDatabaseURLRequired
+			return autherr.ErrDatabaseURLRequired
 		}
 		lowerURL := strings.ToLower(c.DatabaseURL)
 		if strings.HasPrefix(lowerURL, "postgres://") || strings.HasPrefix(lowerURL, "postgresql://") {
 			parsedDBURL, err := url.Parse(c.DatabaseURL)
 			if err != nil || (parsedDBURL.Host == "" && parsedDBURL.Query().Get("host") == "") || parsedDBURL.Query().Has("socket") {
-				return errors.ErrDatabaseURLInvalid
+				return autherr.ErrDatabaseURLInvalid
 			}
 		} else if urlSchemePrefixRegex.MatchString(c.DatabaseURL) || !dsnParamRegex.MatchString(c.DatabaseURL) {
-			return errors.ErrDatabaseURLInvalid
+			return autherr.ErrDatabaseURLInvalid
 		}
 	case DatabaseTypeMySQL:
 		if c.DatabaseURL == "" {
-			return errors.ErrDatabaseURLRequired
+			return autherr.ErrDatabaseURLRequired
 		}
 		if !strings.Contains(strings.ToLower(c.DatabaseURL), "parsetime=true") {
-			return errors.ErrDatabaseURLInvalid
+			return autherr.ErrDatabaseURLInvalid
 		}
 		if c.MaxOpenConns == 0 {
 			c.MaxOpenConns = 25
 		}
 		if c.MaxOpenConns < 1 {
-			return errors.ErrMaxOpenConnsNegative
+			return autherr.ErrMaxOpenConnsNegative
 		}
 	case DatabaseTypeMongo, "mongo":
 		if c.DatabaseURL == "" {
-			return errors.ErrDatabaseURLRequired
+			return autherr.ErrDatabaseURLRequired
 		}
 		lowerURL := strings.ToLower(c.DatabaseURL)
 		if !strings.HasPrefix(lowerURL, "mongodb://") && !strings.HasPrefix(lowerURL, "mongodb+srv://") {
-			return errors.ErrDatabaseURLInvalid
+			return autherr.ErrDatabaseURLInvalid
 		}
 		parsedURL, err := url.Parse(c.DatabaseURL)
 		if err != nil {
-			return errors.ErrDatabaseURLInvalid
+			return autherr.ErrDatabaseURLInvalid
 		}
 
 		q := parsedURL.Query()
@@ -576,14 +576,14 @@ func (c *Config) validate() error {
 			if val := q.Get(param); val != "" {
 				parsedVal, err := strconv.Atoi(val)
 				if err != nil || parsedVal <= 0 {
-					return errors.ErrInvalidConfig
+					return autherr.ErrInvalidConfig
 				}
 			}
 		}
 		if val := q.Get("maxIdleTimeMS"); val != "" {
 			parsedVal, err := strconv.Atoi(val)
 			if err != nil || parsedVal < 0 {
-				return errors.ErrInvalidConfig
+				return autherr.ErrInvalidConfig
 			}
 		}
 
@@ -622,28 +622,28 @@ func (c *Config) validate() error {
 		}
 
 		if c.MongoDB.Database == "" {
-			return errors.ErrInvalidConfig
+			return autherr.ErrInvalidConfig
 		}
 		if c.MongoDB.ConnectTimeout <= 0 {
-			return errors.ErrInvalidConfig
+			return autherr.ErrInvalidConfig
 		}
 		if c.MongoDB.ServerSelectionTimeout <= 0 {
-			return errors.ErrInvalidConfig
+			return autherr.ErrInvalidConfig
 		}
 		if c.MongoDB.MaxConnIdleTime < 0 {
-			return errors.ErrInvalidConfig
+			return autherr.ErrInvalidConfig
 		}
 
 		c.Mongo = c.MongoDB
 	default:
-		return errors.ErrDatabaseUnsupported
+		return autherr.ErrDatabaseUnsupported
 	}
 	if c.BaseURL == "" {
-		return errors.ErrBaseURLRequired
+		return autherr.ErrBaseURLRequired
 	}
 	baseURL, err := url.Parse(c.BaseURL)
 	if err != nil || baseURL.Host == "" || (baseURL.Scheme != "http" && baseURL.Scheme != "https") {
-		return errors.ErrBaseURLInvalid
+		return autherr.ErrBaseURLInvalid
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	for i, origin := range c.AllowedOrigins {
@@ -655,7 +655,7 @@ func (c *Config) validate() error {
 		origin = strings.TrimRight(origin, "/")
 		parsed, err := url.Parse(origin)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return errors.ErrAllowedOriginInvalid
+			return autherr.ErrAllowedOriginInvalid
 		}
 		c.AllowedOrigins[i] = origin
 	}
@@ -663,22 +663,22 @@ func (c *Config) validate() error {
 		c.MigrationsPath = "db/migrations"
 	}
 	if c.MaxOpenConns < 0 {
-		return errors.ErrMaxOpenConnsNegative
+		return autherr.ErrMaxOpenConnsNegative
 	}
 	if c.MaxIdleConns < 0 {
-		return errors.ErrMaxIdleConnsNegative
+		return autherr.ErrMaxIdleConnsNegative
 	}
 	if c.MaxOpenConns > 0 && c.MaxIdleConns > c.MaxOpenConns {
-		return errors.ErrMaxIdleExceedsOpen
+		return autherr.ErrMaxIdleExceedsOpen
 	}
 	if c.ConnMaxLifetime < 0 {
-		return errors.ErrConnMaxLifetimeNegative
+		return autherr.ErrConnMaxLifetimeNegative
 	}
 	if c.ConnMaxIdleTime < 0 {
-		return errors.ErrConnMaxIdleTimeNegative
+		return autherr.ErrConnMaxIdleTimeNegative
 	}
 	if c.EmailDispatchTimeout < 0 {
-		return errors.ErrEmailDispatchTimeoutNegative
+		return autherr.ErrEmailDispatchTimeoutNegative
 	}
 	if c.EmailDispatchTimeout == 0 {
 		c.EmailDispatchTimeout = 10 * time.Second
@@ -700,16 +700,16 @@ func (c *Config) validate() error {
 		c.Argon2.KeyLength = 32
 	}
 	if c.Argon2.Memory < 19456 {
-		return errors.ErrArgon2MemoryTooLow
+		return autherr.ErrArgon2MemoryTooLow
 	}
 	if c.Argon2.Time < 2 {
-		return errors.ErrArgon2TimeTooLow
+		return autherr.ErrArgon2TimeTooLow
 	}
 	if c.Argon2.SaltLength < 16 {
-		return errors.ErrArgon2SaltLengthTooShort
+		return autherr.ErrArgon2SaltLengthTooShort
 	}
 	if c.Argon2.KeyLength < 32 {
-		return errors.ErrArgon2KeyLengthTooShort
+		return autherr.ErrArgon2KeyLengthTooShort
 	}
 
 	if c.PasswordMinLength == 0 {
@@ -719,22 +719,22 @@ func (c *Config) validate() error {
 		c.PasswordMaxLength = 128
 	}
 	if c.PasswordMinLength < 8 {
-		return errors.ErrPasswordMinLengthTooShort
+		return autherr.ErrPasswordMinLengthTooShort
 	}
 	if c.PasswordMaxLength <= c.PasswordMinLength || c.PasswordMaxLength > 128 {
-		return errors.ErrPasswordMaxLengthInvalid
+		return autherr.ErrPasswordMaxLengthInvalid
 	}
 
 	if c.VerificationTokenExpiry == 0 {
 		c.VerificationTokenExpiry = 30 * time.Minute
 	} else if c.VerificationTokenExpiry < 15*time.Minute || c.VerificationTokenExpiry > 60*time.Minute {
-		return errors.ErrVerificationTokenExpiryInvalid
+		return autherr.ErrVerificationTokenExpiryInvalid
 	}
 
 	if c.PasswordResetTokenExpiry == 0 {
 		c.PasswordResetTokenExpiry = 30 * time.Minute
 	} else if c.PasswordResetTokenExpiry < 15*time.Minute || c.PasswordResetTokenExpiry > 60*time.Minute {
-		return errors.ErrPasswordResetTokenExpiryInvalid
+		return autherr.ErrPasswordResetTokenExpiryInvalid
 	}
 
 	if c.SessionCookieName == "" {
@@ -751,35 +751,35 @@ func (c *Config) validate() error {
 	}
 
 	if !isToken(c.SessionCookieName) {
-		return errors.ErrSessionCookieNameInvalid
+		return autherr.ErrSessionCookieNameInvalid
 	}
 	if !isCookiePath(c.SessionCookiePath) {
-		return errors.ErrSessionCookiePathInvalid
+		return autherr.ErrSessionCookiePathInvalid
 	}
 	if !isCookieDomain(c.SessionCookieDomain) {
-		return errors.ErrSessionCookieDomainInvalid
+		return autherr.ErrSessionCookieDomainInvalid
 	}
 	if !isToken(c.CSRFCookieName) {
-		return errors.ErrCSRFCookieNameInvalid
+		return autherr.ErrCSRFCookieNameInvalid
 	}
 	if !isToken(c.CSRFHeaderName) {
-		return errors.ErrCSRFHeaderNameInvalid
+		return autherr.ErrCSRFHeaderNameInvalid
 	}
 	if c.CSRFCookieName == c.SessionCookieName {
-		return errors.ErrCSRFCookieNameCollision
+		return autherr.ErrCSRFCookieNameCollision
 	}
 	if c.CSRFCookieMaxAge == 0 {
 		c.CSRFCookieMaxAge = 24 * time.Hour
 	}
 	// Sub-second ages truncate to MaxAge=0 on the wire and the cookie is discarded.
 	if c.CSRFCookieMaxAge < time.Second {
-		return errors.ErrCSRFCookieMaxAgeInvalid
+		return autherr.ErrCSRFCookieMaxAgeInvalid
 	}
 	if c.SecurityHeaders.FrameOptions == "" {
 		c.SecurityHeaders.FrameOptions = "DENY"
 	}
 	if c.SecurityHeaders.FrameOptions != "DENY" && c.SecurityHeaders.FrameOptions != "SAMEORIGIN" {
-		return errors.ErrFrameOptionsInvalid
+		return autherr.ErrFrameOptionsInvalid
 	}
 	if c.SecurityHeaders.ReferrerPolicy == "" {
 		c.SecurityHeaders.ReferrerPolicy = "strict-origin-when-cross-origin"
@@ -788,7 +788,7 @@ func (c *Config) validate() error {
 	case "no-referrer", "no-referrer-when-downgrade", "origin", "origin-when-cross-origin",
 		"same-origin", "strict-origin", "strict-origin-when-cross-origin", "unsafe-url":
 	default:
-		return errors.ErrReferrerPolicyInvalid
+		return autherr.ErrReferrerPolicyInvalid
 	}
 	if c.SecurityHeaders.ContentSecurityPolicy == "" {
 		c.SecurityHeaders.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'"
@@ -797,12 +797,12 @@ func (c *Config) validate() error {
 		c.SecurityHeaders.HSTSMaxAge = 365 * 24 * time.Hour
 	}
 	if c.SecurityHeaders.HSTSMaxAge < 0 {
-		return errors.ErrHSTSMaxAgeNegative
+		return autherr.ErrHSTSMaxAgeNegative
 	}
 	// Sub-second ages truncate to max-age=0 and strip the HSTS policy.
 	// Zero was defaulted above, so any remaining sub-second value is explicit.
 	if c.SecurityHeaders.HSTSMaxAge < time.Second {
-		return errors.ErrHSTSMaxAgeTooSmall
+		return autherr.ErrHSTSMaxAgeTooSmall
 	}
 
 	if c.SessionIdleTimeout == 0 {
@@ -812,16 +812,16 @@ func (c *Config) validate() error {
 		c.SessionAbsoluteMaxAge = 24 * time.Hour
 	}
 	if c.SessionIdleTimeout <= 0 {
-		return errors.ErrSessionIdleTimeoutInvalid
+		return autherr.ErrSessionIdleTimeoutInvalid
 	}
 	if c.SessionAbsoluteMaxAge <= c.SessionIdleTimeout {
-		return errors.ErrSessionAbsoluteMaxAgeInvalid
+		return autherr.ErrSessionAbsoluteMaxAgeInvalid
 	}
 	if c.SessionCookieSameSite == 0 {
 		c.SessionCookieSameSite = http.SameSiteLaxMode
 	}
 	if c.SessionCookieSameSite == http.SameSiteNoneMode && !c.SessionCookieSecure {
-		return errors.ErrSessionSameSiteNoneInsecure
+		return autherr.ErrSessionSameSiteNoneInsecure
 	}
 
 	if c.OAuth.StateCookieName == "" {
@@ -838,7 +838,7 @@ func (c *Config) validate() error {
 	}
 	// Sub-second TTLs truncate to MaxAge=0 on the wire while Expires stays ahead — reject like CSRF.
 	if c.OAuth.StateTTL < time.Second {
-		return errors.ErrOAuthStateTTLInvalid
+		return autherr.ErrOAuthStateTTLInvalid
 	}
 	// Explicit secrets shorter than 32 bytes are brute-forceable. Empty is
 	// fail-closed whenever any provider is enabled: the state HMAC must
@@ -846,10 +846,10 @@ func (c *Config) validate() error {
 	// cannot do. With no providers enabled OAuth is inert and empty stays valid.
 	if c.OAuth.StateSecret == "" {
 		if c.OAuth.anyProviderEnabled() {
-			return errors.ErrOAuthStateSecretRequired
+			return autherr.ErrOAuthStateSecretRequired
 		}
 	} else if len(c.OAuth.StateSecret) < 32 {
-		return errors.ErrOAuthStateSecretTooShort
+		return autherr.ErrOAuthStateSecretTooShort
 	}
 	// A non-empty keyring must parse here so a typo fails at startup rather than
 	// on the first token write. Empty stays valid: this function performs no
@@ -857,21 +857,21 @@ func (c *Config) validate() error {
 	// requirement after resolving GOAUTH_TOKEN_KEK.
 	if c.OAuth.TokenKEK != "" {
 		if _, err := crypto.ParseKeyring(c.OAuth.TokenKEK); err != nil {
-			return errors.ErrOAuthTokenKEKInvalid
+			return autherr.ErrOAuthTokenKEKInvalid
 		}
 	}
 	if !isToken(c.OAuth.StateCookieName) {
-		return errors.ErrOAuthStateCookieNameInvalid
+		return autherr.ErrOAuthStateCookieNameInvalid
 	}
 	// Same name + same default path as the session or CSRF cookie means one
 	// cookie slot: issuance overwrites the session cookie and post-success
 	// cleanup wipes the just-minted session. Mirrors the session-vs-CSRF
 	// collision precedent above with a dedicated sentinel.
 	if c.OAuth.StateCookieName == c.SessionCookieName || c.OAuth.StateCookieName == c.CSRFCookieName {
-		return errors.ErrOAuthStateCookieNameCollision
+		return autherr.ErrOAuthStateCookieNameCollision
 	}
 	if !isCookiePath(c.OAuth.StateCookiePath) {
-		return errors.ErrOAuthStateCookiePathInvalid
+		return autherr.ErrOAuthStateCookiePathInvalid
 	}
 	// Normalized entries land in a fresh map: writing back into the map under
 	// range leaves a partially normalized map behind on a later entry's error.
@@ -880,7 +880,7 @@ func (c *Config) validate() error {
 		switch id {
 		case "google", "github", "apple", "microsoft", "discord", "facebook", "x":
 		default:
-			return errors.ErrOAuthProviderUnknown
+			return autherr.ErrOAuthProviderUnknown
 		}
 		if id == "microsoft" {
 			tenant, err := normalizeMicrosoftTenant(provider.Tenant)
@@ -942,21 +942,21 @@ func (c *Config) validate() error {
 			continue
 		}
 		if provider.ClientID == "" {
-			return errors.ErrOAuthClientIDRequired
+			return autherr.ErrOAuthClientIDRequired
 		}
 		switch id {
 		case "google", "github", "microsoft", "discord", "facebook", "x":
 			if provider.ClientSecret == "" {
-				return errors.ErrOAuthClientSecretRequired
+				return autherr.ErrOAuthClientSecretRequired
 			}
 		case "apple":
 			if provider.ClientSecret == "" &&
 				(provider.TeamID == "" || provider.KeyID == "" || provider.PrivateKey == "") {
-				return errors.ErrOAuthClientSecretRequired
+				return autherr.ErrOAuthClientSecretRequired
 			}
 		}
 		if provider.RedirectURL == "" {
-			return errors.ErrOAuthRedirectURLRequired
+			return autherr.ErrOAuthRedirectURLRequired
 		}
 		if id == "facebook" {
 			if err := ValidateGraphVersion(provider.GraphVersion); err != nil {
@@ -980,10 +980,10 @@ func (c *Config) validate() error {
 
 	if c.TOTP.EncryptionKey != "" {
 		if len(c.TOTP.EncryptionKey) != 64 {
-			return errors.ErrTOTPEncryptionKeyInvalid
+			return autherr.ErrTOTPEncryptionKeyInvalid
 		}
 		if _, err := hex.DecodeString(c.TOTP.EncryptionKey); err != nil {
-			return errors.ErrTOTPEncryptionKeyInvalid
+			return autherr.ErrTOTPEncryptionKeyInvalid
 		}
 	}
 	// Validate the composed ring, not just the configured keyring: the service
@@ -995,25 +995,25 @@ func (c *Config) validate() error {
 	}
 	if spec != "" {
 		if _, err := crypto.ParseKeyring(spec); err != nil {
-			return errors.ErrTOTPKeyringInvalid
+			return autherr.ErrTOTPKeyringInvalid
 		}
 	}
 
 	if c.TOTP.ChallengeTokenTTL < time.Minute || c.TOTP.ChallengeTokenTTL > 30*time.Minute {
-		return errors.ErrTOTPChallengeTokenTTLInvalid
+		return autherr.ErrTOTPChallengeTokenTTLInvalid
 	}
 	if c.TOTP.MaxAttemptsPerWindow < 1 {
-		return errors.ErrTOTPMaxAttemptsInvalid
+		return autherr.ErrTOTPMaxAttemptsInvalid
 	}
 	if c.TOTP.AttemptWindow < time.Minute {
-		return errors.ErrTOTPAttemptWindowInvalid
+		return autherr.ErrTOTPAttemptWindowInvalid
 	}
 	if !c.SessionCookieSecure {
 		slog.Warn("SessionCookieSecure is false — not safe for production")
 	}
 
 	if c.RateLimitLoginWindow < 0 || c.RateLimitResetWindow < 0 || c.RateLimitSignupWindow < 0 || c.RateLimitOAuthWindow < 0 || c.RateLimitCleanupTick < 0 {
-		return errors.ErrRateLimitWindowInvalid
+		return autherr.ErrRateLimitWindowInvalid
 	}
 	if c.RateLimitLoginWindow == 0 {
 		c.RateLimitLoginWindow = 15 * time.Minute
@@ -1055,7 +1055,7 @@ func (c *Config) validate() error {
 	if c.RateLimitLoginMax < 1 || c.RateLimitResetMax < 1 || c.RateLimitSignupMax < 1 ||
 		c.RateLimitLoginIPMax < 1 || c.RateLimitResetIPMax < 1 || c.RateLimitSignupIPMax < 1 ||
 		c.RateLimitOAuthIPMax < 1 {
-		return errors.ErrRateLimitMaxInvalid
+		return autherr.ErrRateLimitMaxInvalid
 	}
 
 	return nil
@@ -1082,7 +1082,7 @@ func isToken(s string) bool {
 // so the two cannot drift; do not reimplement it.
 func ValidateGraphVersion(version string) error {
 	if !graphVersionRegex.MatchString(version) {
-		return errors.ErrOAuthGraphVersionInvalid
+		return autherr.ErrOAuthGraphVersionInvalid
 	}
 	// Compare integers, not floats: float64 rounds a long fractional minor such as
 	// 18.9999999999999999 up to 19.0. The minor never lifts the floor (it is always
@@ -1090,7 +1090,7 @@ func ValidateGraphVersion(version string) error {
 	major, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), ".")
 	n, err := strconv.Atoi(major)
 	if err != nil || n < 19 {
-		return errors.ErrOAuthGraphVersionInvalid
+		return autherr.ErrOAuthGraphVersionInvalid
 	}
 	return nil
 }
@@ -1151,7 +1151,7 @@ func normalizeMicrosoftTenant(tenant string) (string, error) {
 		return tenant, nil
 	}
 	if !isMicrosoftTenantRef(tenant) {
-		return "", errors.WrapOverride(errors.ErrOAuthTenantInvalid, errors.CodeInvalidConfig, "oauth microsoft tenant is invalid: "+tenant)
+		return "", autherr.WrapOverride(autherr.ErrOAuthTenantInvalid, autherr.CodeInvalidConfig, "oauth microsoft tenant is invalid: "+tenant)
 	}
 	return tenant, nil
 }

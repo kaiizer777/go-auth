@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func requireProviderError(t *testing.T, err error) {
@@ -18,12 +19,12 @@ func requireProviderError(t *testing.T, err error) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	var appErr *errors.Error
+	var appErr *autherr.Error
 	if !errors.As(err, &appErr) {
-		t.Fatalf("error type = %T; want *errors.Error", err)
+		t.Fatalf("error type = %T; want *autherr.Error", err)
 	}
-	if appErr.Code() != errors.CodeOAuthProviderError {
-		t.Fatalf("code = %q; want %q", appErr.Code(), errors.CodeOAuthProviderError)
+	if appErr.Code() != autherr.CodeOAuthProviderError {
+		t.Fatalf("code = %q; want %q", appErr.Code(), autherr.CodeOAuthProviderError)
 	}
 	if appErr.HTTPStatus() != http.StatusBadGateway {
 		t.Fatalf("status = %d; want 502", appErr.HTTPStatus())
@@ -129,12 +130,12 @@ func TestNewProvider(t *testing.T) {
 				t.Errorf("NewProvider(%q) error = nil; want OAUTH_PROVIDER_NOT_FOUND", id)
 				continue
 			}
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) {
-				t.Errorf("NewProvider(%q) type = %T; want *errors.Error", id, err)
+				t.Errorf("NewProvider(%q) type = %T; want *autherr.Error", id, err)
 				continue
 			}
-			if appErr.Code() != errors.CodeOAuthProviderNotFound {
+			if appErr.Code() != autherr.CodeOAuthProviderNotFound {
 				t.Errorf("NewProvider(%q) code = %q; want OAUTH_PROVIDER_NOT_FOUND", id, appErr.Code())
 			}
 			if appErr.HTTPStatus() != http.StatusNotFound {
@@ -191,7 +192,7 @@ func TestNewProviderFacebookGraphVersion(t *testing.T) {
 				if p != nil {
 					t.Fatalf("provider type = %T; want a nil interface", p)
 				}
-				if !errors.Is(err, errors.ErrOAuthGraphVersionInvalid) {
+				if !errors.Is(err, autherr.ErrOAuthGraphVersionInvalid) {
 					t.Fatalf("error = %v; want ErrOAuthGraphVersionInvalid", err)
 				}
 				return
@@ -285,7 +286,7 @@ func TestNewProviderFacebookEmailAttestation(t *testing.T) {
 		if user.EmailVerified {
 			t.Fatal("EmailVerified = true; a non-empty Graph email is not an attested claim")
 		}
-		if err := validateProviderIdentity(user, "facebook"); !errors.Is(err, errors.ErrOAuthEmailUnverified) {
+		if err := validateProviderIdentity(user, "facebook"); !errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 			t.Fatalf("validateProviderIdentity = %v; want ErrOAuthEmailUnverified", err)
 		}
 	})
@@ -296,7 +297,7 @@ func TestNewProviderFacebookEmailAttestation(t *testing.T) {
 		if user.EmailVerified {
 			t.Fatal("EmailVerified = true; want false when the operator does not assert it")
 		}
-		if err := validateProviderIdentity(user, "facebook"); !errors.Is(err, errors.ErrOAuthEmailUnverified) {
+		if err := validateProviderIdentity(user, "facebook"); !errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 			t.Fatalf("validateProviderIdentity = %v; want ErrOAuthEmailUnverified", err)
 		}
 	})
@@ -394,9 +395,9 @@ func TestProviderHTTPHelpers(t *testing.T) {
 	mustProviderMessage := func(t *testing.T, err error, want string) {
 		t.Helper()
 		requireProviderError(t, err)
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if !errors.As(err, &appErr) {
-			t.Fatalf("error type = %T; want *errors.Error", err)
+			t.Fatalf("error type = %T; want *autherr.Error", err)
 		}
 		if got := appErr.Message(); got != want {
 			t.Fatalf("message = %q; want %q", got, want)
@@ -527,9 +528,9 @@ func TestPostTokenFormKeepsProviderErrorOutOfMessage(t *testing.T) {
 			}
 			requireProviderError(t, err)
 
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) {
-				t.Fatalf("error type = %T; want *errors.Error", err)
+				t.Fatalf("error type = %T; want *autherr.Error", err)
 			}
 			if got := appErr.Message(); got != genericMessage {
 				t.Fatalf("message = %q; want %q", got, genericMessage)

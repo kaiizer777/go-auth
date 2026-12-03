@@ -2,11 +2,12 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 type dummyProvider struct {
@@ -40,8 +41,8 @@ func TestProviderRegistry(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error registering nil provider, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 			t.Fatalf("expected CodeInvalidConfig, got %v", err)
 		}
 	})
@@ -53,8 +54,8 @@ func TestProviderRegistry(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected error for empty/whitespace id %q, got nil", invalidID)
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 				t.Fatalf("expected CodeInvalidConfig, got %v", err)
 			}
 		}
@@ -70,8 +71,8 @@ func TestProviderRegistry(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error on duplicate registration, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 			t.Fatalf("expected CodeInvalidConfig, got %v", err)
 		}
 	})
@@ -102,8 +103,8 @@ func TestProviderRegistry(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error getting unknown provider, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderNotFound {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderNotFound {
 			t.Fatalf("expected CodeOAuthProviderNotFound, got %v", err)
 		}
 
@@ -174,8 +175,8 @@ func TestProviderRegistry(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error on canonical duplicate, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 			t.Fatalf("expected CodeInvalidConfig, got %v", err)
 		}
 		got, err := reg.Get("github")
@@ -200,7 +201,7 @@ func TestProviderRegistry(t *testing.T) {
 		}
 
 		_, err = s.providerFor("x")
-		if !errors.Is(err, errors.ErrOAuthProviderNotFound) {
+		if !errors.Is(err, autherr.ErrOAuthProviderNotFound) {
 			t.Fatalf("expected ErrOAuthProviderNotFound for unregistered x, got %v", err)
 		}
 	})

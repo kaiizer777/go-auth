@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
@@ -93,8 +93,8 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 							// Exact "bearer" mirrors Login's transport check.
 							if !safeMethods[r.Method] && r.Header.Get("X-Auth-Type") == "bearer" {
 								if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
-									logViolation(r, string(apperrors.CodeCSRFTokenInvalid))
-									apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenInvalid)
+									logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+									autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 									return
 								}
 							}
@@ -112,7 +112,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 				if err != nil || !isValidHexToken(csrfCookie.Value) {
 					token, genErr := generateCSRFToken()
 					if genErr != nil {
-						apperrors.WriteHTTP(w, apperrors.New(apperrors.CodeInternalError, "failed to generate CSRF token", genErr))
+						autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", genErr))
 						return
 					}
 					setCSRFCookie(w, token, cfg)
@@ -129,8 +129,8 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// applies only when the handler treats the request as bearer.
 			if r.Header.Get("X-Auth-Type") == "bearer" {
 				if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
-					logViolation(r, string(apperrors.CodeCSRFTokenInvalid))
-					apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenInvalid)
+					logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+					autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -139,33 +139,33 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
 			if err != nil || csrfCookie.Value == "" {
-				logViolation(r, string(apperrors.CodeCSRFTokenMissing))
-				apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenMissing)
+				logViolation(r, string(autherr.CodeCSRFTokenMissing))
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(csrfCookie.Value) {
-				logViolation(r, string(apperrors.CodeCSRFTokenInvalid))
-				apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenInvalid)
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			headerToken := r.Header.Get(cfg.CSRFHeaderName)
 			if headerToken == "" {
-				logViolation(r, string(apperrors.CodeCSRFTokenMissing))
-				apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenMissing)
+				logViolation(r, string(autherr.CodeCSRFTokenMissing))
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(headerToken) {
-				logViolation(r, string(apperrors.CodeCSRFTokenInvalid))
-				apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenInvalid)
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			if !secureCompare(csrfCookie.Value, headerToken) {
-				logViolation(r, string(apperrors.CodeCSRFTokenInvalid))
-				apperrors.WriteHTTP(w, apperrors.ErrCSRFTokenInvalid)
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 

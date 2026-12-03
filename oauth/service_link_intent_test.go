@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -87,12 +87,12 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 	t.Run("link with failing store is 500", func(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, _ := setupServiceTest(t, verifiedInfo())
-		broken := &failGetSessionSvc{err: errors.New(errors.CodeInternalError, "db down", nil)}
+		broken := &failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)}
 		svc := NewServiceWithStore(store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)
 		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
 		_, err := svc.InitiateFlow(httptest.NewRecorder(), req, "google")
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
 
 	t.Run("link with bogus cookie degrades to login", func(t *testing.T) {
@@ -125,7 +125,7 @@ func TestLinkOrCreateFailClosed(t *testing.T) {
 			t.Fatal("NewServiceWithStore did not return *service")
 		}
 		_, _, _, err := inner.linkOrCreate(context.Background(), "google", verifiedInfo(), "not-a-uuid", nil)
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 		requireIdentityRows(t, store, 0, 0, 0)
 	})
 
@@ -137,7 +137,7 @@ func TestLinkOrCreateFailClosed(t *testing.T) {
 			t.Fatal("NewServiceWithStore did not return *service")
 		}
 		_, _, _, err := inner.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 		requireIdentityRows(t, store, 0, 0, 0)
 	})
 }
@@ -166,7 +166,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 		rec, req := callbackRequest(state, cookie)
 		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: tokB})
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
+		requireCode(t, err, autherr.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
 		if n := store.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0 (no foreign link)", n)
 		}
@@ -212,11 +212,11 @@ func TestCallbackSessionRecheck(t *testing.T) {
 		}
 		state, cookie := signedInitiate(t, svc, cfg, "google", "/auth/oauth/google?link=true", rawToken)
 		broken := NewServiceWithStore(store,
-			&failGetSessionSvc{err: errors.New(errors.CodeInternalError, "db down", nil)},
+			&failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)},
 			map[string]Provider{"google": stub}, cfg)
 		rec, req := callbackRequest(state, cookie)
 		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
 		_, _, _, err = broken.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
 }

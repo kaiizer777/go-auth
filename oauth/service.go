@@ -2,7 +2,7 @@ package oauth
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"log/slog"
 	"math"
 	"net"
@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -58,13 +58,13 @@ func (e *RateLimitError) Unwrap() error {
 	if e.Err != nil {
 		return e.Err
 	}
-	return errors.ErrOAuthRateLimitExceeded
+	return autherr.ErrOAuthRateLimitExceeded
 }
 
 // RetryAfterFromError extracts the retry-after duration in seconds if err is or wraps RateLimitError.
 func RetryAfterFromError(err error) (int, bool) {
 	var rle *RateLimitError
-	if stderrors.As(err, &rle) && rle.RetryAfter > 0 {
+	if errors.As(err, &rle) && rle.RetryAfter > 0 {
 		return rle.RetryAfter, true
 	}
 	return 0, false
@@ -146,7 +146,7 @@ func (s *service) providerFor(providerID string) (Provider, error) {
 			return p, nil
 		}
 	}
-	return nil, errors.ErrOAuthProviderNotFound
+	return nil, autherr.ErrOAuthProviderNotFound
 }
 
 // linkQueryParam is the explicit link signal on the initiate URL. A bare
@@ -173,7 +173,7 @@ type ctxUserIDKey struct{}
 // link never silently becomes a registration.
 func (s *service) resolveLinkUserID(r *http.Request) (string, error) {
 	if s.sessionSvc == nil {
-		return "", errors.New(errors.CodeInternalError, "oauth link requires session service", nil)
+		return "", autherr.New(autherr.CodeInternalError, "oauth link requires session service", nil)
 	}
 	var rawID string
 	if r.Header.Get("Authorization") != "" {
@@ -184,9 +184,9 @@ func (s *service) resolveLinkUserID(r *http.Request) (string, error) {
 	if rawID != "" {
 		sess, gerr := s.sessionSvc.GetSession(r.Context(), rawID)
 		if gerr != nil {
-			var appErr *errors.Error
-			if errors.As(gerr, &appErr) && appErr.Code() == errors.CodeInternalError {
-				return "", errors.New(errors.CodeInternalError, "failed to resolve session for link", gerr)
+			var appErr *autherr.Error
+			if errors.As(gerr, &appErr) && appErr.Code() == autherr.CodeInternalError {
+				return "", autherr.New(autherr.CodeInternalError, "failed to resolve session for link", gerr)
 			}
 			return "", nil
 		}
@@ -216,17 +216,17 @@ func (s *service) resolveLinkUserID(r *http.Request) (string, error) {
 func (s *service) checkLinkOwnerAlive(ctx context.Context, activeUserID string) error {
 	uid, perr := uuid.Parse(activeUserID)
 	if perr != nil {
-		return errors.ErrOAuthAccountNotLinked
+		return autherr.ErrOAuthAccountNotLinked
 	}
 	owner, uerr := s.store.Users().GetByID(ctx, uid)
 	if uerr != nil {
-		if errors.Is(uerr, errors.ErrNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
-			return errors.ErrOAuthAccountNotLinked
+		if errors.Is(uerr, autherr.ErrNotFound) || errors.Is(uerr, autherr.ErrUserNotFound) {
+			return autherr.ErrOAuthAccountNotLinked
 		}
-		return errors.New(errors.CodeInternalError, "failed to load linking user", uerr)
+		return autherr.New(autherr.CodeInternalError, "failed to load linking user", uerr)
 	}
 	if owner == nil {
-		return errors.ErrOAuthAccountNotLinked
+		return autherr.ErrOAuthAccountNotLinked
 	}
 	return nil
 }
@@ -272,7 +272,7 @@ func (s *service) LinkedAccountToken(ctx context.Context, userID uuid.UUID, prov
 	// No keyring means no stored grant can be opened: refuse with the same
 	// configuration sentinel the login entry points report, before any read.
 	if s.sealer == nil {
-		return nil, errors.ErrOAuthTokenKEKMissing
+		return nil, autherr.ErrOAuthTokenKEKMissing
 	}
 	link, err := s.linkedAccountFor(ctx, userID, CanonicalProviderSlug(providerID))
 	if err != nil {
@@ -293,7 +293,7 @@ func (s *service) LinkedAccountToken(ctx context.Context, userID uuid.UUID, prov
 func (s *service) linkedAccountFor(ctx context.Context, userID uuid.UUID, providerID string) (db.OAuthAccount, error) {
 	accounts, err := s.store.OAuthAccounts().GetByUserID(ctx, userID)
 	if err != nil {
-		return db.OAuthAccount{}, errors.New(errors.CodeInternalError, "failed to load oauth accounts", err)
+		return db.OAuthAccount{}, autherr.New(autherr.CodeInternalError, "failed to load oauth accounts", err)
 	}
 	var newest *db.OAuthAccount
 	for _, account := range accounts {
@@ -305,7 +305,7 @@ func (s *service) linkedAccountFor(ctx context.Context, userID uuid.UUID, provid
 		}
 	}
 	if newest == nil {
-		return db.OAuthAccount{}, errors.ErrOAuthAccountNotLinked
+		return db.OAuthAccount{}, autherr.ErrOAuthAccountNotLinked
 	}
 	return *newest, nil
 }
@@ -392,12 +392,12 @@ func isMalformedEnvelope(err error) bool {
 func (s *service) decryptFailure(ctx context.Context, link db.OAuthAccount, err error) error {
 	switch {
 	case errors.Is(err, crypto.ErrSealerUnconfigured):
-		return errors.ErrOAuthTokenKEKMissing
+		return autherr.ErrOAuthTokenKEKMissing
 	case errors.Is(err, crypto.ErrUnknownKeyID):
-		return errors.ErrOAuthTokenKeyNotFound
+		return autherr.ErrOAuthTokenKeyNotFound
 	case errors.Is(err, crypto.ErrAuthenticationFailed):
 		logTokenEvent(ctx, "oauth_token_decrypt_failed", link)
-		return errors.ErrOAuthTokenCorrupt
+		return autherr.ErrOAuthTokenCorrupt
 	default:
 		return err
 	}
@@ -408,15 +408,15 @@ func (s *service) decryptFailure(ctx context.Context, link db.OAuthAccount, err 
 // grant; that grant is served instead of being destroyed. This never recurses.
 func (s *service) discardGrant(ctx context.Context, link db.OAuthAccount) (*OAuthToken, error) {
 	if link.RefreshTokenFingerprint == "" {
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	won, err := s.store.OAuthAccounts().SaveOAuthTokensCAS(ctx, link.ID, link.RefreshTokenFingerprint, db.OAuthTokenRecord{})
 	if err != nil {
 		logTokenEvent(ctx, "oauth_token_clear_failed", link)
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	if won {
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	return s.converge(ctx, link)
 }
@@ -428,15 +428,15 @@ func (s *service) discardGrant(ctx context.Context, link db.OAuthAccount) (*OAut
 // lost guard serves the winner.
 func (s *service) discardRefresh(ctx context.Context, link db.OAuthAccount) (*OAuthToken, error) {
 	if link.RefreshTokenFingerprint == "" {
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	won, err := s.store.OAuthAccounts().ClearOAuthRefresh(ctx, link.ID, link.RefreshTokenFingerprint)
 	if err != nil {
 		logTokenEvent(ctx, "oauth_token_clear_failed", link)
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	if won {
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	return s.converge(ctx, link)
 }
@@ -449,11 +449,11 @@ func (s *service) rereadOwned(ctx context.Context, stale db.OAuthAccount) (*db.O
 	row, err := s.store.OAuthAccounts().GetByProvider(ctx, stale.ProviderID, stale.ProviderTenantID, stale.ProviderUserID)
 	if err != nil || row == nil {
 		logTokenEvent(ctx, "oauth_token_reread_failed", stale)
-		return nil, errors.New(errors.CodeInternalError, "failed to reload oauth account", nil)
+		return nil, autherr.New(autherr.CodeInternalError, "failed to reload oauth account", nil)
 	}
 	if row.ID != stale.ID || row.UserID != stale.UserID {
 		logTokenEvent(ctx, "oauth_token_owner_mismatch", stale)
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	return row, nil
 }
@@ -464,12 +464,12 @@ func (s *service) rereadOwned(ctx context.Context, stale db.OAuthAccount) (*db.O
 func (s *service) serveGrant(ctx context.Context, row db.OAuthAccount) (*OAuthToken, error) {
 	now := time.Now().UTC()
 	if row.AccessTokenCiphertext == "" || !tokenFresh(row.TokenExpiresAt, now) {
-		return nil, errors.ErrOAuthTokenExchangeFailed
+		return nil, autherr.ErrOAuthTokenExchangeFailed
 	}
 	token, oerr := s.openAccessToken(row, now)
 	if oerr != nil {
 		if isMalformedEnvelope(oerr) {
-			return nil, errors.ErrOAuthReauthRequired
+			return nil, autherr.ErrOAuthReauthRequired
 		}
 		return nil, s.decryptFailure(ctx, row, oerr)
 	}
@@ -513,7 +513,7 @@ func (s *service) refreshAccessToken(ctx context.Context, link db.OAuthAccount) 
 		}
 		token, ok := shared.Val.(*OAuthToken)
 		if !ok || token == nil {
-			return nil, errors.New(errors.CodeInternalError, "oauth token refresh produced no token", nil)
+			return nil, autherr.New(autherr.CodeInternalError, "oauth token refresh produced no token", nil)
 		}
 		view := *token
 		return &view, nil
@@ -526,7 +526,7 @@ func (s *service) refreshAccessToken(ctx context.Context, link db.OAuthAccount) 
 // overwritten, and losing that CAS serves the winner instead.
 func (s *service) exchangeRefreshToken(ctx context.Context, link db.OAuthAccount) (*OAuthToken, error) {
 	if link.RefreshTokenCiphertext == "" || link.RefreshTokenFingerprint == "" {
-		return nil, errors.ErrOAuthReauthRequired
+		return nil, autherr.ErrOAuthReauthRequired
 	}
 	// The snapshot comes from the caller's pre-read and another instance may have
 	// used the grant since. X invalidates a refresh token on use, so presenting a
@@ -557,7 +557,7 @@ func (s *service) exchangeRefreshToken(ctx context.Context, link db.OAuthAccount
 	refresher, ok := provider.(TokenRefresher)
 	if !ok {
 		// Re-authentication cannot install a capability the deployment lacks.
-		return nil, errors.ErrOAuthRefreshUnsupported
+		return nil, autherr.ErrOAuthRefreshUnsupported
 	}
 	refreshToken, err := s.sealer.OpenRefreshToken(link.ProviderID, link.ID.String(), link.RefreshTokenCiphertext)
 	if err != nil {
@@ -572,7 +572,7 @@ func (s *service) exchangeRefreshToken(ctx context.Context, link db.OAuthAccount
 		return s.refreshFailure(ctx, link, err)
 	}
 	if refreshed == nil || refreshed.AccessToken == "" {
-		return nil, errors.ErrOAuthTokenExchangeFailed
+		return nil, autherr.ErrOAuthTokenExchangeFailed
 	}
 	if refreshed.RefreshToken == "" {
 		// Keeping the presented token is what lets the row renew again; a
@@ -590,7 +590,7 @@ func (s *service) exchangeRefreshToken(ctx context.Context, link db.OAuthAccount
 	}
 	wrote, err := s.persistRefreshed(ctx, link, rec)
 	if err != nil {
-		return nil, errors.ErrOAuthTokenExchangeFailed
+		return nil, autherr.ErrOAuthTokenExchangeFailed
 	}
 	if !wrote {
 		return s.persistPastClear(ctx, link, rec, refreshed)
@@ -651,7 +651,7 @@ func (s *service) persistPastClear(ctx context.Context, link db.OAuthAccount, re
 	}
 	if werr != nil {
 		logTokenEvent(ctx, "oauth_token_refresh_persist_failed", link)
-		return nil, errors.ErrOAuthTokenExchangeFailed
+		return nil, autherr.ErrOAuthTokenExchangeFailed
 	}
 	if !won {
 		return s.converge(ctx, link)
@@ -665,13 +665,13 @@ func (s *service) persistPastClear(ctx context.Context, link db.OAuthAccount, re
 // client credential is not separable from a transport fault at this boundary, so
 // both report the retryable exchange failure rather than a dead grant.
 func (s *service) refreshFailure(ctx context.Context, link db.OAuthAccount, err error) (*OAuthToken, error) {
-	if errors.Is(err, errors.ErrOAuthGrantRejected) {
+	if errors.Is(err, autherr.ErrOAuthGrantRejected) {
 		return s.discardGrant(ctx, link)
 	}
-	if _, ok := RetryAfterFromError(err); ok || errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+	if _, ok := RetryAfterFromError(err); ok || errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 		return nil, err
 	}
-	return nil, errors.ErrOAuthTokenExchangeFailed
+	return nil, autherr.ErrOAuthTokenExchangeFailed
 }
 
 // maxRefreshedLifetime is the longest lifetime reported for an access token. A
@@ -719,7 +719,7 @@ func logTokenEvent(ctx context.Context, event string, link db.OAuthAccount) {
 // cookie, and returns the provider authorization URL for a 302 redirect.
 func (s *service) InitiateFlow(w http.ResponseWriter, r *http.Request, providerID string) (string, error) {
 	if w == nil {
-		return "", errors.New(errors.CodeValidationError, "invalid oauth initiate request", nil)
+		return "", autherr.New(autherr.CodeValidationError, "invalid oauth initiate request", nil)
 	}
 	providerID = CanonicalProviderSlug(providerID)
 	p, err := s.providerFor(providerID)
@@ -730,7 +730,7 @@ func (s *service) InitiateFlow(w http.ResponseWriter, r *http.Request, providerI
 	// state cookie is planted rather than sending the user through a login that
 	// cannot complete.
 	if s.sealer == nil {
-		return "", errors.ErrOAuthTokenKEKMissing
+		return "", autherr.ErrOAuthTokenKEKMissing
 	}
 	pkce, err := GeneratePKCE()
 	if err != nil {
@@ -788,7 +788,7 @@ func oidcAuthURL(p Provider, state, codeChallenge, nonce string) (string, error)
 	}
 	u, err := url.Parse(p.AuthURL(state, codeChallenge))
 	if err != nil {
-		return "", errors.New(errors.CodeOAuthProviderError, "oauth provider returned an unusable authorize URL", err)
+		return "", autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned an unusable authorize URL", err)
 	}
 	q := u.Query()
 	q.Set("nonce", nonce)
@@ -828,7 +828,7 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 		return nil, "", "", err
 	}
 	if w == nil || r == nil {
-		return fail("invalid_request", errors.New(errors.CodeValidationError, "invalid oauth callback request", nil))
+		return fail("invalid_request", autherr.New(autherr.CodeValidationError, "invalid oauth callback request", nil))
 	}
 
 	payload, err := ValidateState(w, r, s.cfg, providerID, state)
@@ -843,10 +843,10 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 	// stored, and burning the authorization code for an unusable login is worse
 	// than refusing the callback. No user, link, or session row is created.
 	if s.sealer == nil {
-		return fail("token_kek_missing", errors.ErrOAuthTokenKEKMissing)
+		return fail("token_kek_missing", autherr.ErrOAuthTokenKEKMissing)
 	}
 	if strings.TrimSpace(code) == "" {
-		return fail("code_invalid", errors.New(errors.CodeOAuthCodeInvalid, "oauth code is invalid", nil))
+		return fail("code_invalid", autherr.New(autherr.CodeOAuthCodeInvalid, "oauth code is invalid", nil))
 	}
 	tokens, err := p.ExchangeCode(ctx, code, payload.CodeVerifier)
 	if err != nil {
@@ -859,7 +859,7 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 	// A nil profile keeps the historical 400: only the provider-verified gate
 	// moved behind the link lookup, and it cannot run without a profile.
 	if info == nil {
-		return fail("email_unverified", errors.ErrOAuthEmailUnverified)
+		return fail("email_unverified", autherr.ErrOAuthEmailUnverified)
 	}
 	// OIDC replay control: re-verify the ID token against the state-stored
 	// nonce. Providers already verified the signature inside FetchUserInfo;
@@ -895,7 +895,7 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 				activeUserID = ""
 			}
 		} else if live != activeUserID {
-			return fail("link_conflict", errors.ErrOAuthAccountAlreadyLinked)
+			return fail("link_conflict", autherr.ErrOAuthAccountAlreadyLinked)
 		}
 	}
 
@@ -904,22 +904,22 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 		// Gate sentinels map to their historical literal reasons before the
 		// code-derived fallback, which stays the producer of UPPER_SNAKE
 		// reasons such as OAUTH_ACCOUNT_LINK_CONFLICT.
-		if errors.Is(err, errors.ErrOAuthEmailRequired) {
+		if errors.Is(err, autherr.ErrOAuthEmailRequired) {
 			return fail("email_required", err)
 		}
-		if errors.Is(err, errors.ErrOAuthEmailUnverified) {
+		if errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 			return fail("email_unverified", err)
 		}
-		if errors.Is(err, errors.ErrOAuthTenantInvalid) {
+		if errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 			return fail("tenant_invalid", err)
 		}
-		if errors.Is(err, errors.ErrOAuthAccountLinkConflict) {
-			return fail(string(errors.CodeOAuthAccountLinkConflict), err)
+		if errors.Is(err, autherr.ErrOAuthAccountLinkConflict) {
+			return fail(string(autherr.CodeOAuthAccountLinkConflict), err)
 		}
 		if errors.Is(err, errOAuthProviderIdentityInvalid) {
 			return fail("userinfo_invalid", err)
 		}
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if errors.As(err, &appErr) {
 			return fail(string(appErr.Code()), err)
 		}
@@ -983,7 +983,7 @@ func logLinkAudit(ctx context.Context, providerID string, user db.User, linked, 
 }
 
 // isUniqueViolation reports driver-agnostic unique-constraint conflicts:
-// errors.ErrDuplicateKey where the store translates, sqlite's
+// autherr.ErrDuplicateKey where the store translates, sqlite's
 // "UNIQUE constraint failed", postgres "duplicate key"/SQLSTATE 23505,
 // and MySQL error 1062 / "duplicate entry".
 // Substring matching is deliberate: sqlite, pgx, and mysql word these differently,
@@ -992,10 +992,10 @@ func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, errors.ErrDuplicateKey) ||
-		errors.Is(err, errors.ErrOAuthAccountAlreadyLinked) ||
-		errors.Is(err, errors.ErrEmailAlreadyExists) ||
-		errors.Is(err, errors.ErrUserAlreadyExists) {
+	if errors.Is(err, autherr.ErrDuplicateKey) ||
+		errors.Is(err, autherr.ErrOAuthAccountAlreadyLinked) ||
+		errors.Is(err, autherr.ErrEmailAlreadyExists) ||
+		errors.Is(err, autherr.ErrUserAlreadyExists) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
@@ -1010,19 +1010,19 @@ func isUniqueViolation(err error) bool {
 // errLinkConflict reports a unique-constraint loss on the oauth_accounts insert.
 // Callers converge on the winning row instead of duplicating it; inside
 // createUserAndLink's transaction it also rolls the freshly created user back.
-var errLinkConflict = errors.New(errors.CodeInternalError, "oauth link conflict", nil)
+var errLinkConflict = autherr.New(autherr.CodeInternalError, "oauth link conflict", nil)
 
 // errLinkEmailOwnedByAnother rejects a link whose provider-attested address
 // already belongs to a different local account: persisting it would let the
 // linker occupy the address's owner's identity. It is a distinct value so it
 // never converges through errLinkConflict's relink path, and it carries the
 // documented link-conflict wire code.
-var errLinkEmailOwnedByAnother = errors.New(errors.CodeOAuthAccountLinkConflict, "oauth identity email is owned by another account", nil)
+var errLinkEmailOwnedByAnother = autherr.New(autherr.CodeOAuthAccountLinkConflict, "oauth identity email is owned by another account", nil)
 
 // errOAuthProviderIdentityInvalid rejects identity fields that cannot be stored.
 // It is a distinct sentinel so HandleCallback logs the literal "userinfo_invalid"
 // reason instead of the derived OAUTH_PROVIDER_ERROR.
-var errOAuthProviderIdentityInvalid = errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
+var errOAuthProviderIdentityInvalid = autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
 
 // providerFieldMaxLen matches the VARCHAR(255) columns behind the identity
 // writes: users.email, oauth_accounts.email and oauth_accounts.provider_user_id.
@@ -1039,10 +1039,10 @@ const providerTenantMaxLen = 64
 // any field-validity rejection.
 func validateProviderIdentity(info *UserInfo, providerID string) error {
 	if strings.TrimSpace(info.Email) == "" {
-		return errors.ErrOAuthEmailRequired
+		return autherr.ErrOAuthEmailRequired
 	}
 	if !info.EmailVerified {
-		return errors.ErrOAuthEmailUnverified
+		return autherr.ErrOAuthEmailUnverified
 	}
 	return validateProviderIdentityFields(info, providerID)
 }
@@ -1052,7 +1052,7 @@ func validateProviderIdentity(info *UserInfo, providerID string) error {
 // only decides the link's trust state.
 func validateProviderIdentityFields(info *UserInfo, providerID string) error {
 	if strings.TrimSpace(info.Email) == "" {
-		return errors.ErrOAuthEmailRequired
+		return autherr.ErrOAuthEmailRequired
 	}
 	return validateIdentityFields(info, providerID)
 }
@@ -1066,7 +1066,7 @@ func validateLinkTarget(info *UserInfo, providerID string) error {
 		return err
 	}
 	if strings.TrimSpace(info.Email) != "" && !info.EmailVerified {
-		return errors.ErrOAuthEmailUnverified
+		return autherr.ErrOAuthEmailUnverified
 	}
 	return nil
 }
@@ -1100,7 +1100,7 @@ func validateIdentityFields(info *UserInfo, providerID string) error {
 // the tenant that issued it, so a probe never sees another tenant's row.
 func (s *service) findLink(ctx context.Context, providerID, providerTenantID, providerUserID string) (db.OAuthAccount, bool, error) {
 	link, err := s.store.OAuthAccounts().GetByProvider(ctx, providerID, providerTenantID, providerUserID)
-	if errors.Is(err, errors.ErrNotFound) {
+	if errors.Is(err, autherr.ErrNotFound) {
 		return db.OAuthAccount{}, false, nil
 	}
 	if err != nil {
@@ -1117,15 +1117,15 @@ func (s *service) findLink(ctx context.Context, providerID, providerTenantID, pr
 func (s *service) loadLinkedUser(ctx context.Context, link db.OAuthAccount) (db.User, error) {
 	user, err := s.store.Users().GetByID(ctx, link.UserID)
 	if err != nil {
-		if errors.Is(err, errors.ErrNotFound) || errors.Is(err, errors.ErrUserNotFound) {
-			return db.User{}, errors.ErrOAuthAccountNotLinked
+		if errors.Is(err, autherr.ErrNotFound) || errors.Is(err, autherr.ErrUserNotFound) {
+			return db.User{}, autherr.ErrOAuthAccountNotLinked
 		}
-		return db.User{}, errors.New(errors.CodeInternalError, "failed to load linked user", err)
+		return db.User{}, autherr.New(autherr.CodeInternalError, "failed to load linked user", err)
 	}
 	return *user, nil
 }
 
-// findUserByEmail resolves the local account owning email. errors.ErrNotFound
+// findUserByEmail resolves the local account owning email. autherr.ErrNotFound
 // is the only expected miss.
 func (s *service) findUserByEmail(ctx context.Context, email string) (db.User, error) {
 	user, err := s.store.Users().GetByEmail(ctx, email)
@@ -1180,7 +1180,7 @@ func (s *service) sealedTokens(providerID, accountID string, tokens *OAuthToken)
 	}
 	access, err := s.sealer.SealAccessToken(providerID, accountID, tokens.AccessToken)
 	if err != nil {
-		return db.OAuthTokenRecord{}, errors.New(errors.CodeInternalError, "failed to seal oauth access token", err)
+		return db.OAuthTokenRecord{}, autherr.New(autherr.CodeInternalError, "failed to seal oauth access token", err)
 	}
 	rec.AccessTokenCiphertext = access
 	if tokens.RefreshToken == "" {
@@ -1188,11 +1188,11 @@ func (s *service) sealedTokens(providerID, accountID string, tokens *OAuthToken)
 	}
 	refresh, err := s.sealer.SealRefreshToken(providerID, accountID, tokens.RefreshToken)
 	if err != nil {
-		return db.OAuthTokenRecord{}, errors.New(errors.CodeInternalError, "failed to seal oauth refresh token", err)
+		return db.OAuthTokenRecord{}, autherr.New(autherr.CodeInternalError, "failed to seal oauth refresh token", err)
 	}
 	fingerprint, err := s.sealer.RefreshTokenFingerprint(tokens.RefreshToken)
 	if err != nil {
-		return db.OAuthTokenRecord{}, errors.New(errors.CodeInternalError, "failed to fingerprint oauth refresh token", err)
+		return db.OAuthTokenRecord{}, autherr.New(autherr.CodeInternalError, "failed to fingerprint oauth refresh token", err)
 	}
 	rec.RefreshTokenCiphertext = refresh
 	rec.RefreshTokenFingerprint = fingerprint
@@ -1231,13 +1231,13 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
 		locked, lerr := txStore.Users().GetByIDForUpdate(ctx, ownerID)
 		if lerr != nil {
-			if errors.Is(lerr, errors.ErrNotFound) || errors.Is(lerr, errors.ErrUserNotFound) {
-				return errors.ErrOAuthAccountNotLinked
+			if errors.Is(lerr, autherr.ErrNotFound) || errors.Is(lerr, autherr.ErrUserNotFound) {
+				return autherr.ErrOAuthAccountNotLinked
 			}
-			return errors.New(errors.CodeInternalError, "failed to load linking user", lerr)
+			return autherr.New(autherr.CodeInternalError, "failed to load linking user", lerr)
 		}
 		if locked == nil {
-			return errors.ErrOAuthAccountNotLinked
+			return autherr.ErrOAuthAccountNotLinked
 		}
 		if !isClaimedAccount(*locked) {
 			// The provider may have proved the address the account squats. That
@@ -1258,10 +1258,10 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 		if strings.TrimSpace(email) != "" {
 			emailOwner, emailErr := txStore.Users().GetByEmail(ctx, email)
 			switch {
-			case errors.Is(emailErr, errors.ErrNotFound), errors.Is(emailErr, errors.ErrUserNotFound):
+			case errors.Is(emailErr, autherr.ErrNotFound), errors.Is(emailErr, autherr.ErrUserNotFound):
 				// The address has no local owner yet.
 			case emailErr != nil:
-				return errors.New(errors.CodeInternalError, "failed to resolve link email owner", emailErr)
+				return autherr.New(autherr.CodeInternalError, "failed to resolve link email owner", emailErr)
 			case emailOwner != nil && emailOwner.ID != owner.ID:
 				// Writing this address would squat an account the linker does
 				// not own, permanently claiming its provider identity.
@@ -1271,15 +1271,15 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 			// unique key, so a signup or another link committing the same address
 			// either lands before this read or loses the insert.
 			if cerr := txStore.ClaimedEmails().Claim(ctx, email, owner.ID, verified); cerr != nil {
-				if errors.Is(cerr, errors.ErrEmailClaimed) {
+				if errors.Is(cerr, autherr.ErrEmailClaimed) {
 					return errLinkEmailOwnedByAnother
 				}
 				// An address the claim key cannot represent is a validation
 				// failure, not a database failure.
-				if errors.Is(cerr, errors.ErrInvalidEmail) {
+				if errors.Is(cerr, autherr.ErrInvalidEmail) {
 					return cerr
 				}
-				return errors.New(errors.CodeInternalError, "failed to claim link email", cerr)
+				return autherr.New(autherr.CodeInternalError, "failed to claim link email", cerr)
 			}
 		}
 		if ierr := s.insertLink(ctx, txStore.OAuthAccounts(), owner.ID, providerID, info.ProviderTenantID, info.ProviderUserID, email, verified, tokens); ierr != nil {
@@ -1293,10 +1293,10 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 			user, _, _, rerr := s.relinkExisting(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
 			return user, false, rerr
 		}
-		if errors.Is(err, errors.ErrOAuthAccountNotLinked) || errors.Is(err, errors.ErrOAuthAccountLinkConflict) || errors.Is(err, errLinkEmailOwnedByAnother) || errors.Is(err, errors.ErrInvalidEmail) {
+		if errors.Is(err, autherr.ErrOAuthAccountNotLinked) || errors.Is(err, autherr.ErrOAuthAccountLinkConflict) || errors.Is(err, errLinkEmailOwnedByAnother) || errors.Is(err, autherr.ErrInvalidEmail) {
 			return db.User{}, false, err
 		}
-		return db.User{}, false, errors.New(errors.CodeInternalError, "failed to link oauth account", err)
+		return db.User{}, false, autherr.New(autherr.CodeInternalError, "failed to link oauth account", err)
 	}
 	if tookOver {
 		// Audited after the commit: a rolled-back handover must not appear as one.
@@ -1321,36 +1321,36 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 // always wins and never has to share the account.
 func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Store, owner *db.User, info *UserInfo) error {
 	if info == nil || !info.EmailVerified || strings.TrimSpace(info.Email) == "" {
-		return errors.ErrOAuthAccountLinkConflict
+		return autherr.ErrOAuthAccountLinkConflict
 	}
 	claim, cerr := txStore.ClaimedEmails().Get(ctx, info.Email)
 	if cerr != nil {
-		if errors.Is(cerr, errors.ErrNotFound) || errors.Is(cerr, errors.ErrUserNotFound) {
-			return errors.ErrOAuthAccountLinkConflict
+		if errors.Is(cerr, autherr.ErrNotFound) || errors.Is(cerr, autherr.ErrUserNotFound) {
+			return autherr.ErrOAuthAccountLinkConflict
 		}
-		return errors.New(errors.CodeInternalError, "failed to read email claim", cerr)
+		return autherr.New(autherr.CodeInternalError, "failed to read email claim", cerr)
 	}
 	if claim == nil || claim.OwnerUserID != owner.ID || claim.Verified {
-		return errors.ErrOAuthAccountLinkConflict
+		return autherr.ErrOAuthAccountLinkConflict
 	}
 
 	// Clearing the hash disabled password login while keeping timing parity:
 	// Login already treats an unusable hash as an OAuth-only account.
 	if err := txStore.Users().UpdatePassword(ctx, owner.ID, ""); err != nil {
-		return errors.New(errors.CodeInternalError, "failed to clear takeover password", err)
+		return autherr.New(autherr.CodeInternalError, "failed to clear takeover password", err)
 	}
 	// The version bump invalidates a session that survives the delete below; the
 	// delete covers the rows the bump would otherwise leave to expire.
 	version, err := txStore.Users().IncrementCredentialVersion(ctx, owner.ID)
 	if err != nil {
-		return errors.New(errors.CodeInternalError, "failed to revoke takeover credential version", err)
+		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover credential version", err)
 	}
 	if err := txStore.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
-		return errors.New(errors.CodeInternalError, "failed to revoke takeover sessions", err)
+		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover sessions", err)
 	}
 	links, err := txStore.OAuthAccounts().GetByUserID(ctx, owner.ID)
 	if err != nil {
-		return errors.New(errors.CodeInternalError, "failed to load takeover grants", err)
+		return autherr.New(autherr.CodeInternalError, "failed to load takeover grants", err)
 	}
 	for _, link := range links {
 		if link == nil {
@@ -1358,11 +1358,11 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 		}
 		// Overwrites every token column: no refresh token outlives the handover.
 		if err := txStore.OAuthAccounts().SaveOAuthTokens(ctx, link.ID, db.OAuthTokenRecord{}); err != nil {
-			return errors.New(errors.CodeInternalError, "failed to revoke takeover grant", err)
+			return autherr.New(autherr.CodeInternalError, "failed to revoke takeover grant", err)
 		}
 	}
 	if err := txStore.Users().SetEmailVerified(ctx, owner.ID, true); err != nil {
-		return errors.New(errors.CodeInternalError, "failed to mark takeover account verified", err)
+		return autherr.New(autherr.CodeInternalError, "failed to mark takeover account verified", err)
 	}
 	owner.EmailVerified = true
 	owner.CredentialVersion = int(version)
@@ -1374,7 +1374,7 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 func (s *service) linkedUser(ctx context.Context, providerID, providerTenantID, providerUserID string) (db.User, db.OAuthAccount, bool, error) {
 	link, found, err := s.findLink(ctx, providerID, providerTenantID, providerUserID)
 	if err != nil {
-		return db.User{}, db.OAuthAccount{}, false, errors.New(errors.CodeInternalError, "failed to query oauth account", err)
+		return db.User{}, db.OAuthAccount{}, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", err)
 	}
 	if !found {
 		return db.User{}, db.OAuthAccount{}, false, nil
@@ -1406,7 +1406,7 @@ func (s *service) resolveLinkedUser(ctx context.Context, providerID string, info
 	}
 	legacyLink, legacyFound, lerr := s.findLink(ctx, providerID, info.ProviderTenantID, oid)
 	if lerr != nil {
-		return db.User{}, db.OAuthAccount{}, false, errors.New(errors.CodeInternalError, "failed to query oauth account", lerr)
+		return db.User{}, db.OAuthAccount{}, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", lerr)
 	}
 	if !legacyFound {
 		// Callback 1 may have migrated oid to sub concurrently between our
@@ -1419,7 +1419,7 @@ func (s *service) resolveLinkedUser(ctx context.Context, providerID string, info
 		if isUniqueViolation(uerr) {
 			return s.linkedUser(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
 		}
-		return db.User{}, db.OAuthAccount{}, false, errors.New(errors.CodeInternalError, "failed to update provider user id", uerr)
+		return db.User{}, db.OAuthAccount{}, false, autherr.New(autherr.CodeInternalError, "failed to update provider user id", uerr)
 	}
 	legacyLink.ProviderUserID = info.ProviderUserID
 	owner, oerr := s.loadLinkedUser(ctx, legacyLink)
@@ -1434,11 +1434,11 @@ func (s *service) resolveLinkedUser(ctx context.Context, providerID string, info
 func (s *service) relinkExisting(ctx context.Context, providerID, providerTenantID, providerUserID string) (db.User, bool, bool, error) {
 	user, link, found, err := s.linkedUser(ctx, providerID, providerTenantID, providerUserID)
 	if err != nil || !found {
-		return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query oauth account", err)
+		return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", err)
 	}
 	if !link.Verified && link.Email != "" && isClaimedAccount(user) {
 		s.invalidateLink(ctx, link)
-		return db.User{}, false, false, errors.ErrOAuthEmailUnverified
+		return db.User{}, false, false, autherr.ErrOAuthEmailUnverified
 	}
 	return user, false, false, nil
 }
@@ -1451,23 +1451,23 @@ func (s *service) relinkExisting(ctx context.Context, providerID, providerTenant
 func (s *service) linkRacedUser(ctx context.Context, providerID string, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
 	existing, err := s.findUserByEmail(ctx, info.Email)
 	if err != nil {
-		if !errors.Is(err, errors.ErrNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
-			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query user", err)
+		if !errors.Is(err, autherr.ErrNotFound) && !errors.Is(err, autherr.ErrUserNotFound) {
+			return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query user", err)
 		}
 		// The address can be reserved by another account's link, which has no
 		// users row to converge on. That is a conflict, not a failed query: a 500
 		// here would turn the documented rejection into an outage signal.
 		if claim, cerr := s.store.ClaimedEmails().Get(ctx, info.Email); cerr == nil && claim != nil {
 			return db.User{}, false, false, errLinkEmailOwnedByAnother
-		} else if cerr != nil && !errors.Is(cerr, errors.ErrNotFound) && !errors.Is(cerr, errors.ErrUserNotFound) {
-			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to read email claim", cerr)
+		} else if cerr != nil && !errors.Is(cerr, autherr.ErrNotFound) && !errors.Is(cerr, autherr.ErrUserNotFound) {
+			return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to read email claim", cerr)
 		}
 		// No winner is visible, so there is nothing to converge on: an unverified
 		// claim stays a hard rejection.
 		if !info.EmailVerified {
-			return db.User{}, false, false, errors.ErrOAuthEmailUnverified
+			return db.User{}, false, false, autherr.ErrOAuthEmailUnverified
 		}
-		return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query user", err)
+		return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query user", err)
 	}
 	return s.mergeOrConverge(ctx, providerID, existing, info, tokens)
 }
@@ -1483,16 +1483,16 @@ func (s *service) linkRacedUser(ctx context.Context, providerID string, info *Us
 // commit first.
 func (s *service) mergeOrConverge(ctx context.Context, providerID string, existing db.User, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
 	if gerr := validateProviderIdentity(info, providerID); gerr != nil {
-		if errors.Is(gerr, errors.ErrOAuthEmailUnverified) && !isClaimedAccount(existing) {
+		if errors.Is(gerr, autherr.ErrOAuthEmailUnverified) && !isClaimedAccount(existing) {
 			link, found, err := s.findLink(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
 			if err != nil {
-				return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query oauth account", err)
+				return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", err)
 			}
 			if !found && providerID == "microsoft" && info.RawClaims != nil {
 				if oid, _ := info.RawClaims["oid"].(string); oid != "" && oid != info.ProviderUserID {
 					legacyLink, legacyFound, lerr := s.findLink(ctx, providerID, info.ProviderTenantID, oid)
 					if lerr != nil {
-						return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query oauth account", lerr)
+						return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", lerr)
 					}
 					if legacyFound {
 						link = legacyLink
@@ -1501,14 +1501,14 @@ func (s *service) mergeOrConverge(ctx context.Context, providerID string, existi
 							if isUniqueViolation(uerr) {
 								racedLink, rfound, rerr := s.findLink(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
 								if rerr != nil {
-									return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query oauth account", rerr)
+									return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query oauth account", rerr)
 								}
 								if !rfound {
-									return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to update provider user id", uerr)
+									return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to update provider user id", uerr)
 								}
 								link = racedLink
 							} else {
-								return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to update provider user id", uerr)
+								return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to update provider user id", uerr)
 							}
 						} else {
 							link.ProviderUserID = info.ProviderUserID
@@ -1538,7 +1538,7 @@ func (s *service) mergeOrConverge(ctx context.Context, providerID string, existi
 	// Losing the insert race converges on the winning row; handing back a
 	// foreign owner would mint their session for this flow.
 	if user.ID != existing.ID {
-		return db.User{}, false, false, errors.ErrOAuthAccountAlreadyLinked
+		return db.User{}, false, false, autherr.ErrOAuthAccountAlreadyLinked
 	}
 	return user, linked, false, nil
 }
@@ -1568,7 +1568,7 @@ func isClaimedAccount(u db.User) bool {
 func (s *service) invalidateLink(ctx context.Context, link db.OAuthAccount) {
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
 		if _, lerr := txStore.Users().GetByIDForUpdate(ctx, link.UserID); lerr != nil {
-			if !errors.Is(lerr, errors.ErrNotFound) && !errors.Is(lerr, errors.ErrUserNotFound) {
+			if !errors.Is(lerr, autherr.ErrNotFound) && !errors.Is(lerr, autherr.ErrUserNotFound) {
 				return lerr
 			}
 		}
@@ -1609,14 +1609,14 @@ func (s *service) createUserAndLink(ctx context.Context, providerID string, info
 		claimConflict = false
 		op = "failed to create oauth user"
 		if err := txStore.Users().Create(ctx, &user); err != nil {
-			userConflict = errors.Is(err, errors.ErrEmailAlreadyExists) ||
-				errors.Is(err, errors.ErrUserAlreadyExists) ||
+			userConflict = errors.Is(err, autherr.ErrEmailAlreadyExists) ||
+				errors.Is(err, autherr.ErrUserAlreadyExists) ||
 				isUniqueViolation(err)
 			return err
 		}
 		op = "failed to claim oauth user email"
 		if cerr := txStore.ClaimedEmails().Claim(ctx, info.Email, user.ID, info.EmailVerified); cerr != nil {
-			claimConflict = errors.Is(cerr, errors.ErrEmailClaimed)
+			claimConflict = errors.Is(cerr, autherr.ErrEmailClaimed)
 			return cerr
 		}
 		op = "failed to link oauth account"
@@ -1641,10 +1641,10 @@ func (s *service) createUserAndLink(ctx context.Context, providerID string, info
 		}
 		// An address the claim key cannot represent is a validation failure, not a
 		// database failure.
-		if errors.Is(txErr, errors.ErrInvalidEmail) {
+		if errors.Is(txErr, autherr.ErrInvalidEmail) {
 			return db.User{}, false, false, txErr
 		}
-		return db.User{}, false, false, errors.New(errors.CodeInternalError, op, txErr)
+		return db.User{}, false, false, autherr.New(autherr.CodeInternalError, op, txErr)
 	}
 	return user, info.EmailVerified, true, nil
 }
@@ -1752,16 +1752,16 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 		if found {
 			s.invalidateLink(ctx, link)
 		}
-		return db.User{}, false, false, errors.ErrOAuthTenantInvalid
+		return db.User{}, false, false, autherr.ErrOAuthTenantInvalid
 	}
 
 	if found {
 		if activeUserID != "" && user.ID.String() != activeUserID {
-			return db.User{}, false, false, errors.ErrOAuthAccountAlreadyLinked
+			return db.User{}, false, false, autherr.ErrOAuthAccountAlreadyLinked
 		}
 		if !link.Verified && link.Email != "" && isClaimedAccount(user) {
 			s.invalidateLink(ctx, link)
-			return db.User{}, false, false, errors.ErrOAuthEmailUnverified
+			return db.User{}, false, false, autherr.ErrOAuthEmailUnverified
 		}
 		// Unconditional attempt: the provider may rotate the refresh token on
 		// this grant. The identity decision above already stands, so a store
@@ -1781,19 +1781,19 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 			// the email path would bind the identity to whoever owns the
 			// provider address (or create a fresh account) instead of the
 			// requested owner.
-			return db.User{}, false, false, errors.ErrOAuthAccountNotLinked
+			return db.User{}, false, false, autherr.ErrOAuthAccountNotLinked
 		}
 		owner, uerr := s.store.Users().GetByID(ctx, uid)
 		if uerr != nil {
-			if errors.Is(uerr, errors.ErrNotFound) || errors.Is(uerr, errors.ErrUserNotFound) {
-				return db.User{}, false, false, errors.ErrOAuthAccountNotLinked
+			if errors.Is(uerr, autherr.ErrNotFound) || errors.Is(uerr, autherr.ErrUserNotFound) {
+				return db.User{}, false, false, autherr.ErrOAuthAccountNotLinked
 			}
-			return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to load linking user", uerr)
+			return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to load linking user", uerr)
 		}
 		// Store is pluggable: (nil, nil) violates the miss contract but must
 		// fail closed rather than panic on the dereference below.
 		if owner == nil {
-			return db.User{}, false, false, errors.ErrOAuthAccountNotLinked
+			return db.User{}, false, false, autherr.ErrOAuthAccountNotLinked
 		}
 		// An explicit link is a merge: the provider email may only be persisted
 		// when the provider attests it, and no field may exceed its column. A
@@ -1814,7 +1814,7 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 		// Losing the insert race converges on the winning row; handing back a
 		// foreign owner would mint their session for this flow.
 		if user.ID != owner.ID {
-			return db.User{}, false, false, errors.ErrOAuthAccountAlreadyLinked
+			return db.User{}, false, false, autherr.ErrOAuthAccountAlreadyLinked
 		}
 		return user, linked, false, nil
 	}
@@ -1834,8 +1834,8 @@ func (s *service) linkOrCreate(ctx context.Context, providerID string, info *Use
 	if err == nil {
 		return s.mergeOrConverge(ctx, providerID, existing, info, tokens)
 	}
-	if !errors.Is(err, errors.ErrNotFound) && !errors.Is(err, errors.ErrUserNotFound) {
-		return db.User{}, false, false, errors.New(errors.CodeInternalError, "failed to query user", err)
+	if !errors.Is(err, autherr.ErrNotFound) && !errors.Is(err, autherr.ErrUserNotFound) {
+		return db.User{}, false, false, autherr.New(autherr.CodeInternalError, "failed to query user", err)
 	}
 	return s.createUserAndLink(ctx, providerID, info, tokens)
 }

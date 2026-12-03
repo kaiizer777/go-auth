@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	apperrors "github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/totp"
 )
@@ -54,7 +54,7 @@ func TestHandleTotpConfirm_RateLimiting(t *testing.T) {
 			if code == "123456" {
 				return []string{"BACKUP1"}, nil
 			}
-			return nil, apperrors.ErrTOTPCodeInvalid
+			return nil, autherr.ErrTOTPCodeInvalid
 		},
 	}
 
@@ -107,7 +107,7 @@ func TestHandleTotpConfirm_RateLimitResetOnSuccess(t *testing.T) {
 			if code == "654321" {
 				return []string{"BACKUP1"}, nil
 			}
-			return nil, apperrors.ErrTOTPCodeInvalid
+			return nil, autherr.ErrTOTPCodeInvalid
 		},
 	}
 
@@ -155,7 +155,7 @@ func TestHandleTotpDisable_RateLimiting_IPAndUser(t *testing.T) {
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
 	mockSvc := &mockTotpService{
 		disableFn: func(ctx context.Context, uID, password, code string) error {
-			return apperrors.ErrInvalidCredentials
+			return autherr.ErrInvalidCredentials
 		},
 	}
 
@@ -211,7 +211,7 @@ func TestHandleTotpDisable_RateLimitResetOnSuccess(t *testing.T) {
 			if password == "correct-pass" {
 				return nil
 			}
-			return apperrors.ErrInvalidCredentials
+			return autherr.ErrInvalidCredentials
 		},
 	}
 

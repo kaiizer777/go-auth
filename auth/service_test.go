@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,11 +13,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -54,8 +55,8 @@ func TestNewService(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error with nil store, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("expected CodeDatabaseError, got %v", err)
 		}
 	})
@@ -101,8 +102,8 @@ func TestService_Signup(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for invalid email, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
 			t.Fatalf("expected CodeInvalidEmail, got %v", err)
 		}
 	})
@@ -112,8 +113,8 @@ func TestService_Signup(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for short password, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodePasswordTooShort {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodePasswordTooShort {
 			t.Fatalf("expected CodePasswordTooShort, got %v", err)
 		}
 	})
@@ -123,8 +124,8 @@ func TestService_Signup(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for common password, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodePasswordTooCommon {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodePasswordTooCommon {
 			t.Fatalf("expected CodePasswordTooCommon, got %v", err)
 		}
 	})
@@ -257,11 +258,11 @@ func TestService_Login(t *testing.T) {
 		if user != nil {
 			t.Fatalf("expected nil user, got %v", user)
 		}
-		if !errors.Is(err, errors.ErrInvalidCredentials) {
+		if !errors.Is(err, autherr.ErrInvalidCredentials) {
 			t.Fatalf("expected ErrInvalidCredentials sentinel, got: %v", err)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidCredentials {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidCredentials {
 			t.Fatalf("expected CodeInvalidCredentials, got %v", err)
 		}
 	})
@@ -274,11 +275,11 @@ func TestService_Login(t *testing.T) {
 		if user != nil {
 			t.Fatalf("expected nil user, got %v", user)
 		}
-		if !errors.Is(err, errors.ErrInvalidCredentials) {
+		if !errors.Is(err, autherr.ErrInvalidCredentials) {
 			t.Fatalf("expected ErrInvalidCredentials sentinel, got: %v", err)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidCredentials {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidCredentials {
 			t.Fatalf("expected CodeInvalidCredentials, got %v", err)
 		}
 	})
@@ -308,11 +309,11 @@ func TestService_Login(t *testing.T) {
 		if user != nil {
 			t.Fatalf("expected nil user, got %v", user)
 		}
-		if !errors.Is(err, errors.ErrEmailNotVerified) {
+		if !errors.Is(err, autherr.ErrEmailNotVerified) {
 			t.Fatalf("expected ErrEmailNotVerified sentinel, got: %v", err)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeEmailNotVerified {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailNotVerified {
 			t.Fatalf("expected CodeEmailNotVerified, got %v", err)
 		}
 
@@ -372,7 +373,7 @@ func TestService_Logout_Invalidation(t *testing.T) {
 			t.Fatalf("Logout failed: %v", err)
 		}
 
-		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected session to be deleted after Logout, got err = %v", err)
 		}
 	})
@@ -419,8 +420,8 @@ func TestService_VerifyEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for invalid token, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken, got %v", err)
 		}
 	})
@@ -431,11 +432,11 @@ func TestService_VerifyEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for unknown token, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidToken) {
+		if !errors.Is(err, autherr.ErrInvalidToken) {
 			t.Fatalf("expected ErrInvalidToken sentinel, got: %v", err)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken, got %v", err)
 		}
 	})
@@ -465,16 +466,16 @@ func TestService_VerifyEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for expired token, got nil")
 		}
-		if !errors.Is(err, errors.ErrTokenExpired) {
+		if !errors.Is(err, autherr.ErrTokenExpired) {
 			t.Fatalf("expected ErrTokenExpired sentinel, got: %v", err)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeTokenExpired {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeTokenExpired {
 			t.Fatalf("expected CodeTokenExpired, got %v", err)
 		}
 
 		// Verify token was deleted from DB
-		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected expired token to be deleted, err = %v", err)
 		}
 
@@ -483,7 +484,7 @@ func TestService_VerifyEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error on replay, got nil")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken on replay, got %v", err)
 		}
 
@@ -529,7 +530,7 @@ func TestService_VerifyEmail(t *testing.T) {
 		// Verify token row was deleted
 		rawBytes, _ := hex.DecodeString(rawToken)
 		tokenHash := sha256.Sum256(rawBytes)
-		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.VerificationTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected token to be deleted after use, err = %v", err)
 		}
 
@@ -538,8 +539,8 @@ func TestService_VerifyEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected replay to fail, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken on replay, got %v", err)
 		}
 	})
@@ -598,7 +599,7 @@ func TestService_VerifyEmail(t *testing.T) {
 			t.Fatalf("credential version = %d; want %d", verified.CredentialVersion, user.CredentialVersion+1)
 		}
 
-		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.Sessions().GetByID(ctx, sess.ID); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected session to be deleted on email verification, err = %v", err)
 		}
 
@@ -687,8 +688,8 @@ func TestService_PasswordReset(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for short password, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodePasswordTooShort {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodePasswordTooShort {
 			t.Fatalf("expected CodePasswordTooShort, got %v", err)
 		}
 
@@ -696,7 +697,7 @@ func TestService_PasswordReset(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for common password, got nil")
 		}
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodePasswordTooCommon {
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodePasswordTooCommon {
 			t.Fatalf("expected CodePasswordTooCommon, got %v", err)
 		}
 	})
@@ -730,19 +731,19 @@ func TestService_PasswordReset(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for expired token, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeTokenExpired {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeTokenExpired {
 			t.Fatalf("expected CodeTokenExpired, got %v", err)
 		}
 
 		// Verify token deleted
-		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected token row to be deleted, err = %v", err)
 		}
 
 		// Replay returns CodeInvalidToken
 		_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{Token: token, NewPassword: "BrandNewPassword#2026!"})
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken on replay, got %v", err)
 		}
 	})
@@ -760,7 +761,7 @@ func TestService_PasswordReset(t *testing.T) {
 
 		rawTok1, _ := hex.DecodeString(tok1)
 		h1 := sha256.Sum256(rawTok1)
-		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h1[:]); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h1[:]); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected stale tok1 to be invalidated, err = %v", err)
 		}
 		rawTok2, _ := hex.DecodeString(tok2)
@@ -780,7 +781,7 @@ func TestService_PasswordReset(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected stale tok1 reset to fail, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidToken) {
+		if !errors.Is(err, autherr.ErrInvalidToken) {
 			t.Fatalf("expected ErrInvalidToken for stale reset token, got: %v", err)
 		}
 
@@ -815,7 +816,7 @@ func TestService_PasswordReset(t *testing.T) {
 		}
 
 		// ASVS L1 Check: ALL reset tokens for this user must be purged
-		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h2[:]); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.PasswordResetTokens().GetByTokenHash(ctx, h2[:]); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected reset token to be purged after reset, err = %v", err)
 		}
 
@@ -830,8 +831,8 @@ func TestService_PasswordReset(t *testing.T) {
 		// Both tok1 (consumed) and tok2 (purged) must now fail on replay
 		for _, tok := range []string{tok1, tok2} {
 			_, err = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{Token: tok, NewPassword: "AnotherNewPassword#2026!"})
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 				t.Fatalf("expected CodeInvalidToken for token %s, got %v", tok, err)
 			}
 		}
@@ -980,7 +981,7 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 			Token:       tok,
 			NewPassword: "AnotherPassword#2026!",
 		})
-		if !errors.Is(err, errors.ErrInvalidToken) {
+		if !errors.Is(err, autherr.ErrInvalidToken) {
 			t.Fatalf("expected ErrInvalidToken for invalidated stale token, got: %v", err)
 		}
 	}
@@ -1459,7 +1460,7 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to hash origToken: %v", err)
 	}
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected old verification token to be deleted, err = %v", err)
 	}
 
@@ -1644,8 +1645,8 @@ func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
 		t.Fatal("expected transaction failure error, got nil")
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 		t.Fatalf("expected CodeDatabaseError, got: %v", err)
 	}
 }
@@ -1727,7 +1728,7 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 	if err != nil {
 		t.Fatalf("failed to hash attackerToken: %v", err)
 	}
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected attacker verification token to be deleted, err = %v", err)
 	}
 
@@ -1756,8 +1757,8 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 	if err == nil {
 		t.Fatal("expected attacker login to fail with invalid credentials, got nil")
 	}
-	var loginErr *errors.Error
-	if !errors.As(err, &loginErr) || loginErr.Code() != errors.CodeInvalidCredentials {
+	var loginErr *autherr.Error
+	if !errors.As(err, &loginErr) || loginErr.Code() != autherr.CodeInvalidCredentials {
 		t.Fatalf("expected CodeInvalidCredentials for attacker login, got: %v", err)
 	}
 
@@ -1874,7 +1875,7 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 
 	// Attacker old token must not remain in database
 	oldHash, _ := crypto.HashToken(attackerToken)
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldHash[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("attacker old token unexpectedly remained in database: err = %v", err)
 	}
 	if got := store.CountVerificationTokensByUserID(user.ID); got != 1 {
@@ -1930,7 +1931,7 @@ func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
 	if user != nil || token != "" {
 		t.Fatalf("signup returned user=%v token=%q; want the silent-success shape", user, token)
 	}
-	if _, gerr := store.Users().GetByEmail(ctx, addr); !errors.Is(gerr, errors.ErrNotFound) {
+	if _, gerr := store.Users().GetByEmail(ctx, addr); !errors.Is(gerr, autherr.ErrNotFound) {
 		t.Fatalf("account created for a claimed address, err = %v", gerr)
 	}
 	select {
@@ -1987,7 +1988,7 @@ func TestService_VerifyEmail_FailsWhenAddressClaimedByAnotherAccount(t *testing.
 		t.Fatalf("re-claim: %v", err)
 	}
 
-	if _, verr := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: raw}); !errors.Is(verr, errors.ErrEmailClaimed) {
+	if _, verr := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: raw}); !errors.Is(verr, autherr.ErrEmailClaimed) {
 		t.Fatalf("VerifyEmail = %v; want ErrEmailClaimed", verr)
 	}
 	reloaded, rerr := store.Users().GetByID(ctx, user.ID)
@@ -2127,7 +2128,7 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 	if len(links) != 0 {
 		t.Fatalf("unverified links surviving the purge = %d; want 0", len(links))
 	}
-	if _, gerr := store.ClaimedEmails().Get(ctx, legacyAddr); !errors.Is(gerr, errors.ErrNotFound) {
+	if _, gerr := store.ClaimedEmails().Get(ctx, legacyAddr); !errors.Is(gerr, autherr.ErrNotFound) {
 		t.Fatalf("claim for the purged link survived, err = %v", gerr)
 	}
 	rival := db.User{ID: uuid.New(), Email: "purge-rival@work.example", PasswordHash: "hash"}
@@ -2180,12 +2181,12 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 	}
 
 	_, verr := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: raw})
-	if !errors.Is(verr, errors.ErrInvalidEmail) {
+	if !errors.Is(verr, autherr.ErrInvalidEmail) {
 		t.Fatalf("VerifyEmail = %v; want ErrInvalidEmail", verr)
 	}
-	var appErr *errors.Error
-	if !errors.As(verr, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
-		t.Fatalf("VerifyEmail code = %v; want %v (a 4xx, not a database 500)", verr, errors.CodeInvalidEmail)
+	var appErr *autherr.Error
+	if !errors.As(verr, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+		t.Fatalf("VerifyEmail code = %v; want %v (a 4xx, not a database 500)", verr, autherr.CodeInvalidEmail)
 	}
 }
 
@@ -2220,12 +2221,12 @@ func TestService_ResetPassword_UnclaimableStoredAddressIsClientError(t *testing.
 	}
 
 	_, rerr = svc.ResetPassword(ctx, db.PasswordResetConfirmRequest{Token: raw, NewPassword: "ResetClaim#2026!"})
-	if !errors.Is(rerr, errors.ErrInvalidEmail) {
+	if !errors.Is(rerr, autherr.ErrInvalidEmail) {
 		t.Fatalf("ResetPassword = %v; want ErrInvalidEmail", rerr)
 	}
-	var appErr *errors.Error
-	if !errors.As(rerr, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
-		t.Fatalf("ResetPassword code = %v; want %v (a 4xx, not a database 500)", rerr, errors.CodeInvalidEmail)
+	var appErr *autherr.Error
+	if !errors.As(rerr, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+		t.Fatalf("ResetPassword code = %v; want %v (a 4xx, not a database 500)", rerr, autherr.CodeInvalidEmail)
 	}
 }
 

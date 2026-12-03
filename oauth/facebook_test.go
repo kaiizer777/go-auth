@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 type failingTransport func(*http.Request) (*http.Response, error)
@@ -192,7 +193,7 @@ func TestNewFacebookProviderChecked_GraphVersion(t *testing.T) {
 			if p != nil {
 				t.Fatalf("provider = %+v; want nil", p)
 			}
-			if !errors.Is(err, errors.ErrOAuthGraphVersionInvalid) {
+			if !errors.Is(err, autherr.ErrOAuthGraphVersionInvalid) {
 				t.Fatalf("error = %v; want ErrOAuthGraphVersionInvalid", err)
 			}
 			if !strings.Contains(err.Error(), version) {
@@ -413,10 +414,10 @@ func TestFacebookProvider_ExchangeCode_And_ConfusedDeputyDefense(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthTokenExchangeFailed) {
+		if !errors.Is(err, autherr.ErrOAuthTokenExchangeFailed) {
 			t.Fatalf("expected ErrOAuthTokenExchangeFailed, got: %v", err)
 		}
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.HTTPStatus() != http.StatusBadGateway {
 			t.Fatalf("expected 502 Bad Gateway status, got: %v", err)
 		}
@@ -427,7 +428,7 @@ func TestFacebookProvider_ExchangeCode_And_ConfusedDeputyDefense(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthTokenExchangeFailed) {
+		if !errors.Is(err, autherr.ErrOAuthTokenExchangeFailed) {
 			t.Fatalf("expected ErrOAuthTokenExchangeFailed, got: %v", err)
 		}
 	})
@@ -437,7 +438,7 @@ func TestFacebookProvider_ExchangeCode_And_ConfusedDeputyDefense(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthTokenExchangeFailed) {
+		if !errors.Is(err, autherr.ErrOAuthTokenExchangeFailed) {
 			t.Fatalf("expected ErrOAuthTokenExchangeFailed, got: %v", err)
 		}
 	})
@@ -687,8 +688,8 @@ func TestFacebookProvider_FetchUserInfo_RedactsTransportErrors(t *testing.T) {
 		}
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 		t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 	}
 	if appErr.Message() != "oauth userinfo request failed" {

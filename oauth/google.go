@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // GoogleProvider implements Google OpenID Connect.
@@ -68,7 +68,7 @@ func (p *GoogleProvider) ExchangeCode(ctx context.Context, code, codeVerifier st
 // FetchUserInfo normalizes the Google userinfo response; sub is mandatory.
 func (p *GoogleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
 	if tokens == nil || tokens.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth userinfo request failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", nil)
 	}
 	raw, err := getJSON(ctx, p.client, p.userInfoURL, tokens.AccessToken)
 	if err != nil {
@@ -76,7 +76,7 @@ func (p *GoogleProvider) FetchUserInfo(ctx context.Context, tokens *TokenRespons
 	}
 	sub, _ := raw["sub"].(string)
 	if sub == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
 	}
 	email, _ := raw["email"].(string)
 	verified, _ := raw["email_verified"].(bool)

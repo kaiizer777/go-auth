@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 func TestSetSessionCookie_Flags(t *testing.T) {
@@ -134,7 +134,7 @@ func TestReadSessionCookie_Absent(t *testing.T) {
 		if !errors.Is(err, http.ErrNoCookie) {
 			t.Fatalf("expected http.ErrNoCookie, got %v", err)
 		}
-		if !errors.Is(err, apperrors.ErrSessionNotFound) {
+		if !errors.Is(err, autherr.ErrSessionNotFound) {
 			t.Fatalf("expected ErrSessionNotFound, got %v", err)
 		}
 	})
@@ -152,7 +152,7 @@ func TestReadSessionCookie_Absent(t *testing.T) {
 		if !errors.Is(err, http.ErrNoCookie) {
 			t.Fatalf("expected http.ErrNoCookie, got %v", err)
 		}
-		if !errors.Is(err, apperrors.ErrSessionNotFound) {
+		if !errors.Is(err, autherr.ErrSessionNotFound) {
 			t.Fatalf("expected ErrSessionNotFound, got %v", err)
 		}
 	})
@@ -203,7 +203,7 @@ func TestReadSessionCookie_Invalid(t *testing.T) {
 			if val != "" {
 				t.Fatalf("expected empty value, got %q", val)
 			}
-			if !errors.Is(err, apperrors.ErrSessionInvalid) {
+			if !errors.Is(err, autherr.ErrSessionInvalid) {
 				t.Fatalf("expected ErrSessionInvalid, got %v", err)
 			}
 		})

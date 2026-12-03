@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // GitHubProvider implements GitHub OAuth with hidden-email fallback.
@@ -68,7 +68,7 @@ func (p *GitHubProvider) ExchangeCode(ctx context.Context, code, codeVerifier st
 // when the public email is hidden. Only a primary AND verified address sets EmailVerified.
 func (p *GitHubProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
 	if tokens == nil || tokens.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth userinfo request failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", nil)
 	}
 	user, err := getJSON(ctx, p.client, p.userURL, tokens.AccessToken)
 	if err != nil {
@@ -76,7 +76,7 @@ func (p *GitHubProvider) FetchUserInfo(ctx context.Context, tokens *TokenRespons
 	}
 	id, _ := user["id"].(float64)
 	if id == 0 {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
 	}
 	login, _ := user["login"].(string)
 	name, _ := user["name"].(string)

@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -192,25 +192,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // NotFound writes a standardized 404 NOT_FOUND JSON error response.
 func (h *Handler) NotFound(w http.ResponseWriter, r *http.Request) {
-	errors.WriteJSON(w, errors.New(errors.CodeNotFound, "not found", nil))
+	autherr.WriteJSON(w, autherr.New(autherr.CodeNotFound, "not found", nil))
 }
 
 // MethodNotAllowed writes a standardized 405 METHOD_NOT_ALLOWED JSON error response.
 func (h *Handler) MethodNotAllowed(w http.ResponseWriter, r *http.Request) {
-	errors.WriteJSON(w, errors.New(errors.CodeMethodNotAllowed, "method not allowed", nil))
+	autherr.WriteJSON(w, autherr.New(autherr.CodeMethodNotAllowed, "method not allowed", nil))
 }
 
 // NotFoundHandler returns an http.Handler that writes a 404 NOT_FOUND JSON response.
 func NotFoundHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		errors.WriteJSON(w, errors.New(errors.CodeNotFound, "not found", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeNotFound, "not found", nil))
 	})
 }
 
 // MethodNotAllowedHandler returns an http.Handler that writes a 405 METHOD_NOT_ALLOWED JSON response.
 func MethodNotAllowedHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		errors.WriteJSON(w, errors.New(errors.CodeMethodNotAllowed, "method not allowed", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeMethodNotAllowed, "method not allowed", nil))
 	})
 }
 
@@ -219,11 +219,11 @@ func (h *Handler) registerRoutes() {
 	// Base routes mounted in Phase 1; additional auth routes mount in subsequent phases.
 	h.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if h.store == nil {
-			errors.WriteJSON(w, errors.New(errors.CodeDatabaseUnavailable, "database unavailable", nil))
+			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
 		if err := h.store.Ping(r.Context()); err != nil {
-			errors.WriteJSON(w, errors.New(errors.CodeDatabaseUnavailable, "database unavailable", nil))
+			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

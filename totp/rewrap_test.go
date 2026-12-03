@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 // rotatedKeyring is the post-rotation ring: k2 encrypts, the old hex key stays
@@ -437,7 +437,7 @@ func TestRewrapSecrets_RequiresConfiguredKeys(t *testing.T) {
 
 	store := setupTestStore(t)
 
-	if _, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{}, nil); !errors.Is(err, apperrors.ErrTOTPEncryptionKeyInvalid) {
+	if _, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{}, nil); !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
 		t.Fatalf("RewrapSecrets without a key error = %v, want ErrTOTPEncryptionKeyInvalid", err)
 	}
 }

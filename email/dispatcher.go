@@ -2,13 +2,14 @@ package email
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // Dispatcher defines the email dispatch contract.
@@ -21,7 +22,7 @@ type Dispatcher interface {
 var _ Dispatcher = (*AsyncDispatcher)(nil)
 
 // ErrDispatcherClosed is returned when attempting to dispatch on a closed dispatcher.
-var ErrDispatcherClosed = errors.New(errors.CodeInternalError, "email dispatcher is closed", nil)
+var ErrDispatcherClosed = autherr.New(autherr.CodeInternalError, "email dispatcher is closed", nil)
 
 // emailDispatchSemaphoreSize bounds concurrent async dispatch goroutines.
 const emailDispatchSemaphoreSize = 128
@@ -93,14 +94,14 @@ func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload Veri
 	}
 
 	if containsControl(payload.To) {
-		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "verification", "code", string(errors.CodeInvalidEmail))
+		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "verification", "code", string(autherr.CodeInvalidEmail))
 		return
 	}
 
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "verification", func(c context.Context) error {
 		if d.sendVerification == nil {
-			d.logger.Warn("email hook is nil", "op", "verification", "code", string(errors.CodeEmailHookNil))
+			d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
 			return nil
 		}
 		return d.sendVerification(c, payload)
@@ -118,14 +119,14 @@ func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload Pas
 	}
 
 	if containsControl(payload.To) {
-		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "password_reset", "code", string(errors.CodeInvalidEmail))
+		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "password_reset", "code", string(autherr.CodeInvalidEmail))
 		return
 	}
 
 	payload.URL = BuildResetURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "password_reset", func(c context.Context) error {
 		if d.sendPasswordReset == nil {
-			d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(errors.CodeEmailHookNil))
+			d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
 			return nil
 		}
 		return d.sendPasswordReset(c, payload)
@@ -195,7 +196,7 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			defer func() { <-d.sem }()
 			defer func() {
 				if r := recover(); r != nil {
-					d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(errors.CodeEmailDispatchFailed))
+					d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
 				}
 			}()
 			d.execute(ctx, op, run)
@@ -216,7 +217,7 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(errors.CodeEmailDispatchFailed))
+				d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
 			}
 		}()
 		d.execute(ctx, op, run)
@@ -239,9 +240,9 @@ func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(conte
 	if err == nil {
 		return
 	}
-	code := errors.CodeEmailDispatchFailed
+	code := autherr.CodeEmailDispatchFailed
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(cctx.Err(), context.DeadlineExceeded) {
-		code = errors.CodeEmailDispatchTimeout
+		code = autherr.CodeEmailDispatchTimeout
 	}
 	d.logger.Error("email dispatch failed", "op", op, "code", string(code), "error_type", fmt.Sprintf("%T", err))
 }

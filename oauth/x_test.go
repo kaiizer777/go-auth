@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestXProvider_AuthCodeURL(t *testing.T) {
@@ -85,7 +86,7 @@ func xRetryAfterFor(t *testing.T, p *XProvider, code string) int {
 	if err == nil {
 		t.Fatalf("ExchangeCode(%q) error = nil; want rate limit", code)
 	}
-	if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+	if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 		t.Fatalf("ExchangeCode(%q) error = %v; want ErrOAuthRateLimitExceeded", code, err)
 	}
 	var rle *RateLimitError
@@ -106,7 +107,7 @@ func xRetryAfterFor(t *testing.T, p *XProvider, code string) int {
 func xRetryAfterMissing(t *testing.T, p *XProvider, code string) {
 	t.Helper()
 	_, err := p.ExchangeCode(context.Background(), code, "test-code-verifier")
-	if err == nil || !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+	if err == nil || !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 		t.Fatalf("ExchangeCode(%q) error = %v; want ErrOAuthRateLimitExceeded", code, err)
 	}
 	var rle *RateLimitError
@@ -119,10 +120,10 @@ func xRetryAfterMissing(t *testing.T, p *XProvider, code string) {
 }
 
 // xProviderError asserts err is a provider error and returns it.
-func xProviderError(t *testing.T, err error) *errors.Error {
+func xProviderError(t *testing.T, err error) *autherr.Error {
 	t.Helper()
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 		t.Fatalf("error = %v; want CodeOAuthProviderError", err)
 	}
 	return appErr
@@ -497,7 +498,7 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+		if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 			t.Fatalf("expected ErrOAuthRateLimitExceeded, got %v", err)
 		}
 		retryAfter, ok := RetryAfterFromError(err)
@@ -514,7 +515,7 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+		if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 			t.Fatalf("expected ErrOAuthRateLimitExceeded, got %v", err)
 		}
 		retryAfter, ok := RetryAfterFromError(err)
@@ -528,7 +529,7 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+		if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 			t.Fatalf("expected ErrOAuthRateLimitExceeded, got %v", err)
 		}
 		retryAfter, ok := RetryAfterFromError(err)
@@ -789,8 +790,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 		if appErr.Message() != "oauth provider request failed" {
@@ -809,8 +810,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 		if appErr.Message() != "oauth token exchange failed" {
@@ -833,8 +834,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 			if tok != nil {
 				t.Fatalf("expected nil token on failure, got %+v", tok)
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 				t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 			}
 			if appErr.Message() != "oauth provider request failed" {
@@ -851,8 +852,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected error, got token %+v", tok)
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 	})
@@ -862,8 +863,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 		if appErr.Message() != "oauth provider request failed" {
@@ -879,8 +880,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 	})
@@ -890,8 +891,8 @@ func TestXProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 	})
@@ -1060,7 +1061,7 @@ func TestXProvider_RefreshToken(t *testing.T) {
 
 	t.Run("grant rejection leaks neither the token nor upstream text", func(t *testing.T) {
 		_, err := p.RefreshToken(context.Background(), "revoked-refresh-token")
-		if !errors.Is(err, errors.ErrOAuthGrantRejected) {
+		if !errors.Is(err, autherr.ErrOAuthGrantRejected) {
 			t.Fatalf("error = %v; want ErrOAuthGrantRejected", err)
 		}
 		for _, leak := range []string{"revoked-refresh-token", "revoked upstream detail"} {
@@ -1096,16 +1097,16 @@ func TestXProvider_RefreshToken(t *testing.T) {
 				t.Fatalf("expected nil token on failure, got %+v", tok)
 			}
 			if tc.wantGrant {
-				if !errors.Is(err, errors.ErrOAuthGrantRejected) {
+				if !errors.Is(err, autherr.ErrOAuthGrantRejected) {
 					t.Fatalf("error = %v; want ErrOAuthGrantRejected", err)
 				}
 				return
 			}
-			if errors.Is(err, errors.ErrOAuthGrantRejected) {
+			if errors.Is(err, autherr.ErrOAuthGrantRejected) {
 				t.Fatalf("error = %v; must not be a grant rejection", err)
 			}
 			if tc.wantRateLimit {
-				if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+				if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 					t.Fatalf("error = %v; want ErrOAuthRateLimitExceeded", err)
 				}
 				retryAfter, ok := RetryAfterFromError(err)
@@ -1249,8 +1250,8 @@ func TestXProvider_FetchUserInfo(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for missing id, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 	})
@@ -1260,7 +1261,7 @@ func TestXProvider_FetchUserInfo(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthRateLimitExceeded) {
+		if !errors.Is(err, autherr.ErrOAuthRateLimitExceeded) {
 			t.Fatalf("expected ErrOAuthRateLimitExceeded, got %v", err)
 		}
 		retryAfter, ok := RetryAfterFromError(err)
@@ -1277,8 +1278,8 @@ func TestXProvider_FetchUserInfo(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 		}
 	})

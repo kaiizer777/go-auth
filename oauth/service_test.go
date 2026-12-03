@@ -3,7 +3,7 @@ package oauth
 import (
 	"bytes"
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,10 +18,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -57,7 +57,7 @@ func (f *stubProvider) ExchangeCode(_ context.Context, code, codeVerifier string
 		return nil, f.exchErr
 	}
 	if code == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token exchange failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed", nil)
 	}
 	f.exchanges++
 	f.gotVerifer = codeVerifier
@@ -175,14 +175,14 @@ func initiateLinked(t *testing.T, svc Service, cfg *config.Config, providerID, r
 	return "", nil
 }
 
-func requireCode(t *testing.T, err error, want errors.Code, status int) {
+func requireCode(t *testing.T, err error, want autherr.Code, status int) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected %s; got nil", want)
 	}
-	var appErr *errors.Error
+	var appErr *autherr.Error
 	if !errors.As(err, &appErr) {
-		t.Fatalf("error type = %T; want *errors.Error", err)
+		t.Fatalf("error type = %T; want *autherr.Error", err)
 	}
 	if appErr.Code() != want {
 		t.Fatalf("code = %q; want %q", appErr.Code(), want)
@@ -316,7 +316,7 @@ func TestInitiateFlow(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/discord", nil)
 		_, err := svc.InitiateFlow(rec, req, "discord")
-		requireCode(t, err, errors.CodeOAuthProviderNotFound, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthProviderNotFound, http.StatusNotFound)
 	})
 }
 
@@ -327,7 +327,7 @@ func TestHandleCallbackState(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state+"-tampered", cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state+"-tampered", db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthStateInvalid, http.StatusForbidden)
+		requireCode(t, err, autherr.CodeOAuthStateInvalid, http.StatusForbidden)
 	})
 
 	t.Run("missing cookie rejected with 403", func(t *testing.T) {
@@ -336,7 +336,7 @@ func TestHandleCallbackState(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback", nil)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", "whatever", db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthStateInvalid, http.StatusForbidden)
+		requireCode(t, err, autherr.CodeOAuthStateInvalid, http.StatusForbidden)
 	})
 
 	t.Run("empty code rejected with 400", func(t *testing.T) {
@@ -345,17 +345,17 @@ func TestHandleCallbackState(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthCodeInvalid, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthCodeInvalid, http.StatusBadRequest)
 	})
 
 	t.Run("exchange failure maps to 502", func(t *testing.T) {
 		t.Parallel()
 		_, cfg, stub, svc := setupServiceTest(t, verifiedInfo())
-		stub.exchErr = errors.New(errors.CodeOAuthProviderError, "oauth token exchange failed", nil)
+		stub.exchErr = autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed", nil)
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 	})
 }
 
@@ -371,7 +371,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 0, 0)
 	})
 
@@ -463,7 +463,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -473,7 +473,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -483,7 +483,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -515,7 +515,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -525,7 +525,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -536,7 +536,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -558,7 +558,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 			ProviderID: "microsoft", ProviderUserID: "sub-no-tenant",
 			Email: "jane@example.com", EmailVerified: true,
 		})
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -567,7 +567,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 			ProviderID: "microsoft", ProviderTenantID: strings.Repeat("t", providerTenantMaxLen+1),
 			ProviderUserID: "sub-long-tenant", Email: "jane@example.com", EmailVerified: true,
 		})
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 }
@@ -649,7 +649,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; want none", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 0, 0)
 	})
 
@@ -734,7 +734,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 			t.Fatalf("seed unverified link: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).relinkExisting(context.Background(), "google", "", "sub-unverified-race")
-		if !errors.Is(err, errors.ErrOAuthEmailUnverified) {
+		if !errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 			t.Fatalf("relinkExisting on unverified link for claimed account = %v; want ErrOAuthEmailUnverified", err)
 		}
 		if _, err := database.GetOAuthAccountByID(unverifiedLink.ID); err == nil {
@@ -759,7 +759,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; want none", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 0, 0)
 	})
 }
@@ -780,7 +780,7 @@ func TestMergeGateRejectsUnstorableIdentity(t *testing.T) {
 			t.Fatalf("seed user: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).linkOrCreate(context.Background(), "google", oversized("gate@example.com"), "", nil)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
@@ -793,7 +793,7 @@ func TestMergeGateRejectsUnstorableIdentity(t *testing.T) {
 			t.Fatalf("seed winner: %v", err)
 		}
 		_, _, _, err := rawSvc.(*service).createUserAndLink(context.Background(), "google", oversized("raced-gate@example.com"), nil)
-		requireCode(t, err, errors.CodeOAuthProviderError, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthProviderError, http.StatusBadGateway)
 		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
@@ -884,7 +884,7 @@ func TestHandleCallbackLinking(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+		requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 		if n := database.CountOAuthAccounts(); n != 0 {
 			t.Fatalf("oauth_accounts = %d; want 0", n)
 		}
@@ -954,7 +954,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session issued for %v; want none", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 		// Merge premise (oauth sync): the callback's live-session re-resolution
 		// prunes the dangling pre-created session (missing_user_at_read), so no
 		// session row survives; no session was minted and the provider identity
@@ -967,7 +967,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 		info := &UserInfo{ProviderID: "google", ProviderUserID: "sub-bad-id",
 			Email: "provider-owner@personal.example", EmailVerified: true}
 		_, _, _, err := rawSvc.(*service).linkOrCreate(context.Background(), "google", info, "not-a-uuid", nil)
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -976,11 +976,11 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 		base := rawSvc.(*service).store
 		broken := &failingGetByIDStore{
 			Store: base,
-			users: &failingGetByIDUserStore{UserStore: base.Users(), err: stderrors.New("dial tcp: connection refused")},
+			users: &failingGetByIDUserStore{UserStore: base.Users(), err: errors.New("dial tcp: connection refused")},
 		}
 		svc := NewServiceWithStore(broken, nil, nil, serviceTestConfig()).(*service)
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
 
 	t.Run("nil user from store fails closed", func(t *testing.T) {
@@ -991,7 +991,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 			users: nilUserStore{UserStore: base.Users()},
 		}, nil, nil, serviceTestConfig()).(*service)
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 	})
 
 	t.Run("provider email differing from the active user links to the active user", func(t *testing.T) {
@@ -1067,7 +1067,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; want the link rejected", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+		requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 		requireIdentityRows(t, database, 1, 0, 1)
 	})
 
@@ -1096,7 +1096,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; a caller-set password must not authorize the link", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+		requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 		requireIdentityRows(t, database, 1, 0, 1)
 	})
 
@@ -1167,7 +1167,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v through the explicit link", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+		requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 		requireIdentityRows(t, database, 1, 1, 2)
 		links := database.ListOAuthAccounts()
 		if len(links) != 1 {
@@ -1178,7 +1178,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 			t.Fatalf("surviving link = (%q, verified=%v); want the owner's own unverified google link",
 				link.ProviderUserID, link.Verified)
 		}
-		if _, err := database.OAuthAccounts().GetByProvider(context.Background(), "github", "", "sub-attacker-verified"); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := database.OAuthAccounts().GetByProvider(context.Background(), "github", "", "sub-attacker-verified"); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("refused identity lookup = %v; want ErrNotFound", err)
 		}
 	})
@@ -1270,7 +1270,7 @@ func (g *gatedMissLinkStore) GetByProvider(ctx context.Context, providerID, prov
 	}
 	g.gate.arrived <- struct{}{}
 	<-g.gate.release
-	return nil, errors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (g *gatedMissLinkStore) Create(ctx context.Context, a *db.OAuthAccount) error {
@@ -1291,7 +1291,7 @@ type hideFirstLinkStore struct {
 func (h *hideFirstLinkStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if h.hidden {
 		h.hidden = false
-		return nil, errors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return h.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 }
@@ -1307,7 +1307,7 @@ type hidesEmailUserStore struct {
 
 func (h *hidesEmailUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	if db.NormalizeEmail(email) == h.email && h.hidden.CompareAndSwap(true, false) {
-		return nil, errors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return h.UserStore.GetByEmail(ctx, email)
 }
@@ -1372,7 +1372,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v despite the committed signup", sess.UserID)
 	}
-	requireCode(t, cerr, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, cerr, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 
 	// The signup stays the only holder: no link row carries its address.
 	if links := database.CountOAuthAccounts(); links != 0 {
@@ -1422,7 +1422,7 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; the claim belongs to another account", sess.UserID)
 	}
-	requireCode(t, cerr, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, cerr, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want 0", n)
 	}
@@ -1551,7 +1551,7 @@ func TestRegistrationRefusesAddressClaimedByAnotherLink(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; the address is claimed by another account", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 	if n := database.CountUsers(); n != 1 {
 		t.Fatalf("users = %d; want only the holder", n)
 	}
@@ -1582,7 +1582,7 @@ type createRejectsUser struct {
 
 func (s *createRejectsUser) Create(ctx context.Context, user *db.User) error {
 	if db.NormalizeEmail(user.Email) == s.email {
-		return errors.ErrEmailAlreadyExists
+		return autherr.ErrEmailAlreadyExists
 	}
 	return s.UserStore.Create(ctx, user)
 }
@@ -1624,7 +1624,7 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; the address is claimed by another account", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 	if n := database.CountOAuthAccounts(); n != 0 {
 		t.Fatalf("oauth_accounts = %d; want 0", n)
 	}
@@ -1655,7 +1655,7 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; a verified claim must not be taken over", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 
 	after, aerr := database.Users().GetByID(ctx, squatter.ID)
 	if aerr != nil {
@@ -1693,7 +1693,7 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; an unattested address proves nothing", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+	requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 
 	after, aerr := database.Users().GetByID(ctx, squatter.ID)
 	if aerr != nil {
@@ -1736,7 +1736,7 @@ func TestTakeoverRefusedWithoutProviderAttestation(t *testing.T) {
 	}
 	terr := svc.takeoverUnverifiedAccount(ctx, base, owner,
 		&UserInfo{ProviderID: "google", Email: addr, EmailVerified: false})
-	if !errors.Is(terr, errors.ErrOAuthAccountLinkConflict) {
+	if !errors.Is(terr, autherr.ErrOAuthAccountLinkConflict) {
 		t.Fatalf("takeover = %v; want ErrOAuthAccountLinkConflict", terr)
 	}
 
@@ -1832,7 +1832,7 @@ func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 	}
 	// The last holder is removed.
 	svc.invalidateLink(ctx, second)
-	if _, err := base.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := base.ClaimedEmails().Get(ctx, addr); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("claim survived its last holder, err = %v", err)
 	}
 	// The address is claimable again.
@@ -1892,7 +1892,7 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session issued for %v; want none for the foreign owner", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
+	requireCode(t, err, autherr.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
 	requireIdentityRows(t, database, 2, 1, 1)
 	link, err := database.OAuthAccounts().GetByProvider(ctx, "google", "", "sub-conflict")
 	if err != nil {
@@ -2041,7 +2041,7 @@ func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; the revoked claim must reject the link", sess.UserID)
 	}
-	requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+	requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 	requireIdentityRows(t, database, 1, 0, 1)
 }
 
@@ -2059,7 +2059,7 @@ func TestHandleCallbackNilGuards(t *testing.T) {
 		t.Parallel()
 		_, _, _, svc := setupServiceTest(t, verifiedInfo())
 		_, _, _, err := svc.HandleCallback(context.Background(), httptest.NewRecorder(), nil, "google", "c", "s", db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeValidationError, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeValidationError, http.StatusBadRequest)
 	})
 
 	t.Run("nil writer rejected without panic", func(t *testing.T) {
@@ -2067,7 +2067,7 @@ func TestHandleCallbackNilGuards(t *testing.T) {
 		_, _, _, svc := setupServiceTest(t, verifiedInfo())
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback", nil)
 		_, _, _, err := svc.HandleCallback(req.Context(), nil, req, "google", "c", "s", db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeValidationError, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeValidationError, http.StatusBadRequest)
 	})
 }
 
@@ -2341,7 +2341,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			EmailVerified:  true,
 		}
 		_, _, _, err := svc.(*service).createUserAndLink(ctx, "google", info, nil)
-		if !errors.Is(err, errors.ErrOAuthAccountLinkConflict) {
+		if !errors.Is(err, autherr.ErrOAuthAccountLinkConflict) {
 			t.Fatalf("expected ErrOAuthAccountLinkConflict, got %v", err)
 		}
 	})
@@ -2366,7 +2366,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			EmailVerified:  false,
 		}
 		_, _, _, err := svc.(*service).createUserAndLink(ctx, "facebook", info, nil)
-		if !errors.Is(err, errors.ErrOAuthEmailUnverified) {
+		if !errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 			t.Fatalf("expected ErrOAuthEmailUnverified, got %v", err)
 		}
 		if n := database.CountOAuthAccounts(); n != 0 {
@@ -2496,7 +2496,7 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 						oauth: &interceptOAuthStore{
 							OAuthAccountStore: base.OAuthAccounts(),
 							createFunc: func(ctx context.Context, a *db.OAuthAccount) error {
-								return errors.ErrOAuthAccountAlreadyLinked
+								return autherr.ErrOAuthAccountAlreadyLinked
 							},
 						},
 					}
@@ -2531,11 +2531,11 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if !errors.As(err, &appErr) {
-			t.Fatalf("expected *errors.Error, got %T: %v", err, err)
+			t.Fatalf("expected *autherr.Error, got %T: %v", err, err)
 		}
-		if appErr.Code() != errors.CodeInternalError {
+		if appErr.Code() != autherr.CodeInternalError {
 			t.Fatalf("expected CodeInternalError, got: %v", appErr.Code())
 		}
 		if !strings.Contains(appErr.Message(), "failed to create oauth user") {
@@ -2562,7 +2562,7 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 						users: &interceptUserStore{
 							UserStore: base.Users(),
 							createFunc: func(ctx context.Context, u *db.User) error {
-								return errors.ErrEmailAlreadyExists
+								return autherr.ErrEmailAlreadyExists
 							},
 						},
 					}
@@ -2597,11 +2597,11 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if !errors.As(err, &appErr) {
-			t.Fatalf("expected *errors.Error, got %T: %v", err, err)
+			t.Fatalf("expected *autherr.Error, got %T: %v", err, err)
 		}
-		if appErr.Code() != errors.CodeInternalError {
+		if appErr.Code() != autherr.CodeInternalError {
 			t.Fatalf("expected CodeInternalError, got: %v", appErr.Code())
 		}
 		if !strings.Contains(appErr.Message(), "failed to link oauth account") {
@@ -2640,7 +2640,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		if !errors.Is(err, errors.ErrOAuthEmailRequired) {
+		if !errors.Is(err, autherr.ErrOAuthEmailRequired) {
 			t.Fatalf("expected ErrOAuthEmailRequired, got %v", err)
 		}
 
@@ -2857,7 +2857,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 		rec := httptest.NewRecorder()
 
 		_, _, _, err := msSvc.HandleCallback(context.Background(), rec, req, "microsoft", "code", state, db.SessionTypeCookie)
-		if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+		if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 			t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 		}
 	})
@@ -2906,7 +2906,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 		rec := httptest.NewRecorder()
 
 		sess, _, _, err := msSvc.HandleCallback(context.Background(), rec, req, "microsoft", "code", state, db.SessionTypeCookie)
-		if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+		if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 			t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 		}
 		if sess != nil {
@@ -2964,7 +2964,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 		cbReq.AddCookie(stateCookie)
 		cbReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
 		_, _, _, err = svc.HandleCallback(context.Background(), httptest.NewRecorder(), cbReq, "microsoft", "code-1", state, db.SessionTypeCookie)
-		if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+		if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 			t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 		}
 		if n := database.CountOAuthAccounts(); n != 0 {
@@ -3202,11 +3202,11 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !stderrors.As(err, &appErr) {
-			t.Fatalf("expected *errors.Error, got %T: %v", err, err)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) {
+			t.Fatalf("expected *autherr.Error, got %T: %v", err, err)
 		}
-		if appErr.Code() != errors.CodeInternalError {
+		if appErr.Code() != autherr.CodeInternalError {
 			t.Fatalf("expected CodeInternalError (500), got %s", appErr.Code())
 		}
 	})
@@ -3219,7 +3219,7 @@ type faultyOAuthAccountStore struct {
 
 func (s *faultyOAuthAccountStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if providerUserID == s.errOnUID {
-		return nil, stderrors.New("simulated database failure")
+		return nil, errors.New("simulated database failure")
 	}
 	return s.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 }
@@ -3321,7 +3321,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 		state, cookie := mustInitiate(t, svc, cfg, "facebook")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "facebook", "code-without-email", state, db.SessionTypeCookie)
-		requireCode(t, err, errors.CodeOAuthEmailRequired, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailRequired, http.StatusBadRequest)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 }
@@ -3347,7 +3347,7 @@ func TestProviderLookupCanonicalSlug(t *testing.T) {
 	}
 
 	_, err = inner.providerFor("missing")
-	requireCode(t, err, errors.CodeOAuthProviderNotFound, http.StatusNotFound)
+	requireCode(t, err, autherr.CodeOAuthProviderNotFound, http.StatusNotFound)
 
 	state, cookie := mustInitiate(t, svc, cfg, "Custom-IDP")
 	rec, req := callbackRequest(state, cookie)
@@ -3408,7 +3408,7 @@ func TestCallbackStateReplayAcrossSessions(t *testing.T) {
 
 	rec, req = callbackRequestWithSession(state, cookie, cfg, tokB)
 	_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-	requireCode(t, err, errors.CodeOAuthStateInvalid, http.StatusForbidden)
+	requireCode(t, err, autherr.CodeOAuthStateInvalid, http.StatusForbidden)
 	requireIdentityRows(t, database, 2, 1, 3)
 }
 
@@ -3430,13 +3430,13 @@ func TestResolveLinkUserID(t *testing.T) {
 	}
 
 	t.Run("store failure stays a 500", func(t *testing.T) {
-		svc := newSvc(&failGetSessionSvc{err: errors.New(errors.CodeInternalError, "db down", nil)})
+		svc := newSvc(&failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)})
 		_, err := svc.resolveLinkUserID(sessionRequest())
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
 
 	t.Run("lapsed session degrades to login", func(t *testing.T) {
-		svc := newSvc(&failGetSessionSvc{err: errors.ErrSessionInvalid})
+		svc := newSvc(&failGetSessionSvc{err: autherr.ErrSessionInvalid})
 		uid, err := svc.resolveLinkUserID(sessionRequest())
 		if err != nil || uid != "" {
 			t.Fatalf("resolveLinkUserID = %q, %v; want empty owner and nil error", uid, err)
@@ -3445,11 +3445,11 @@ func TestResolveLinkUserID(t *testing.T) {
 
 	t.Run("missing session service fails closed", func(t *testing.T) {
 		_, err := newSvc(nil).resolveLinkUserID(sessionRequest())
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
 
 	t.Run("nil uuid context owner degrades to login", func(t *testing.T) {
-		svc := newSvc(&failGetSessionSvc{err: errors.ErrSessionInvalid})
+		svc := newSvc(&failGetSessionSvc{err: autherr.ErrSessionInvalid})
 		uid, err := svc.resolveLinkUserID(contextRequest(uuid.Nil))
 		if err != nil || uid != "" {
 			t.Fatalf("resolveLinkUserID(nil uuid) = %q, %v; want empty owner and nil error", uid, err)
@@ -3458,7 +3458,7 @@ func TestResolveLinkUserID(t *testing.T) {
 
 	t.Run("valid uuid context owner resolves", func(t *testing.T) {
 		want := uuid.New()
-		svc := newSvc(&failGetSessionSvc{err: errors.ErrSessionInvalid})
+		svc := newSvc(&failGetSessionSvc{err: autherr.ErrSessionInvalid})
 		uid, err := svc.resolveLinkUserID(contextRequest(want))
 		if err != nil || uid != want.String() {
 			t.Fatalf("resolveLinkUserID = %q, %v; want %q", uid, err, want)
@@ -3466,7 +3466,7 @@ func TestResolveLinkUserID(t *testing.T) {
 	})
 
 	t.Run("empty context owner degrades to login", func(t *testing.T) {
-		svc := newSvc(&failGetSessionSvc{err: errors.ErrSessionInvalid})
+		svc := newSvc(&failGetSessionSvc{err: autherr.ErrSessionInvalid})
 		uid, err := svc.resolveLinkUserID(contextRequest(""))
 		if err != nil || uid != "" {
 			t.Fatalf("resolveLinkUserID(empty) = %q, %v; want empty owner and nil error", uid, err)

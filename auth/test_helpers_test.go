@@ -2,7 +2,7 @@ package auth
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,7 +12,7 @@ import (
 	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
-var errInjectedDB = stderrors.New("injected database error")
+var errInjectedDB = errors.New("injected database error")
 
 func setupTestStore(t testing.TB) *memstore.Store {
 	t.Helper()

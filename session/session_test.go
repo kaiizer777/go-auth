@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
@@ -220,7 +220,7 @@ func TestCreateSession_SessionTypeValidation(t *testing.T) {
 		if sess != nil || rawID != "" {
 			t.Errorf("expected nil sess and empty rawID for %q, got sess=%+v, rawID=%q", it, sess, rawID)
 		}
-		if !errors.Is(err, apperrors.ErrSessionInvalid) {
+		if !errors.Is(err, autherr.ErrSessionInvalid) {
 			t.Errorf("expected ErrSessionInvalid for %q, got %v", it, err)
 		}
 	}
@@ -245,7 +245,7 @@ func TestCreateSession_RejectsStaleCredentialVersion(t *testing.T) {
 	if sess != nil || rawID != "" {
 		t.Fatalf("expected nil sess and empty rawID, got sess=%+v rawID=%q", sess, rawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
@@ -268,7 +268,7 @@ func TestCreateSession_RejectsMissingUser(t *testing.T) {
 	if sess != nil || rawID != "" {
 		t.Fatalf("expected nil sess and empty rawID, got sess=%+v rawID=%q", sess, rawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 	list, err := store.Sessions().ListByUserID(context.Background(), missingID)
@@ -308,11 +308,11 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session for missing user, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
@@ -345,11 +345,11 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 	if newSess != nil || newRawID != "" {
 		t.Fatalf("expected nil sess and empty rawID, got sess=%+v rawID=%q", newSess, newRawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
@@ -381,11 +381,11 @@ func TestRotateSession_CredentialMismatch(t *testing.T) {
 	if newSess != nil || newRawID != "" {
 		t.Fatalf("expected nil sess and empty rawID, got sess=%+v rawID=%q", newSess, newRawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(oldRawID)); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(oldRawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 
@@ -425,11 +425,11 @@ func TestGetSession_CredentialMismatch(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session on version mismatch, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 }
@@ -460,11 +460,11 @@ func TestGetSession_IdleTimeout(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionExpired) {
+	if !errors.Is(err, autherr.ErrSessionExpired) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
@@ -541,11 +541,11 @@ func TestGetSession_AbsoluteTimeout(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionExpired) {
+	if !errors.Is(err, autherr.ErrSessionExpired) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected absolute-expired session to be deleted, got err=%v", err)
 	}
 }
@@ -745,11 +745,11 @@ func TestRawIDValidation_MalformedInputs(t *testing.T) {
 			if sess != nil {
 				t.Errorf("GetSession(%q): expected nil session, got %+v", tc.rawID, sess)
 			}
-			if !errors.Is(err, apperrors.ErrSessionInvalid) {
+			if !errors.Is(err, autherr.ErrSessionInvalid) {
 				t.Errorf("GetSession(%q): expected ErrSessionInvalid, got %v", tc.rawID, err)
 			}
 
-			if err := svc.InvalidateSession(context.Background(), tc.rawID); !errors.Is(err, apperrors.ErrSessionInvalid) {
+			if err := svc.InvalidateSession(context.Background(), tc.rawID); !errors.Is(err, autherr.ErrSessionInvalid) {
 				t.Errorf("InvalidateSession(%q): expected ErrSessionInvalid, got %v", tc.rawID, err)
 			}
 
@@ -757,7 +757,7 @@ func TestRawIDValidation_MalformedInputs(t *testing.T) {
 			if rotSess != nil || newRawID != "" {
 				t.Errorf("RotateSession(%q): expected nil session and empty rawID, got sess=%+v, newRawID=%q", tc.rawID, rotSess, newRawID)
 			}
-			if !errors.Is(err, apperrors.ErrSessionInvalid) {
+			if !errors.Is(err, autherr.ErrSessionInvalid) {
 				t.Errorf("RotateSession(%q): expected ErrSessionInvalid, got %v", tc.rawID, err)
 			}
 		})
@@ -773,7 +773,7 @@ func TestGetSession_UnknownToken(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -798,7 +798,7 @@ func TestInvalidateSession_DeletesRow(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected nil session after invalidation, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -857,7 +857,7 @@ func TestInvalidateAllUserSessions(t *testing.T) {
 
 	for _, token := range tokensA {
 		_, err := svc.GetSession(context.Background(), token)
-		if !errors.Is(err, apperrors.ErrSessionInvalid) {
+		if !errors.Is(err, autherr.ErrSessionInvalid) {
 			t.Fatalf("expected ErrSessionInvalid for invalidated userA session, got %v", err)
 		}
 	}
@@ -905,7 +905,7 @@ func TestRotateSession_Transaction(t *testing.T) {
 	if oldSess != nil {
 		t.Fatalf("expected nil session for oldRawID, got %+v", oldSess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid for oldRawID, got %v", err)
 	}
 
@@ -945,11 +945,11 @@ func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 	if sess != nil || newRawID != "" {
 		t.Fatalf("expected nil session and empty rawID, got sess=%+v, rawID=%q", sess, newRawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionExpired) {
+	if !errors.Is(err, autherr.ErrSessionExpired) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
@@ -1022,11 +1022,11 @@ func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 	if sess != nil || newRawID != "" {
 		t.Fatalf("expected nil session and empty rawID, got sess=%+v, rawID=%q", sess, newRawID)
 	}
-	if !errors.Is(err, apperrors.ErrSessionExpired) {
+	if !errors.Is(err, autherr.ErrSessionExpired) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), row.IDHash); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected expired session to be deleted, got err=%v", err)
 	}
 }
@@ -1040,7 +1040,7 @@ func TestRotateSession_UnknownToken(t *testing.T) {
 	if sess != nil || newRawID != "" {
 		t.Fatalf("expected nil session, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -1068,7 +1068,7 @@ func TestRotateSession_ConcurrentOrDoubleRotate(t *testing.T) {
 	if sess2 != nil || newRawID2 != "" {
 		t.Fatalf("second rotation should fail, got sess=%+v, newRawID=%q", sess2, newRawID2)
 	}
-	if !errors.Is(err2, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err2, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid for double-rotation, got %v", err2)
 	}
 }
@@ -1188,7 +1188,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 		if sess != nil || newRawID != "" {
 			t.Fatalf("expected nil session and empty rawID, got sess=%+v, rawID=%q", sess, newRawID)
 		}
-		if !errors.Is(err, apperrors.ErrSessionExpired) {
+		if !errors.Is(err, autherr.ErrSessionExpired) {
 			t.Fatalf("expected ErrSessionExpired, got %v", err)
 		}
 	})
@@ -1217,7 +1217,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 		if sess != nil || newRawID != "" {
 			t.Fatalf("expected nil session and empty rawID, got sess=%+v, rawID=%q", sess, newRawID)
 		}
-		if !errors.Is(err, apperrors.ErrSessionExpired) {
+		if !errors.Is(err, autherr.ErrSessionExpired) {
 			t.Fatalf("expected ErrSessionExpired, got %v", err)
 		}
 	})
@@ -1426,7 +1426,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("expected escaped stale session rejected, got %+v", sess)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -1441,7 +1441,7 @@ func TestInvalidateAllUserSessions_MissingUserNoOp(t *testing.T) {
 		t.Fatalf("expected no-op success for missing user, got %v", err)
 	}
 
-	if _, err := store.Users().GetByID(context.Background(), missingID); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Users().GetByID(context.Background(), missingID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected no user row created, got err = %v", err)
 	}
 }
@@ -1628,7 +1628,7 @@ func TestRotateSession_HighConcurrencyRace(t *testing.T) {
 			defer mu.Unlock()
 			if rerr == nil {
 				successCount++
-			} else if errors.Is(rerr, apperrors.ErrSessionInvalid) {
+			} else if errors.Is(rerr, autherr.ErrSessionInvalid) {
 				invalidCount++
 			}
 		}()

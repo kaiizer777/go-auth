@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // Registry manages thread-safe registration and dynamic lookup of OAuth providers.
@@ -35,16 +35,16 @@ func NewRegistry() Registry {
 
 func (r *providerRegistry) Register(p Provider) error {
 	if p == nil {
-		return errors.New(errors.CodeInvalidConfig, "cannot register nil oauth provider", nil)
+		return autherr.New(autherr.CodeInvalidConfig, "cannot register nil oauth provider", nil)
 	}
 	id := CanonicalProviderSlug(p.ID())
 	if id == "" {
-		return errors.New(errors.CodeInvalidConfig, "cannot register provider with empty id", nil)
+		return autherr.New(autherr.CodeInvalidConfig, "cannot register provider with empty id", nil)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.providers[id]; exists {
-		return errors.New(errors.CodeInvalidConfig, fmt.Sprintf("oauth provider %q already registered", id), nil)
+		return autherr.New(autherr.CodeInvalidConfig, fmt.Sprintf("oauth provider %q already registered", id), nil)
 	}
 	r.providers[id] = p
 	return nil
@@ -55,7 +55,7 @@ func (r *providerRegistry) Get(providerID string) (Provider, error) {
 	defer r.mu.RUnlock()
 	p, ok := r.providers[CanonicalProviderSlug(providerID)]
 	if !ok {
-		return nil, errors.New(errors.CodeOAuthProviderNotFound, "unsupported or unconfigured oauth provider: "+providerID, nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderNotFound, "unsupported or unconfigured oauth provider: "+providerID, nil)
 	}
 	return p, nil
 }

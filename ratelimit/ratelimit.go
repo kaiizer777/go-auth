@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	apperrors "github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 type windowEntry struct {
@@ -311,5 +311,5 @@ func WriteRateLimitError(w http.ResponseWriter, retryAfter time.Duration) {
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 	}
-	apperrors.WriteHTTP(w, apperrors.ErrRateLimitExceeded)
+	autherr.WriteHTTP(w, autherr.ErrRateLimitExceeded)
 }

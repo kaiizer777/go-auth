@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,7 +25,7 @@ func (p *pingStore) Ping(ctx context.Context) error {
 		return ctx.Err()
 	}
 	if !p.healthy {
-		return stderrors.New("database ping error")
+		return errors.New("database ping error")
 	}
 	return nil
 }

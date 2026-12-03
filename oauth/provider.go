@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // AuthCodeOption specifies query parameters for authorization requests.
@@ -228,7 +228,7 @@ func NewProvider(id string, cfg config.ProviderConfig, oCfg ...*config.OAuthConf
 			Scopes:       cfg.Scopes,
 		}), nil
 	default:
-		return nil, errors.New(errors.CodeOAuthProviderNotFound, "unsupported or deferred oauth provider: "+id, nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderNotFound, "unsupported or deferred oauth provider: "+id, nil)
 	}
 }
 
@@ -362,18 +362,18 @@ func executeJSON[T jsonObjectOrArray](req *http.Request, client *http.Client, fa
 	var out T
 	resp, err := client.Do(req)
 	if err != nil {
-		return out, errors.New(errors.CodeOAuthProviderError, failMsg, err)
+		return out, autherr.New(autherr.CodeOAuthProviderError, failMsg, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, oauthBodyLimit))
-		return out, errors.New(errors.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", resp.StatusCode), nil)
+		return out, autherr.New(autherr.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", resp.StatusCode), nil)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthBodyLimit)).Decode(&out); err != nil {
-		return out, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return out, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 	if out == nil {
-		return out, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
+		return out, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
 	}
 	return out, nil
 }
@@ -384,7 +384,7 @@ func postTokenForm(ctx context.Context, client *http.Client, endpoint, form stri
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form))
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -399,8 +399,8 @@ func postTokenForm(ctx context.Context, client *http.Client, endpoint, form stri
 		if desc, _ := raw["error_description"].(string); desc != "" {
 			detail += ": " + desc
 		}
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token exchange failed",
-			errors.New(errors.CodeOAuthProviderError, detail, nil))
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed",
+			autherr.New(autherr.CodeOAuthProviderError, detail, nil))
 	}
 	return tokenFromRaw(raw), nil
 }
@@ -410,7 +410,7 @@ func postTokenForm(ctx context.Context, client *http.Client, endpoint, form stri
 func userInfoRequest(ctx context.Context, endpoint, accessToken string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth userinfo request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if accessToken != "" {

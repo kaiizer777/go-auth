@@ -1,8 +1,8 @@
-package errors
+package autherr
 
 import (
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -28,12 +28,12 @@ func TestError_Error(t *testing.T) {
 		},
 		{
 			name:     "message with cause",
-			err:      New(CodeDatabaseError, "db query failed", stderrors.New("connection reset")),
+			err:      New(CodeDatabaseError, "db query failed", errors.New("connection reset")),
 			expected: "db query failed: connection reset",
 		},
 		{
 			name:     "cause only without message",
-			err:      New(CodeInternalError, "", stderrors.New("disk full")),
+			err:      New(CodeInternalError, "", errors.New("disk full")),
 			expected: "disk full",
 		},
 		{
@@ -53,7 +53,7 @@ func TestError_Error(t *testing.T) {
 }
 
 func TestError_Unwrap(t *testing.T) {
-	cause := stderrors.New("root cause")
+	cause := errors.New("root cause")
 	err := New(CodeDatabaseError, "wrapper error", cause)
 
 	if got := err.Unwrap(); got != cause {
@@ -67,24 +67,24 @@ func TestError_Unwrap(t *testing.T) {
 }
 
 func TestError_Is(t *testing.T) {
-	root := stderrors.New("base failure")
+	root := errors.New("base failure")
 	err1 := New(CodeInvalidConfig, "bad input", root)
 	err2 := New(CodeInvalidConfig, "bad input", root)
 	errDifferentCode := New(CodeDatabaseError, "bad input", root)
 
-	if !Is(err1, err2) {
+	if !errors.Is(err1, err2) {
 		t.Error("expected err1 to match err2 with identical code, message, and cause")
 	}
-	if Is(err1, errDifferentCode) {
+	if errors.Is(err1, errDifferentCode) {
 		t.Error("expected err1 not to match errDifferentCode")
 	}
-	if !Is(err1, root) {
+	if !errors.Is(err1, root) {
 		t.Error("expected err1 to match root cause via unwrap")
 	}
 	if !err1.Is(root) {
 		t.Error("expected direct err1.Is(root) to match wrapped stdlib error")
 	}
-	unrelated := stderrors.New("unrelated error")
+	unrelated := errors.New("unrelated error")
 	if err1.Is(unrelated) {
 		t.Error("expected err1.Is(unrelated) to be false")
 	}
@@ -92,15 +92,15 @@ func TestError_Is(t *testing.T) {
 	if errNoCause.Is(root) {
 		t.Error("expected errNoCause.Is(root) to be false")
 	}
-	if !Is(ErrDatabaseURLRequired, ErrDatabaseURLRequired) {
+	if !errors.Is(ErrDatabaseURLRequired, ErrDatabaseURLRequired) {
 		t.Error("expected sentinel to match itself")
 	}
 
 	var typedNil *Error
-	if Is(err1, typedNil) {
+	if errors.Is(err1, typedNil) {
 		t.Error("expected non-nil error not to match typed-nil target")
 	}
-	if Is(typedNil, err1) {
+	if errors.Is(typedNil, err1) {
 		t.Error("expected typed-nil error not to match non-nil target")
 	}
 }
@@ -110,7 +110,7 @@ func TestError_As(t *testing.T) {
 	wrapped := New(CodeInternalError, "service layer", orig)
 
 	var target *Error
-	if !As(wrapped, &target) {
+	if !errors.As(wrapped, &target) {
 		t.Fatal("expected As to find *Error")
 	}
 	if target.Code() != CodeInternalError {
@@ -197,7 +197,7 @@ func TestWriteJSON(t *testing.T) {
 
 	t.Run("standard library error defaults to 500 internal error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		err := stderrors.New("unexpected crash")
+		err := errors.New("unexpected crash")
 
 		WriteJSON(rec, err)
 
@@ -219,7 +219,7 @@ func TestWriteJSON(t *testing.T) {
 
 	t.Run("internal error with empty message masks underlying cause", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		err := New(CodeInternalError, "", stderrors.New("pq: password authentication failed"))
+		err := New(CodeInternalError, "", errors.New("pq: password authentication failed"))
 
 		WriteJSON(rec, err)
 
@@ -241,7 +241,7 @@ func TestWriteJSON(t *testing.T) {
 
 	t.Run("internal error with explicit sensitive message is masked", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		err := New(CodeInternalError, "sensitive database credentials leaked", stderrors.New("pq: password authentication failed"))
+		err := New(CodeInternalError, "sensitive database credentials leaked", errors.New("pq: password authentication failed"))
 
 		WriteJSON(rec, err)
 
@@ -339,10 +339,10 @@ func TestWrap(t *testing.T) {
 	})
 
 	t.Run("untyped error uses default code", func(t *testing.T) {
-		cause := stderrors.New("disk failure")
+		cause := errors.New("disk failure")
 		wrapped := Wrap(cause, CodeDatabaseError, "failed to read")
 		var appErr *Error
-		if !As(wrapped, &appErr) {
+		if !errors.As(wrapped, &appErr) {
 			t.Fatalf("expected *Error, got %T", wrapped)
 		}
 		if appErr.Code() != CodeDatabaseError {
@@ -360,13 +360,13 @@ func TestWrap(t *testing.T) {
 		cause := New(CodeDatabaseUnavailable, "db unreachable", nil)
 		wrapped := Wrap(cause, CodeDatabaseError, "outer layer")
 		var appErr *Error
-		if !As(wrapped, &appErr) {
+		if !errors.As(wrapped, &appErr) {
 			t.Fatalf("expected *Error, got %T", wrapped)
 		}
 		if appErr.Code() != CodeDatabaseUnavailable {
 			t.Errorf("got code %s, want %s", appErr.Code(), CodeDatabaseUnavailable)
 		}
-		if !Is(wrapped, cause) {
+		if !errors.Is(wrapped, cause) {
 			t.Errorf("expected wrapped error to match cause via Is")
 		}
 	})
@@ -450,28 +450,28 @@ func TestError_Is_EdgeCases(t *testing.T) {
 		empty2 := &Error{}
 		errWithCode := New(CodeNotFound, "", nil)
 		errWithMsg := New("", "some message", nil)
-		errWithCause := New("", "", stderrors.New("cause"))
+		errWithCause := New("", "", errors.New("cause"))
 
-		if !Is(empty1, empty1) {
+		if !errors.Is(empty1, empty1) {
 			t.Error("expected empty error to match itself by identity")
 		}
-		if Is(empty1, empty2) {
+		if errors.Is(empty1, empty2) {
 			t.Error("expected distinct empty errors not to match")
 		}
-		if Is(errWithCode, empty1) {
+		if errors.Is(errWithCode, empty1) {
 			t.Error("expected error with code not to match empty error")
 		}
-		if Is(errWithMsg, empty1) {
+		if errors.Is(errWithMsg, empty1) {
 			t.Error("expected error with message not to match empty error")
 		}
-		if Is(errWithCause, empty1) {
+		if errors.Is(errWithCause, empty1) {
 			t.Error("expected error with cause not to match empty error")
 		}
 	})
 
 	t.Run("code and message mismatch combinations", func(t *testing.T) {
-		root1 := stderrors.New("cause 1")
-		root2 := stderrors.New("cause 2")
+		root1 := errors.New("cause 1")
+		root2 := errors.New("cause 2")
 
 		errA := New(CodeNotFound, "msg", root1)
 		errB := New(CodeNotFound, "msg", root2)
@@ -531,41 +531,41 @@ func TestError_Is_EdgeCases(t *testing.T) {
 			error
 			meta map[string]string
 		}{
-			error: stderrors.New("map error"),
+			error: errors.New("map error"),
 			meta:  map[string]string{"key": "value"},
 		}
 
-		err := New(CodeInternalError, "wrapper", stderrors.New("other cause"))
+		err := New(CodeInternalError, "wrapper", errors.New("other cause"))
 		// Must not panic under errors.Is
-		if Is(err, mErr) {
+		if errors.Is(err, mErr) {
 			t.Error("expected non-matching non-comparable error not to match")
 		}
 	})
 
 	t.Run("errors.Join traversal in cause", func(t *testing.T) {
 		cause1 := New(CodeNotFound, "user not found", nil)
-		cause2 := stderrors.New("low-level network error")
-		joinedCause := stderrors.Join(cause1, cause2)
+		cause2 := errors.New("low-level network error")
+		joinedCause := errors.Join(cause1, cause2)
 
 		wrapper := Wrap(joinedCause, CodeInternalError, "wrapper failure")
 
 		// Assert wrapper matches cause1 via errors.Is
-		if !Is(wrapper, cause1) {
+		if !errors.Is(wrapper, cause1) {
 			t.Error("expected wrapper to match cause1 within joined cause")
 		}
 		// Assert wrapper matches cause2 via errors.Is
-		if !Is(wrapper, cause2) {
+		if !errors.Is(wrapper, cause2) {
 			t.Error("expected wrapper to match cause2 within joined cause")
 		}
 		// Assert wrapper does not match an unrelated error
-		unrelated := stderrors.New("unrelated error")
-		if Is(wrapper, unrelated) {
+		unrelated := errors.New("unrelated error")
+		if errors.Is(wrapper, unrelated) {
 			t.Error("expected wrapper not to match unrelated error")
 		}
 
 		// Assert errors.As finds *Error inside the joined tree
 		var targetAppErr *Error
-		if !As(wrapper, &targetAppErr) {
+		if !errors.As(wrapper, &targetAppErr) {
 			t.Fatal("expected As to extract *Error from wrapper")
 		}
 		// Wrap preserves the inner *Error's CodeNotFound
@@ -577,18 +577,18 @@ func TestError_Is_EdgeCases(t *testing.T) {
 	t.Run("errors.Join at root containing multiple *Error types", func(t *testing.T) {
 		errA := New(CodeNotFound, "entity A not found", nil)
 		errB := New(CodeInvalidCredentials, "invalid creds", nil)
-		joinedRoot := stderrors.Join(errA, errB)
+		joinedRoot := errors.Join(errA, errB)
 
-		if !Is(joinedRoot, errA) {
+		if !errors.Is(joinedRoot, errA) {
 			t.Error("expected joinedRoot to match errA")
 		}
-		if !Is(joinedRoot, errB) {
+		if !errors.Is(joinedRoot, errB) {
 			t.Error("expected joinedRoot to match errB")
 		}
 
 		// As extracts the first matching *Error
 		var extracted *Error
-		if !As(joinedRoot, &extracted) {
+		if !errors.As(joinedRoot, &extracted) {
 			t.Fatal("expected As to extract *Error from joinedRoot")
 		}
 		if extracted.Code() != CodeNotFound {
@@ -770,7 +770,7 @@ func TestSentinels_Phase3(t *testing.T) {
 			if got := tt.err.HTTPStatus(); got != tt.wantStatus {
 				t.Errorf("HTTPStatus() = %d; want %d", got, tt.wantStatus)
 			}
-			if !Is(tt.err, tt.err) {
+			if !errors.Is(tt.err, tt.err) {
 				t.Error("expected sentinel to match itself via Is")
 			}
 		})
@@ -818,7 +818,7 @@ func TestSentinels_MFAAndOAuth(t *testing.T) {
 }
 
 func TestOAuthTokenSentinels_Distinguishable(t *testing.T) {
-	if Is(ErrOAuthTokenKeyNotFound, ErrOAuthTokenCorrupt) || Is(ErrOAuthTokenCorrupt, ErrOAuthTokenKeyNotFound) {
+	if errors.Is(ErrOAuthTokenKeyNotFound, ErrOAuthTokenCorrupt) || errors.Is(ErrOAuthTokenCorrupt, ErrOAuthTokenKeyNotFound) {
 		t.Fatal("key-not-found and corrupt must stay distinguishable in-process")
 	}
 	if ErrOAuthTokenKeyNotFound.Message() == ErrOAuthTokenCorrupt.Message() {
@@ -835,11 +835,11 @@ func TestOAuthTokenSentinels_Distinguishable(t *testing.T) {
 		ErrOAuthRefreshUnsupported,
 		ErrOAuthGrantRejected,
 	} {
-		if !Is(sentinel, sentinel) {
+		if !errors.Is(sentinel, sentinel) {
 			t.Errorf("%s does not match itself via Is", sentinel.Code())
 		}
 		wrapped := Wrap(sentinel, CodeInternalError, "wrapped")
-		if !Is(wrapped, sentinel) {
+		if !errors.Is(wrapped, sentinel) {
 			t.Errorf("%s does not match through one Wrap layer", sentinel.Code())
 		}
 	}
@@ -848,7 +848,7 @@ func TestOAuthTokenSentinels_Distinguishable(t *testing.T) {
 func TestEmailClaimSentinels_Distinguishable(t *testing.T) {
 	// Both carry CodeEmailAlreadyExists on the wire; in-process the signup and link
 	// paths must still be able to tell a lost claim from a duplicate signup.
-	if Is(ErrEmailClaimed, ErrEmailAlreadyExists) || Is(ErrEmailAlreadyExists, ErrEmailClaimed) {
+	if errors.Is(ErrEmailClaimed, ErrEmailAlreadyExists) || errors.Is(ErrEmailAlreadyExists, ErrEmailClaimed) {
 		t.Fatal("claim and duplicate sentinels must stay distinguishable in-process")
 	}
 	if ErrEmailClaimed.Message() == ErrEmailAlreadyExists.Message() {
@@ -887,7 +887,7 @@ func TestSentinels_Phase7TOTP(t *testing.T) {
 			if got := tt.err.HTTPStatus(); got != tt.wantStatus {
 				t.Errorf("HTTPStatus() = %d; want %d", got, tt.wantStatus)
 			}
-			if !Is(tt.err, tt.err) {
+			if !errors.Is(tt.err, tt.err) {
 				t.Error("expected sentinel to match itself via Is")
 			}
 		})
@@ -906,7 +906,7 @@ func TestWrapOverride(t *testing.T) {
 		wrapped := WrapOverride(orig, CodeInvalidCredentials, "bad credentials")
 
 		var appErr *Error
-		if !As(wrapped, &appErr) {
+		if !errors.As(wrapped, &appErr) {
 			t.Fatal("expected As to find *Error")
 		}
 		if appErr.Code() != CodeInvalidCredentials {
@@ -915,17 +915,17 @@ func TestWrapOverride(t *testing.T) {
 		if appErr.Message() != "bad credentials" {
 			t.Errorf("got message %q; want %q", appErr.Message(), "bad credentials")
 		}
-		if !Is(wrapped, orig) {
+		if !errors.Is(wrapped, orig) {
 			t.Error("expected wrapped error to match original cause via Is")
 		}
 	})
 
 	t.Run("wraps standard error with specified code", func(t *testing.T) {
-		stdErr := stderrors.New("connection failed")
+		stdErr := errors.New("connection failed")
 		wrapped := WrapOverride(stdErr, CodeOAuthProviderError, "provider unreachable")
 
 		var appErr *Error
-		if !As(wrapped, &appErr) {
+		if !errors.As(wrapped, &appErr) {
 			t.Fatal("expected As to find *Error")
 		}
 		if appErr.Code() != CodeOAuthProviderError {
@@ -935,7 +935,7 @@ func TestWrapOverride(t *testing.T) {
 }
 
 func TestSentinelAliasesAndConfigSentinels(t *testing.T) {
-	if !Is(ErrInvalidSession, ErrSessionInvalid) {
+	if !errors.Is(ErrInvalidSession, ErrSessionInvalid) {
 		t.Error("expected ErrInvalidSession to equal ErrSessionInvalid")
 	}
 	if ErrDatabaseURLInvalid.Code() != CodeInvalidConfig {
@@ -954,18 +954,18 @@ func TestStorageSentinels(t *testing.T) {
 		if ErrNotFound.Code() != CodeNotFound {
 			t.Errorf("ErrNotFound.Code() = %q, want %q", ErrNotFound.Code(), CodeNotFound)
 		}
-		if !Is(ErrNotFound, ErrNotFound) {
+		if !errors.Is(ErrNotFound, ErrNotFound) {
 			t.Error("expected ErrNotFound to match itself")
 		}
 		wrappedNew := New(CodeUserNotFound, "user not found", ErrNotFound)
-		if !Is(wrappedNew, ErrNotFound) {
+		if !errors.Is(wrappedNew, ErrNotFound) {
 			t.Error("expected New(..., ErrNotFound) to match ErrNotFound via Is")
 		}
-		if !Is(wrappedNew, ErrUserNotFound) {
+		if !errors.Is(wrappedNew, ErrUserNotFound) {
 			t.Error("expected New(CodeUserNotFound, ...) to still match ErrUserNotFound")
 		}
 		wrappedOverride := WrapOverride(ErrNotFound, CodeUserNotFound, "user missing")
-		if !Is(wrappedOverride, ErrNotFound) {
+		if !errors.Is(wrappedOverride, ErrNotFound) {
 			t.Error("expected WrapOverride(ErrNotFound, ...) to match ErrNotFound via Is")
 		}
 	})
@@ -975,15 +975,15 @@ func TestStorageSentinels(t *testing.T) {
 		if ErrDuplicateKey.Code() != CodeDatabaseError {
 			t.Errorf("ErrDuplicateKey.Code() = %q, want %q", ErrDuplicateKey.Code(), CodeDatabaseError)
 		}
-		if !Is(ErrDuplicateKey, ErrDuplicateKey) {
+		if !errors.Is(ErrDuplicateKey, ErrDuplicateKey) {
 			t.Error("expected ErrDuplicateKey to match itself")
 		}
 		wrappedNew := New(CodeEmailAlreadyExists, "email exists", ErrDuplicateKey)
-		if !Is(wrappedNew, ErrDuplicateKey) {
+		if !errors.Is(wrappedNew, ErrDuplicateKey) {
 			t.Error("expected New(..., ErrDuplicateKey) to match ErrDuplicateKey via Is")
 		}
 		wrappedOverride := WrapOverride(ErrDuplicateKey, CodeEmailAlreadyExists, "conflict")
-		if !Is(wrappedOverride, ErrDuplicateKey) {
+		if !errors.Is(wrappedOverride, ErrDuplicateKey) {
 			t.Error("expected WrapOverride(ErrDuplicateKey, ...) to match ErrDuplicateKey via Is")
 		}
 	})

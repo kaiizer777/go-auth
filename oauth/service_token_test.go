@@ -3,7 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -30,7 +30,7 @@ func TestInitiateFlowRequiresTokenSealer(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
-	if _, err := svc.InitiateFlow(rec, req, "google"); !stderrors.Is(err, errors.ErrOAuthTokenKEKMissing) {
+	if _, err := svc.InitiateFlow(rec, req, "google"); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 		t.Fatalf("InitiateFlow err = %v; want ErrOAuthTokenKEKMissing", err)
 	}
 	for _, c := range rec.Result().Cookies() {
@@ -52,7 +52,7 @@ func TestHandleCallbackRequiresTokenSealer(t *testing.T) {
 
 	rec, req := callbackRequest(state, cookie)
 	_, _, _, err := bare.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
-	if !stderrors.Is(err, errors.ErrOAuthTokenKEKMissing) {
+	if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 		t.Fatalf("HandleCallback err = %v; want ErrOAuthTokenKEKMissing", err)
 	}
 	if stub.exchanges != 0 {
@@ -519,7 +519,7 @@ func TestTokenPersistence(t *testing.T) {
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
 
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -542,7 +542,7 @@ func TestTokenPersistence(t *testing.T) {
 
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), "", tokenTestGrant())
 
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
@@ -566,7 +566,7 @@ func TestTokenPersistence(t *testing.T) {
 						OAuthAccountStore: store.OAuthAccounts(),
 						createFunc: func(_ context.Context, account *db.OAuthAccount) error {
 							abortedID = account.ID
-							return stderrors.New("transient transaction failure")
+							return errors.New("transient transaction failure")
 						},
 					},
 				}

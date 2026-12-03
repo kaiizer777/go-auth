@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,8 +14,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // MicrosoftConsumerTenantGUID is the canonical Microsoft tenant GUID for personal consumer accounts.
@@ -212,7 +213,7 @@ func (p *MicrosoftProvider) fetchTenantGUID(ctx context.Context, domain string) 
 	if err != nil {
 		var statusErr *discoveryStatusError
 		if errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound {
-			return "", errors.New(errors.CodeInvalidConfig,
+			return "", autherr.New(autherr.CodeInvalidConfig,
 				fmt.Sprintf("microsoft tenant domain %q could not be resolved to a tenant id", domain), err)
 		}
 		return "", err
@@ -221,9 +222,9 @@ func (p *MicrosoftProvider) fetchTenantGUID(ctx context.Context, domain string) 
 	if !tenantGUIDPattern.MatchString(guid) {
 		// The issuer is server-controlled: keep it in the cause, never in the
 		// client-visible message.
-		return "", errors.New(errors.CodeInvalidConfig,
+		return "", autherr.New(autherr.CodeInvalidConfig,
 			fmt.Sprintf("microsoft tenant domain %q did not resolve to a tenant id", domain),
-			errors.New(errors.CodeInvalidConfig, "issuer "+doc.Issuer+" is not a tenant GUID", nil))
+			autherr.New(autherr.CodeInvalidConfig, "issuer "+doc.Issuer+" is not a tenant GUID", nil))
 	}
 	return guid, nil
 }
@@ -335,7 +336,7 @@ func (p *MicrosoftProvider) ExchangeCode(ctx context.Context, code, codeVerifier
 // VerifyIDToken cryptographically validates an ID Token against Microsoft's JWKS and extracts claims.
 func (p *MicrosoftProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce string) (*IDTokenClaims, error) {
 	if rawIDToken == "" {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "missing raw id_token", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "missing raw id_token", nil)
 	}
 
 	authority, err := p.tenantAuthority(ctx)
@@ -362,7 +363,7 @@ func (p *MicrosoftProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce
 	// oid and sub are the only stable identity keys; a token carrying neither
 	// would key every such login onto an empty provider_user_id.
 	if claims.OID == "" && claims.Subject == "" {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token missing both oid and sub claims", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token missing both oid and sub claims", nil)
 	}
 
 	switch expVal := rawClaims["exp"].(type) {
@@ -389,23 +390,23 @@ func (p *MicrosoftProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce
 
 	// Audience verification
 	if claims.Audience != p.cfg.ClientID {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, fmt.Sprintf("id_token aud %q does not match configured client_id %q", claims.Audience, p.cfg.ClientID), nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, fmt.Sprintf("id_token aud %q does not match configured client_id %q", claims.Audience, p.cfg.ClientID), nil)
 	}
 
 	// Expiration verification with 1-minute clock skew allowance
 	now := time.Now().Unix()
 	if claims.Expiration <= (now - 60) {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token has expired", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token has expired", nil)
 	}
 
 	// Clock skew upper bound on IssuedAt (cannot be issued > 60s in future)
 	if claims.IssuedAt > (now + 60) {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token issued in the future", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token issued in the future", nil)
 	}
 
 	// Nonce verification if expected nonce is supplied
 	if nonce != "" && claims.Nonce != nonce {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token nonce mismatch", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token nonce mismatch", nil)
 	}
 
 	// Dynamic issuer verification
@@ -437,32 +438,32 @@ func (p *MicrosoftProvider) verifyIssuer(authority, issuer, tenantID string) err
 	case "consumers":
 		expected := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", MicrosoftConsumerTenantGUID)
 		if issuer != expected {
-			return issuerRejection(errors.CodeOAuthIDTokenInvalid, "id_token issuer does not match the consumers authority", issuer, expected)
+			return issuerRejection(autherr.CodeOAuthIDTokenInvalid, "id_token issuer does not match the consumers authority", issuer, expected)
 		}
 		if normalizeTenant(tenantID) != MicrosoftConsumerTenantGUID {
-			return errors.New(errors.CodeOAuthIDTokenInvalid, "consumers authority mode requires the consumer tid", nil)
+			return autherr.New(autherr.CodeOAuthIDTokenInvalid, "consumers authority mode requires the consumer tid", nil)
 		}
 	case "organizations":
 		if tid := normalizeTenant(tenantID); tid == "" || tid == MicrosoftConsumerTenantGUID {
-			return errors.New(errors.CodeOAuthIDTokenInvalid, "organizations authority mode rejects consumer accounts or missing tid", nil)
+			return autherr.New(autherr.CodeOAuthIDTokenInvalid, "organizations authority mode rejects consumer accounts or missing tid", nil)
 		}
 		expected := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tenantID)
 		if issuer != expected {
-			return issuerRejection(errors.CodeOAuthIDTokenInvalid, "id_token issuer does not match the organizations authority", issuer, expected)
+			return issuerRejection(autherr.CodeOAuthIDTokenInvalid, "id_token issuer does not match the organizations authority", issuer, expected)
 		}
 	case "common":
 		if tenantID == "" {
-			return errors.New(errors.CodeOAuthIDTokenInvalid, "common authority mode requires non-empty tid in id_token", nil)
+			return autherr.New(autherr.CodeOAuthIDTokenInvalid, "common authority mode requires non-empty tid in id_token", nil)
 		}
 		expected := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tenantID)
 		if issuer != expected {
-			return issuerRejection(errors.CodeOAuthIDTokenInvalid, "id_token issuer does not match the token tenant", issuer, expected)
+			return issuerRejection(autherr.CodeOAuthIDTokenInvalid, "id_token issuer does not match the token tenant", issuer, expected)
 		}
 	default:
 		// Specific tenant, already resolved to the GUID form Microsoft emits.
 		expected := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", authority)
 		if issuer != expected {
-			return issuerRejection(errors.CodeOAuthTenantInvalid, "id_token issuer does not match the configured tenant", issuer, expected)
+			return issuerRejection(autherr.CodeOAuthTenantInvalid, "id_token issuer does not match the configured tenant", issuer, expected)
 		}
 	}
 
@@ -472,9 +473,9 @@ func (p *MicrosoftProvider) verifyIssuer(authority, issuer, tenantID string) err
 // issuerRejection builds the client-facing issuer rejection with a generic
 // message: the token's issuer and the authority expected for it are server-side
 // facts and ride the cause, which only reaches server-side logs.
-func issuerRejection(code errors.Code, message, issuer, expected string) error {
-	return errors.New(code, message,
-		errors.New(code, fmt.Sprintf("issuer %q does not match expected %q", issuer, expected), nil))
+func issuerRejection(code autherr.Code, message, issuer, expected string) error {
+	return autherr.New(code, message,
+		autherr.New(code, fmt.Sprintf("issuer %q does not match expected %q", issuer, expected), nil))
 }
 
 // isEmailVerified implements Microsoft's "nOauth" anti-takeover verification gate.
@@ -530,7 +531,7 @@ func (p *MicrosoftProvider) isEmailVerified(authority string, rawClaims map[stri
 // FetchUserInfo retrieves user details using IDToken claims or the /userinfo endpoint.
 func (p *MicrosoftProvider) FetchUserInfo(ctx context.Context, token *OAuthToken) (*OAuthUser, error) {
 	if token == nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token is required", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token is required", nil)
 	}
 
 	// Prefer verifying and parsing the IDToken if available
@@ -545,7 +546,7 @@ func (p *MicrosoftProvider) FetchUserInfo(ctx context.Context, token *OAuthToken
 		// authority (and to tid in the multi-tenant modes).
 		tenantID := normalizeTenant(issuerTenant(claims.Issuer))
 		if tenantID == "" {
-			return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token issuer names no tenant", nil)
+			return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token issuer names no tenant", nil)
 		}
 
 		user := &OAuthUser{
@@ -583,7 +584,7 @@ func (p *MicrosoftProvider) FetchUserInfo(ctx context.Context, token *OAuthToken
 
 	// If IDToken is absent, fallback to Microsoft Graph /oidc/userinfo or /me
 	if token.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "token has neither id_token nor access_token", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "token has neither id_token nor access_token", nil)
 	}
 
 	// /oidc/userinfo is unsigned and carries no tid, so the tenant can only come
@@ -604,7 +605,7 @@ func (p *MicrosoftProvider) FetchUserInfo(ctx context.Context, token *OAuthToken
 	sub, _ := raw["sub"].(string)
 	oid, _ := raw["oid"].(string)
 	if sub == "" && oid == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "userinfo returned no subject identifier", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "userinfo returned no subject identifier", nil)
 	}
 
 	email, _ := raw["email"].(string)
@@ -644,7 +645,7 @@ func (p *MicrosoftProvider) userinfoTenant(ctx context.Context) (string, error) 
 	}
 	switch authority {
 	case "common", "organizations":
-		return "", errors.New(errors.CodeInvalidConfig,
+		return "", autherr.New(autherr.CodeInvalidConfig,
 			"microsoft userinfo cannot prove the token tenant without a verified id_token", nil)
 	case "consumers":
 		return MicrosoftConsumerTenantGUID, nil

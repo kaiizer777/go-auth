@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 // Service defines session management operations.
@@ -57,10 +57,10 @@ func generateRawID() (string, error) {
 // validateRawID validates that rawID is exactly a 32-character hexadecimal string.
 func validateRawID(rawID string) error {
 	if len(rawID) != 32 {
-		return apperrors.ErrSessionInvalid
+		return autherr.ErrSessionInvalid
 	}
 	if _, err := hex.DecodeString(rawID); err != nil {
-		return apperrors.ErrSessionInvalid
+		return autherr.ErrSessionInvalid
 	}
 	return nil
 }
@@ -80,12 +80,12 @@ func (s *service) CreateSession(
 	ip, userAgent string,
 ) (*Session, string, error) {
 	if sessionType != db.SessionTypeCookie && sessionType != db.SessionTypeBearer {
-		return nil, "", apperrors.ErrSessionInvalid
+		return nil, "", autherr.ErrSessionInvalid
 	}
 
 	rawID, err := generateRawID()
 	if err != nil {
-		return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to generate session ID", err)
+		return nil, "", autherr.New(autherr.CodeInternalError, "failed to generate session ID", err)
 	}
 
 	now := time.Now().UTC()
@@ -106,27 +106,27 @@ func (s *service) CreateSession(
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		user, uerr := txStore.Users().GetByIDForUpdate(ctx, userID)
 		if uerr != nil {
-			if errors.Is(uerr, apperrors.ErrNotFound) || errors.Is(uerr, apperrors.ErrUserNotFound) {
+			if errors.Is(uerr, autherr.ErrNotFound) || errors.Is(uerr, autherr.ErrUserNotFound) {
 				slog.InfoContext(ctx, "session_invalidated",
 					"user_id", userID.String(),
 					"reason", "missing_user_at_mint",
 				)
-				sessionErr = apperrors.ErrSessionInvalid
+				sessionErr = autherr.ErrSessionInvalid
 				return nil
 			}
-			return apperrors.New(apperrors.CodeInternalError, "failed to query user", uerr)
+			return autherr.New(autherr.CodeInternalError, "failed to query user", uerr)
 		}
 		if user.CredentialVersion != credentialVersion {
 			slog.InfoContext(ctx, "session_invalidated",
 				"user_id", userID.String(),
 				"reason", "stale_credential_version_at_mint",
 			)
-			sessionErr = apperrors.ErrSessionInvalid
+			sessionErr = autherr.ErrSessionInvalid
 			return nil
 		}
 
 		if err := txStore.Sessions().Create(ctx, record); err != nil {
-			return apperrors.New(apperrors.CodeInternalError, "failed to create session", err)
+			return autherr.New(autherr.CodeInternalError, "failed to create session", err)
 		}
 		return nil
 	})
@@ -155,23 +155,23 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 
 	record, err := s.store.Sessions().GetByIDHash(ctx, idHash)
 	if err != nil {
-		if errors.Is(err, apperrors.ErrNotFound) {
-			return nil, apperrors.ErrSessionInvalid
+		if errors.Is(err, autherr.ErrNotFound) {
+			return nil, autherr.ErrSessionInvalid
 		}
-		return nil, apperrors.New(apperrors.CodeInternalError, "failed to query session", err)
+		return nil, autherr.New(autherr.CodeInternalError, "failed to query session", err)
 	}
 
 	user, uerr := s.store.Users().GetByID(ctx, record.UserID)
 	if uerr != nil {
-		if errors.Is(uerr, apperrors.ErrNotFound) {
+		if errors.Is(uerr, autherr.ErrNotFound) {
 			_ = s.store.Sessions().Delete(ctx, record.ID)
 			slog.InfoContext(ctx, "session_invalidated",
 				"user_id", record.UserID.String(),
 				"reason", "missing_user_at_read",
 			)
-			return nil, apperrors.ErrSessionInvalid
+			return nil, autherr.ErrSessionInvalid
 		}
-		return nil, apperrors.New(apperrors.CodeInternalError, "failed to query user", uerr)
+		return nil, autherr.New(autherr.CodeInternalError, "failed to query user", uerr)
 	}
 	if user.CredentialVersion != record.CredentialVersion {
 		_ = s.store.Sessions().Delete(ctx, record.ID)
@@ -179,7 +179,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 			"user_id", record.UserID.String(),
 			"reason", "credential_version_mismatch",
 		)
-		return nil, apperrors.ErrSessionInvalid
+		return nil, autherr.ErrSessionInvalid
 	}
 
 	now := time.Now().UTC()
@@ -188,15 +188,15 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 	if now.After(record.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
 		affected, err := s.store.Sessions().DeleteIfStale(ctx, record.ID, record.LastActiveAt)
 		if err != nil {
-			return nil, apperrors.New(apperrors.CodeInternalError, "failed to delete expired session", err)
+			return nil, autherr.New(autherr.CodeInternalError, "failed to delete expired session", err)
 		}
 		if affected == 0 {
 			reloaded, err := s.store.Sessions().GetByID(ctx, record.ID)
 			if err != nil {
-				if errors.Is(err, apperrors.ErrNotFound) {
-					return nil, apperrors.ErrSessionExpired
+				if errors.Is(err, autherr.ErrNotFound) {
+					return nil, autherr.ErrSessionExpired
 				}
-				return nil, apperrors.New(apperrors.CodeInternalError, "failed to reload session", err)
+				return nil, autherr.New(autherr.CodeInternalError, "failed to reload session", err)
 			}
 			record = reloaded
 			if now.After(record.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
@@ -205,7 +205,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 					"user_id", record.UserID.String(),
 					"reason", "idle_timeout",
 				)
-				return nil, apperrors.ErrSessionExpired
+				return nil, autherr.ErrSessionExpired
 			}
 			if now.After(record.AbsoluteExpiresAt) {
 				_ = s.store.Sessions().Delete(ctx, record.ID)
@@ -213,14 +213,14 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 					"user_id", record.UserID.String(),
 					"reason", "absolute_timeout",
 				)
-				return nil, apperrors.ErrSessionExpired
+				return nil, autherr.ErrSessionExpired
 			}
 		} else {
 			slog.InfoContext(ctx, "session_expired",
 				"user_id", record.UserID.String(),
 				"reason", "idle_timeout",
 			)
-			return nil, apperrors.ErrSessionExpired
+			return nil, autherr.ErrSessionExpired
 		}
 	}
 
@@ -231,7 +231,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 			"user_id", record.UserID.String(),
 			"reason", "absolute_timeout",
 		)
-		return nil, apperrors.ErrSessionExpired
+		return nil, autherr.ErrSessionExpired
 	}
 
 	// Capture record ID and construct domain Session.
@@ -267,7 +267,7 @@ func (s *service) InvalidateSession(ctx context.Context, rawID string) error {
 
 	idHash := hashID(rawID)
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
-		return apperrors.New(apperrors.CodeInternalError, "failed to invalidate session", err)
+		return autherr.New(autherr.CodeInternalError, "failed to invalidate session", err)
 	}
 	return nil
 }
@@ -275,10 +275,10 @@ func (s *service) InvalidateSession(ctx context.Context, rawID string) error {
 func (s *service) InvalidateAllUserSessions(ctx context.Context, userID uuid.UUID) error {
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
 		if _, err := txStore.Users().IncrementCredentialVersion(ctx, userID); err != nil {
-			return apperrors.New(apperrors.CodeInternalError, "failed to bump credential version", err)
+			return autherr.New(autherr.CodeInternalError, "failed to bump credential version", err)
 		}
 		if err := txStore.Sessions().DeleteByUserID(ctx, userID); err != nil {
-			return apperrors.New(apperrors.CodeInternalError, "failed to invalidate all sessions", err)
+			return autherr.New(autherr.CodeInternalError, "failed to invalidate all sessions", err)
 		}
 		return nil
 	})
@@ -301,25 +301,25 @@ func (s *service) RotateSession(
 	oldHash := hashID(oldRawID)
 	oldRecord, err := s.store.Sessions().GetByIDHash(ctx, oldHash)
 	if err != nil {
-		if errors.Is(err, apperrors.ErrNotFound) {
-			return nil, "", apperrors.ErrSessionInvalid
+		if errors.Is(err, autherr.ErrNotFound) {
+			return nil, "", autherr.ErrSessionInvalid
 		}
-		return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to rotate session", err)
+		return nil, "", autherr.New(autherr.CodeInternalError, "failed to rotate session", err)
 	}
 
 	now := time.Now().UTC()
 	if now.After(oldRecord.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
 		affected, err := s.store.Sessions().DeleteIfStaleByIDHash(ctx, oldHash, oldRecord.LastActiveAt)
 		if err != nil {
-			return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to delete expired session", err)
+			return nil, "", autherr.New(autherr.CodeInternalError, "failed to delete expired session", err)
 		}
 		if affected == 0 {
 			reloaded, err := s.store.Sessions().GetByIDHash(ctx, oldHash)
 			if err != nil {
-				if errors.Is(err, apperrors.ErrNotFound) {
-					return nil, "", apperrors.ErrSessionExpired
+				if errors.Is(err, autherr.ErrNotFound) {
+					return nil, "", autherr.ErrSessionExpired
 				}
-				return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to reload session", err)
+				return nil, "", autherr.New(autherr.CodeInternalError, "failed to reload session", err)
 			}
 			oldRecord = reloaded
 			if now.After(oldRecord.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) || now.After(oldRecord.AbsoluteExpiresAt) {
@@ -328,14 +328,14 @@ func (s *service) RotateSession(
 					"user_id", oldRecord.UserID.String(),
 					"reason", "rotate_expired",
 				)
-				return nil, "", apperrors.ErrSessionExpired
+				return nil, "", autherr.ErrSessionExpired
 			}
 		} else {
 			slog.InfoContext(ctx, "session_expired",
 				"user_id", oldRecord.UserID.String(),
 				"reason", "rotate_expired",
 			)
-			return nil, "", apperrors.ErrSessionExpired
+			return nil, "", autherr.ErrSessionExpired
 		}
 	}
 	if now.After(oldRecord.AbsoluteExpiresAt) {
@@ -344,12 +344,12 @@ func (s *service) RotateSession(
 			"user_id", oldRecord.UserID.String(),
 			"reason", "rotate_expired",
 		)
-		return nil, "", apperrors.ErrSessionExpired
+		return nil, "", autherr.ErrSessionExpired
 	}
 
 	rawID, err := generateRawID()
 	if err != nil {
-		return nil, "", apperrors.New(apperrors.CodeInternalError, "failed to generate new session ID", err)
+		return nil, "", autherr.New(autherr.CodeInternalError, "failed to generate new session ID", err)
 	}
 
 	if ip == "" {
@@ -367,16 +367,16 @@ func (s *service) RotateSession(
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		user, uerr := txStore.Users().GetByIDForUpdate(ctx, oldRecord.UserID)
 		if uerr != nil {
-			if errors.Is(uerr, apperrors.ErrNotFound) {
+			if errors.Is(uerr, autherr.ErrNotFound) {
 				_, _ = txStore.Sessions().DeleteByIDHash(ctx, oldHash)
 				slog.InfoContext(ctx, "session_invalidated",
 					"user_id", oldRecord.UserID.String(),
 					"reason", "missing_user_at_rotate",
 				)
-				rotateErr = apperrors.ErrSessionInvalid
+				rotateErr = autherr.ErrSessionInvalid
 				return nil
 			}
-			return apperrors.New(apperrors.CodeInternalError, "failed to query user", uerr)
+			return autherr.New(autherr.CodeInternalError, "failed to query user", uerr)
 		}
 		currentVersion := user.CredentialVersion
 		if currentVersion != oldRecord.CredentialVersion {
@@ -385,16 +385,16 @@ func (s *service) RotateSession(
 				"user_id", oldRecord.UserID.String(),
 				"reason", "credential_version_mismatch",
 			)
-			rotateErr = apperrors.ErrSessionInvalid
+			rotateErr = autherr.ErrSessionInvalid
 			return nil
 		}
 
 		resRows, err := txStore.Sessions().DeleteByIDHash(ctx, oldHash)
 		if err != nil {
-			return apperrors.New(apperrors.CodeInternalError, "failed to rotate session", err)
+			return autherr.New(autherr.CodeInternalError, "failed to rotate session", err)
 		}
 		if resRows == 0 {
-			rotateErr = apperrors.ErrSessionInvalid
+			rotateErr = autherr.ErrSessionInvalid
 			return nil
 		}
 
@@ -404,7 +404,7 @@ func (s *service) RotateSession(
 				"user_id", oldRecord.UserID.String(),
 				"reason", "rotate_expired",
 			)
-			rotateErr = apperrors.ErrSessionExpired
+			rotateErr = autherr.ErrSessionExpired
 			return nil
 		}
 
@@ -422,7 +422,7 @@ func (s *service) RotateSession(
 		}
 
 		if err := txStore.Sessions().Create(ctx, newRecord); err != nil {
-			return apperrors.New(apperrors.CodeInternalError, "failed to create rotated session", err)
+			return autherr.New(autherr.CodeInternalError, "failed to create rotated session", err)
 		}
 		return nil
 	})
@@ -446,7 +446,7 @@ func (s *service) ListSessions(ctx context.Context, userID uuid.UUID) ([]*Sessio
 	// 2. Fetch active sessions with bounded limit, defensively filtering out expired sessions
 	records, err := s.store.Sessions().ListByUserID(ctx, userID)
 	if err != nil {
-		return nil, apperrors.New(apperrors.CodeInternalError, "failed to list sessions", err)
+		return nil, autherr.New(autherr.CodeInternalError, "failed to list sessions", err)
 	}
 
 	sessions := make([]*Session, 0, len(records))
@@ -471,7 +471,7 @@ func (s *service) PurgeExpired(ctx context.Context) (int64, error) {
 	idleCutoff := now.Add(-s.cfg.SessionIdleTimeout)
 	n, err := s.store.Sessions().DeleteExpired(ctx, now, idleCutoff)
 	if err != nil {
-		return 0, apperrors.New(apperrors.CodeInternalError, "failed to purge expired sessions", err)
+		return 0, autherr.New(autherr.CodeInternalError, "failed to purge expired sessions", err)
 	}
 	return n, nil
 }

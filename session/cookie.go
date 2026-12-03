@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 // SetSessionCookie writes the session cookie to the response.
@@ -64,22 +64,22 @@ func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
 }
 
 // ReadSessionCookie extracts the raw session ID from the cookie.
-// Returns apperrors.ErrSessionNotFound (wrapping http.ErrNoCookie) if the cookie is absent or empty.
-// Returns apperrors.ErrSessionInvalid if the cookie value is malformed (not 32 hex characters).
+// Returns autherr.ErrSessionNotFound (wrapping http.ErrNoCookie) if the cookie is absent or empty.
+// Returns autherr.ErrSessionInvalid if the cookie value is malformed (not 32 hex characters).
 func ReadSessionCookie(r *http.Request, cfg *config.Config) (string, error) {
 	c, err := r.Cookie(cfg.SessionCookieName)
 	if err != nil {
-		return "", apperrors.New(apperrors.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)
+		return "", autherr.New(autherr.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)
 	}
 	val := strings.TrimSpace(c.Value)
 	if val == "" {
-		return "", apperrors.New(apperrors.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)
+		return "", autherr.New(autherr.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)
 	}
 	if len(val) != 32 {
-		return "", apperrors.ErrSessionInvalid
+		return "", autherr.ErrSessionInvalid
 	}
 	if _, err := hex.DecodeString(val); err != nil {
-		return "", apperrors.ErrSessionInvalid
+		return "", autherr.ErrSessionInvalid
 	}
 	return strings.ToLower(val), nil
 }

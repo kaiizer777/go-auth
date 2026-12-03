@@ -2,12 +2,13 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // TestService_VerifyEmail_DBErrors covers DB error on lookup, user update error,
@@ -32,8 +33,8 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error on token lookup failure, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("expected CodeDatabaseError, got %v", err)
 		}
 	})
@@ -62,8 +63,8 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error when user email_verified update fails, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("expected CodeDatabaseError, got %v", err)
 		}
 	})
@@ -96,8 +97,8 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected CodeInvalidToken on replay, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken, got %v", err)
 		}
 	})

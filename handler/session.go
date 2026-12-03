@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -59,7 +59,7 @@ func toWireResponse(s *session.Session) sessionWireResponse {
 func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFromContext(r.Context())
 	if sess == nil {
-		apperrors.WriteHTTP(w, apperrors.ErrSessionNotFound)
+		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -75,7 +75,7 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 	if h.sessionSvc != nil && rawID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), rawID); err != nil {
-			apperrors.WriteHTTP(w, err)
+			autherr.WriteHTTP(w, err)
 			return
 		}
 	}
@@ -97,19 +97,19 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
-		apperrors.WriteHTTP(w, apperrors.ErrSessionNotFound)
+		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
 	currentSess := sessionFromContext(r.Context())
 
 	if h.sessionSvc == nil {
-		apperrors.WriteHTTP(w, apperrors.New(apperrors.CodeInternalError, "session service unconfigured", nil))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 		return
 	}
 
 	sessions, err := h.sessionSvc.ListSessions(r.Context(), userID)
 	if err != nil {
-		apperrors.WriteHTTP(w, err)
+		autherr.WriteHTTP(w, err)
 		return
 	}
 
@@ -142,14 +142,14 @@ func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Request) {
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
-		apperrors.WriteHTTP(w, apperrors.ErrSessionNotFound)
+		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
 	ip := realIP(r)
 
 	if h.sessionSvc != nil {
 		if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
-			apperrors.WriteHTTP(w, err)
+			autherr.WriteHTTP(w, err)
 			return
 		}
 	}
@@ -171,12 +171,12 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 	oldRawID := rawIDFromContext(r.Context())
 	if oldRawID == "" {
-		apperrors.WriteHTTP(w, apperrors.ErrSessionNotFound)
+		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
 
 	if h.sessionSvc == nil {
-		apperrors.WriteHTTP(w, apperrors.New(apperrors.CodeInternalError, "session service unconfigured", nil))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 		return
 	}
 
@@ -185,7 +185,7 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 
 	newSess, newRawID, err := h.sessionSvc.RotateSession(r.Context(), oldRawID, ip, ua)
 	if err != nil {
-		apperrors.WriteHTTP(w, err)
+		autherr.WriteHTTP(w, err)
 		return
 	}
 

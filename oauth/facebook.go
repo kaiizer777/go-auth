@@ -6,14 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // FacebookProvider implements OAuth 2.0 authentication for Meta Facebook Graph API v19.0+.
@@ -75,7 +76,7 @@ func NewFacebookProvider(cfg config.FacebookConfig, opts ...FacebookOption) *Fac
 // defaulting an empty GraphVersion to "v19.0".
 //
 // An invalid version yields a nil provider and an error wrapping
-// errors.ErrOAuthGraphVersionInvalid that names the rejected value.
+// autherr.ErrOAuthGraphVersionInvalid that names the rejected value.
 func NewFacebookProviderChecked(cfg config.FacebookConfig, opts ...FacebookOption) (*FacebookProvider, error) {
 	if cfg.GraphVersion == "" {
 		cfg.GraphVersion = "v19.0"
@@ -163,20 +164,20 @@ func (p *FacebookProvider) debugToken(ctx context.Context, userToken string) err
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.debugURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return errors.ErrOAuthTokenExchangeFailed
+		return autherr.ErrOAuthTokenExchangeFailed
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return errors.ErrOAuthTokenExchangeFailed
+		return autherr.ErrOAuthTokenExchangeFailed
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, oauthBodyLimit))
-		return errors.ErrOAuthTokenExchangeFailed
+		return autherr.ErrOAuthTokenExchangeFailed
 	}
 
 	var debugResp struct {
@@ -186,11 +187,11 @@ func (p *FacebookProvider) debugToken(ctx context.Context, userToken string) err
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthBodyLimit)).Decode(&debugResp); err != nil {
-		return errors.ErrOAuthTokenExchangeFailed
+		return autherr.ErrOAuthTokenExchangeFailed
 	}
 
 	if !debugResp.Data.IsValid || debugResp.Data.AppID != p.cfg.AppID {
-		return errors.ErrOAuthTokenExchangeFailed
+		return autherr.ErrOAuthTokenExchangeFailed
 	}
 
 	return nil
@@ -222,14 +223,14 @@ func (p *FacebookProvider) ExchangeCode(ctx context.Context, code, codeVerifier 
 // FetchUserInfo retrieves and normalizes user profile information via /me with appsecret_proof.
 func (p *FacebookProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "access token required", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "access token required", nil)
 	}
 
 	proof := GenerateAppSecretProof(tokens.AccessToken, p.cfg.AppSecret)
 
 	u, err := url.Parse(p.userInfoURL)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "invalid userinfo url", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "invalid userinfo url", err)
 	}
 	q := u.Query()
 	q.Set("fields", "id,name,email,picture.width(200).height(200)")
@@ -251,7 +252,7 @@ func (p *FacebookProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken
 
 	id, _ := raw["id"].(string)
 	if strings.TrimSpace(id) == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "facebook user id missing", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "facebook user id missing", nil)
 	}
 
 	name, _ := raw["name"].(string)
@@ -293,9 +294,9 @@ func redactUserInfoError(err error) error {
 		return err
 	}
 
-	code := errors.CodeOAuthProviderError
+	code := autherr.CodeOAuthProviderError
 	message := "oauth userinfo request failed"
-	var appErr *errors.Error
+	var appErr *autherr.Error
 	if errors.As(err, &appErr) {
 		if appErr.Code() != "" {
 			code = appErr.Code()
@@ -304,5 +305,5 @@ func redactUserInfoError(err error) error {
 			message = appErr.Message()
 		}
 	}
-	return errors.New(code, message, nil)
+	return autherr.New(code, message, nil)
 }

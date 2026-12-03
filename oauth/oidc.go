@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 const (
@@ -152,7 +152,7 @@ func (m *JWKSManager) GetKey(ctx context.Context, kid string) (JWKSKey, error) {
 // errUnknownKid is an authentication failure: the token names a kid the
 // provider's current signing set does not contain.
 func errUnknownKid(kid string) error {
-	return errors.New(errors.CodeOAuthIDTokenInvalid, fmt.Sprintf("signing key with kid %q not found in jwks", kid), nil)
+	return autherr.New(autherr.CodeOAuthIDTokenInvalid, fmt.Sprintf("signing key with kid %q not found in jwks", kid), nil)
 }
 
 // resolveRefreshFailure classifies a failed flight. The committed set decides the
@@ -250,24 +250,24 @@ func (m *JWKSManager) refresh(ctx context.Context) error {
 
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, m.jwksURL, nil)
 	if err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth jwks request failed", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth jwks request failed", err)
 	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth jwks fetch failed", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth jwks fetch failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, oauthBodyLimit))
-		return errors.New(errors.CodeOAuthProviderError, fmt.Sprintf("oauth provider jwks responded with status %d", resp.StatusCode), nil)
+		return autherr.New(autherr.CodeOAuthProviderError, fmt.Sprintf("oauth provider jwks responded with status %d", resp.StatusCode), nil)
 	}
 
 	var doc JWKDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthBodyLimit)).Decode(&doc); err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid jwks response", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid jwks response", err)
 	}
 
 	parsedKeys := make(map[string]JWKSKey, len(doc.Keys))
@@ -285,7 +285,7 @@ func (m *JWKSManager) refresh(ctx context.Context) error {
 	}
 
 	if len(parsedKeys) == 0 {
-		return errors.New(errors.CodeOAuthProviderError, "oauth provider returned jwks with no valid rsa keys", nil)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned jwks with no valid rsa keys", nil)
 	}
 
 	m.mu.Lock()
@@ -347,28 +347,28 @@ func FetchOIDCDiscovery(ctx context.Context, client *http.Client, discoveryURL s
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "failed to build oidc discovery request", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "failed to build oidc discovery request", err)
 	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oidc discovery request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oidc discovery request failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, oauthBodyLimit))
-		return nil, errors.New(errors.CodeOAuthProviderError, "oidc discovery request failed",
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oidc discovery request failed",
 			&discoveryStatusError{status: resp.StatusCode})
 	}
 
 	var disc OIDCDiscovery
 	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthBodyLimit)).Decode(&disc); err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "invalid oidc discovery response", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "invalid oidc discovery response", err)
 	}
 	if disc.AuthorizationEndpoint == "" || disc.TokenEndpoint == "" || disc.JWKSURI == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oidc discovery document missing required endpoints", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oidc discovery document missing required endpoints", nil)
 	}
 	if err := validateDiscoveryDocument(discoveryURL, &disc); err != nil {
 		return nil, err
@@ -382,24 +382,24 @@ func FetchOIDCDiscovery(ctx context.Context, client *http.Client, discoveryURL s
 func validateDiscoveryDocument(discoveryURL string, disc *OIDCDiscovery) error {
 	du, err := url.Parse(discoveryURL)
 	if err != nil || du.Scheme == "" || du.Host == "" {
-		return errors.New(errors.CodeOAuthProviderError, "invalid oidc discovery url", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "invalid oidc discovery url", err)
 	}
 	if disc.Issuer == "" {
-		return errors.New(errors.CodeOAuthProviderError, "oidc discovery document missing issuer", nil)
+		return autherr.New(autherr.CodeOAuthProviderError, "oidc discovery document missing issuer", nil)
 	}
 	iss, err := url.Parse(disc.Issuer)
 	if err != nil || iss.Scheme == "" || iss.Host == "" {
-		return errors.New(errors.CodeOAuthProviderError, "oidc discovery document has invalid issuer", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oidc discovery document has invalid issuer", err)
 	}
 	if !strings.EqualFold(iss.Scheme, du.Scheme) || !strings.EqualFold(iss.Host, du.Host) {
-		return errors.New(errors.CodeOAuthProviderError, "oidc discovery issuer does not match discovery url origin", nil)
+		return autherr.New(autherr.CodeOAuthProviderError, "oidc discovery issuer does not match discovery url origin", nil)
 	}
 	ju, err := url.Parse(disc.JWKSURI)
 	if err != nil || ju.Scheme == "" || ju.Host == "" {
-		return errors.New(errors.CodeOAuthProviderError, "oidc discovery document has invalid jwks_uri", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oidc discovery document has invalid jwks_uri", err)
 	}
 	if ju.Scheme != "https" && !isLoopbackHTTP(ju) {
-		return errors.New(errors.CodeOAuthProviderError, "oidc discovery jwks_uri must use https", nil)
+		return autherr.New(autherr.CodeOAuthProviderError, "oidc discovery jwks_uri must use https", nil)
 	}
 	return nil
 }
@@ -422,25 +422,25 @@ func isLoopbackHTTP(u *url.URL) bool {
 func VerifyRS256JWT(ctx context.Context, rawJWT string, keyRetriever JWKSKeyRetriever) (map[string]any, error) {
 	parts := strings.Split(rawJWT, ".")
 	if len(parts) != 3 {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "malformed jwt token structure", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "malformed jwt token structure", nil)
 	}
 
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "invalid jwt header encoding", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "invalid jwt header encoding", err)
 	}
 	var header struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if err := json.Unmarshal(headerBytes, &header); err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "invalid jwt header json", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "invalid jwt header json", err)
 	}
 	if header.Alg != "RS256" {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, fmt.Sprintf("unsupported jwt alg %q, expected RS256", header.Alg), nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, fmt.Sprintf("unsupported jwt alg %q, expected RS256", header.Alg), nil)
 	}
 	if header.Kid == "" {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "jwt header missing kid", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "jwt header missing kid", nil)
 	}
 
 	pubKey, err := keyRetriever.GetKey(ctx, header.Kid)
@@ -448,27 +448,27 @@ func VerifyRS256JWT(ctx context.Context, rawJWT string, keyRetriever JWKSKeyRetr
 		return nil, err
 	}
 	if pubKey.Key == nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, fmt.Sprintf("signing key with kid %q has no key material", header.Kid), nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, fmt.Sprintf("signing key with kid %q has no key material", header.Kid), nil)
 	}
 
 	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "invalid jwt signature encoding", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "invalid jwt signature encoding", err)
 	}
 
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if err := rsa.VerifyPKCS1v15(pubKey.Key, crypto.SHA256, digest[:], sigBytes); err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "jwt signature verification failed", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "jwt signature verification failed", err)
 	}
 
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "invalid jwt payload encoding", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "invalid jwt payload encoding", err)
 	}
 
 	var claims map[string]any
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "invalid jwt payload json", err)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "invalid jwt payload json", err)
 	}
 
 	if err := verifyKeyIssuer(pubKey, claims); err != nil {
@@ -510,7 +510,7 @@ func verifyKeyIssuer(key JWKSKey, claims map[string]any) error {
 
 	iss, _ := claims["iss"].(string)
 	if iss != expected {
-		return issuerRejection(errors.CodeOAuthIDTokenInvalid, "id_token issuer does not match the signing key issuer", iss, expected)
+		return issuerRejection(autherr.CodeOAuthIDTokenInvalid, "id_token issuer does not match the signing key issuer", iss, expected)
 	}
 	return nil
 }

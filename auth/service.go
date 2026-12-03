@@ -4,16 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // Service defines the business operations for core user authentication.
@@ -48,10 +49,10 @@ type authService struct {
 // NewWithStore constructs a new concrete auth Service using an abstract db.Store.
 func NewWithStore(cfg config.Config, store db.Store, hooks email.Hooks) (Service, error) {
 	if err := cfg.Validate(); err != nil {
-		return nil, errors.Wrap(err, errors.CodeInvalidConfig, "invalid config")
+		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
 	if store == nil {
-		return nil, errors.New(errors.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
 	hashParams := crypto.HashParams{
@@ -64,7 +65,7 @@ func NewWithStore(cfg config.Config, store db.Store, hooks email.Hooks) (Service
 
 	dummyHash, err := crypto.GenerateDummyHash(hashParams)
 	if err != nil {
-		return nil, errors.Wrap(err, errors.CodeInternalError, "failed to generate dummy hash")
+		return nil, autherr.Wrap(err, autherr.CodeInternalError, "failed to generate dummy hash")
 	}
 
 	return &authService{
@@ -112,11 +113,11 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 			if !existing.EmailVerified {
 				passwordHash, herr := crypto.HashPassword(req.Password, s.hashParams)
 				if herr != nil {
-					return nil, "", errors.Wrap(herr, errors.CodeInternalError, "failed to hash password")
+					return nil, "", autherr.Wrap(herr, autherr.CodeInternalError, "failed to hash password")
 				}
 				rawToken, tokenHash, gerr := crypto.GenerateToken()
 				if gerr != nil {
-					return nil, "", errors.Wrap(gerr, errors.CodeInternalError, "failed to generate verification token")
+					return nil, "", autherr.Wrap(gerr, autherr.CodeInternalError, "failed to generate verification token")
 				}
 				now := time.Now().UTC()
 				var updated bool
@@ -155,7 +156,7 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 					updated = true
 					return nil
 				}); terr != nil {
-					return nil, "", errors.Wrap(terr, errors.CodeDatabaseError, "failed to update unverified account")
+					return nil, "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to update unverified account")
 				}
 				if updated {
 					s.dispatchVerificationEmail(ctx, existing.Email, rawToken)
@@ -168,18 +169,18 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
 		return nil, "", nil
 	}
-	if err != nil && !errors.Is(err, errors.ErrNotFound) {
-		return nil, "", errors.Wrap(err, errors.CodeDatabaseError, "failed to query user")
+	if err != nil && !errors.Is(err, autherr.ErrNotFound) {
+		return nil, "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
 	}
 
 	passwordHash, err := crypto.HashPassword(req.Password, s.hashParams)
 	if err != nil {
-		return nil, "", errors.Wrap(err, errors.CodeInternalError, "failed to hash password")
+		return nil, "", autherr.Wrap(err, autherr.CodeInternalError, "failed to hash password")
 	}
 
 	rawToken, tokenHash, err := crypto.GenerateToken()
 	if err != nil {
-		return nil, "", errors.Wrap(err, errors.CodeInternalError, "failed to generate verification token")
+		return nil, "", autherr.Wrap(err, autherr.CodeInternalError, "failed to generate verification token")
 	}
 
 	user := db.User{
@@ -215,13 +216,13 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		// signup and must stay silent. It is decided here, unconditionally: the
 		// re-query below only recognises a loser that has a users row, and a claim
 		// held by another account's link has none.
-		if errors.Is(err, errors.ErrEmailClaimed) {
+		if errors.Is(err, autherr.ErrEmailClaimed) {
 			_, _ = crypto.HashPassword(req.Password, s.hashParams)
 			return nil, "", nil
 		}
 		// An address the claim key cannot represent is a request error, not a
 		// database failure.
-		if errors.Is(err, errors.ErrInvalidEmail) {
+		if errors.Is(err, autherr.ErrInvalidEmail) {
 			return nil, "", err
 		}
 		if existingUser, queryErr := s.store.Users().GetByEmail(ctx, req.Email); queryErr == nil && existingUser != nil {
@@ -229,7 +230,7 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 			_, _ = crypto.HashPassword(req.Password, s.hashParams)
 			return nil, "", nil
 		}
-		return nil, "", errors.Wrap(err, errors.CodeDatabaseError, "failed to create user")
+		return nil, "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
 	}
 
 	s.dispatchVerificationEmail(ctx, user.Email, rawToken)
@@ -245,11 +246,11 @@ func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.User,
 
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err != nil {
-		if errors.Is(err, errors.ErrNotFound) {
+		if errors.Is(err, autherr.ErrNotFound) {
 			_, _ = crypto.VerifyPassword(req.Password, s.dummyHash)
-			return nil, errors.ErrInvalidCredentials
+			return nil, autherr.ErrInvalidCredentials
 		}
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to query user")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
 	}
 
 	match, err := crypto.VerifyPassword(req.Password, user.PasswordHash)
@@ -259,11 +260,11 @@ func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.User,
 			// work so login timing never reveals the account has no password.
 			_, _ = crypto.VerifyPassword(req.Password, s.dummyHash)
 		}
-		return nil, errors.ErrInvalidCredentials
+		return nil, autherr.ErrInvalidCredentials
 	}
 
 	if s.cfg.RequireEmailVerification && !user.EmailVerified {
-		return nil, errors.ErrEmailNotVerified
+		return nil, autherr.ErrEmailNotVerified
 	}
 
 	return user, nil
@@ -277,7 +278,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 	sum := sha256.Sum256([]byte(sessionID))
 	idHash := hex.EncodeToString(sum[:])
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
-		return errors.Wrap(err, errors.CodeDatabaseError, "failed to delete session")
+		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to delete session")
 	}
 	return nil
 }
@@ -293,7 +294,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 
 	tokenHash, err := crypto.HashToken(req.Token)
 	if err != nil {
-		return nil, errors.ErrInvalidToken
+		return nil, autherr.ErrInvalidToken
 	}
 
 	var isExpired bool
@@ -301,10 +302,10 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		tok, err := txStore.VerificationTokens().GetByTokenHash(ctx, tokenHash[:])
 		if err != nil {
-			if errors.Is(err, errors.ErrNotFound) {
-				return errors.ErrInvalidToken
+			if errors.Is(err, autherr.ErrNotFound) {
+				return autherr.ErrInvalidToken
 			}
-			return errors.Wrap(err, errors.CodeDatabaseError, "failed to query verification token")
+			return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query verification token")
 		}
 
 		if time.Now().UTC().After(tok.ExpiresAt) {
@@ -318,7 +319,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 			return err
 		}
 		if owner == nil {
-			return errors.ErrUserNotFound
+			return autherr.ErrUserNotFound
 		}
 
 		rows, err := txStore.VerificationTokens().Delete(ctx, tokenHash[:])
@@ -326,7 +327,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 			return err
 		}
 		if rows == 0 {
-			return errors.ErrInvalidToken
+			return autherr.ErrInvalidToken
 		}
 
 		if err := txStore.Users().SetEmailVerified(ctx, tok.UserID, true); err != nil {
@@ -358,22 +359,22 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 		return nil
 	})
 	if err != nil {
-		var appErr *errors.Error
-		if errors.As(err, &appErr) && (appErr.Code() == errors.CodeInvalidToken || appErr.Code() == errors.CodeTokenExpired) {
+		var appErr *autherr.Error
+		if errors.As(err, &appErr) && (appErr.Code() == autherr.CodeInvalidToken || appErr.Code() == autherr.CodeTokenExpired) {
 			return nil, err
 		}
-		if errors.Is(err, errors.ErrEmailClaimed) {
-			return nil, errors.ErrEmailClaimed
+		if errors.Is(err, autherr.ErrEmailClaimed) {
+			return nil, autherr.ErrEmailClaimed
 		}
 		// A stored address that stopped being claimable (a legacy row) is a data
 		// problem the caller can see, not a database outage.
-		if errors.Is(err, errors.ErrInvalidEmail) {
+		if errors.Is(err, autherr.ErrInvalidEmail) {
 			return nil, err
 		}
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to verify email")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to verify email")
 	}
 	if isExpired {
-		return nil, errors.ErrTokenExpired
+		return nil, autherr.ErrTokenExpired
 	}
 
 	return &verifiedUser, nil
@@ -388,14 +389,14 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err != nil {
-		if errors.Is(err, errors.ErrNotFound) {
+		if errors.Is(err, autherr.ErrNotFound) {
 			_, _, _ = crypto.GenerateToken()
 			// Anti-enumeration timing parity: perform a simulated DB query to equalize latency with found branch
 			var dummyToken []byte
 			_, _ = s.store.PasswordResetTokens().GetByTokenHash(ctx, dummyToken)
 			return "", nil
 		}
-		return "", errors.Wrap(err, errors.CodeDatabaseError, "failed to query user")
+		return "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
 	}
 
 	var rawToken string
@@ -411,7 +412,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 		tok, tokenHash, gerr := crypto.GenerateToken()
 		if gerr != nil {
-			return errors.Wrap(gerr, errors.CodeInternalError, "failed to generate password reset token")
+			return autherr.Wrap(gerr, autherr.CodeInternalError, "failed to generate password reset token")
 		}
 		rawToken = tok
 
@@ -425,7 +426,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 		return txStore.PasswordResetTokens().Create(ctx, &resetToken)
 	}); terr != nil {
-		return "", errors.Wrap(terr, errors.CodeDatabaseError, "failed to create password reset token")
+		return "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
 	}
 
 	s.dispatchPasswordResetEmail(ctx, user.Email, rawToken)
@@ -445,27 +446,27 @@ func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetCon
 
 	tokenHash, err := crypto.HashToken(req.Token)
 	if err != nil {
-		return nil, errors.ErrInvalidToken
+		return nil, autherr.ErrInvalidToken
 	}
 
 	// Cheap existence/expiry gate before the expensive Argon2id hash: unknown
 	// or expired tokens must not trigger a ~64MiB hashing operation.
 	tok, err := s.store.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
 	if err != nil {
-		if errors.Is(err, errors.ErrNotFound) {
-			return nil, errors.ErrInvalidToken
+		if errors.Is(err, autherr.ErrNotFound) {
+			return nil, autherr.ErrInvalidToken
 		}
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to query password reset token")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query password reset token")
 	}
 
 	if time.Now().UTC().After(tok.ExpiresAt) {
 		_, _ = s.store.PasswordResetTokens().Delete(ctx, tokenHash[:])
-		return nil, errors.ErrTokenExpired
+		return nil, autherr.ErrTokenExpired
 	}
 
 	newHash, err := crypto.HashPassword(req.NewPassword, s.hashParams)
 	if err != nil {
-		return nil, errors.Wrap(err, errors.CodeInternalError, "failed to hash password")
+		return nil, autherr.Wrap(err, autherr.CodeInternalError, "failed to hash password")
 	}
 
 	var resetUser db.User
@@ -481,9 +482,9 @@ func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetCon
 		if !consumed {
 			if countTok, _ := txStore.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:]); countTok != nil {
 				_, _ = txStore.PasswordResetTokens().Delete(ctx, tokenHash[:])
-				return errors.ErrTokenExpired
+				return autherr.ErrTokenExpired
 			}
-			return errors.ErrInvalidToken
+			return autherr.ErrInvalidToken
 		}
 
 		if err := txStore.Users().UpdatePassword(ctx, tok.UserID, newHash); err != nil {
@@ -525,19 +526,19 @@ func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetCon
 		return nil
 	})
 	if err != nil {
-		var appErr *errors.Error
-		if errors.As(err, &appErr) && (appErr.Code() == errors.CodeInvalidToken || appErr.Code() == errors.CodeTokenExpired) {
+		var appErr *autherr.Error
+		if errors.As(err, &appErr) && (appErr.Code() == autherr.CodeInvalidToken || appErr.Code() == autherr.CodeTokenExpired) {
 			return nil, err
 		}
-		if errors.Is(err, errors.ErrEmailClaimed) {
+		if errors.Is(err, autherr.ErrEmailClaimed) {
 			return nil, err
 		}
 		// A stored address that stopped being claimable (a legacy row) is a data
 		// problem the caller can see, not a database outage.
-		if errors.Is(err, errors.ErrInvalidEmail) {
+		if errors.Is(err, autherr.ErrInvalidEmail) {
 			return nil, err
 		}
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to reset password")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to reset password")
 	}
 
 	return &resetUser, nil

@@ -1,8 +1,8 @@
-package errors
+package autherr
 
 import (
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -241,7 +241,7 @@ func (e *Error) Is(target error) bool {
 	}
 	t, ok := target.(*Error)
 	if !ok {
-		return e != nil && e.cause != nil && stderrors.Is(e.cause, target)
+		return e != nil && e.cause != nil && errors.Is(e.cause, target)
 	}
 	if e == t {
 		return true
@@ -259,7 +259,7 @@ func (e *Error) Is(target error) bool {
 	if t.message != "" && e.message != t.message {
 		return false
 	}
-	if t.cause != nil && !stderrors.Is(e.cause, t.cause) {
+	if t.cause != nil && !errors.Is(e.cause, t.cause) {
 		return false
 	}
 	return true
@@ -291,7 +291,7 @@ func Wrap(cause error, defaultCode Code, message string) error {
 	}
 	code := defaultCode
 	var appErr *Error
-	if As(cause, &appErr) && appErr != nil && appErr.code != "" {
+	if errors.As(cause, &appErr) && appErr != nil && appErr.code != "" {
 		code = appErr.code
 	}
 	return New(code, message, cause)
@@ -304,24 +304,6 @@ func WrapOverride(cause error, code Code, message string) error {
 		return nil
 	}
 	return New(code, message, cause)
-}
-
-// Is reports whether any error in err's tree matches target.
-func Is(err, target error) bool {
-	return stderrors.Is(err, target)
-}
-
-// As finds the first error in err's tree that matches target, and if one is found, sets
-// target to that error value and returns true. Otherwise, it returns false.
-func As(err error, target any) bool {
-	return stderrors.As(err, target)
-}
-
-// Unwrap returns the result of calling the Unwrap method on err, if err's
-// type contains an Unwrap method returning error.
-// Otherwise, Unwrap returns nil.
-func Unwrap(err error) error {
-	return stderrors.Unwrap(err)
 }
 
 // Predefined sentinel errors for config.Validate().
@@ -482,7 +464,7 @@ func WriteJSON(w http.ResponseWriter, err error) {
 	var resp Response
 	var status int
 
-	if As(err, &appErr) && appErr != nil {
+	if errors.As(err, &appErr) && appErr != nil {
 		status = appErr.code.HTTPStatus()
 		code := appErr.code
 		if code == CodeSessionNotFound || code == CodeSessionExpired {

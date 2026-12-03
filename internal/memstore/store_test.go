@@ -2,7 +2,7 @@ package memstore
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 var _ db.Store = (*Store)(nil)
@@ -21,7 +21,7 @@ func TestTransactionRollbackAndNested(t *testing.T) {
 	ctx := context.Background()
 	s := New()
 
-	sentinelErr := stderrors.New("abort tx")
+	sentinelErr := errors.New("abort tx")
 	u := &db.User{Email: "Alice@Example.com", PasswordHash: "hash"}
 
 	err := s.Transaction(ctx, func(tx db.Store) error {
@@ -33,13 +33,13 @@ func TestTransactionRollbackAndNested(t *testing.T) {
 		}
 		return sentinelErr
 	})
-	if !stderrors.Is(err, sentinelErr) {
+	if !errors.Is(err, sentinelErr) {
 		t.Fatalf("expected sentinelErr, got %v", err)
 	}
-	if _, err := s.Users().GetByID(ctx, u.ID); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.Users().GetByID(ctx, u.ID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after rollback, got %v", err)
 	}
-	if _, err := s.ClaimedEmails().Get(ctx, u.Email); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.ClaimedEmails().Get(ctx, u.Email); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected claimed email rollback, got %v", err)
 	}
 
@@ -55,7 +55,7 @@ func TestTransactionRollbackAndNested(t *testing.T) {
 			panic("boom")
 		})
 	}()
-	if _, err := s.Users().GetByEmail(ctx, "panic@example.com"); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.Users().GetByEmail(ctx, "panic@example.com"); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected rollback on panic, got %v", err)
 	}
 
@@ -83,13 +83,13 @@ func TestClaimedEmails(t *testing.T) {
 	if err := s.ClaimedEmails().Claim(ctx, "   ", owner1, true); err != nil {
 		t.Fatalf("empty email claim should succeed, got %v", err)
 	}
-	if err := s.ClaimedEmails().Claim(ctx, "not-an-email", owner1, true); !apperrors.Is(err, apperrors.ErrInvalidEmail) {
+	if err := s.ClaimedEmails().Claim(ctx, "not-an-email", owner1, true); !errors.Is(err, autherr.ErrInvalidEmail) {
 		t.Fatalf("expected ErrInvalidEmail, got %v", err)
 	}
 	if err := s.ClaimedEmails().Claim(ctx, "User@Example.com", owner1, false); err != nil {
 		t.Fatalf("initial claim failed: %v", err)
 	}
-	if err := s.ClaimedEmails().Claim(ctx, "user@example.com", owner2, true); !apperrors.Is(err, apperrors.ErrEmailClaimed) {
+	if err := s.ClaimedEmails().Claim(ctx, "user@example.com", owner2, true); !errors.Is(err, autherr.ErrEmailClaimed) {
 		t.Fatalf("expected ErrEmailClaimed, got %v", err)
 	}
 	// Promote false -> true for same owner.
@@ -118,7 +118,7 @@ func TestClaimedEmails(t *testing.T) {
 	if err := s.ClaimedEmails().Release(ctx, "user@example.com", owner1); err != nil {
 		t.Fatalf("owner release failed: %v", err)
 	}
-	if _, err := s.ClaimedEmails().Get(ctx, "user@example.com"); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.ClaimedEmails().Get(ctx, "user@example.com"); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after release, got %v", err)
 	}
 }
@@ -147,7 +147,7 @@ func TestOAuthTokensCASAndConcurrency(t *testing.T) {
 		ProviderUserID:   "sub-1",
 		Email:            "u@example.com",
 	}
-	if err := s.OAuthAccounts().Create(ctx, dup); !apperrors.Is(err, apperrors.ErrDuplicateKey) {
+	if err := s.OAuthAccounts().Create(ctx, dup); !errors.Is(err, autherr.ErrDuplicateKey) {
 		t.Fatalf("expected ErrDuplicateKey, got %v", err)
 	}
 
@@ -235,7 +235,7 @@ func TestDeepCopyAndTotpRewrap(t *testing.T) {
 	if err := s.Totp().RecordUsedCode(ctx, uc); err != nil {
 		t.Fatalf("RecordUsedCode failed: %v", err)
 	}
-	if err := s.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}); !apperrors.Is(err, apperrors.ErrDuplicateKey) {
+	if err := s.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}); !errors.Is(err, autherr.ErrDuplicateKey) {
 		t.Fatalf("expected ErrDuplicateKey, got %v", err)
 	}
 
@@ -263,28 +263,28 @@ func TestContextCancellationAndNilContext(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := s.Users().Create(canceled, &db.User{Email: "c@example.com", PasswordHash: "h"}); !stderrors.Is(err, context.Canceled) {
+	if err := s.Users().Create(canceled, &db.User{Email: "c@example.com", PasswordHash: "h"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Users.Create: got %v, want context.Canceled", err)
 	}
-	if _, err := s.Users().GetByEmail(canceled, "nilctx@example.com"); !stderrors.Is(err, context.Canceled) {
+	if _, err := s.Users().GetByEmail(canceled, "nilctx@example.com"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Users.GetByEmail: got %v, want context.Canceled", err)
 	}
-	if err := s.Sessions().Create(canceled, &db.Session{UserID: uuid.New(), IDHash: "h"}); !stderrors.Is(err, context.Canceled) {
+	if err := s.Sessions().Create(canceled, &db.Session{UserID: uuid.New(), IDHash: "h"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Sessions.Create: got %v, want context.Canceled", err)
 	}
-	if err := s.VerificationTokens().Create(canceled, &db.VerificationToken{UserID: uuid.New(), TokenHash: []byte("vt")}); !stderrors.Is(err, context.Canceled) {
+	if err := s.VerificationTokens().Create(canceled, &db.VerificationToken{UserID: uuid.New(), TokenHash: []byte("vt")}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("VerificationTokens.Create: got %v, want context.Canceled", err)
 	}
-	if err := s.PasswordResetTokens().Create(canceled, &db.PasswordResetToken{UserID: uuid.New(), TokenHash: []byte("prt")}); !stderrors.Is(err, context.Canceled) {
+	if err := s.PasswordResetTokens().Create(canceled, &db.PasswordResetToken{UserID: uuid.New(), TokenHash: []byte("prt")}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("PasswordResetTokens.Create: got %v, want context.Canceled", err)
 	}
-	if err := s.OAuthAccounts().Create(canceled, &db.OAuthAccount{UserID: uuid.New(), ProviderID: "g", ProviderUserID: "1"}); !stderrors.Is(err, context.Canceled) {
+	if err := s.OAuthAccounts().Create(canceled, &db.OAuthAccount{UserID: uuid.New(), ProviderID: "g", ProviderUserID: "1"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("OAuthAccounts.Create: got %v, want context.Canceled", err)
 	}
-	if err := s.Totp().CreateSecret(canceled, &db.TotpSecret{UserID: uuid.New()}); !stderrors.Is(err, context.Canceled) {
+	if err := s.Totp().CreateSecret(canceled, &db.TotpSecret{UserID: uuid.New()}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Totp.CreateSecret: got %v, want context.Canceled", err)
 	}
-	if err := s.ClaimedEmails().Claim(canceled, "c@example.com", uuid.New(), true); !stderrors.Is(err, context.Canceled) {
+	if err := s.ClaimedEmails().Claim(canceled, "c@example.com", uuid.New(), true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ClaimedEmails.Claim: got %v, want context.Canceled", err)
 	}
 }
@@ -342,13 +342,13 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 		t.Fatalf("unexpected verification token counts: target=%d other=%d",
 			s.CountVerificationTokensByUserID(target.ID), s.CountVerificationTokensByUserID(other.ID))
 	}
-	if _, err := s.Totp().GetSecretByUserID(ctx, target.ID); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.Totp().GetSecretByUserID(ctx, target.ID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected target TOTP secret deleted, got %v", err)
 	}
 	if ok, err := s.Totp().HasUsedCode(ctx, target.ID, []byte("code"), time.Time{}); err != nil || ok {
 		t.Fatalf("expected target used code deleted, got ok=%v err=%v", ok, err)
 	}
-	if _, err := s.Totp().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !apperrors.Is(err, apperrors.ErrNotFound) {
+	if _, err := s.Totp().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected target 2FA token deleted, got %v", err)
 	}
 }

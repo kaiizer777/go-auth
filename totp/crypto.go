@@ -13,9 +13,9 @@ import (
 	"github.com/pquerna/otp"
 	ptotp "github.com/pquerna/otp/totp"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // secretKeyField is the stable AAD field binding a sealed secret to the
@@ -45,12 +45,12 @@ func parseTOTPKeyring(cfg config.TOTPConfig) (*crypto.Keyring, error) {
 		return nil, err
 	}
 	if spec == "" {
-		return nil, errors.ErrTOTPEncryptionKeyInvalid
+		return nil, autherr.ErrTOTPEncryptionKeyInvalid
 	}
 
 	ring, err := crypto.ParseKeyring(spec)
 	if err != nil {
-		return nil, errors.ErrTOTPKeyringInvalid
+		return nil, autherr.ErrTOTPKeyringInvalid
 	}
 	return ring, nil
 }
@@ -67,7 +67,7 @@ func (c *Crypto) ActiveKeyID() string {
 // format, bound to ownerID and the encrypted_secret field.
 func (c *Crypto) Encrypt(ownerID uuid.UUID, plaintext []byte) ([]byte, error) {
 	if c == nil {
-		return nil, errors.ErrTOTPEncryptionKeyInvalid
+		return nil, autherr.ErrTOTPEncryptionKeyInvalid
 	}
 	return c.sealer.Seal(ownerID.String(), secretKeyField, plaintext)
 }
@@ -77,7 +77,7 @@ func (c *Crypto) Encrypt(ownerID uuid.UUID, plaintext []byte) ([]byte, error) {
 // AAD, so it still opens for any owner until the rewrap drains it.
 func (c *Crypto) Decrypt(ownerID uuid.UUID, blob []byte) ([]byte, error) {
 	if c == nil {
-		return nil, errors.ErrTOTPEncryptionKeyInvalid
+		return nil, autherr.ErrTOTPEncryptionKeyInvalid
 	}
 	return c.sealer.Open(ownerID.String(), secretKeyField, blob)
 }

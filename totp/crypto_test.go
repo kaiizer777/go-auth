@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"go/build"
 	"os"
 	"path/filepath"
@@ -16,9 +17,9 @@ import (
 	"github.com/pquerna/otp"
 	ptotp "github.com/pquerna/otp/totp"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // legacyFixtureSecret is the plaintext inside the pre-envelope fixtures in
@@ -72,15 +73,15 @@ func TestNewCrypto_Validation(t *testing.T) {
 		{name: "hex key only", cfg: config.TOTPConfig{EncryptionKey: validTestHexKey()}},
 		{name: "keyring only", cfg: config.TOTPConfig{Keyring: testKeyringSpec("k1", 0x42)}},
 		{name: "keyring beside the hex key", cfg: config.TOTPConfig{EncryptionKey: validTestHexKey(), Keyring: testKeyringSpec("k1", 0x42)}},
-		{name: "too short key", cfg: config.TOTPConfig{EncryptionKey: "0123456789abcdef"}, wantErr: errors.ErrTOTPEncryptionKeyInvalid},
-		{name: "too long key", cfg: config.TOTPConfig{EncryptionKey: strings.Repeat("a", 66)}, wantErr: errors.ErrTOTPEncryptionKeyInvalid},
-		{name: "non-hex characters", cfg: config.TOTPConfig{EncryptionKey: strings.Repeat("z", 64)}, wantErr: errors.ErrTOTPEncryptionKeyInvalid},
-		{name: "empty key and keyring", cfg: config.TOTPConfig{}, wantErr: errors.ErrTOTPEncryptionKeyInvalid},
-		{name: "malformed keyring", cfg: config.TOTPConfig{Keyring: "k1:not-base64"}, wantErr: errors.ErrTOTPKeyringInvalid},
+		{name: "too short key", cfg: config.TOTPConfig{EncryptionKey: "0123456789abcdef"}, wantErr: autherr.ErrTOTPEncryptionKeyInvalid},
+		{name: "too long key", cfg: config.TOTPConfig{EncryptionKey: strings.Repeat("a", 66)}, wantErr: autherr.ErrTOTPEncryptionKeyInvalid},
+		{name: "non-hex characters", cfg: config.TOTPConfig{EncryptionKey: strings.Repeat("z", 64)}, wantErr: autherr.ErrTOTPEncryptionKeyInvalid},
+		{name: "empty key and keyring", cfg: config.TOTPConfig{}, wantErr: autherr.ErrTOTPEncryptionKeyInvalid},
+		{name: "malformed keyring", cfg: config.TOTPConfig{Keyring: "k1:not-base64"}, wantErr: autherr.ErrTOTPKeyringInvalid},
 		{
 			name:    "keyring reusing the legacy kid",
 			cfg:     config.TOTPConfig{EncryptionKey: validTestHexKey(), Keyring: testKeyringSpec(legacyKeyID, 0x42)},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 	}
 

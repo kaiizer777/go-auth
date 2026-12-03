@@ -7,12 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
-
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func keyringSpec(kid string, fill byte) string {

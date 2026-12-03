@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,11 +16,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -193,9 +193,9 @@ func TestPasswordMinLength(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", rec.Code)
 	}
-	errResp := decodeResponseBody[errors.Response](t, rec)
-	if errResp.Code != errors.CodePasswordTooShort {
-		t.Errorf("expected code %s, got %s", errors.CodePasswordTooShort, errResp.Code)
+	errResp := decodeResponseBody[autherr.Response](t, rec)
+	if errResp.Code != autherr.CodePasswordTooShort {
+		t.Errorf("expected code %s, got %s", autherr.CodePasswordTooShort, errResp.Code)
 	}
 }
 
@@ -212,9 +212,9 @@ func TestPasswordMaxLength(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", rec.Code)
 	}
-	errResp := decodeResponseBody[errors.Response](t, rec)
-	if errResp.Code != errors.CodePasswordTooLong {
-		t.Errorf("expected code %s, got %s", errors.CodePasswordTooLong, errResp.Code)
+	errResp := decodeResponseBody[autherr.Response](t, rec)
+	if errResp.Code != autherr.CodePasswordTooLong {
+		t.Errorf("expected code %s, got %s", autherr.CodePasswordTooLong, errResp.Code)
 	}
 }
 
@@ -250,9 +250,9 @@ func TestPasswordBlocklist(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("password %q: expected status 400, got %d", pass, rec.Code)
 		}
-		errResp := decodeResponseBody[errors.Response](t, rec)
-		if errResp.Code != errors.CodePasswordTooCommon {
-			t.Errorf("password %q: expected code %s, got %s", pass, errors.CodePasswordTooCommon, errResp.Code)
+		errResp := decodeResponseBody[autherr.Response](t, rec)
+		if errResp.Code != autherr.CodePasswordTooCommon {
+			t.Errorf("password %q: expected code %s, got %s", pass, autherr.CodePasswordTooCommon, errResp.Code)
 		}
 	}
 }
@@ -291,9 +291,9 @@ func TestEmailValidation(t *testing.T) {
 		if recSignup.Code != http.StatusBadRequest {
 			t.Fatalf("email %q signup: expected status 400, got %d", badEmail, recSignup.Code)
 		}
-		errResp := decodeResponseBody[errors.Response](t, recSignup)
-		if errResp.Code != errors.CodeInvalidEmail {
-			t.Errorf("email %q signup: expected code %s, got %s", badEmail, errors.CodeInvalidEmail, errResp.Code)
+		errResp := decodeResponseBody[autherr.Response](t, recSignup)
+		if errResp.Code != autherr.CodeInvalidEmail {
+			t.Errorf("email %q signup: expected code %s, got %s", badEmail, autherr.CodeInvalidEmail, errResp.Code)
 		}
 
 		// Test on Login
@@ -304,9 +304,9 @@ func TestEmailValidation(t *testing.T) {
 		if recLogin.Code != http.StatusBadRequest {
 			t.Fatalf("email %q login: expected status 400, got %d", badEmail, recLogin.Code)
 		}
-		errResp = decodeResponseBody[errors.Response](t, recLogin)
-		if errResp.Code != errors.CodeInvalidEmail {
-			t.Errorf("email %q login: expected code %s, got %s", badEmail, errors.CodeInvalidEmail, errResp.Code)
+		errResp = decodeResponseBody[autherr.Response](t, recLogin)
+		if errResp.Code != autherr.CodeInvalidEmail {
+			t.Errorf("email %q login: expected code %s, got %s", badEmail, autherr.CodeInvalidEmail, errResp.Code)
 		}
 
 		// Test on Password Reset Request
@@ -316,9 +316,9 @@ func TestEmailValidation(t *testing.T) {
 		if recReset.Code != http.StatusBadRequest {
 			t.Fatalf("email %q reset-request: expected status 400, got %d", badEmail, recReset.Code)
 		}
-		errResp = decodeResponseBody[errors.Response](t, recReset)
-		if errResp.Code != errors.CodeInvalidEmail {
-			t.Errorf("email %q reset-request: expected code %s, got %s", badEmail, errors.CodeInvalidEmail, errResp.Code)
+		errResp = decodeResponseBody[autherr.Response](t, recReset)
+		if errResp.Code != autherr.CodeInvalidEmail {
+			t.Errorf("email %q reset-request: expected code %s, got %s", badEmail, autherr.CodeInvalidEmail, errResp.Code)
 		}
 	}
 }
@@ -384,7 +384,7 @@ func TestAntiEnumeration_Login(t *testing.T) {
 	if recNonExistent.Code != http.StatusUnauthorized {
 		t.Fatalf("non-existent email: expected 401, got %d", recNonExistent.Code)
 	}
-	errNonExistent := decodeResponseBody[errors.Response](t, recNonExistent)
+	errNonExistent := decodeResponseBody[autherr.Response](t, recNonExistent)
 
 	// Case B: Existing user with wrong password
 	recWrongPass := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
@@ -394,9 +394,9 @@ func TestAntiEnumeration_Login(t *testing.T) {
 	if recWrongPass.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong password: expected 401, got %d", recWrongPass.Code)
 	}
-	errWrongPass := decodeResponseBody[errors.Response](t, recWrongPass)
+	errWrongPass := decodeResponseBody[autherr.Response](t, recWrongPass)
 
-	if errNonExistent.Code != errors.CodeInvalidCredentials || errWrongPass.Code != errors.CodeInvalidCredentials {
+	if errNonExistent.Code != autherr.CodeInvalidCredentials || errWrongPass.Code != autherr.CodeInvalidCredentials {
 		t.Errorf("expected CodeInvalidCredentials, got %s and %s", errNonExistent.Code, errWrongPass.Code)
 	}
 	if errNonExistent.Message != errWrongPass.Message {
@@ -458,9 +458,9 @@ func TestRequireEmailVerification(t *testing.T) {
 	if recLoginPre.Code != http.StatusForbidden {
 		t.Fatalf("expected status 403, got %d", recLoginPre.Code)
 	}
-	errResp := decodeResponseBody[errors.Response](t, recLoginPre)
-	if errResp.Code != errors.CodeEmailNotVerified {
-		t.Errorf("expected code %s, got %s", errors.CodeEmailNotVerified, errResp.Code)
+	errResp := decodeResponseBody[autherr.Response](t, recLoginPre)
+	if errResp.Code != autherr.CodeEmailNotVerified {
+		t.Errorf("expected code %s, got %s", autherr.CodeEmailNotVerified, errResp.Code)
 	}
 
 	// Verify email
@@ -516,9 +516,9 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	if recVerify2.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400 for replayed verification token, got %d", recVerify2.Code)
 	}
-	errVerify := decodeResponseBody[errors.Response](t, recVerify2)
-	if errVerify.Code != errors.CodeInvalidToken {
-		t.Errorf("expected code %s, got %s", errors.CodeInvalidToken, errVerify.Code)
+	errVerify := decodeResponseBody[autherr.Response](t, recVerify2)
+	if errVerify.Code != autherr.CodeInvalidToken {
+		t.Errorf("expected code %s, got %s", autherr.CodeInvalidToken, errVerify.Code)
 	}
 
 	// Part B: Password reset token replay
@@ -543,9 +543,9 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	if recReset2.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400 for replayed reset token, got %d", recReset2.Code)
 	}
-	errReset := decodeResponseBody[errors.Response](t, recReset2)
-	if errReset.Code != errors.CodeInvalidToken {
-		t.Errorf("expected code %s, got %s", errors.CodeInvalidToken, errReset.Code)
+	errReset := decodeResponseBody[autherr.Response](t, recReset2)
+	if errReset.Code != autherr.CodeInvalidToken {
+		t.Errorf("expected code %s, got %s", autherr.CodeInvalidToken, errReset.Code)
 	}
 }
 
@@ -588,13 +588,13 @@ func TestTokenExpiry(t *testing.T) {
 	if recVerify.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400 for expired verification token, got %d", recVerify.Code)
 	}
-	errVerify := decodeResponseBody[errors.Response](t, recVerify)
-	if errVerify.Code != errors.CodeTokenExpired {
-		t.Errorf("expected code %s, got %s", errors.CodeTokenExpired, errVerify.Code)
+	errVerify := decodeResponseBody[autherr.Response](t, recVerify)
+	if errVerify.Code != autherr.CodeTokenExpired {
+		t.Errorf("expected code %s, got %s", autherr.CodeTokenExpired, errVerify.Code)
 	}
 
 	// Verify token row was deleted
-	if _, err := store.VerificationTokens().GetByTokenHash(context.Background(), verifyHash[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.VerificationTokens().GetByTokenHash(context.Background(), verifyHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Errorf("expected expired verification token to be deleted, got err: %v", err)
 	}
 
@@ -620,13 +620,13 @@ func TestTokenExpiry(t *testing.T) {
 	if recReset.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400 for expired reset token, got %d", recReset.Code)
 	}
-	errReset := decodeResponseBody[errors.Response](t, recReset)
-	if errReset.Code != errors.CodeTokenExpired {
-		t.Errorf("expected code %s, got %s", errors.CodeTokenExpired, errReset.Code)
+	errReset := decodeResponseBody[autherr.Response](t, recReset)
+	if errReset.Code != autherr.CodeTokenExpired {
+		t.Errorf("expected code %s, got %s", autherr.CodeTokenExpired, errReset.Code)
 	}
 
 	// Verify reset token row was deleted
-	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), resetHash[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), resetHash[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Errorf("expected expired reset token to be deleted, got err: %v", err)
 	}
 }
@@ -657,7 +657,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	tok2 := capture.nextResetToken(t)
 
 	h1, _ := crypto.HashToken(tok1)
-	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), h1[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), h1[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected tok1 to be invalidated, got err: %v", err)
 	}
 	h2, _ := crypto.HashToken(tok2)
@@ -675,7 +675,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	}
 
 	// Verify all tokens for this user are purged
-	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), h2[:]); !errors.Is(err, errors.ErrNotFound) {
+	if _, err := store.PasswordResetTokens().GetByTokenHash(context.Background(), h2[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected tok2 to be purged after reset, got err: %v", err)
 	}
 
@@ -687,9 +687,9 @@ func TestPasswordResetPurge(t *testing.T) {
 	if recReplayTok1.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for purged token 1, got %d", recReplayTok1.Code)
 	}
-	errTok1 := decodeResponseBody[errors.Response](t, recReplayTok1)
-	if errTok1.Code != errors.CodeInvalidToken {
-		t.Errorf("expected code %s, got %s", errors.CodeInvalidToken, errTok1.Code)
+	errTok1 := decodeResponseBody[autherr.Response](t, recReplayTok1)
+	if errTok1.Code != autherr.CodeInvalidToken {
+		t.Errorf("expected code %s, got %s", autherr.CodeInvalidToken, errTok1.Code)
 	}
 
 	// User can now log in with the new password
@@ -796,7 +796,7 @@ func (m *mockAuthService) VerifyEmail(ctx context.Context, req db.VerifyEmailReq
 	if m.verifyEmailFn != nil {
 		return m.verifyEmailFn(ctx, req)
 	}
-	return nil, stderrors.New("mockAuthService verifyEmail not implemented")
+	return nil, errors.New("mockAuthService verifyEmail not implemented")
 }
 
 func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error) {
@@ -810,7 +810,7 @@ func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordRese
 	if m.resetPasswordFn != nil {
 		return m.resetPasswordFn(ctx, req)
 	}
-	return nil, stderrors.New("mockAuthService resetPassword not implemented")
+	return nil, errors.New("mockAuthService resetPassword not implemented")
 }
 
 // Test 15: 500 Error Masking (unexpected internal error produces generic 500 CodeInternalError with "internal server error")
@@ -818,7 +818,7 @@ func Test500InternalErrorMasking(t *testing.T) {
 	sensitiveMsg := "pq: password authentication failed for user 'postgres' on 10.0.0.1:5432"
 	mockSvc := &mockAuthService{
 		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
-			return nil, "", errors.New(errors.CodeInternalError, sensitiveMsg, stderrors.New("db crash"))
+			return nil, "", autherr.New(autherr.CodeInternalError, sensitiveMsg, errors.New("db crash"))
 		},
 	}
 
@@ -831,9 +831,9 @@ func Test500InternalErrorMasking(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status 500, got %d", rec.Code)
 	}
-	errResp := decodeResponseBody[errors.Response](t, rec)
-	if errResp.Code != errors.CodeInternalError {
-		t.Errorf("expected code %s, got %s", errors.CodeInternalError, errResp.Code)
+	errResp := decodeResponseBody[autherr.Response](t, rec)
+	if errResp.Code != autherr.CodeInternalError {
+		t.Errorf("expected code %s, got %s", autherr.CodeInternalError, errResp.Code)
 	}
 	if errResp.Message != "internal server error" {
 		t.Errorf("expected message 'internal server error', got %q", errResp.Message)
@@ -859,9 +859,9 @@ func TestSignupRejectsUnclaimableAddress(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("signup status = %d; want 400", rec.Code)
 	}
-	errResp := decodeResponseBody[errors.Response](t, rec)
-	if errResp.Code != errors.CodeInvalidEmail {
-		t.Fatalf("signup code = %s; want %s", errResp.Code, errors.CodeInvalidEmail)
+	errResp := decodeResponseBody[autherr.Response](t, rec)
+	if errResp.Code != autherr.CodeInvalidEmail {
+		t.Fatalf("signup code = %s; want %s", errResp.Code, autherr.CodeInvalidEmail)
 	}
 	if got := store.CountUsers(); got != 0 {
 		t.Fatalf("expected no user created, got count=%d", got)
@@ -879,9 +879,9 @@ func TestRoutingAndAliases(t *testing.T) {
 	if recMethodNotAllowed.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected status 405, got %d", recMethodNotAllowed.Code)
 	}
-	err405 := decodeResponseBody[errors.Response](t, recMethodNotAllowed)
-	if err405.Code != errors.CodeMethodNotAllowed {
-		t.Errorf("expected code %s, got %s", errors.CodeMethodNotAllowed, err405.Code)
+	err405 := decodeResponseBody[autherr.Response](t, recMethodNotAllowed)
+	if err405.Code != autherr.CodeMethodNotAllowed {
+		t.Errorf("expected code %s, got %s", autherr.CodeMethodNotAllowed, err405.Code)
 	}
 
 	// Unknown route -> 404 Not Found
@@ -889,9 +889,9 @@ func TestRoutingAndAliases(t *testing.T) {
 	if recNotFound.Code != http.StatusNotFound {
 		t.Fatalf("expected status 404, got %d", recNotFound.Code)
 	}
-	err404 := decodeResponseBody[errors.Response](t, recNotFound)
-	if err404.Code != errors.CodeNotFound {
-		t.Errorf("expected code %s, got %s", errors.CodeNotFound, err404.Code)
+	err404 := decodeResponseBody[autherr.Response](t, recNotFound)
+	if err404.Code != autherr.CodeNotFound {
+		t.Errorf("expected code %s, got %s", autherr.CodeNotFound, err404.Code)
 	}
 
 	// Malformed JSON body -> 400 CodeValidationError
@@ -899,9 +899,9 @@ func TestRoutingAndAliases(t *testing.T) {
 	if recMalformed.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400 for malformed json, got %d", recMalformed.Code)
 	}
-	errMalformed := decodeResponseBody[errors.Response](t, recMalformed)
-	if errMalformed.Code != errors.CodeValidationError {
-		t.Errorf("expected code %s, got %s", errors.CodeValidationError, errMalformed.Code)
+	errMalformed := decodeResponseBody[autherr.Response](t, recMalformed)
+	if errMalformed.Code != autherr.CodeValidationError {
+		t.Errorf("expected code %s, got %s", autherr.CodeValidationError, errMalformed.Code)
 	}
 
 	// Empty body -> 400 CodeValidationError
@@ -977,8 +977,8 @@ func TestRequestBodyHardening(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for trailing data, got %d", rec.Code)
 		}
-		errResp := decodeResponseBody[errors.Response](t, rec)
-		if errResp.Code != errors.CodeValidationError {
+		errResp := decodeResponseBody[autherr.Response](t, rec)
+		if errResp.Code != autherr.CodeValidationError {
 			t.Fatalf("expected CodeValidationError, got %s", errResp.Code)
 		}
 	})
@@ -1026,7 +1026,7 @@ func TestLogoutInvokesService(t *testing.T) {
 	t.Run("service error propagation", func(t *testing.T) {
 		mockSvc := &mockAuthService{
 			logoutFn: func(ctx context.Context, sessionID string) error {
-				return errors.New(errors.CodeDatabaseError, "db fail", nil)
+				return autherr.New(autherr.CodeDatabaseError, "db fail", nil)
 			},
 		}
 		authH := NewAuthHandler(mockSvc, WithAuthConfig(&cfg))
@@ -1086,7 +1086,7 @@ func (m *mockFailingSessionService) InvalidateSession(ctx context.Context, rawID
 func TestAuthHandler_Logout_InvalidateSessionError(t *testing.T) {
 	mockSvc := &mockAuthService{}
 	cfg := testConfig()
-	expectedErr := errors.New(errors.CodeInternalError, "database query failed", nil)
+	expectedErr := autherr.New(autherr.CodeInternalError, "database query failed", nil)
 	failingSessSvc := &mockFailingSessionService{invalidateErr: expectedErr}
 
 	authH := NewAuthHandler(mockSvc,
@@ -1196,9 +1196,9 @@ func TestDecodeJSON_NilBody(t *testing.T) {
 			if got := rec.Header().Get("Content-Type"); got != "application/json" {
 				t.Errorf("expected Content-Type application/json, got %q", got)
 			}
-			errResp := decodeResponseBody[errors.Response](t, rec)
-			if errResp.Code != errors.CodeValidationError {
-				t.Errorf("expected code %s, got %s", errors.CodeValidationError, errResp.Code)
+			errResp := decodeResponseBody[autherr.Response](t, rec)
+			if errResp.Code != autherr.CodeValidationError {
+				t.Errorf("expected code %s, got %s", autherr.CodeValidationError, errResp.Code)
 			}
 			if errResp.Message != "invalid request body" {
 				t.Errorf("expected message 'invalid request body', got %q", errResp.Message)
@@ -1330,9 +1330,9 @@ func TestAdversarialPayloadResilience_JSONEndpoints(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("expected 400 for SQLi email %q, got %d", email, rec.Code)
 			}
-			var resp errors.Response
+			var resp autherr.Response
 			_ = json.NewDecoder(rec.Body).Decode(&resp)
-			if resp.Code != errors.CodeInvalidEmail && resp.Code != errors.CodeValidationError {
+			if resp.Code != autherr.CodeInvalidEmail && resp.Code != autherr.CodeValidationError {
 				t.Errorf("expected validation error code for %q, got %s", email, resp.Code)
 			}
 		}
@@ -1705,13 +1705,13 @@ func TestSessionService_StaleMintRejectedAfterVersionBump(t *testing.T) {
 
 	if sess, gerr := sessSvc.GetSession(context.Background(), rawID); gerr == nil || sess != nil {
 		t.Fatalf("expected stale session rejected, got sess=%v err=%v", sess, gerr)
-	} else if !stderrors.Is(gerr, errors.ErrSessionInvalid) {
+	} else if !errors.Is(gerr, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", gerr)
 	}
 
 	if sess, _, merr := sessSvc.CreateSession(context.Background(), createdUser.ID, createdUser.CredentialVersion, db.SessionTypeBearer, "127.0.0.1", "agent"); merr == nil || sess != nil {
 		t.Fatalf("expected stale mint rejected, got sess=%v err=%v", sess, merr)
-	} else if !stderrors.Is(merr, errors.ErrSessionInvalid) {
+	} else if !errors.Is(merr, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid on stale mint, got %v", merr)
 	}
 
@@ -1732,8 +1732,8 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 		name    string
 		mintErr error
 	}{
-		{"bare", errors.ErrSessionInvalid},
-		{"wrapped", fmt.Errorf("mint: %w", errors.ErrSessionInvalid)},
+		{"bare", autherr.ErrSessionInvalid},
+		{"wrapped", fmt.Errorf("mint: %w", autherr.ErrSessionInvalid)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1756,12 +1756,12 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 			}
-			var resp errors.Response
+			var resp autherr.Response
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("failed to decode error response: %v", err)
 			}
-			if resp.Code != errors.CodeSessionInvalid {
-				t.Fatalf("expected code %s, got %s", errors.CodeSessionInvalid, resp.Code)
+			if resp.Code != autherr.CodeSessionInvalid {
+				t.Fatalf("expected code %s, got %s", autherr.CodeSessionInvalid, resp.Code)
 			}
 		})
 	}

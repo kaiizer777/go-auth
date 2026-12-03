@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 const (
@@ -31,14 +31,14 @@ const (
 // observable surface of a public API, so they keep their original wording;
 // callers branch on the sentinel, never on the message.
 var (
-	ErrSealerUnconfigured   = errors.New(errors.CodeInternalError, "token sealer is not configured", nil)
-	ErrPlaintextTooLarge    = errors.New(errors.CodeValidationError, "token plaintext exceeds size limit", nil)
-	ErrEnvelopeTooLarge     = errors.New(errors.CodeValidationError, "token envelope exceeds size limit", nil)
-	ErrEnvelopeMalformed    = errors.New(errors.CodeInternalError, "token envelope is malformed", nil)
-	ErrUnknownKeyID         = errors.New(errors.CodeInternalError, "token envelope references an unknown key id", nil)
-	ErrAuthenticationFailed = errors.New(errors.CodeInternalError, "token envelope authentication failed", nil)
-	ErrSealFailed           = errors.New(errors.CodeInternalError, "token seal failed", nil)
-	ErrEmptyRefreshToken    = errors.New(errors.CodeValidationError, "refresh token is empty", nil)
+	ErrSealerUnconfigured   = autherr.New(autherr.CodeInternalError, "token sealer is not configured", nil)
+	ErrPlaintextTooLarge    = autherr.New(autherr.CodeValidationError, "token plaintext exceeds size limit", nil)
+	ErrEnvelopeTooLarge     = autherr.New(autherr.CodeValidationError, "token envelope exceeds size limit", nil)
+	ErrEnvelopeMalformed    = autherr.New(autherr.CodeInternalError, "token envelope is malformed", nil)
+	ErrUnknownKeyID         = autherr.New(autherr.CodeInternalError, "token envelope references an unknown key id", nil)
+	ErrAuthenticationFailed = autherr.New(autherr.CodeInternalError, "token envelope authentication failed", nil)
+	ErrSealFailed           = autherr.New(autherr.CodeInternalError, "token seal failed", nil)
+	ErrEmptyRefreshToken    = autherr.New(autherr.CodeValidationError, "refresh token is empty", nil)
 )
 
 // storedEnvelope is the one persisted envelope shape, shared by OAuth tokens and
@@ -151,7 +151,7 @@ func (e *envelopeSealer) seal(components []string, plaintext []byte) (string, er
 		return "", err
 	}
 	if len(plaintext) > e.maxPlaintext {
-		return "", errors.New(errors.CodeValidationError,
+		return "", autherr.New(autherr.CodeValidationError,
 			fmt.Sprintf("%s plaintext must not exceed %d bytes", e.kind, e.maxPlaintext), ErrPlaintextTooLarge)
 	}
 
@@ -220,7 +220,7 @@ func (e *envelopeSealer) open(components []string, envelope []byte) ([]byte, err
 }
 
 func (e *envelopeSealer) tooLarge(limit int) error {
-	return errors.New(errors.CodeValidationError,
+	return autherr.New(autherr.CodeValidationError,
 		fmt.Sprintf("%s envelope must not exceed %d bytes", e.kind, limit), ErrEnvelopeTooLarge)
 }
 
