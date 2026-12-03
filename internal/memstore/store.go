@@ -13,8 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 type totpSecretRecord struct {
@@ -191,13 +191,13 @@ func (s *Store) CountSessions() int {
 	return len(s.data.sessions)
 }
 
-// GetOAuthAccountByID returns a deep copy of the OAuth account with id, or apperrors.ErrNotFound.
+// GetOAuthAccountByID returns a deep copy of the OAuth account with id, or autherr.ErrNotFound.
 func (s *Store) GetOAuthAccountByID(id uuid.UUID) (*db.OAuthAccount, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	acc, ok := s.data.oauthAccounts[id]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return cloneOAuthAccount(acc), nil
 }
@@ -277,12 +277,12 @@ func (u *userStore) Create(ctx context.Context, user *db.User) error {
 		user.ID = uuid.New()
 	}
 	if _, exists := u.s.data.users[user.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	norm := db.NormalizeEmail(user.Email)
 	for _, existing := range u.s.data.users {
 		if db.NormalizeEmail(existing.Email) == norm {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	now := time.Now().UTC()
@@ -305,7 +305,7 @@ func (u *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 
 	user, ok := u.s.data.users[id]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return cloneUser(user), nil
 }
@@ -327,7 +327,7 @@ func (u *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 			return cloneUser(user), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (u *userStore) Update(ctx context.Context, user *db.User) error {
@@ -339,12 +339,12 @@ func (u *userStore) Update(ctx context.Context, user *db.User) error {
 
 	existing, ok := u.s.data.users[user.ID]
 	if !ok {
-		return apperrors.New(apperrors.CodeUserNotFound, "user not found", apperrors.ErrNotFound)
+		return autherr.New(autherr.CodeUserNotFound, "user not found", autherr.ErrNotFound)
 	}
 	norm := db.NormalizeEmail(user.Email)
 	for _, other := range u.s.data.users {
 		if other.ID != user.ID && db.NormalizeEmail(other.Email) == norm {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	cp := cloneUser(user)
@@ -382,7 +382,7 @@ func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 		return 0, nil
 	}
 	if user.CredentialVersion < 0 || int64(user.CredentialVersion) >= math.MaxInt32 {
-		return 0, apperrors.New(apperrors.CodeDatabaseError, "credential version out of range", nil)
+		return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 	}
 	user.CredentialVersion++
 	user.UpdatedAt = time.Now().UTC()
@@ -453,11 +453,11 @@ func (ss *sessionStore) Create(ctx context.Context, session *db.Session) error {
 		session.ID = uuid.New()
 	}
 	if _, exists := ss.s.data.sessions[session.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	for _, existing := range ss.s.data.sessions {
 		if existing.IDHash == session.IDHash {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	if session.CreatedAt.IsZero() {
@@ -476,7 +476,7 @@ func (ss *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session,
 
 	sess, ok := ss.s.data.sessions[id]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return cloneSession(sess), nil
 }
@@ -493,7 +493,7 @@ func (ss *sessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Ses
 			return cloneSession(sess), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (ss *sessionStore) ListByUserID(ctx context.Context, userID uuid.UUID) ([]*db.Session, error) {
@@ -649,7 +649,7 @@ func (v *verificationTokenStore) Create(ctx context.Context, token *db.Verificat
 
 	key := string(token.TokenHash)
 	if _, exists := v.s.data.verificationTokens[key]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	if token.CreatedAt.IsZero() {
 		token.CreatedAt = time.Now().UTC()
@@ -667,7 +667,7 @@ func (v *verificationTokenStore) GetByTokenHash(ctx context.Context, tokenHash [
 
 	tok, ok := v.s.data.verificationTokens[string(tokenHash)]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return cloneVerificationToken(tok), nil
 }
@@ -713,7 +713,7 @@ func (p *passwordResetTokenStore) Create(ctx context.Context, token *db.Password
 
 	key := string(token.TokenHash)
 	if _, exists := p.s.data.passwordResetTokens[key]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	if token.CreatedAt.IsZero() {
 		token.CreatedAt = time.Now().UTC()
@@ -731,7 +731,7 @@ func (p *passwordResetTokenStore) GetByTokenHash(ctx context.Context, tokenHash 
 
 	tok, ok := p.s.data.passwordResetTokens[string(tokenHash)]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return clonePasswordResetToken(tok), nil
 }
@@ -795,13 +795,13 @@ func (o *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount
 		account.ID = uuid.New()
 	}
 	if _, exists := o.s.data.oauthAccounts[account.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	for _, existing := range o.s.data.oauthAccounts {
 		if existing.ProviderID == account.ProviderID &&
 			existing.ProviderTenantID == account.ProviderTenantID &&
 			existing.ProviderUserID == account.ProviderUserID {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	now := time.Now().UTC()
@@ -829,7 +829,7 @@ func (o *oauthAccountStore) GetByProvider(ctx context.Context, providerID, provi
 			return cloneOAuthAccount(acc), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (o *oauthAccountStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
@@ -860,14 +860,14 @@ func (o *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UU
 
 	acc, ok := o.s.data.oauthAccounts[id]
 	if !ok {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	for _, other := range o.s.data.oauthAccounts {
 		if other.ID != id &&
 			other.ProviderID == acc.ProviderID &&
 			other.ProviderTenantID == acc.ProviderTenantID &&
 			other.ProviderUserID == providerUserID {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	acc.ProviderUserID = providerUserID
@@ -924,7 +924,7 @@ func (o *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, r
 
 	acc, ok := o.s.data.oauthAccounts[id]
 	if !ok {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	applyOAuthTokens(acc, rec)
 	return nil
@@ -972,7 +972,7 @@ func (o *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, r
 
 	acc, ok := o.s.data.oauthAccounts[id]
 	if !ok {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	applyOAuthAccess(acc, rec)
 	return nil
@@ -1051,11 +1051,11 @@ func (t *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) err
 		secret.ID = uuid.New()
 	}
 	if _, exists := t.s.data.totpSecrets[secret.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	for _, existing := range t.s.data.totpSecrets {
 		if existing.secret.UserID == secret.UserID {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	now := time.Now().UTC()
@@ -1085,7 +1085,7 @@ func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 			return cloneTotpSecret(rec.secret), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
@@ -1100,7 +1100,7 @@ func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 			return cloneTotpSecret(rec.secret), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
@@ -1160,7 +1160,7 @@ func (t *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 
 	rec, ok := t.s.data.totpSecrets[secretID]
 	if !ok || rec.secret.Enabled {
-		return apperrors.ErrTOTPAlreadyEnabled
+		return autherr.ErrTOTPAlreadyEnabled
 	}
 	rec.secret.Enabled = true
 	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
@@ -1197,7 +1197,7 @@ func (t *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUI
 
 	rec, ok := t.s.data.totpSecrets[secretID]
 	if !ok || !rec.secret.Enabled {
-		return apperrors.ErrTOTPNotEnrolled
+		return autherr.ErrTOTPNotEnrolled
 	}
 	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
 	rec.secret.UpdatedAt = time.Now().UTC()
@@ -1296,11 +1296,11 @@ func (t *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCod
 		usedCode.ID = uuid.New()
 	}
 	if _, exists := t.s.data.totpUsedCodes[usedCode.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	for _, existing := range t.s.data.totpUsedCodes {
 		if existing.UserID == usedCode.UserID && bytes.Equal(existing.CodeHash, usedCode.CodeHash) {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	t.s.data.totpUsedCodes[usedCode.ID] = cloneTotpUsedCode(usedCode)
@@ -1331,11 +1331,11 @@ func (t *totpStore) CreateTwoFactorToken(ctx context.Context, token *db.TwoFacto
 		token.ID = uuid.New()
 	}
 	if _, exists := t.s.data.twoFactorTokens[token.ID]; exists {
-		return apperrors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 	for _, existing := range t.s.data.twoFactorTokens {
 		if bytes.Equal(existing.TokenHash, token.TokenHash) {
-			return apperrors.ErrDuplicateKey
+			return autherr.ErrDuplicateKey
 		}
 	}
 	t.s.data.twoFactorTokens[token.ID] = cloneTwoFactorToken(token)
@@ -1354,7 +1354,7 @@ func (t *totpStore) GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*d
 			return cloneTwoFactorToken(tok), nil
 		}
 	}
-	return nil, apperrors.ErrNotFound
+	return nil, autherr.ErrNotFound
 }
 
 func (t *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error) {
@@ -1372,11 +1372,11 @@ func (t *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []
 		}
 	}
 	if found == nil {
-		return 0, apperrors.ErrTwoFactorTokenInvalid
+		return 0, autherr.ErrTwoFactorTokenInvalid
 	}
 	if now.After(found.ExpiresAt) {
 		delete(t.s.data.twoFactorTokens, found.ID)
-		return 0, apperrors.ErrTwoFactorTokenExpired
+		return 0, autherr.ErrTwoFactorTokenExpired
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = 5
@@ -1384,7 +1384,7 @@ func (t *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []
 	newAttempts := found.Attempts + 1
 	if newAttempts >= maxAttempts {
 		delete(t.s.data.twoFactorTokens, found.ID)
-		return newAttempts, apperrors.ErrTwoFactorMaxAttemptsExceeded
+		return newAttempts, autherr.ErrTwoFactorMaxAttemptsExceeded
 	}
 	found.Attempts = newAttempts
 	return newAttempts, nil
@@ -1472,7 +1472,7 @@ func (c *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 		return nil
 	}
 	if existing.OwnerUserID != ownerID {
-		return apperrors.ErrEmailClaimed
+		return autherr.ErrEmailClaimed
 	}
 	if verified && !existing.Verified {
 		existing.Verified = true
@@ -1487,14 +1487,14 @@ func (c *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedE
 	}
 	key, err := db.ClaimKey(email)
 	if err != nil || key == "" {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	c.s.mu.RLock()
 	defer c.s.mu.RUnlock()
 
 	claim, ok := c.s.data.claimedEmails[db.ClaimKeyValue(key)]
 	if !ok {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	return cloneClaimedEmail(claim), nil
 }
@@ -1537,7 +1537,7 @@ func (s *Store) UpdateOAuthAccountUserID(id, userID uuid.UUID) error {
 
 	acc, ok := s.data.oauthAccounts[id]
 	if !ok {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	acc.UserID = userID
 	acc.UpdatedAt = time.Now().UTC()
@@ -1550,7 +1550,7 @@ func (s *Store) DeleteOAuthAccount(id uuid.UUID) error {
 	defer s.mu.Unlock()
 
 	if _, ok := s.data.oauthAccounts[id]; !ok {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	delete(s.data.oauthAccounts, id)
 	return nil

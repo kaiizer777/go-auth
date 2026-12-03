@@ -7,10 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
-
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 const (

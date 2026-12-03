@@ -2,8 +2,9 @@ package db
 
 import (
 	"context"
+	"errors"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // ReleaseLinkClaim releases the address claim of a link that is being removed,
@@ -30,7 +31,7 @@ func ReleaseLinkClaim(ctx context.Context, store Store, link OAuthAccount) error
 		if NormalizeEmail(owner.Email) == key {
 			return nil
 		}
-	case err != nil && !errors.Is(err, errors.ErrNotFound) && !errors.Is(err, errors.ErrUserNotFound):
+	case err != nil && !errors.Is(err, autherr.ErrNotFound) && !errors.Is(err, autherr.ErrUserNotFound):
 		return err
 	}
 	links, err := store.OAuthAccounts().GetByUserID(ctx, link.UserID)
@@ -59,7 +60,7 @@ func ClaimKey(email string) (string, error) {
 		return "", nil
 	}
 	if len(key) > claimKeyMaxLength || ValidateEmail(key) != nil {
-		return "", errors.ErrInvalidEmail
+		return "", autherr.ErrInvalidEmail
 	}
 	return key, nil
 }

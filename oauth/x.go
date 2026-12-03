@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // XProvider implements OAuth 2.0 authentication for X (formerly Twitter) API v2.
@@ -155,7 +155,7 @@ func clampRetryAfterSeconds(sec int64) int {
 }
 
 func xRateLimitError(retryAfterSec int) error {
-	return &RateLimitError{RetryAfter: retryAfterSec, Err: errors.ErrOAuthRateLimitExceeded}
+	return &RateLimitError{RetryAfter: retryAfterSec, Err: autherr.ErrOAuthRateLimitExceeded}
 }
 
 // xProblemDetails is the RFC 7807 failure body X returns.
@@ -258,12 +258,12 @@ func parseXErrorWithHeader(statusCode int, body []byte, header http.Header) erro
 		// WriteJSON renders only Message on the wire, while the cause stays
 		// server-side for logs.
 		if cause := xProblemCause(problem, problemErrs); cause != "" {
-			return errors.New(errors.CodeOAuthProviderError, "oauth provider request failed",
-				errors.New(errors.CodeOAuthProviderError, cause, nil))
+			return autherr.New(autherr.CodeOAuthProviderError, "oauth provider request failed",
+				autherr.New(autherr.CodeOAuthProviderError, cause, nil))
 		}
 	}
 
-	return errors.New(errors.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", statusCode), nil)
+	return autherr.New(autherr.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", statusCode), nil)
 }
 
 // tokenErrorPolicy is the caller-specific error policy for postTokenRequest.
@@ -295,7 +295,7 @@ func (p *XProvider) postTokenRequest(ctx context.Context, form url.Values, pol t
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", err)
 	}
 
 	// Authorization: Basic base64(url.QueryEscape(ClientID) + ":" + url.QueryEscape(ClientSecret))
@@ -307,13 +307,13 @@ func (p *XProvider) postTokenRequest(ctx context.Context, form url.Values, pol t
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, oauthBodyLimit))
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "failed to read response body", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "failed to read response body", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -329,7 +329,7 @@ func (p *XProvider) postTokenRequest(ctx context.Context, form url.Values, pol t
 
 	var raw map[string]any
 	if err := json.Unmarshal(bodyBytes, &raw); err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 	if msg, _ := raw["error"].(string); msg != "" {
 		if err := pol.classifyGrantError(msg); err != nil {
@@ -337,8 +337,8 @@ func (p *XProvider) postTokenRequest(ctx context.Context, form url.Values, pol t
 		}
 		// Same invariant as parseXErrorWithHeader: upstream text never becomes
 		// the caller-facing message, so it rides the cause for server-side logs.
-		return nil, errors.New(errors.CodeOAuthProviderError, pol.failureMsg,
-			errors.New(errors.CodeOAuthProviderError, "upstream error: "+msg, nil))
+		return nil, autherr.New(autherr.CodeOAuthProviderError, pol.failureMsg,
+			autherr.New(autherr.CodeOAuthProviderError, "upstream error: "+msg, nil))
 	}
 	// X can also report a failed grant as a 2xx RFC 7807 problem document.
 	// It has no error field, so map it like the non-2xx path does.
@@ -348,7 +348,7 @@ func (p *XProvider) postTokenRequest(ctx context.Context, form url.Values, pol t
 
 	tok := tokenFromRaw(raw)
 	if tok.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned no access token", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned no access token", nil)
 	}
 	return tok, nil
 }
@@ -383,7 +383,7 @@ func (p *XProvider) ExchangeCode(ctx context.Context, code, codeVerifier string)
 // deployment credential, so neither may destroy every user's stored token.
 func refreshGrantError(errorValue string) error {
 	if errorValue == "invalid_grant" {
-		return errors.ErrOAuthGrantRejected
+		return autherr.ErrOAuthGrantRejected
 	}
 	return nil
 }
@@ -394,7 +394,7 @@ func refreshGrantError(errorValue string) error {
 // response omits a replacement.
 func (p *XProvider) RefreshToken(ctx context.Context, refreshToken string) (*OAuthToken, error) {
 	if refreshToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "refresh token required", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "refresh token required", nil)
 	}
 
 	form := url.Values{}
@@ -438,7 +438,7 @@ func isXProblemResponse(header http.Header, raw map[string]any) bool {
 // Sets Email = "" and EmailVerified = false per the missing email invariant.
 func (p *XProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "access token required", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "access token required", nil)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout)
@@ -446,7 +446,7 @@ func (p *XProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAu
 
 	u, err := url.Parse(p.userInfoURL)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "invalid userinfo url", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "invalid userinfo url", err)
 	}
 	q := u.Query()
 	q.Set("user.fields", "id,name,username,profile_image_url,verified")
@@ -454,20 +454,20 @@ func (p *XProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAu
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth userinfo request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth userinfo request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, oauthBodyLimit))
 	if err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "failed to read response body", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "failed to read response body", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -484,11 +484,11 @@ func (p *XProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAu
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(bodyBytes, &payload); err != nil {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 
 	if strings.TrimSpace(payload.Data.ID) == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "x user id missing", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "x user id missing", nil)
 	}
 
 	name := payload.Data.Name

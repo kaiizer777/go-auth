@@ -2,16 +2,17 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
@@ -98,16 +99,16 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var target T
 	if r.Body == nil {
-		errors.WriteJSON(w, errors.New(errors.CodeValidationError, "invalid request body", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", nil))
 		return target, false
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := decoder.Decode(&target); err != nil {
-		errors.WriteJSON(w, errors.New(errors.CodeValidationError, "invalid request body", err))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", err))
 		return target, false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		errors.WriteJSON(w, errors.New(errors.CodeValidationError, "unexpected trailing data in request body", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "unexpected trailing data in request body", nil))
 		return target, false
 	}
 	return target, true
@@ -126,7 +127,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Validate(); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -160,7 +161,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 
 	user, _, err := h.svc.Signup(r.Context(), req)
 	if err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 	if user != nil {
@@ -183,7 +184,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Validate(); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -217,7 +218,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			"account", accountKey,
 			"reason", "invalid_credentials",
 		)
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -228,13 +229,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc != nil {
 		enabled, err := h.totpSvc.Status(r.Context(), user.ID.String())
 		if err != nil {
-			errors.WriteJSON(w, err)
+			autherr.WriteJSON(w, err)
 			return
 		}
 		if enabled {
 			challengeToken, err := h.totpSvc.CreateChallengeToken(r.Context(), user.ID.String())
 			if err != nil {
-				errors.WriteJSON(w, err)
+				autherr.WriteJSON(w, err)
 				return
 			}
 			slog.InfoContext(r.Context(), "two_factor_challenge_issued",
@@ -266,16 +267,16 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			// Stale credentials at mint (e.g. reset won the race after Login
 			// captured the version) surface as 401, not 500.
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if errors.As(err, &appErr) && appErr != nil {
-				if appErr.Code() == errors.CodeSessionInvalid {
+				if appErr.Code() == autherr.CodeSessionInvalid {
 					slog.InfoContext(r.Context(), "session_create_rejected_stale_credentials", "user_id", user.ID.String())
-					errors.WriteJSON(w, err)
+					autherr.WriteJSON(w, err)
 					return
 				}
 			}
 			slog.ErrorContext(r.Context(), "session_create_failed", "user_id", user.ID.String(), "error", err)
-			errors.WriteJSON(w, errors.New(errors.CodeInternalError, "failed to create session", err))
+			autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "failed to create session", err))
 			return
 		}
 
@@ -334,7 +335,7 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 	if h.sessionSvc != nil && sessionID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), sessionID); err != nil {
-			errors.WriteJSON(w, err)
+			autherr.WriteJSON(w, err)
 			return
 		}
 	}
@@ -343,7 +344,7 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 	if h.svc != nil {
 		if err := h.svc.Logout(r.Context(), sessionID); err != nil {
-			errors.WriteJSON(w, err)
+			autherr.WriteJSON(w, err)
 			return
 		}
 	}
@@ -360,7 +361,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Validate(); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 	slog.InfoContext(r.Context(), "email_verification_attempt",
@@ -369,11 +370,11 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	)
 	user, err := h.svc.VerifyEmail(r.Context(), req)
 	if err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 	if user == nil {
-		errors.WriteJSON(w, errors.New(errors.CodeInternalError, "email verification succeeded without a user", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "email verification succeeded without a user", nil))
 		return
 	}
 	slog.InfoContext(r.Context(), "email_verified",
@@ -392,7 +393,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := req.Validate(); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -419,7 +420,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 	}
 
 	if _, err := h.svc.RequestPasswordReset(r.Context(), req); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 	slog.InfoContext(r.Context(), "password_reset_request",
@@ -439,7 +440,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Validate(); err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -468,11 +469,11 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.svc.ResetPassword(r.Context(), req)
 	if err != nil {
-		errors.WriteJSON(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 	if user == nil {
-		errors.WriteJSON(w, errors.New(errors.CodeInternalError, "password reset succeeded without a user", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "password reset succeeded without a user", nil))
 		return
 	}
 	slog.InfoContext(r.Context(), "password_changed",

@@ -2,7 +2,7 @@ package gormstore
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -170,7 +170,7 @@ func backfillClaimSource(ctx context.Context, database *gorm.DB, load claimPageL
 			return lerr
 		})
 		var conflict *claimConflictError
-		if stderrors.As(err, &conflict) {
+		if errors.As(err, &conflict) {
 			return total, conflict
 		}
 		if err != nil {

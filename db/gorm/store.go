@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 const uuidCallbackName = "goauth:generate_uuid"
@@ -97,7 +97,7 @@ func registerUUIDCallback(database *gorm.DB) {
 
 func normalizeNotFound(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return err
 }
@@ -153,7 +153,7 @@ func (s *userStore) Update(ctx context.Context, user *db.User) error {
 		return NormalizeMySQLError(res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return apperrors.New(apperrors.CodeUserNotFound, "user not found", apperrors.ErrNotFound)
+		return autherr.New(autherr.CodeUserNotFound, "user not found", autherr.ErrNotFound)
 	}
 	return nil
 }
@@ -173,7 +173,7 @@ func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 			return err
 		}
 		if u.CredentialVersion < 0 || int64(u.CredentialVersion) >= math.MaxInt32 {
-			return apperrors.New(apperrors.CodeDatabaseError, "credential version out of range", nil)
+			return autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 		}
 		newVersion = uint32(u.CredentialVersion + 1)
 		return tx.Model(&db.User{}).Where("id = ?", userID).Update("credential_version", newVersion).Error
@@ -372,7 +372,7 @@ func (s *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UU
 		return NormalizeMySQLError(err)
 	}
 	if res.RowsAffected == 0 {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -416,7 +416,7 @@ func (s *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, r
 		return NormalizeMySQLError(err)
 	}
 	if exists == 0 {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -470,7 +470,7 @@ func (s *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, r
 		return NormalizeMySQLError(err)
 	}
 	if exists == 0 {
-		return apperrors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -643,7 +643,7 @@ func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return apperrors.ErrTOTPAlreadyEnabled
+		return autherr.ErrTOTPAlreadyEnabled
 	}
 	return nil
 }
@@ -668,7 +668,7 @@ func (s *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUI
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return apperrors.ErrTOTPNotEnrolled
+		return autherr.ErrTOTPNotEnrolled
 	}
 	return nil
 }
@@ -777,14 +777,14 @@ func (s *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []
 		query := lockForUpdate(tx)
 		if err := query.Where("token_hash = ?", tokenHash).First(&token).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				resErr = apperrors.ErrTwoFactorTokenInvalid
+				resErr = autherr.ErrTwoFactorTokenInvalid
 				return nil
 			}
 			return err
 		}
 		if now.After(token.ExpiresAt) {
 			_ = tx.Where("id = ?", token.ID).Delete(&db.TwoFactorToken{}).Error
-			resErr = apperrors.ErrTwoFactorTokenExpired
+			resErr = autherr.ErrTwoFactorTokenExpired
 			return nil
 		}
 		if maxAttempts <= 0 {
@@ -793,7 +793,7 @@ func (s *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []
 		newAttempts = token.Attempts + 1
 		if newAttempts >= maxAttempts {
 			_ = tx.Where("id = ?", token.ID).Delete(&db.TwoFactorToken{}).Error
-			resErr = apperrors.ErrTwoFactorMaxAttemptsExceeded
+			resErr = autherr.ErrTwoFactorMaxAttemptsExceeded
 			return nil
 		}
 		return tx.Model(&db.TwoFactorToken{}).Where("id = ?", token.ID).Update("attempts", gorm.Expr("attempts + 1")).Error
@@ -840,7 +840,7 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 func (s *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedEmail, error) {
 	key, kerr := db.ClaimKey(email)
 	if kerr != nil || key == "" {
-		return nil, apperrors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	var claim db.ClaimedEmail
 	if err := s.db.WithContext(ctx).Where("email = ?", key).First(&claim).Error; err != nil {

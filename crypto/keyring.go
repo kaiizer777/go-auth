@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 const (
@@ -18,8 +18,8 @@ const (
 
 // Predefined sentinel errors for token keyring operations.
 var (
-	ErrKeyringMissing   = errors.New(errors.CodeInvalidConfig, "token keyring is not configured", nil)
-	ErrKeyringMalformed = errors.New(errors.CodeInvalidConfig, "token keyring is malformed", nil)
+	ErrKeyringMissing   = autherr.New(autherr.CodeInvalidConfig, "token keyring is not configured", nil)
+	ErrKeyringMalformed = autherr.New(autherr.CodeInvalidConfig, "token keyring is malformed", nil)
 )
 
 // keyMaterial holds raw AES-256 key bytes; no formatter renders them.
@@ -158,5 +158,5 @@ func (k *Keyring) lookup(kid string) (keyMaterial, bool) {
 }
 
 func keyringError(format string, args ...any) error {
-	return errors.New(errors.CodeInvalidConfig, fmt.Sprintf(format, args...), ErrKeyringMalformed)
+	return autherr.New(autherr.CodeInvalidConfig, fmt.Sprintf(format, args...), ErrKeyringMalformed)
 }

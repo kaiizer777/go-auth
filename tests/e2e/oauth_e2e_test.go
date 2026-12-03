@@ -18,11 +18,11 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -1068,7 +1068,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatalf("delete user failed: %v", err)
 		}
 
-		if _, err := store.Users().GetByID(ctx, u.ID); !errors.Is(err, apperrors.ErrNotFound) {
+		if _, err := store.Users().GetByID(ctx, u.ID); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected user to be gone, got err=%v", err)
 		}
 		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 0 {

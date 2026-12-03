@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,10 +15,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
@@ -41,11 +41,11 @@ func TestNewWithStore_InvalidConfig(t *testing.T) {
 	if !strings.Contains(err.Error(), "goauth: invalid configuration") {
 		t.Fatalf("expected error containing 'goauth: invalid configuration', got: %v", err)
 	}
-	var appErr *errors.Error
+	var appErr *autherr.Error
 	if !errors.As(err, &appErr) {
-		t.Fatalf("expected *errors.Error, got %T", err)
+		t.Fatalf("expected *autherr.Error, got %T", err)
 	}
-	if appErr.Code() != errors.CodeInvalidConfig {
+	if appErr.Code() != autherr.CodeInvalidConfig {
 		t.Errorf("expected CodeInvalidConfig, got %s", appErr.Code())
 	}
 	if auth != nil {
@@ -61,8 +61,8 @@ func TestNewWithStore_NilStore(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error with nil store, got nil")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 		t.Fatalf("expected CodeDatabaseError, got %v", err)
 	}
 	if auth != nil {
@@ -399,11 +399,11 @@ func TestNewWithStore_RequiresTokenKEK(t *testing.T) {
 	t.Run("fails when keyring is absent", func(t *testing.T) {
 		t.Setenv(tokenKEKEnvVar, "")
 		_, storeErr := NewWithStore(nil, oauthProviderConfig())
-		if !stderrors.Is(storeErr, errors.ErrOAuthTokenKEKMissing) {
+		if !errors.Is(storeErr, autherr.ErrOAuthTokenKEKMissing) {
 			t.Fatalf("NewWithStore err = %v; want ErrOAuthTokenKEKMissing", storeErr)
 		}
-		var appErr *errors.Error
-		if !errors.As(storeErr, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+		var appErr *autherr.Error
+		if !errors.As(storeErr, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 			t.Errorf("err = %v; want a CodeInvalidConfig error", storeErr)
 		}
 	})
@@ -411,7 +411,7 @@ func TestNewWithStore_RequiresTokenKEK(t *testing.T) {
 	t.Run("whitespace environment keyring counts as absent", func(t *testing.T) {
 		t.Setenv(tokenKEKEnvVar, "   ")
 		_, err := NewWithStore(nil, oauthProviderConfig())
-		if !stderrors.Is(err, errors.ErrOAuthTokenKEKMissing) {
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKEKMissing", err)
 		}
 	})
@@ -421,7 +421,7 @@ func TestNewWithStore_RequiresTokenKEK(t *testing.T) {
 		cfg := oauthProviderConfig()
 		cfg.OAuth.TokenKEK = "typo-not-a-keyring"
 		_, err := NewWithStore(nil, cfg)
-		if !stderrors.Is(err, errors.ErrOAuthTokenKEKInvalid) {
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKEKInvalid", err)
 		}
 		if strings.Contains(err.Error(), "typo-not-a-keyring") {

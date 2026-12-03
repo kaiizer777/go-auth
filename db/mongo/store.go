@@ -3,6 +3,7 @@ package mongostore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
 	"strings"
@@ -16,9 +17,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // MongoStore represents a MongoDB-backed implementation of db.Store.
@@ -108,7 +109,7 @@ func (s *MongoStore) Database() *mongo.Database { return s.database }
 // Ping verifies connectivity to the MongoDB primary.
 func (s *MongoStore) Ping(ctx context.Context) error {
 	if s.client == nil {
-		return errors.ErrDatabaseUnsupported
+		return autherr.ErrDatabaseUnsupported
 	}
 	return s.client.Ping(ctx, readpref.Primary())
 }
@@ -125,7 +126,7 @@ func (s *MongoStore) Close() error {
 // non-transactional execution when configured.
 func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	if s.client == nil {
-		return errors.ErrTransactionUnsupported
+		return autherr.ErrTransactionUnsupported
 	}
 	if s.session != nil {
 		return fn(s)
@@ -136,7 +137,7 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 			slog.Warn("MongoDB StartSession failed; executing non-transactional fallback", "err", err)
 			return fn(s)
 		}
-		return errors.Wrap(errors.ErrTransactionUnsupported, errors.CodeTransactionUnsupported, err.Error())
+		return autherr.Wrap(autherr.ErrTransactionUnsupported, autherr.CodeTransactionUnsupported, err.Error())
 	}
 	defer sess.EndSession(ctx)
 
@@ -150,7 +151,7 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 				slog.Warn("MongoDB standalone instance detected with AllowNonTransactionalMongo enabled; executing transaction callback without session isolation")
 				return fn(s)
 			}
-			return errors.Wrap(errors.ErrTransactionUnsupported, errors.CodeTransactionUnsupported, err.Error())
+			return autherr.Wrap(autherr.ErrTransactionUnsupported, autherr.CodeTransactionUnsupported, err.Error())
 		}
 		return NormalizeMongoError(err)
 	}
@@ -224,14 +225,14 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 
 	client, err := mongo.Connect(opts)
 	if err != nil {
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to connect to mongodb")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to connect to mongodb")
 	}
 
 	pingCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
 	if err := client.Ping(pingCtx, readpref.Primary()); err != nil {
 		_ = client.Disconnect(context.Background())
-		return nil, errors.Wrap(err, errors.CodeDatabaseError, "failed to ping mongodb")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to ping mongodb")
 	}
 
 	dbName := cfg.MongoDB.Database
@@ -242,7 +243,7 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		defer cancel()
 		if err := fn(ctx, database); err != nil {
 			_ = client.Disconnect(context.Background())
-			return errors.Wrap(err, errors.CodeDatabaseError, opName)
+			return autherr.Wrap(err, autherr.CodeDatabaseError, opName)
 		}
 		return nil
 	}
@@ -289,7 +290,7 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -304,7 +305,7 @@ func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 		err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update).Decode(&doc)
 		if err != nil {
 			if errors.Is(err, mongo.ErrNoDocuments) {
-				return nil, errors.ErrNotFound
+				return nil, autherr.ErrNotFound
 			}
 			return nil, NormalizeMongoError(err)
 		}
@@ -316,7 +317,7 @@ func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.Use
 func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	trimmed := strings.TrimSpace(email)
 	if trimmed == "" {
-		return nil, errors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	filter := bson.D{{Key: "email", Value: trimmed}}
 	findOpts := options.FindOne().SetCollation(&options.Collation{
@@ -328,7 +329,7 @@ func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), filter, findOpts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -393,12 +394,12 @@ func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 			if count == 0 {
 				return 0, nil
 			}
-			return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
+			return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 		}
 		return 0, err
 	}
 	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxInt32 {
-		return 0, errors.New(errors.CodeDatabaseError, "credential version out of range", nil)
+		return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 	}
 	return uint32(updated.CredentialVersion), nil
 }
@@ -473,7 +474,7 @@ func (s *sessionStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Session, 
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -486,7 +487,7 @@ func (s *sessionStore) GetByIDHash(ctx context.Context, idHash string) (*db.Sess
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"id_hash": idHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -621,7 +622,7 @@ func (s *verificationTokenStore) GetByTokenHash(ctx context.Context, tokenHash [
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -668,7 +669,7 @@ func (s *passwordResetTokenStore) GetByTokenHash(ctx context.Context, tokenHash 
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), bson.M{"_id": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -720,7 +721,7 @@ func (s *oauthAccountStore) Create(ctx context.Context, account *db.OAuthAccount
 	err := s.store.database.Collection("users").FindOne(cCtx, bson.M{"_id": account.UserID.String()}).Decode(&userDoc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return errors.ErrUserNotFound
+			return autherr.ErrUserNotFound
 		}
 		return NormalizeMongoError(err)
 	}
@@ -744,7 +745,7 @@ func (s *oauthAccountStore) GetByProvider(ctx context.Context, providerID, provi
 	err := s.collection().FindOne(s.store.resolveCtx(ctx), filter).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -781,7 +782,7 @@ func (s *oauthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UU
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return errors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -831,7 +832,7 @@ func (s *oauthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, r
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return errors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -873,7 +874,7 @@ func (s *oauthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, r
 		return NormalizeMongoError(err)
 	}
 	if res.MatchedCount == 0 {
-		return errors.ErrNotFound
+		return autherr.ErrNotFound
 	}
 	return nil
 }
@@ -999,7 +1000,7 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -1011,7 +1012,7 @@ func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -1058,11 +1059,11 @@ func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 	for _, doc := range docs {
 		id, err := uuid.Parse(doc.ID)
 		if err != nil {
-			return nil, errors.New(errors.CodeDatabaseError, "totp secret has a malformed id", err)
+			return nil, autherr.New(autherr.CodeDatabaseError, "totp secret has a malformed id", err)
 		}
 		userID, err := uuid.Parse(doc.UserID)
 		if err != nil {
-			return nil, errors.New(errors.CodeDatabaseError, "totp secret has a malformed user id", err)
+			return nil, autherr.New(autherr.CodeDatabaseError, "totp secret has a malformed user id", err)
 		}
 		secrets = append(secrets, db.TotpSecretRewrap{
 			ID:              id,
@@ -1110,7 +1111,7 @@ func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 		return err
 	}
 	if res.MatchedCount == 0 {
-		return errors.ErrTOTPAlreadyEnabled
+		return autherr.ErrTOTPAlreadyEnabled
 	}
 	return nil
 }
@@ -1150,7 +1151,7 @@ func (s *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUI
 		return err
 	}
 	if res.MatchedCount == 0 {
-		return errors.ErrTOTPNotEnrolled
+		return autherr.ErrTOTPNotEnrolled
 	}
 	return nil
 }
@@ -1251,7 +1252,7 @@ func (s *totpStore) GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*d
 	err := s.twoFactorTokens().FindOne(s.store.resolveCtx(ctx), bson.M{"token_hash": tokenHash}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}
@@ -1271,17 +1272,17 @@ func (s *totpStore) IncrementTwoFactorAttempts(ctx context.Context, tokenHash []
 	err := s.twoFactorTokens().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update, opts).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return 0, errors.ErrTwoFactorTokenInvalid
+			return 0, autherr.ErrTwoFactorTokenInvalid
 		}
 		return 0, err
 	}
 	if now.UTC().After(doc.ExpiresAt) {
 		_, _ = s.twoFactorTokens().DeleteOne(s.store.resolveCtx(ctx), bson.M{"_id": doc.ID})
-		return 0, errors.ErrTwoFactorTokenExpired
+		return 0, autherr.ErrTwoFactorTokenExpired
 	}
 	if doc.Attempts >= maxAttempts {
 		_, _ = s.twoFactorTokens().DeleteOne(s.store.resolveCtx(ctx), bson.M{"_id": doc.ID})
-		return doc.Attempts, errors.ErrTwoFactorMaxAttemptsExceeded
+		return doc.Attempts, autherr.ErrTwoFactorMaxAttemptsExceeded
 	}
 	return doc.Attempts, nil
 }
@@ -1375,12 +1376,12 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 		var winner ClaimedEmailDoc
 		if derr := s.collection().FindOne(ctx, claimFilter{ID: key}).Decode(&winner); derr != nil {
 			if errors.Is(derr, mongo.ErrNoDocuments) {
-				return errors.ErrEmailClaimed
+				return autherr.ErrEmailClaimed
 			}
 			return derr
 		}
 		if winner.toDomain().OwnerUserID != ownerID {
-			return errors.ErrEmailClaimed
+			return autherr.ErrEmailClaimed
 		}
 		// Without a session there is no enclosing transaction to abort, so the
 		// promotion can be applied here. With a session the transaction is already
@@ -1394,7 +1395,7 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 				return uerr
 			}
 			if res.MatchedCount == 0 {
-				return errors.ErrEmailClaimed
+				return autherr.ErrEmailClaimed
 			}
 			return nil
 		}
@@ -1403,13 +1404,13 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 	var doc ClaimedEmailDoc
 	if derr := s.collection().FindOne(sessionCtx, claimFilter{ID: key}).Decode(&doc); derr != nil {
 		if errors.Is(derr, mongo.ErrNoDocuments) {
-			return errors.ErrEmailClaimed
+			return autherr.ErrEmailClaimed
 		}
 		return derr
 	}
 	claim := doc.toDomain()
 	if claim.OwnerUserID != ownerID {
-		return errors.ErrEmailClaimed
+		return autherr.ErrEmailClaimed
 	}
 	if verified && !claim.Verified {
 		res, uerr := s.collection().UpdateOne(sessionCtx,
@@ -1422,7 +1423,7 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 		if res.MatchedCount == 0 {
 			// Released or reowned between the read and the promotion: the caller no
 			// longer holds the claim and must treat it as a lost race.
-			return errors.ErrEmailClaimed
+			return autherr.ErrEmailClaimed
 		}
 	}
 	return nil
@@ -1431,12 +1432,12 @@ func (s *claimedEmailStore) Claim(ctx context.Context, email string, ownerID uui
 func (s *claimedEmailStore) Get(ctx context.Context, email string) (*db.ClaimedEmail, error) {
 	key, kerr := db.ClaimKey(email)
 	if kerr != nil || key == "" {
-		return nil, errors.ErrNotFound
+		return nil, autherr.ErrNotFound
 	}
 	var doc ClaimedEmailDoc
 	if err := s.collection().FindOne(s.store.resolveCtx(ctx), claimFilter{ID: key}).Decode(&doc); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.ErrNotFound
+			return nil, autherr.ErrNotFound
 		}
 		return nil, err
 	}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	stderrors "errors"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -25,8 +25,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 //go:embed migrations/*.sql migrations/mysql/*.sql
@@ -83,7 +83,7 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 		PrepareStmt:                              true,
 	})
 	if err != nil {
-		return nil, errors.New(errors.CodeDatabaseError, "gorm open failed", err)
+		return nil, autherr.New(autherr.CodeDatabaseError, "gorm open failed", err)
 	}
 
 	// 3. Pool config
@@ -92,7 +92,7 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 		if closer, ok := db.ConnPool.(io.Closer); ok {
 			_ = closer.Close()
 		}
-		return nil, errors.New(errors.CodeDatabaseError, "get sql.DB failed", err)
+		return nil, autherr.New(autherr.CodeDatabaseError, "get sql.DB failed", err)
 	}
 
 	var success bool
@@ -111,7 +111,7 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 	defer pingCancel()
 
 	if err := sqlDBPingFn(pingCtx, sqlDB); err != nil {
-		return nil, errors.New(errors.CodeDatabaseUnavailable, "db ping failed", err)
+		return nil, autherr.New(autherr.CodeDatabaseUnavailable, "db ping failed", err)
 	}
 
 	// 4. Boot never scans the account tables. claimed_emails ships empty and the
@@ -131,13 +131,13 @@ func runMigrations(databaseURL, migrationsPath string) error {
 
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
-		return errors.New(errors.CodeDatabaseError, "open database connection failed", err)
+		return autherr.New(autherr.CodeDatabaseError, "open database connection failed", err)
 	}
 
 	// validate connection before passing to migrate
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return errors.New(errors.CodeDatabaseUnavailable, "ping database failed", err)
+		return autherr.New(autherr.CodeDatabaseUnavailable, "ping database failed", err)
 	}
 
 	// Check out a dedicated connection explicitly: pgmigrate.WithInstance leaks
@@ -147,7 +147,7 @@ func runMigrations(databaseURL, migrationsPath string) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		_ = db.Close()
-		return errors.New(errors.CodeDatabaseError, "checkout migration connection failed", err)
+		return autherr.New(autherr.CodeDatabaseError, "checkout migration connection failed", err)
 	}
 
 	driver, err := pgmigrate.WithConnection(ctx, conn, &pgmigrate.Config{
@@ -156,7 +156,7 @@ func runMigrations(databaseURL, migrationsPath string) error {
 	if err != nil {
 		_ = conn.Close()
 		_ = db.Close()
-		return errors.New(errors.CodeMigrationFailed, "initialize postgres migration driver failed", err)
+		return autherr.New(autherr.CodeMigrationFailed, "initialize postgres migration driver failed", err)
 	}
 
 	var sourceDriver source.Driver
@@ -165,14 +165,14 @@ func runMigrations(databaseURL, migrationsPath string) error {
 		if err != nil {
 			_ = driver.Close()
 			_ = db.Close()
-			return errors.New(errors.CodeMigrationFailed, "init embedded migrations source failed", err)
+			return autherr.New(autherr.CodeMigrationFailed, "init embedded migrations source failed", err)
 		}
 	} else {
 		sourceDriver, err = iofs.New(os.DirFS(migrationsPath), ".")
 		if err != nil {
 			_ = driver.Close()
 			_ = db.Close()
-			return errors.New(errors.CodeMigrationFailed, "init custom migrations source failed", err)
+			return autherr.New(autherr.CodeMigrationFailed, "init custom migrations source failed", err)
 		}
 	}
 
@@ -181,7 +181,7 @@ func runMigrations(databaseURL, migrationsPath string) error {
 		_ = sourceDriver.Close()
 		_ = driver.Close()
 		_ = db.Close()
-		return errors.New(errors.CodeMigrationFailed, "init migrate instance failed", err)
+		return autherr.New(autherr.CodeMigrationFailed, "init migrate instance failed", err)
 	}
 
 	defer func() {
@@ -189,8 +189,8 @@ func runMigrations(databaseURL, migrationsPath string) error {
 		_ = db.Close()
 	}()
 
-	if err := m.Up(); err != nil && !stderrors.Is(err, migrate.ErrNoChange) {
-		return errors.New(errors.CodeMigrationFailed, "execute migrations failed", err)
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return autherr.New(autherr.CodeMigrationFailed, "execute migrations failed", err)
 	}
 	return nil
 }
@@ -200,7 +200,7 @@ func runMigrations(databaseURL, migrationsPath string) error {
 func PrepareMySQLMigrationDSN(databaseURL string) (string, error) {
 	cfg, err := mysqlDriver.ParseDSN(databaseURL)
 	if err != nil {
-		return "", errors.New(errors.CodeDatabaseError, "parse mysql migration dsn failed", err)
+		return "", autherr.New(autherr.CodeDatabaseError, "parse mysql migration dsn failed", err)
 	}
 	cfg.MultiStatements = true
 	return cfg.FormatDSN(), nil
@@ -219,18 +219,18 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 
 	db, err := sql.Open("mysql", migrationDSN)
 	if err != nil {
-		return errors.New(errors.CodeDatabaseError, "open database connection failed", err)
+		return autherr.New(autherr.CodeDatabaseError, "open database connection failed", err)
 	}
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return errors.New(errors.CodeDatabaseUnavailable, "ping database failed", err)
+		return autherr.New(autherr.CodeDatabaseUnavailable, "ping database failed", err)
 	}
 
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		_ = db.Close()
-		return errors.New(errors.CodeDatabaseError, "checkout migration connection failed", err)
+		return autherr.New(autherr.CodeDatabaseError, "checkout migration connection failed", err)
 	}
 
 	driver, err := mysqlmigrate.WithConnection(ctx, conn, &mysqlmigrate.Config{
@@ -240,7 +240,7 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 	if err != nil {
 		_ = conn.Close()
 		_ = db.Close()
-		return errors.New(errors.CodeMigrationFailed, "initialize mysql migration driver failed", err)
+		return autherr.New(autherr.CodeMigrationFailed, "initialize mysql migration driver failed", err)
 	}
 
 	var sourceDriver source.Driver
@@ -249,14 +249,14 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 		if err != nil {
 			_ = driver.Close()
 			_ = db.Close()
-			return errors.New(errors.CodeMigrationFailed, "init embedded migrations source failed", err)
+			return autherr.New(autherr.CodeMigrationFailed, "init embedded migrations source failed", err)
 		}
 	} else {
 		sourceDriver, err = iofs.New(os.DirFS(migrationsPath), ".")
 		if err != nil {
 			_ = driver.Close()
 			_ = db.Close()
-			return errors.New(errors.CodeMigrationFailed, "init custom migrations source failed", err)
+			return autherr.New(autherr.CodeMigrationFailed, "init custom migrations source failed", err)
 		}
 	}
 
@@ -265,7 +265,7 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 		_ = sourceDriver.Close()
 		_ = driver.Close()
 		_ = db.Close()
-		return errors.New(errors.CodeMigrationFailed, "init migrate instance failed", err)
+		return autherr.New(autherr.CodeMigrationFailed, "init migrate instance failed", err)
 	}
 
 	defer func() {
@@ -273,8 +273,8 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 		_ = db.Close()
 	}()
 
-	if err := m.Up(); err != nil && !stderrors.Is(err, migrate.ErrNoChange) {
-		return errors.New(errors.CodeMigrationFailed, "execute migrations failed", err)
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return autherr.New(autherr.CodeMigrationFailed, "execute migrations failed", err)
 	}
 	return nil
 }
@@ -285,16 +285,16 @@ func NormalizeMySQLError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if stderrors.Is(err, gorm.ErrForeignKeyViolated) {
-		return errors.ErrUserNotFound
+	if errors.Is(err, gorm.ErrForeignKeyViolated) {
+		return autherr.ErrUserNotFound
 	}
 	var myErr *mysqlDriver.MySQLError
-	if stderrors.As(err, &myErr) && myErr.Number == 1452 {
-		return errors.ErrUserNotFound
+	if errors.As(err, &myErr) && myErr.Number == 1452 {
+		return autherr.ErrUserNotFound
 	}
 	var pgErr *pgconn.PgError
-	if stderrors.As(err, &pgErr) && pgErr.Code == "23503" {
-		return errors.ErrUserNotFound
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return autherr.ErrUserNotFound
 	}
 
 	msg := strings.ToLower(err.Error())
@@ -302,11 +302,11 @@ func NormalizeMySQLError(err error) error {
 		strings.Contains(msg, "foreign key constraint fails") ||
 		strings.Contains(msg, "violates foreign key constraint") ||
 		strings.Contains(msg, "foreign key constraint") {
-		return errors.ErrUserNotFound
+		return autherr.ErrUserNotFound
 	}
 
-	is1062 := errors.Is(err, gorm.ErrDuplicatedKey) || (stderrors.As(err, &myErr) && myErr.Number == 1062)
-	isDup := is1062 || (stderrors.As(err, &pgErr) && pgErr.Code == "23505") ||
+	is1062 := errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &myErr) && myErr.Number == 1062)
+	isDup := is1062 || (errors.As(err, &pgErr) && pgErr.Code == "23505") ||
 		strings.Contains(msg, "1062") || strings.Contains(msg, "duplicate entry") ||
 		strings.Contains(msg, "duplicate key") || strings.Contains(msg, "23505") ||
 		strings.Contains(msg, "unique constraint")
@@ -324,17 +324,17 @@ func NormalizeMySQLError(err error) error {
 		// must still fall through to its own case, and a foreign-key failure on the
 		// claim table is not a lost claim race (signup would swallow it as silent
 		// success). The claim key must never normalise to ErrEmailAlreadyExists.
-		return errors.ErrEmailClaimed
+		return autherr.ErrEmailClaimed
 	case strings.Contains(msg, "idx_users_email") || strings.Contains(msg, "users"):
-		return errors.ErrEmailAlreadyExists
+		return autherr.ErrEmailAlreadyExists
 	case strings.Contains(msg, "totp_used_codes") || strings.Contains(msg, "uq_totp_used_codes"):
-		return errors.ErrTOTPCodeReplayed
+		return autherr.ErrTOTPCodeReplayed
 	case strings.Contains(msg, "totp_secrets") || strings.Contains(msg, "uq_totp_secrets"):
-		return errors.ErrTOTPAlreadyEnabled
+		return autherr.ErrTOTPAlreadyEnabled
 	case strings.Contains(msg, "oauth_accounts") || strings.Contains(msg, "uq_oauth_accounts"):
-		return errors.ErrOAuthAccountAlreadyLinked
+		return autherr.ErrOAuthAccountAlreadyLinked
 	default:
-		return errors.ErrDuplicateKey
+		return autherr.ErrDuplicateKey
 	}
 }
 

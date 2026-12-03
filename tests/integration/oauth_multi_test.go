@@ -16,10 +16,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/tests/oauthmock"
@@ -150,7 +150,7 @@ func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {
 	// Cross-provider isolation: a provider_user_id from one provider must not
 	// resolve under a different provider_id (guards a provider_id-blind lookup).
 	crossUID := fmt.Sprintf("%s-uid-%d", providers[1], 1000+1)
-	if _, err := store.OAuthAccounts().GetByProvider(ctx, providers[0], "", crossUID); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.OAuthAccounts().GetByProvider(ctx, providers[0], "", crossUID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("GetByProvider(%q, %q) = mismatched provider pair must not resolve, got err=%v", providers[0], crossUID, err)
 	}
 

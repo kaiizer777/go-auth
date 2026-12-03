@@ -2,15 +2,16 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
@@ -42,7 +43,7 @@ func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
 		if claim, err = store.ClaimedEmails().Get(ctx, addr); err != nil || !claim.Verified {
 			t.Fatalf("claim after promote = %+v, %v; want verified", claim, err)
 		}
-		if err := store.ClaimedEmails().Claim(ctx, addr, rival.ID, true); !errors.Is(err, errors.ErrEmailClaimed) {
+		if err := store.ClaimedEmails().Claim(ctx, addr, rival.ID, true); !errors.Is(err, autherr.ErrEmailClaimed) {
 			t.Fatalf("foreign claim = %v; want ErrEmailClaimed", err)
 		}
 		if err := store.ClaimedEmails().Claim(ctx, "   ", owner.ID, true); err != nil {
@@ -59,7 +60,7 @@ func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
 		if err := store.ClaimedEmails().Release(ctx, addr, owner.ID); err != nil {
 			t.Fatalf("release: %v", err)
 		}
-		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("claim after release, err = %v; want not found", err)
 		}
 
@@ -71,7 +72,7 @@ func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
 		if err := store.Users().Delete(ctx, rival.ID); err != nil {
 			t.Fatalf("delete holder: %v", err)
 		}
-		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.ClaimedEmails().Get(ctx, addr); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("claim survived its holder's deletion, err = %v", err)
 		}
 		if err := store.ClaimedEmails().Claim(ctx, addr, owner.ID, false); err != nil {
@@ -163,7 +164,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 			Email:    email,
 			Password: "WrongPassword123!",
 		})
-		if !errors.Is(err, errors.ErrInvalidCredentials) {
+		if !errors.Is(err, autherr.ErrInvalidCredentials) {
 			t.Fatalf("expected ErrInvalidCredentials for wrong password, got %v", err)
 		}
 
@@ -204,7 +205,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		_, err = store.Sessions().GetByID(ctx, sess.ID)
 		if err == nil {
 			t.Fatal("expected session row/document to be hard-deleted from database, but found it")
-		} else if !errors.Is(err, errors.ErrNotFound) {
+		} else if !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound for session, got: %v", err)
 		}
 	})

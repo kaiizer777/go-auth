@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // TestService_ResetPassword_DBErrors covers DB errors on cheap-gate lookup,
@@ -39,8 +40,8 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error on reset token lookup failure, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("expected CodeDatabaseError, got %v", err)
 		}
 	})
@@ -90,8 +91,8 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected CodeTokenExpired, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeTokenExpired {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeTokenExpired {
 			t.Fatalf("expected CodeTokenExpired, got %v", err)
 		}
 	})
@@ -137,8 +138,8 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected CodeInvalidToken on replay, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 			t.Fatalf("expected CodeInvalidToken, got %v", err)
 		}
 	})
@@ -177,8 +178,8 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error when password update fails, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("expected CodeDatabaseError, got %v", err)
 		}
 	})

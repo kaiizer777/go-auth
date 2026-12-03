@@ -2,7 +2,7 @@ package gormstore
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"strings"
 	"time"
 
@@ -10,8 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func dialectorIs(tx *gorm.DB, name string) bool {
@@ -62,7 +62,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 		return err
 	}
 	if claim.OwnerUserID != ownerID {
-		return errors.ErrEmailClaimed
+		return autherr.ErrEmailClaimed
 	}
 	if verified && !claim.Verified {
 		return tx.Model(&db.ClaimedEmail{}).Where("email = ? AND owner_user_id = ?", key, ownerID).Update("verified", true).Error
@@ -75,7 +75,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 // and ensures the migration-only totp_secrets.secret_kid column exists.
 func AutoMigrate(database *gorm.DB, models ...any) error {
 	if database == nil {
-		return stderrors.New("gormstore: database is nil")
+		return errors.New("gormstore: database is nil")
 	}
 	if len(models) == 0 {
 		models = []any{

@@ -22,10 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect`, or
   `mongo.Connect` + `mongostore.New`) and pass it to `goauth.NewWithStore` or the
   corresponding `*WithStore` constructors.
-- `db.Store` implementations now return `errors.ErrNotFound` and
-  `errors.ErrDuplicateKey` from `github.com/kaiizer777/go-auth/errors` instead
+- `db.Store` implementations now return `autherr.ErrNotFound` and
+  `autherr.ErrDuplicateKey` from `github.com/kaiizer777/go-auth/autherr` instead
   of leaking backend-specific errors (`gorm.ErrRecordNotFound`,
   `mongo.ErrNoDocuments`).
+- Renamed package `github.com/kaiizer777/go-auth/errors` to
+  `github.com/kaiizer777/go-auth/autherr` and removed the exported `Is`,
+  `As`, and `Unwrap` helper wrappers. Update imports to `autherr` and use
+  stdlib `errors.Is`, `errors.As`, and `errors.Unwrap` instead.
 - Moved `db.BackfillClaimedEmails` to `gormstore.BackfillClaimedEmails` in
   `github.com/kaiizer777/go-auth/db/gorm`.
 - `OAuthAccountStore.GetByProvider` now takes the identity's tenant:

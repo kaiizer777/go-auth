@@ -1,10 +1,11 @@
 package db
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func TestClaimKey_NormalisesValidAddresses(t *testing.T) {
@@ -107,7 +108,7 @@ func TestClaimKey_RejectsNonAddressValues(t *testing.T) {
 		"user@exa\tmple.com",
 		strings.Repeat("a", 244) + "@example.com", // 256 bytes
 	} {
-		if _, err := ClaimKey(bad); !errors.Is(err, errors.ErrInvalidEmail) {
+		if _, err := ClaimKey(bad); !errors.Is(err, autherr.ErrInvalidEmail) {
 			t.Errorf("ClaimKey(%q) err = %v; want ErrInvalidEmail", bad, err)
 		}
 	}
@@ -122,8 +123,8 @@ func TestValidateClaimableEmailScopesTheFoldLimit(t *testing.T) {
 	if err := ValidateEmail(long); err != nil {
 		t.Fatalf("ValidateEmail(%q) = %v; a stored address must still be accepted", long, err)
 	}
-	var appErr *errors.Error
-	if err := ValidateClaimableEmail(long); !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
+	var appErr *autherr.Error
+	if err := ValidateClaimableEmail(long); !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
 		t.Fatalf("ValidateClaimableEmail(%q) = %v; want CodeInvalidEmail", long, err)
 	}
 	if err := (LoginRequest{Email: long, Password: "ValidPassword123#"}).Validate(); err != nil {
@@ -132,7 +133,7 @@ func TestValidateClaimableEmailScopesTheFoldLimit(t *testing.T) {
 	if err := (PasswordResetRequest{Email: long}).Validate(); err != nil {
 		t.Errorf("PasswordResetRequest.Validate(%q) = %v; an existing account must keep requesting a reset", long, err)
 	}
-	if err := (SignupRequest{Email: long, Password: "ValidPassword123#"}).Validate(); !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidEmail {
+	if err := (SignupRequest{Email: long, Password: "ValidPassword123#"}).Validate(); !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
 		t.Errorf("SignupRequest.Validate(%q) = %v; a new claim must be rejected with CodeInvalidEmail", long, err)
 	}
 }

@@ -3,6 +3,7 @@ package oauth
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 func testStateConfig() *config.Config {
@@ -73,12 +74,12 @@ func assertStateInvalid(t *testing.T, err error) {
 	if err == nil {
 		t.Fatal("expected OAUTH_STATE_INVALID; got nil")
 	}
-	var appErr *apperrors.Error
-	if !apperrors.As(err, &appErr) {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) {
 		t.Fatalf("error is not a domain error: %v", err)
 	}
-	if appErr.Code() != apperrors.CodeOAuthStateInvalid {
-		t.Errorf("code = %q; want %q", appErr.Code(), apperrors.CodeOAuthStateInvalid)
+	if appErr.Code() != autherr.CodeOAuthStateInvalid {
+		t.Errorf("code = %q; want %q", appErr.Code(), autherr.CodeOAuthStateInvalid)
 	}
 	if appErr.HTTPStatus() != http.StatusForbidden {
 		t.Errorf("HTTPStatus = %d; want 403", appErr.HTTPStatus())
@@ -145,7 +146,7 @@ func TestSetStateCookie(t *testing.T) {
 		// DefaultConfig ships no StateSecret: issuance must refuse rather
 		// than sign with a key no other process can reproduce.
 		_, err := SetStateCookie(rec, nil, "github", "v", "")
-		if !apperrors.Is(err, apperrors.ErrOAuthStateSecretRequired) {
+		if !errors.Is(err, autherr.ErrOAuthStateSecretRequired) {
 			t.Fatalf("SetStateCookie(nil) = %v; want ErrOAuthStateSecretRequired", err)
 		}
 	})

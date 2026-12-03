@@ -3,9 +3,9 @@ package handler
 import (
 	"net/http"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // GetCSRFToken issues or refreshes the CSRF double-submit cookie for SPA clients.
@@ -27,7 +27,7 @@ func (h *Handler) GetCSRFToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if csrfName == sessName {
-		errors.WriteHTTP(w, errors.ErrCSRFCookieNameCollision)
+		autherr.WriteHTTP(w, autherr.ErrCSRFCookieNameCollision)
 		return
 	}
 	if c, err := r.Cookie(cfg.CSRFCookieName); err == nil && csrf.ValidToken(c.Value) {
@@ -37,7 +37,7 @@ func (h *Handler) GetCSRFToken(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := csrf.IssueCookie(w, cfg)
 	if err != nil {
-		errors.WriteHTTP(w, errors.New(errors.CodeInternalError, "failed to generate CSRF token", err))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"csrf_token": token})

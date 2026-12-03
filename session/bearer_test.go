@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	apperrors "github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func TestReadBearerToken_Valid(t *testing.T) {
@@ -30,7 +30,7 @@ func TestReadBearerToken_MissingHeader(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionNotFound) {
+	if !errors.Is(err, autherr.ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound, got %v", err)
 	}
 }
@@ -43,7 +43,7 @@ func TestReadBearerToken_WrongScheme(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -56,7 +56,7 @@ func TestReadBearerToken_EmptyToken(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -69,7 +69,7 @@ func TestReadBearerToken_WrongLength_Short(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestReadBearerToken_WrongLength_Long(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }
@@ -95,7 +95,7 @@ func TestReadBearerToken_InvalidHex(t *testing.T) {
 	if token != "" {
 		t.Fatalf("expected empty token, got %q", token)
 	}
-	if !errors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 }

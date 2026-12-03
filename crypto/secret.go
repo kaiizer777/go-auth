@@ -1,6 +1,6 @@
 package crypto
 
-import "github.com/kaiizer777/go-auth/errors"
+import "errors"
 
 const (
 	// secretEnvelopeLabel separates secret envelopes from token envelopes: a

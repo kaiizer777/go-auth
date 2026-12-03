@@ -22,11 +22,11 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/totp"
 )
 
@@ -808,7 +808,7 @@ func TestUnenrolledUserVerify(t *testing.T) {
 
 	// Calling verify directly on service for unenrolled user returns ErrTOTPNotEnrolled
 	err := app.Totp().VerifyCode(context.Background(), user.ID.String(), "123456", "")
-	if err == nil || (!errors.Is(err, apperrors.ErrTOTPNotEnrolled) && !strings.Contains(err.Error(), "no active totp enrollment")) {
+	if err == nil || (!errors.Is(err, autherr.ErrTOTPNotEnrolled) && !strings.Contains(err.Error(), "no active totp enrollment")) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
 }

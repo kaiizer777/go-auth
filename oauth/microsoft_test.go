@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -20,9 +21,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -176,8 +177,8 @@ func TestOIDC_DiscoveryAndJWKS(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected signature error for tampered token, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 			t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", err)
 		}
 	})
@@ -338,8 +339,8 @@ func TestJWKSManager_RefreshFailureOnFreshSetStaysAuthError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected auth failure for unknown kid, got nil")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 		t.Fatalf("expected CodeOAuthIDTokenInvalid against a fresh set, got %v", err)
 	}
 
@@ -483,8 +484,8 @@ func TestVerifyRS256JWT_KeyIssuerBinding(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected issuer binding rejection, got nil")
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 				t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", err)
 			}
 		})
@@ -1012,8 +1013,8 @@ func TestMicrosoftProvider(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected rejection for token missing sub and oid")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 			t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", err)
 		}
 
@@ -1071,7 +1072,7 @@ func TestMicrosoftProvider(t *testing.T) {
 			if got := user.RawClaims["preferred_username"]; got != "fallback.user@example.com" {
 				t.Errorf("RawClaims[preferred_username] = %v, want fallback.user@example.com", got)
 			}
-			if err := validateProviderIdentity(user, "microsoft"); !errors.Is(err, errors.ErrOAuthEmailUnverified) {
+			if err := validateProviderIdentity(user, "microsoft"); !errors.Is(err, autherr.ErrOAuthEmailUnverified) {
 				t.Errorf("validateProviderIdentity = %v, want ErrOAuthEmailUnverified", err)
 			}
 		})
@@ -1389,7 +1390,7 @@ func TestMicrosoftProvider_TenantIdentityResolution(t *testing.T) {
 		tenant        string
 		trusted       []string
 		tid           string
-		wantErrCode   errors.Code
+		wantErrCode   autherr.Code
 		wantVerified  bool
 		wantUntrusted bool
 	}{
@@ -1398,7 +1399,7 @@ func TestMicrosoftProvider_TenantIdentityResolution(t *testing.T) {
 		{name: "unlisted tenant rejected and marked", tenant: "common", trusted: []string{otherTenantGUID}, tid: contosoTenantGUID, wantVerified: true, wantUntrusted: true},
 		{name: "allowlist domain matches", tenant: "common", trusted: []string{"contoso.onmicrosoft.com"}, tid: contosoTenantGUID, wantVerified: true},
 		{name: "allowlist domain does not match", tenant: "common", trusted: []string{"contoso.onmicrosoft.com"}, tid: otherTenantGUID, wantVerified: true, wantUntrusted: true},
-		{name: "unresolvable domain surfaces a config error", tenant: "unresolvable.onmicrosoft.com", tid: contosoTenantGUID, wantErrCode: errors.CodeInvalidConfig},
+		{name: "unresolvable domain surfaces a config error", tenant: "unresolvable.onmicrosoft.com", tid: contosoTenantGUID, wantErrCode: autherr.CodeInvalidConfig},
 	}
 
 	for _, tt := range tests {
@@ -1431,7 +1432,7 @@ func TestMicrosoftProvider_TenantIdentityResolution(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected error, got nil")
 				}
-				var appErr *errors.Error
+				var appErr *autherr.Error
 				if !errors.As(err, &appErr) || appErr.Code() != tt.wantErrCode {
 					t.Fatalf("error = %v; want code %q", err, tt.wantErrCode)
 				}
@@ -1460,10 +1461,10 @@ func TestMicrosoftProvider_TenantResolutionFailureClassification(t *testing.T) {
 	tests := []struct {
 		name   string
 		status int
-		want   errors.Code
+		want   autherr.Code
 	}{
-		{name: "missing domain is a configuration defect", status: http.StatusNotFound, want: errors.CodeInvalidConfig},
-		{name: "provider outage stays operational", status: http.StatusServiceUnavailable, want: errors.CodeOAuthProviderError},
+		{name: "missing domain is a configuration defect", status: http.StatusNotFound, want: autherr.CodeInvalidConfig},
+		{name: "provider outage stays operational", status: http.StatusServiceUnavailable, want: autherr.CodeOAuthProviderError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1475,7 +1476,7 @@ func TestMicrosoftProvider_TenantResolutionFailureClassification(t *testing.T) {
 			}, WithEndpoints(EndpointOverride{DiscoveryURL: server.URL}))
 
 			_, err := p.tenantAuthority(context.Background())
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) || appErr.Code() != tt.want {
 				t.Fatalf("error = %v; want code %q", err, tt.want)
 			}
@@ -1711,9 +1712,9 @@ func TestMicrosoftProvider_UserInfoTenantGate(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a fail-closed error for a multi-tenant authority")
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
-				t.Fatalf("error = %v; want code %q", err, errors.CodeInvalidConfig)
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+				t.Fatalf("error = %v; want code %q", err, autherr.CodeInvalidConfig)
 			}
 		})
 	}
@@ -1935,8 +1936,8 @@ func TestMicrosoftProvider_ProviderUserIDConsistency(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected rejection for userinfo without a subject identifier")
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 				t.Fatalf("expected CodeOAuthProviderError, got %v", err)
 			}
 		})
@@ -2176,9 +2177,9 @@ func TestMicrosoftProvider_TenantResolutionCaching(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an unresolvable allowlist domain to fail closed")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
-			t.Fatalf("error = %v; want code %q", err, errors.CodeInvalidConfig)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("error = %v; want code %q", err, autherr.CodeInvalidConfig)
 		}
 
 		start := time.Now()
@@ -2200,9 +2201,9 @@ func TestMicrosoftProvider_TenantResolutionCaching(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected a non-GUID discovery issuer to fail closed")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
-			t.Fatalf("error = %v; want code %q", err, errors.CodeInvalidConfig)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("error = %v; want code %q", err, autherr.CodeInvalidConfig)
 		}
 		if strings.Contains(appErr.Message(), "not-a-guid") {
 			t.Errorf("message = %q; the discovery issuer must not be client-visible", appErr.Message())
@@ -2256,9 +2257,9 @@ func TestMicrosoftProvider_KeyIssuerBinding(t *testing.T) {
 		if err == nil {
 			t.Fatal("token verified with a key scoped to another tenant")
 		}
-		var appErr *errors.Error
+		var appErr *autherr.Error
 		if !errors.As(err, &appErr) {
-			t.Fatalf("error = %v; want an *errors.Error", err)
+			t.Fatalf("error = %v; want an *autherr.Error", err)
 		}
 		for _, secret := range []string{tenantA, tenantB} {
 			if strings.Contains(appErr.Message(), secret) {
@@ -2321,9 +2322,9 @@ func TestMicrosoftProvider_ConsumersAuthorityBindsTIDToIssuer(t *testing.T) {
 	if err == nil {
 		t.Fatal("consumers authority accepted a token whose tid names another tenant")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
-		t.Fatalf("error = %v; want code %q", err, errors.CodeOAuthIDTokenInvalid)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
+		t.Fatalf("error = %v; want code %q", err, autherr.CodeOAuthIDTokenInvalid)
 	}
 }
 
@@ -2380,9 +2381,9 @@ func TestMicrosoftProvider_ConsumerTIDMatchingIsCaseInsensitive(t *testing.T) {
 		if err == nil {
 			t.Fatal("organizations authority admitted a consumer account")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthIDTokenInvalid {
-			t.Fatalf("error = %v; want code %q", err, errors.CodeOAuthIDTokenInvalid)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
+			t.Fatalf("error = %v; want code %q", err, autherr.CodeOAuthIDTokenInvalid)
 		}
 	})
 }
@@ -2411,27 +2412,27 @@ func TestMicrosoftProvider_IssuerRejectionKeepsTenantOutOfClientMessage(t *testi
 		iss string
 		// values that would identify the token's or the configured tenant.
 		secrets []string
-		code    errors.Code
+		code    autherr.Code
 	}{
 		{
 			name: "consumers authority", tenant: "consumers", tid: otherTenantGUID, iss: foreignIssuer,
 			secrets: []string{foreignIssuer, otherTenantGUID},
-			code:    errors.CodeOAuthIDTokenInvalid,
+			code:    autherr.CodeOAuthIDTokenInvalid,
 		},
 		{
 			name: "organizations authority", tenant: "organizations", tid: contosoTenantGUID, iss: foreignIssuer,
 			secrets: []string{foreignIssuer, contosoTenantGUID},
-			code:    errors.CodeOAuthIDTokenInvalid,
+			code:    autherr.CodeOAuthIDTokenInvalid,
 		},
 		{
 			name: "common authority", tenant: "common", tid: contosoTenantGUID, iss: foreignIssuer,
 			secrets: []string{foreignIssuer, contosoTenantGUID},
-			code:    errors.CodeOAuthIDTokenInvalid,
+			code:    autherr.CodeOAuthIDTokenInvalid,
 		},
 		{
 			name: "specific tenant", tenant: contosoTenantGUID, tid: otherTenantGUID, iss: foreignIssuer,
 			secrets: []string{foreignIssuer, otherTenantGUID, contosoTenantGUID},
-			code:    errors.CodeOAuthTenantInvalid,
+			code:    autherr.CodeOAuthTenantInvalid,
 		},
 	}
 
@@ -2459,7 +2460,7 @@ func TestMicrosoftProvider_IssuerRejectionKeepsTenantOutOfClientMessage(t *testi
 			if err == nil {
 				t.Fatal("expected an issuer rejection, got nil")
 			}
-			var appErr *errors.Error
+			var appErr *autherr.Error
 			if !errors.As(err, &appErr) || appErr.Code() != tt.code {
 				t.Fatalf("error = %v; want code %q", err, tt.code)
 			}

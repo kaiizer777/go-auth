@@ -3,7 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,9 +12,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 
@@ -39,7 +39,7 @@ func (p *stubRefreshProvider) RefreshToken(ctx context.Context, refreshToken str
 	if fn != nil {
 		return fn(ctx, refreshToken)
 	}
-	return nil, errors.ErrOAuthTokenExchangeFailed
+	return nil, autherr.ErrOAuthTokenExchangeFailed
 }
 
 func (p *stubRefreshProvider) calls() int {
@@ -293,7 +293,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		_, svc, _, owner := tokenAccessEnv(t, provider, tokenTestGrant(), nil)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "github")
-		requireCode(t, err, errors.CodeOAuthAccountNotLinked, http.StatusNotFound)
+		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 	})
 
 	t.Run("another user's link is not visible", func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 			t.Fatalf("seed other user: %v", err)
 		}
 
-		if _, err := svc.LinkedAccountToken(ctx, other.ID, "google"); !stderrors.Is(err, errors.ErrOAuthAccountNotLinked) {
+		if _, err := svc.LinkedAccountToken(ctx, other.ID, "google"); !errors.Is(err, autherr.ErrOAuthAccountNotLinked) {
 			t.Fatalf("err = %v; want ErrOAuthAccountNotLinked", err)
 		}
 	})
@@ -329,8 +329,8 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := keyringlessService(svc.store, provider).LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeInvalidConfig, http.StatusInternalServerError)
-		if !stderrors.Is(err, errors.ErrOAuthTokenKEKMissing) {
+		requireCode(t, err, autherr.CodeInvalidConfig, http.StatusInternalServerError)
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKEKMissing", err)
 		}
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
@@ -342,7 +342,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := keyringlessService(svc.store, provider).LinkedAccountToken(ctx, owner.ID, "google")
-		if !stderrors.Is(err, errors.ErrOAuthTokenKEKMissing) {
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKEKMissing", err)
 		}
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
@@ -361,8 +361,8 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
-		if !stderrors.Is(err, errors.ErrOAuthTokenKeyNotFound) {
+		requireCode(t, err, autherr.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
+		if !errors.Is(err, autherr.ErrOAuthTokenKeyNotFound) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKeyNotFound", err)
 		}
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
@@ -376,8 +376,8 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
-		if !stderrors.Is(err, errors.ErrOAuthTokenCorrupt) {
+		requireCode(t, err, autherr.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
+		if !errors.Is(err, autherr.ErrOAuthTokenCorrupt) {
 			t.Fatalf("err = %v; want ErrOAuthTokenCorrupt", err)
 		}
 		if strings.Contains(err.Error(), tokenTestAccess) {
@@ -413,11 +413,11 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		setTokenColumn(t, database, link.ID, "access_token_ciphertext", "{not-json")
 		before := reloadTokenLink(t, database, link.ID)
 		provider.refreshFn = func(context.Context, string) (*OAuthToken, error) {
-			return nil, errors.New(errors.CodeOAuthProviderError, "oauth token request failed", stderrors.New("dial tcp: i/o timeout"))
+			return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", errors.New("dial tcp: i/o timeout"))
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -429,7 +429,7 @@ func TestLinkedAccountToken_ReadPath(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 }
@@ -462,7 +462,7 @@ func rotateGrantFromCallback(svc *service, link db.OAuthAccount, grant *OAuthTok
 		return err
 	}
 	if !won {
-		return stderrors.New("rotation lost the CAS")
+		return errors.New("rotation lost the CAS")
 	}
 	return nil
 }
@@ -480,7 +480,7 @@ func clearStoredGrant(store db.OAuthAccountStore, link db.OAuthAccount) error {
 		return err
 	}
 	if !won {
-		return stderrors.New("clear lost the CAS")
+		return errors.New("clear lost the CAS")
 	}
 	return nil
 }
@@ -539,21 +539,21 @@ type failingWriteOAuthStore struct {
 
 func (s *failingWriteOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, expectedFingerprint string, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.casFailures) {
-		return false, stderrors.New("simulated write failure")
+		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, expectedFingerprint, rec)
 }
 
 func (s *failingWriteOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.ifUnsetFailures) {
-		return false, stderrors.New("simulated write failure")
+		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
 }
 
 func (s *failingWriteOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
 	if s.fail(&s.ifUnsetFailures) {
-		return false, stderrors.New("simulated write failure")
+		return false, errors.New("simulated write failure")
 	}
 	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
 }
@@ -786,7 +786,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 		if provider.calls() != 0 {
 			t.Fatalf("refresh calls = %d; want 0", provider.calls())
@@ -799,7 +799,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthRefreshUnsupported, http.StatusNotImplemented)
+		requireCode(t, err, autherr.CodeOAuthRefreshUnsupported, http.StatusNotImplemented)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -807,11 +807,11 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		provider := &stubRefreshProvider{stubProvider: &stubProvider{id: "google"}}
 		database, svc, link, owner := tokenAccessEnv(t, provider, tokenTestGrant(), staleExpiry())
 		provider.refreshFn = func(context.Context, string) (*OAuthToken, error) {
-			return nil, errors.ErrOAuthGrantRejected
+			return nil, autherr.ErrOAuthGrantRejected
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 		requireClearedGrant(t, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -828,7 +828,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 			if err := rotateGrantFromCallback(svc, link, &OAuthToken{AccessToken: "winner-access", RefreshToken: "winner-refresh", ExpiresIn: 3600}); err != nil {
 				return nil, err
 			}
-			return nil, errors.ErrOAuthGrantRejected
+			return nil, autherr.ErrOAuthGrantRejected
 		}
 
 		token, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
@@ -1086,7 +1086,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -1095,11 +1095,11 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		database, svc, link, owner := tokenAccessEnv(t, provider, tokenTestGrant(), staleExpiry())
 		before := reloadTokenLink(t, database, link.ID)
 		provider.refreshFn = func(context.Context, string) (*OAuthToken, error) {
-			return nil, errors.New(errors.CodeOAuthProviderError, "oauth token request failed", stderrors.New("dial tcp: i/o timeout"))
+			return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", errors.New("dial tcp: i/o timeout"))
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
+		requireCode(t, err, autherr.CodeOAuthTokenExchangeFailed, http.StatusBadGateway)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -1108,11 +1108,11 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		database, svc, link, owner := tokenAccessEnv(t, provider, tokenTestGrant(), staleExpiry())
 		before := reloadTokenLink(t, database, link.ID)
 		provider.refreshFn = func(context.Context, string) (*OAuthToken, error) {
-			return nil, &RateLimitError{RetryAfter: 7, Err: errors.ErrOAuthRateLimitExceeded}
+			return nil, &RateLimitError{RetryAfter: 7, Err: autherr.ErrOAuthRateLimitExceeded}
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthRateLimitExceeded, http.StatusTooManyRequests)
+		requireCode(t, err, autherr.CodeOAuthRateLimitExceeded, http.StatusTooManyRequests)
 		if retryAfter, ok := RetryAfterFromError(err); !ok || retryAfter != 7 {
 			t.Fatalf("retry after = (%d, %v); want (7, true)", retryAfter, ok)
 		}
@@ -1128,8 +1128,8 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
-		if !stderrors.Is(err, errors.ErrOAuthTokenKeyNotFound) {
+		requireCode(t, err, autherr.CodeOAuthTokenDecryptionFailed, http.StatusInternalServerError)
+		if !errors.Is(err, autherr.ErrOAuthTokenKeyNotFound) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKeyNotFound", err)
 		}
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
@@ -1145,7 +1145,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		before := reloadTokenLink(t, database, link.ID)
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 		stored := reloadTokenLink(t, database, link.ID)
 		if stored.AccessTokenCiphertext != before.AccessTokenCiphertext ||
 			stored.TokenScope != before.TokenScope ||
@@ -1185,7 +1185,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		}}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 
 		stored := reloadTokenLink(t, database, link.ID)
 		if stored.AccessTokenCiphertext != liveAccess {
@@ -1211,7 +1211,7 @@ func TestLinkedAccountToken_Refresh(t *testing.T) {
 		}
 
 		_, err := svc.LinkedAccountToken(ctx, owner.ID, "google")
-		requireCode(t, err, errors.CodeInternalError, http.StatusInternalServerError)
+		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 		requireSameGrant(t, before, reloadTokenLink(t, database, link.ID))
 	})
 
@@ -1315,7 +1315,7 @@ func TestRefreshFlightCallerDeadline(t *testing.T) {
 	}()
 	select {
 	case err := <-joined:
-		if !stderrors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("joiner err = %v; want context.Canceled", err)
 		}
 	case <-time.After(2 * time.Second):
@@ -1385,7 +1385,7 @@ func TestRefreshFlightOutlivesLeaderCancellation(t *testing.T) {
 	cancelLeader()
 	select {
 	case err := <-leader:
-		if !stderrors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("leader err = %v; want context.Canceled", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -1431,7 +1431,7 @@ func TestConvergeRejectsForeignGrant(t *testing.T) {
 		if token != nil {
 			t.Fatalf("converge served %+v; want no token for a foreign owner", token)
 		}
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 	})
 
 	t.Run("identity moved to another row", func(t *testing.T) {
@@ -1463,7 +1463,7 @@ func TestConvergeRejectsForeignGrant(t *testing.T) {
 		if token != nil {
 			t.Fatalf("converge served %+v; want no token for a different row", token)
 		}
-		requireCode(t, err, errors.CodeOAuthReauthRequired, http.StatusUnauthorized)
+		requireCode(t, err, autherr.CodeOAuthReauthRequired, http.StatusUnauthorized)
 	})
 }
 

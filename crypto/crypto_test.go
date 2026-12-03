@@ -3,13 +3,14 @@ package crypto
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
 	"unicode/utf8"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // fastTestParams returns reduced Argon2 parameters for quick unit test execution.
@@ -243,7 +244,7 @@ func TestHashToken(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for short hex token (63 chars)")
 	}
-	if !errors.Is(err, errors.New(errors.CodeInvalidToken, "", nil)) {
+	if !errors.Is(err, autherr.New(autherr.CodeInvalidToken, "", nil)) {
 		t.Errorf("expected CodeInvalidToken, got %v", err)
 	}
 
@@ -252,7 +253,7 @@ func TestHashToken(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for long hex token (65 chars)")
 	}
-	if !errors.Is(err, errors.New(errors.CodeInvalidToken, "", nil)) {
+	if !errors.Is(err, autherr.New(autherr.CodeInvalidToken, "", nil)) {
 		t.Errorf("expected CodeInvalidToken, got %v", err)
 	}
 }
@@ -323,7 +324,7 @@ func TestValidatePassword(t *testing.T) {
 		password string
 		minLen   uint
 		maxLen   uint
-		wantErr  errors.Code
+		wantErr  autherr.Code
 	}{
 		{
 			name:     "valid password",
@@ -337,28 +338,28 @@ func TestValidatePassword(t *testing.T) {
 			password: "short",
 			minLen:   8,
 			maxLen:   128,
-			wantErr:  errors.CodePasswordTooShort,
+			wantErr:  autherr.CodePasswordTooShort,
 		},
 		{
 			name:     "password too long",
 			password: strings.Repeat("a", 129),
 			minLen:   8,
 			maxLen:   128,
-			wantErr:  errors.CodePasswordTooLong,
+			wantErr:  autherr.CodePasswordTooLong,
 		},
 		{
 			name:     "password too common",
 			password: "password",
 			minLen:   8,
 			maxLen:   128,
-			wantErr:  errors.CodePasswordTooCommon,
+			wantErr:  autherr.CodePasswordTooCommon,
 		},
 		{
 			name:     "common password case-insensitive rejection",
 			password: "PASSWORD",
 			minLen:   8,
 			maxLen:   128,
-			wantErr:  errors.CodePasswordTooCommon,
+			wantErr:  autherr.CodePasswordTooCommon,
 		},
 		{
 			name:     "unicode 8 emoji password valid (ASVS code points, not bytes)",
@@ -372,7 +373,7 @@ func TestValidatePassword(t *testing.T) {
 			password: "🔒🔑🧱💻🎉🚀✨",
 			minLen:   8,
 			maxLen:   128,
-			wantErr:  errors.CodePasswordTooShort,
+			wantErr:  autherr.CodePasswordTooShort,
 		},
 	}
 
@@ -398,9 +399,9 @@ func TestValidatePassword(t *testing.T) {
 				if err == nil {
 					t.Fatalf("expected error code %s, got nil", tt.wantErr)
 				}
-				var appErr *errors.Error
+				var appErr *autherr.Error
 				if !errors.As(err, &appErr) {
-					t.Fatalf("expected *errors.Error, got %T: %v", err, err)
+					t.Fatalf("expected *autherr.Error, got %T: %v", err, err)
 				}
 				if appErr.Code() != tt.wantErr {
 					t.Errorf("got code %s, want %s", appErr.Code(), tt.wantErr)

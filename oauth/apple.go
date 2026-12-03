@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -113,7 +113,7 @@ func (p *AppleProvider) ExchangeCode(ctx context.Context, code, codeVerifier str
 // FetchUserInfo verifies the id_token signature and claims, then normalizes them.
 func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
 	if tokens == nil || tokens.IDToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth provider returned empty id token", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned empty id token", nil)
 	}
 	claims, err := p.verifyIDToken(ctx, tokens.IDToken)
 	if err != nil {
@@ -130,7 +130,7 @@ func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse
 // appleClientSecretJWT mints a 5-minute ES256 client-secret JWT using stdlib only.
 func appleClientSecretJWT(teamID, keyID, clientID, privateKeyPEM string, now time.Time) (string, error) {
 	fail := func(err error) (string, error) {
-		return "", errors.New(errors.CodeOAuthProviderError, "oauth client secret signing failed", err)
+		return "", autherr.New(autherr.CodeOAuthProviderError, "oauth client secret signing failed", err)
 	}
 	block, _ := pem.Decode([]byte(privateKeyPEM))
 	if block == nil {
@@ -147,7 +147,7 @@ func appleClientSecretJWT(teamID, keyID, clientID, privateKeyPEM string, now tim
 	// ES256 is P-256 with a 64-byte signature. A P-384 key passes the type
 	// check but mints a 96-byte signature labeled ES256 that can never verify.
 	if ecKey.Curve != elliptic.P256() {
-		return "", errors.New(errors.CodeInvalidConfig, "oauth apple private key must use P-256 for ES256", nil)
+		return "", autherr.New(autherr.CodeInvalidConfig, "oauth apple private key must use P-256 for ES256", nil)
 	}
 	header, err := json.Marshal(map[string]string{"alg": "ES256", "kid": keyID})
 	if err != nil {
@@ -195,7 +195,7 @@ type appleClaims struct {
 // verifyIDToken checks the RS256 signature via JWKS and enforces strict claims.
 func (p *AppleProvider) verifyIDToken(ctx context.Context, idToken string) (*appleClaims, error) {
 	fail := func(err error) (*appleClaims, error) {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth id token verification failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth id token verification failed", err)
 	}
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
@@ -321,7 +321,7 @@ func (p *AppleProvider) jwksKey(ctx context.Context, kid string) (*rsa.PublicKey
 	if key, ok := p.jwks[kid]; ok {
 		return key, nil
 	}
-	return nil, errors.New(errors.CodeOAuthProviderError, "oauth id token verification failed", nil)
+	return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth id token verification failed", nil)
 }
 
 // refreshJWKS reloads Apple's public keys with a 24h TTL.
@@ -335,16 +335,16 @@ func (p *AppleProvider) refreshJWKS(ctx context.Context) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, p.jwksURL, nil)
 	if err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth jwks fetch failed", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth jwks fetch failed", err)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth jwks fetch failed", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth jwks fetch failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, oauthBodyLimit))
-		return errors.New(errors.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", resp.StatusCode), nil)
+		return autherr.New(autherr.CodeOAuthProviderError, fmt.Sprintf("oauth provider responded with status %d", resp.StatusCode), nil)
 	}
 	var doc struct {
 		Keys []struct {
@@ -354,7 +354,7 @@ func (p *AppleProvider) refreshJWKS(ctx context.Context) error {
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthBodyLimit)).Decode(&doc); err != nil {
-		return errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	for _, k := range doc.Keys {
@@ -368,7 +368,7 @@ func (p *AppleProvider) refreshJWKS(ctx context.Context) error {
 		// An empty or fully-invalid document must not replace a usable cache:
 		// the previous set (or the next retry) stays in force, so a CDN blip
 		// cannot pin an Apple-login outage for the whole TTL.
-		return errors.New(errors.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
+		return autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", nil)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

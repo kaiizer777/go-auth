@@ -3,13 +3,14 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func validTOTPBase() Config {
@@ -62,56 +63,56 @@ func TestConfigValidate_TOTP(t *testing.T) {
 			mutate: func(c *Config) {
 				c.TOTP.EncryptionKey = "0123456789abcdef"
 			},
-			wantErr: errors.ErrTOTPEncryptionKeyInvalid,
+			wantErr: autherr.ErrTOTPEncryptionKeyInvalid,
 		},
 		{
 			name: "63-char hex key fails ErrTOTPEncryptionKeyInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.EncryptionKey = strings.Repeat("a", 63)
 			},
-			wantErr: errors.ErrTOTPEncryptionKeyInvalid,
+			wantErr: autherr.ErrTOTPEncryptionKeyInvalid,
 		},
 		{
 			name: "65-char hex key fails ErrTOTPEncryptionKeyInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.EncryptionKey = strings.Repeat("a", 65)
 			},
-			wantErr: errors.ErrTOTPEncryptionKeyInvalid,
+			wantErr: autherr.ErrTOTPEncryptionKeyInvalid,
 		},
 		{
 			name: "non-hex 64-char key fails ErrTOTPEncryptionKeyInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.EncryptionKey = strings.Repeat("z", 64)
 			},
-			wantErr: errors.ErrTOTPEncryptionKeyInvalid,
+			wantErr: autherr.ErrTOTPEncryptionKeyInvalid,
 		},
 		{
 			name: "challenge token TTL under 1m fails",
 			mutate: func(c *Config) {
 				c.TOTP.ChallengeTokenTTL = 30 * time.Second
 			},
-			wantErr: errors.ErrTOTPChallengeTokenTTLInvalid,
+			wantErr: autherr.ErrTOTPChallengeTokenTTLInvalid,
 		},
 		{
 			name: "challenge token TTL over 30m fails",
 			mutate: func(c *Config) {
 				c.TOTP.ChallengeTokenTTL = 31 * time.Minute
 			},
-			wantErr: errors.ErrTOTPChallengeTokenTTLInvalid,
+			wantErr: autherr.ErrTOTPChallengeTokenTTLInvalid,
 		},
 		{
 			name: "negative max attempts fails",
 			mutate: func(c *Config) {
 				c.TOTP.MaxAttemptsPerWindow = -1
 			},
-			wantErr: errors.ErrTOTPMaxAttemptsInvalid,
+			wantErr: autherr.ErrTOTPMaxAttemptsInvalid,
 		},
 		{
 			name: "attempt window under 1m fails",
 			mutate: func(c *Config) {
 				c.TOTP.AttemptWindow = 30 * time.Second
 			},
-			wantErr: errors.ErrTOTPAttemptWindowInvalid,
+			wantErr: autherr.ErrTOTPAttemptWindowInvalid,
 		},
 		{
 			name: "keyring alongside the hex key passes",
@@ -138,35 +139,35 @@ func TestConfigValidate_TOTP(t *testing.T) {
 			mutate: func(c *Config) {
 				c.TOTP.Keyring = "k2:not-base64"
 			},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 		{
 			name: "keyring with a short key fails ErrTOTPKeyringInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.Keyring = "k2:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 16))
 			},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 		{
 			name: "whitespace-only keyring fails ErrTOTPKeyringInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.Keyring = "   "
 			},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 		{
 			name: "duplicate kid in the keyring fails ErrTOTPKeyringInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.Keyring = testTOTPKeyring("k2") + "," + testTOTPKeyring("k2")
 			},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 		{
 			name: "keyring reusing the legacy kid alongside the hex key fails ErrTOTPKeyringInvalid",
 			mutate: func(c *Config) {
 				c.TOTP.Keyring = testTOTPKeyring("legacy")
 			},
-			wantErr: errors.ErrTOTPKeyringInvalid,
+			wantErr: autherr.ErrTOTPKeyringInvalid,
 		},
 		{
 			name: "keyring reusing the legacy kid without the hex key passes",

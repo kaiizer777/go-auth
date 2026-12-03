@@ -3,7 +3,7 @@ package gormstore
 import (
 	"context"
 	"database/sql"
-	stderrors "errors"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,8 +14,8 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"gorm.io/gorm"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestCustomMigrationsFS(t *testing.T) {
@@ -167,7 +167,7 @@ func TestConnect_PingFailureAndPoolSettings(t *testing.T) {
 		capturedCtx = ctx
 		capturedDB = db
 		capturedStats = db.Stats()
-		return stderrors.New("ping connection refused")
+		return errors.New("ping connection refused")
 	}
 
 	cfg := config.Config{
@@ -188,9 +188,9 @@ func TestConnect_PingFailureAndPoolSettings(t *testing.T) {
 		t.Fatal("Connect expected ping failure error, got nil")
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseUnavailable {
-		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), errors.CodeDatabaseUnavailable)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseUnavailable {
+		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), autherr.CodeDatabaseUnavailable)
 	}
 	if !strings.Contains(err.Error(), "db ping failed") {
 		t.Fatalf("Connect error message = %q; want containing 'db ping failed'", err.Error())
@@ -228,7 +228,7 @@ func TestConnect_GetSQLDBFailure(t *testing.T) {
 		return nil
 	}
 	getSQLDBFn = func(db *gorm.DB) (*sql.DB, error) {
-		return nil, stderrors.New("mock get sql.DB failed")
+		return nil, errors.New("mock get sql.DB failed")
 	}
 
 	cfg := config.Config{
@@ -245,9 +245,9 @@ func TestConnect_GetSQLDBFailure(t *testing.T) {
 		t.Fatal("Connect expected get sql.DB error, got nil")
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
-		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), errors.CodeDatabaseError)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), autherr.CodeDatabaseError)
 	}
 	if !strings.Contains(err.Error(), "get sql.DB failed") {
 		t.Fatalf("Connect error message = %q; want containing 'get sql.DB failed'", err.Error())
@@ -260,7 +260,7 @@ func TestConnect_MigrationFailure(t *testing.T) {
 		runMigrationsFn = oldRunMigrations
 	})
 
-	expectedErr := errors.New(errors.CodeMigrationFailed, "custom migration failed", stderrors.New("bad sql"))
+	expectedErr := autherr.New(autherr.CodeMigrationFailed, "custom migration failed", errors.New("bad sql"))
 	runMigrationsFn = func(databaseURL, migrationsPath string) error {
 		return expectedErr
 	}
@@ -279,9 +279,9 @@ func TestConnect_MigrationFailure(t *testing.T) {
 		t.Fatal("Connect expected migration error, got nil")
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeMigrationFailed {
-		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), errors.CodeMigrationFailed)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeMigrationFailed {
+		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), autherr.CodeMigrationFailed)
 	}
 }
 

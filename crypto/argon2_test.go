@@ -1,10 +1,9 @@
 package crypto
 
 import (
+	"errors"
 	"strings"
 	"testing"
-
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestDefaultHashParams(t *testing.T) {

@@ -3,14 +3,15 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestDiscordProvider_AuthCodeURL(t *testing.T) {
@@ -167,8 +168,8 @@ func TestDiscordProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got: %v", err)
 		}
 	})
@@ -185,8 +186,8 @@ func TestDiscordProvider_ExchangeCode(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		var appErr *errors.Error
-		if !errors.As(err, &appErr) || appErr.Code() != errors.CodeOAuthProviderError {
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthProviderError {
 			t.Fatalf("expected CodeOAuthProviderError, got: %v", err)
 		}
 	})

@@ -15,10 +15,10 @@ import (
 	"github.com/google/uuid"
 	ptotp "github.com/pquerna/otp/totp"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
@@ -93,7 +93,7 @@ func TestEnroll_UserNotFound(t *testing.T) {
 	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), uuid.New().String())
-	if !errors.Is(err, apperrors.ErrUserNotFound) {
+	if !errors.Is(err, autherr.ErrUserNotFound) {
 		t.Fatalf("expected ErrUserNotFound, got %v", err)
 	}
 }
@@ -106,7 +106,7 @@ func TestEnroll_EmailNotVerified(t *testing.T) {
 	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), user.ID.String())
-	if !errors.Is(err, apperrors.ErrEmailNotVerified) {
+	if !errors.Is(err, autherr.ErrEmailNotVerified) {
 		t.Fatalf("expected ErrEmailNotVerified, got %v", err)
 	}
 }
@@ -155,7 +155,7 @@ func TestConfirmEnrollment_Lifecycle(t *testing.T) {
 
 	// Confirm without enrollment -> ErrTOTPNotEnrolled
 	_, err := svc.ConfirmEnrollment(context.Background(), user.ID.String(), "123456")
-	if !errors.Is(err, apperrors.ErrTOTPNotEnrolled) {
+	if !errors.Is(err, autherr.ErrTOTPNotEnrolled) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
 
@@ -167,7 +167,7 @@ func TestConfirmEnrollment_Lifecycle(t *testing.T) {
 
 	// Invalid code -> ErrTOTPCodeInvalid
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), "000000")
-	if !errors.Is(err, apperrors.ErrTOTPCodeInvalid) {
+	if !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
 		t.Fatalf("expected ErrTOTPCodeInvalid, got %v", err)
 	}
 
@@ -193,13 +193,13 @@ func TestConfirmEnrollment_Lifecycle(t *testing.T) {
 
 	// Attempt to re-confirm when already enabled -> ErrTOTPAlreadyEnabled
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), validCode)
-	if !errors.Is(err, apperrors.ErrTOTPAlreadyEnabled) {
+	if !errors.Is(err, autherr.ErrTOTPAlreadyEnabled) {
 		t.Fatalf("expected ErrTOTPAlreadyEnabled, got %v", err)
 	}
 
 	// Attempt to re-enroll when already enabled -> ErrTOTPAlreadyEnabled
 	_, err = svc.Enroll(context.Background(), user.ID.String())
-	if !errors.Is(err, apperrors.ErrTOTPAlreadyEnabled) {
+	if !errors.Is(err, autherr.ErrTOTPAlreadyEnabled) {
 		t.Fatalf("expected ErrTOTPAlreadyEnabled, got %v", err)
 	}
 }
@@ -262,7 +262,7 @@ func TestChallengeToken_Lifecycle(t *testing.T) {
 
 	// Subsequent validation must fail because token was hard-deleted
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 		t.Fatalf("expected ErrTwoFactorTokenInvalid after consume, got %v", err)
 	}
 }
@@ -297,13 +297,13 @@ func TestChallengeToken_Expiry(t *testing.T) {
 	}
 
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenExpired) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenExpired) {
 		t.Fatalf("expected ErrTwoFactorTokenExpired, got %v", err)
 	}
 
 	// Subsequent check must return ErrTwoFactorTokenInvalid as token was hard-deleted
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 		t.Fatalf("expected ErrTwoFactorTokenInvalid, got %v", err)
 	}
 }
@@ -331,7 +331,7 @@ func TestChallengeToken_AttemptExhaustion(t *testing.T) {
 	}
 
 	att2, err := svc.RecordTokenAttempt(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorMaxAttemptsExceeded) {
+	if !errors.Is(err, autherr.ErrTwoFactorMaxAttemptsExceeded) {
 		t.Fatalf("expected ErrTwoFactorMaxAttemptsExceeded on reaching max, got %v", err)
 	}
 	if att2 != 2 {
@@ -340,7 +340,7 @@ func TestChallengeToken_AttemptExhaustion(t *testing.T) {
 
 	// Token must have been hard deleted
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 		t.Fatalf("expected ErrTwoFactorTokenInvalid after exhaustion, got %v", err)
 	}
 }
@@ -354,7 +354,7 @@ func TestVerifyCode_LifecycleAndReplay(t *testing.T) {
 
 	// User not enrolled -> ErrTOTPNotEnrolled
 	err := svc.VerifyCode(context.Background(), user.ID.String(), "123456", "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPNotEnrolled) {
+	if !errors.Is(err, autherr.ErrTOTPNotEnrolled) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
 
@@ -375,13 +375,13 @@ func TestVerifyCode_LifecycleAndReplay(t *testing.T) {
 	// Generate a fresh code (or same code if within window)
 	// Because confirm recorded 'code' into used_codes, using the exact same code should trigger replay!
 	err = svc.VerifyCode(context.Background(), user.ID.String(), code, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed for confirmed code, got %v", err)
 	}
 
 	// Invalid code -> ErrTOTPCodeInvalid
 	err = svc.VerifyCode(context.Background(), user.ID.String(), "000000", "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeInvalid) {
+	if !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
 		t.Fatalf("expected ErrTOTPCodeInvalid, got %v", err)
 	}
 
@@ -406,7 +406,7 @@ func TestVerifyCode_LifecycleAndReplay(t *testing.T) {
 
 	// Replay drift code
 	err = svc.VerifyCode(context.Background(), user.ID.String(), driftCode, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed on replay, got %v", err)
 	}
 }
@@ -464,7 +464,7 @@ func TestVerifyCode_CyclicCodeReuseAfterSlidingTTL(t *testing.T) {
 
 	// Immediate replay within active window must be rejected
 	err = svc.VerifyCode(context.Background(), user.ID.String(), driftCode, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed on replay, got %v", err)
 	}
 }
@@ -484,7 +484,7 @@ func TestVerifyCode_DualRateLimit(t *testing.T) {
 	_ = svc.VerifyCode(context.Background(), user.ID.String(), "000002", ip)
 
 	err := svc.VerifyCode(context.Background(), user.ID.String(), "000003", ip)
-	if !errors.Is(err, apperrors.ErrTOTPRateLimitExceeded) {
+	if !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("expected ErrTOTPRateLimitExceeded on 3rd attempt from same IP, got %v", err)
 	}
 }
@@ -498,7 +498,7 @@ func TestVerifyBackupCode_Lifecycle(t *testing.T) {
 
 	// User not enrolled -> ErrTOTPNotEnrolled
 	err := svc.VerifyBackupCode(context.Background(), user.ID.String(), "ABCDEF12", "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPNotEnrolled) {
+	if !errors.Is(err, autherr.ErrTOTPNotEnrolled) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
 
@@ -518,7 +518,7 @@ func TestVerifyBackupCode_Lifecycle(t *testing.T) {
 
 	// Invalid backup code -> ErrBackupCodeInvalid
 	err = svc.VerifyBackupCode(context.Background(), user.ID.String(), "INVALID1", "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+	if !errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("expected ErrBackupCodeInvalid, got %v", err)
 	}
 
@@ -530,7 +530,7 @@ func TestVerifyBackupCode_Lifecycle(t *testing.T) {
 
 	// Re-verify first code -> ErrBackupCodeInvalid (already consumed!)
 	err = svc.VerifyBackupCode(context.Background(), user.ID.String(), backupCodes[0], "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+	if !errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("expected ErrBackupCodeInvalid on re-using consumed code, got %v", err)
 	}
 
@@ -564,7 +564,7 @@ func TestServiceVerifyBackupCode_CorruptedHash(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for corrupted backup code hash, got nil")
 	}
-	if errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+	if errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("corrupted hash error was masked as ErrBackupCodeInvalid: %v", err)
 	}
 }
@@ -595,7 +595,7 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 
 	// Disable when not enrolled -> ErrTOTPNotEnrolled
 	err = svc.DisableTOTP(context.Background(), user.ID.String(), plainPassword, "")
-	if !errors.Is(err, apperrors.ErrTOTPNotEnrolled) {
+	if !errors.Is(err, autherr.ErrTOTPNotEnrolled) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
 
@@ -621,7 +621,7 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 
 	// Disable with wrong password -> ErrInvalidCredentials
 	err = svc.DisableTOTP(context.Background(), user.ID.String(), "WrongPassword#9999", "")
-	if !errors.Is(err, apperrors.ErrInvalidCredentials) {
+	if !errors.Is(err, autherr.ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
 	}
 
@@ -638,11 +638,11 @@ func TestDisableTOTP_WithPassword(t *testing.T) {
 	}
 
 	// Records deleted
-	if _, err := store.Totp().GetSecretByUserID(context.Background(), user.ID); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Totp().GetSecretByUserID(context.Background(), user.ID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected totp_secret deleted, got err=%v", err)
 	}
 	tokSum := sha256.Sum256([]byte(rawTok))
-	if _, err := store.Totp().GetTwoFactorToken(context.Background(), tokSum[:]); !errors.Is(err, apperrors.ErrNotFound) {
+	if _, err := store.Totp().GetTwoFactorToken(context.Background(), tokSum[:]); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected two_factor_token deleted, got err=%v", err)
 	}
 }
@@ -677,7 +677,7 @@ func TestDisableTOTP_WithCode(t *testing.T) {
 
 	// Empty credentials -> ErrInvalidCredentials
 	err = svc.DisableTOTP(context.Background(), user.ID.String(), "", "")
-	if !errors.Is(err, apperrors.ErrInvalidCredentials) {
+	if !errors.Is(err, autherr.ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials on empty auth, got %v", err)
 	}
 
@@ -809,7 +809,7 @@ func TestVerifyBackupCode_DualRateLimit(t *testing.T) {
 	_ = svc.VerifyBackupCode(context.Background(), user.ID.String(), "INVALID2", ip)
 
 	err := svc.VerifyBackupCode(context.Background(), user.ID.String(), "INVALID3", ip)
-	if !errors.Is(err, apperrors.ErrTOTPRateLimitExceeded) {
+	if !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("expected ErrTOTPRateLimitExceeded, got %v", err)
 	}
 }
@@ -823,7 +823,7 @@ func TestEnroll_InvalidEncryptionKey(t *testing.T) {
 	svc := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: "bad-key"}, nil, nil)
 
 	_, err := svc.Enroll(context.Background(), user.ID.String())
-	if !errors.Is(err, apperrors.ErrTOTPEncryptionKeyInvalid) {
+	if !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
 		t.Fatalf("expected ErrTOTPEncryptionKeyInvalid, got %v", err)
 	}
 }
@@ -935,7 +935,7 @@ func TestVerifyBackupCode_ConcurrentRedemption(t *testing.T) {
 			err := svc.VerifyBackupCode(context.Background(), user.ID.String(), targetCode, "127.0.0.1")
 			if err == nil {
 				successCount.Add(1)
-			} else if errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+			} else if errors.Is(err, autherr.ErrBackupCodeInvalid) {
 				failCount.Add(1)
 			}
 		}()
@@ -951,7 +951,7 @@ func TestVerifyBackupCode_ConcurrentRedemption(t *testing.T) {
 
 	// Subsequent redemption must fail
 	err = svc.VerifyBackupCode(context.Background(), user.ID.String(), targetCode, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+	if !errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("expected ErrBackupCodeInvalid after consumption, got %v", err)
 	}
 }
@@ -987,9 +987,9 @@ func TestRecordTokenAttempt_ConcurrentRace(t *testing.T) {
 			_, err := svc.RecordTokenAttempt(context.Background(), rawToken)
 			if err == nil {
 				incrementCount.Add(1)
-			} else if errors.Is(err, apperrors.ErrTwoFactorMaxAttemptsExceeded) {
+			} else if errors.Is(err, autherr.ErrTwoFactorMaxAttemptsExceeded) {
 				exhaustedCount.Add(1)
-			} else if errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+			} else if errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 				invalidCount.Add(1)
 			}
 		}()
@@ -1002,7 +1002,7 @@ func TestRecordTokenAttempt_ConcurrentRace(t *testing.T) {
 
 	// Token must be hard deleted
 	_, err = svc.ValidateChallengeToken(context.Background(), rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 		t.Fatalf("expected ErrTwoFactorTokenInvalid after exhaustion, got %v", err)
 	}
 }
@@ -1033,7 +1033,7 @@ func TestConsumeChallengeToken_DoubleSpend(t *testing.T) {
 			u, err := svc.ConsumeChallengeToken(context.Background(), rawToken)
 			if err == nil && u != nil && u.ID == user.ID {
 				successCount.Add(1)
-			} else if errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+			} else if errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 				failCount.Add(1)
 			}
 		}()
@@ -1067,7 +1067,7 @@ func TestDisableTOTP_CodeReplay(t *testing.T) {
 
 	// Code was already used to confirm enrollment -> replaying it in DisableTOTP should fail with ErrTOTPCodeReplayed
 	err = svc.DisableTOTP(context.Background(), user.ID.String(), "", code)
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed when reusing confirm code in DisableTOTP, got %v", err)
 	}
 
@@ -1105,19 +1105,19 @@ func TestConfirmEnrollment_RateLimiting(t *testing.T) {
 
 	// Attempt 1 with invalid code
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), "111111")
-	if !errors.Is(err, apperrors.ErrTOTPCodeInvalid) {
+	if !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
 		t.Fatalf("expected ErrTOTPCodeInvalid on attempt 1, got %v", err)
 	}
 
 	// Attempt 2 with invalid code
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), "222222")
-	if !errors.Is(err, apperrors.ErrTOTPCodeInvalid) {
+	if !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
 		t.Fatalf("expected ErrTOTPCodeInvalid on attempt 2, got %v", err)
 	}
 
 	// Attempt 3: Rate limit exceeded
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), "333333")
-	if !errors.Is(err, apperrors.ErrTOTPRateLimitExceeded) {
+	if !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("expected ErrTOTPRateLimitExceeded on attempt 3, got %v", err)
 	}
 }
@@ -1180,7 +1180,7 @@ func TestVerifyCode_StorageErrorNotMaskedAsReplay(t *testing.T) {
 	totpMock.recordUsedCodeErr = transientErr
 
 	err = svc.VerifyCode(context.Background(), user.ID.String(), nextCode, "127.0.0.1")
-	if errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("critical error: non-duplicate storage error was masked as ErrTOTPCodeReplayed")
 	}
 	if !errors.Is(err, transientErr) {
@@ -1196,7 +1196,7 @@ func TestVerifyCode_StorageErrorNotMaskedAsReplay(t *testing.T) {
 
 	// 3. Immediate replay must correctly yield ErrTOTPCodeReplayed
 	err = svc.VerifyCode(context.Background(), user.ID.String(), nextCode, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed on replay, got %v", err)
 	}
 }
@@ -1223,7 +1223,7 @@ func TestConfirmEnrollment_StorageErrorNotMaskedAsReplay(t *testing.T) {
 	totpMock.recordUsedCodeErr = transientErr
 
 	_, err = svc.ConfirmEnrollment(context.Background(), user.ID.String(), code)
-	if errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("critical error: non-duplicate storage error was masked as ErrTOTPCodeReplayed")
 	}
 	if !errors.Is(err, transientErr) {
@@ -1267,7 +1267,7 @@ func TestConsumeChallengeToken_ExhaustedAndExpired(t *testing.T) {
 	}
 
 	consumedUser, err = svc.ConsumeChallengeToken(context.Background(), "expired_token_literal")
-	if consumedUser != nil || !errors.Is(err, apperrors.ErrTwoFactorTokenExpired) {
+	if consumedUser != nil || !errors.Is(err, autherr.ErrTwoFactorTokenExpired) {
 		t.Fatalf("expected ErrTwoFactorTokenExpired, got user=%v, err=%v", consumedUser, err)
 	}
 }

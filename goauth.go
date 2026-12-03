@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -84,7 +84,7 @@ func requireProviderTokenKEK(cfg *config.Config) error {
 	}
 	for _, provider := range cfg.OAuth.Providers {
 		if provider.Enabled {
-			return errors.Wrap(errors.ErrOAuthTokenKEKMissing, errors.CodeInvalidConfig, "goauth: invalid configuration")
+			return autherr.Wrap(autherr.ErrOAuthTokenKEKMissing, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 		}
 	}
 	return nil
@@ -94,13 +94,13 @@ func requireProviderTokenKEK(cfg *config.Config) error {
 func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	resolveTokenKEK(&cfg)
 	if err := cfg.Validate(); err != nil {
-		return nil, errors.Wrap(err, errors.CodeInvalidConfig, "goauth: invalid configuration")
+		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
 	if err := requireProviderTokenKEK(&cfg); err != nil {
 		return nil, err
 	}
 	if store == nil {
-		return nil, errors.New(errors.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
 	emailHooks := cfg.EmailHooks

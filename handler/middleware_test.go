@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -197,12 +197,12 @@ func TestRequireAuth_NoCookieNoBearer(t *testing.T) {
 		t.Fatalf("expected status 401, got %d", rec.Code)
 	}
 
-	var errResp apperrors.Response
+	var errResp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
 		t.Fatalf("failed to decode error body: %v", err)
 	}
-	if errResp.Code != apperrors.CodeSessionInvalid {
-		t.Fatalf("expected Code=%s, got %s", apperrors.CodeSessionInvalid, errResp.Code)
+	if errResp.Code != autherr.CodeSessionInvalid {
+		t.Fatalf("expected Code=%s, got %s", autherr.CodeSessionInvalid, errResp.Code)
 	}
 }
 
@@ -210,7 +210,7 @@ func TestRequireAuth_ExpiredSession(t *testing.T) {
 	cfg := config.DefaultConfig()
 	mockSvc := &mockSessionService{
 		getSessionFn: func(ctx context.Context, rawID string) (*session.Session, error) {
-			return nil, apperrors.ErrSessionExpired
+			return nil, autherr.ErrSessionExpired
 		},
 	}
 
@@ -233,12 +233,12 @@ func TestRequireAuth_ExpiredSession(t *testing.T) {
 		t.Fatalf("expected status 401, got %d", rec.Code)
 	}
 
-	var errResp apperrors.Response
+	var errResp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
 		t.Fatalf("failed to decode error body: %v", err)
 	}
-	if errResp.Code != apperrors.CodeSessionInvalid {
-		t.Fatalf("expected Code=%s, got %s", apperrors.CodeSessionInvalid, errResp.Code)
+	if errResp.Code != autherr.CodeSessionInvalid {
+		t.Fatalf("expected Code=%s, got %s", autherr.CodeSessionInvalid, errResp.Code)
 	}
 }
 
@@ -398,12 +398,12 @@ func TestRequireAuth_TransportBinding_CookiePresentedViaBearer(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status 401, got %d", rec.Code)
 	}
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if resp.Code != apperrors.CodeSessionInvalid {
-		t.Errorf("expected code %s, got %s", apperrors.CodeSessionInvalid, resp.Code)
+	if resp.Code != autherr.CodeSessionInvalid {
+		t.Errorf("expected code %s, got %s", autherr.CodeSessionInvalid, resp.Code)
 	}
 }
 
@@ -442,12 +442,12 @@ func TestRequireAuth_TransportBinding_BearerPresentedViaCookie(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status 401, got %d", rec.Code)
 	}
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if resp.Code != apperrors.CodeSessionInvalid {
-		t.Errorf("expected code %s, got %s", apperrors.CodeSessionInvalid, resp.Code)
+	if resp.Code != autherr.CodeSessionInvalid {
+		t.Errorf("expected code %s, got %s", autherr.CodeSessionInvalid, resp.Code)
 	}
 }
 
@@ -482,12 +482,12 @@ func TestRequireAuth_NilSessionService_ReturnsInternalError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on nil session service, got %d", rec.Code)
 	}
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if resp.Code != apperrors.CodeInternalError {
-		t.Errorf("expected code %s, got %s", apperrors.CodeInternalError, resp.Code)
+	if resp.Code != autherr.CodeInternalError {
+		t.Errorf("expected code %s, got %s", autherr.CodeInternalError, resp.Code)
 	}
 }
 
@@ -540,11 +540,11 @@ func TestRecovery_Middleware(t *testing.T) {
 		t.Fatalf("expected 500, got %d", rec.Code)
 	}
 
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode error body: %v", err)
 	}
-	if resp.Code != apperrors.CodeInternalError {
+	if resp.Code != autherr.CodeInternalError {
 		t.Errorf("expected INTERNAL_ERROR, got %s", resp.Code)
 	}
 
@@ -731,11 +731,11 @@ func TestRecovery_Flush_NonFlusherDoesNotCommit(t *testing.T) {
 		t.Fatalf("expected 500 Internal Server Error, got: %d", rec.code)
 	}
 
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode json error response: %v", err)
 	}
-	if resp.Code != apperrors.CodeInternalError {
+	if resp.Code != autherr.CodeInternalError {
 		t.Fatalf("expected CodeInternalError, got: %s", resp.Code)
 	}
 }
@@ -891,11 +891,11 @@ func TestRequireAuth_PreservesTypedCookieError(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", rec.Code)
 	}
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode body: %v", err)
 	}
-	if resp.Code != apperrors.CodeSessionInvalid {
+	if resp.Code != autherr.CodeSessionInvalid {
 		t.Fatalf("expected CodeSessionInvalid, got %s", resp.Code)
 	}
 }
@@ -946,7 +946,7 @@ func TestRequireAuth_DatabaseError(t *testing.T) {
 	cfg := config.DefaultConfig()
 	mockSvc := &mockSessionService{
 		getSessionFn: func(ctx context.Context, rawID string) (*session.Session, error) {
-			return nil, apperrors.New(apperrors.CodeInternalError, "database connection lost", nil)
+			return nil, autherr.New(autherr.CodeInternalError, "database connection lost", nil)
 		},
 	}
 

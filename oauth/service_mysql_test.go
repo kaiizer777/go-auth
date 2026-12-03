@@ -1,10 +1,10 @@
 package oauth
 
 import (
-	stderrors "errors"
+	"errors"
 	"testing"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func TestIsUniqueViolation_MySQL(t *testing.T) {
@@ -20,37 +20,37 @@ func TestIsUniqueViolation_MySQL(t *testing.T) {
 		},
 		{
 			name: "ErrDuplicateKey domain error",
-			err:  errors.ErrDuplicateKey,
+			err:  autherr.ErrDuplicateKey,
 			want: true,
 		},
 		{
 			name: "ErrOAuthAccountAlreadyLinked domain error",
-			err:  errors.ErrOAuthAccountAlreadyLinked,
+			err:  autherr.ErrOAuthAccountAlreadyLinked,
 			want: true,
 		},
 		{
 			name: "raw error containing 1062",
-			err:  stderrors.New("Error 1062: Duplicate entry 'a' for key 'PRIMARY'"),
+			err:  errors.New("Error 1062: Duplicate entry 'a' for key 'PRIMARY'"),
 			want: true,
 		},
 		{
 			name: "raw error containing duplicate entry",
-			err:  stderrors.New("duplicate entry detected in unique constraint"),
+			err:  errors.New("duplicate entry detected in unique constraint"),
 			want: true,
 		},
 		{
 			name: "postgres 23505",
-			err:  stderrors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"),
+			err:  errors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"),
 			want: true,
 		},
 		{
 			name: "sqlite unique constraint failed",
-			err:  stderrors.New("UNIQUE constraint failed: oauth_accounts.provider_id"),
+			err:  errors.New("UNIQUE constraint failed: oauth_accounts.provider_id"),
 			want: true,
 		},
 		{
 			name: "unrelated error",
-			err:  stderrors.New("connection reset by peer"),
+			err:  errors.New("connection reset by peer"),
 			want: false,
 		},
 	}

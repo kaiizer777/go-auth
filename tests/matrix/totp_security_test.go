@@ -2,6 +2,7 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -9,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	ptotp "github.com/pquerna/otp/totp"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func TestMatrix_TotpSecurity(t *testing.T) {
@@ -97,7 +98,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 
 		// Immediate replay of identical code must be rejected with ErrTOTPCodeReplayed
 		replayErr := app.TOTP.VerifyCode(ctx, user.ID.String(), codeForAuth, "127.0.0.1")
-		if !errors.Is(replayErr, errors.ErrTOTPCodeReplayed) {
+		if !errors.Is(replayErr, autherr.ErrTOTPCodeReplayed) {
 			t.Fatalf("expected ErrTOTPCodeReplayed on replay, got %v", replayErr)
 		}
 
@@ -110,7 +111,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 
 		// Replay of consumed backup code fails
 		replayBackupErr := app.TOTP.VerifyBackupCode(ctx, user.ID.String(), firstBackup, "127.0.0.1")
-		if !errors.Is(replayBackupErr, errors.ErrBackupCodeInvalid) {
+		if !errors.Is(replayBackupErr, autherr.ErrBackupCodeInvalid) {
 			t.Fatalf("expected ErrBackupCodeInvalid on consumed backup code replay, got %v", replayBackupErr)
 		}
 	})

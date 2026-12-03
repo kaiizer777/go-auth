@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -39,7 +39,7 @@ func (p *nonceProvider) FetchUserInfo(context.Context, *OAuthToken) (*OAuthUser,
 
 func (p *nonceProvider) VerifyIDToken(_ context.Context, rawIDToken, nonce string) (*IDTokenClaims, error) {
 	if rawIDToken != "id-token" || nonce == "" || nonce != p.seenNonce {
-		return nil, errors.New(errors.CodeOAuthIDTokenInvalid, "id_token nonce mismatch", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "id_token nonce mismatch", nil)
 	}
 	p.verified = nonce
 	return &IDTokenClaims{Subject: "nonce-sub", Email: "nonce@example.test", EmailVerified: true}, nil

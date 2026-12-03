@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
@@ -18,12 +18,12 @@ import (
 func (h *Handler) OAuthInitiate(w http.ResponseWriter, r *http.Request) {
 	providerID := oauth.CanonicalProviderSlug(r.PathValue("provider"))
 	if !h.oauthProviderKnown(providerID) {
-		errors.WriteHTTP(w, errors.ErrOAuthProviderNotFound)
+		autherr.WriteHTTP(w, autherr.ErrOAuthProviderNotFound)
 		return
 	}
 	if h.oauthSvc == nil {
 		// Wiring bug, not a bad provider slug: 500 so operators don't chase providers.
-		errors.WriteHTTP(w, errors.New(errors.CodeInternalError, "oauth service unavailable", nil))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "oauth service unavailable", nil))
 		return
 	}
 	if !h.allowOAuth(w, r, providerID) {
@@ -31,7 +31,7 @@ func (h *Handler) OAuthInitiate(w http.ResponseWriter, r *http.Request) {
 	}
 	authURL, err := h.oauthSvc.InitiateFlow(w, r, providerID)
 	if err != nil {
-		errors.WriteHTTP(w, err)
+		autherr.WriteHTTP(w, err)
 		return
 	}
 	// #nosec G710 -- authURL is built from configured OAuth provider endpoints, not user input.
@@ -46,12 +46,12 @@ func (h *Handler) OAuthInitiate(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	providerID := oauth.CanonicalProviderSlug(r.PathValue("provider"))
 	if !h.oauthProviderKnown(providerID) {
-		errors.WriteHTTP(w, errors.ErrOAuthProviderNotFound)
+		autherr.WriteHTTP(w, autherr.ErrOAuthProviderNotFound)
 		return
 	}
 	if h.oauthSvc == nil {
 		// Wiring bug, not a bad provider slug: 500 so operators don't chase providers.
-		errors.WriteHTTP(w, errors.New(errors.CodeInternalError, "oauth service unavailable", nil))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "oauth service unavailable", nil))
 		return
 	}
 	if !h.allowOAuth(w, r, providerID) {
@@ -62,9 +62,9 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
 			oauth.ClearStateCookie(w, &h.cfg, providerID)
-			// Cause kept for operators: errors.WriteJSON rewrites 400-class
+			// Cause kept for operators: autherr.WriteJSON rewrites 400-class
 			// bodies from the code, so the wrapped error never reaches the wire.
-			errors.WriteHTTP(w, errors.New(errors.CodeValidationError, "invalid callback form", err))
+			autherr.WriteHTTP(w, autherr.New(autherr.CodeValidationError, "invalid callback form", err))
 			return
 		}
 	}
@@ -79,7 +79,7 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		)
 		// Single-use state must not survive a failed flow.
 		oauth.ClearStateCookie(w, &h.cfg, providerID)
-		errors.WriteHTTP(w, errors.New(errors.CodeOAuthProviderError, "oauth provider returned an error", nil))
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned an error", nil))
 		return
 	}
 	code := r.FormValue("code")
@@ -98,7 +98,7 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		if retryAfter, ok := oauth.RetryAfterFromError(err); ok {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		}
-		errors.WriteHTTP(w, err)
+		autherr.WriteHTTP(w, err)
 		return
 	}
 	if bearer {

@@ -2,6 +2,7 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -9,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -130,7 +131,7 @@ func TestMatrix_SessionManagement(t *testing.T) {
 			_, err := store.Sessions().GetByID(ctx, s.ID)
 			if err == nil {
 				t.Fatalf("expected session %s to be cascaded away, but still exists", s.ID)
-			} else if !errors.Is(err, errors.ErrNotFound) {
+			} else if !errors.Is(err, autherr.ErrNotFound) {
 				t.Fatalf("expected ErrNotFound for session %s, got: %v", s.ID, err)
 			}
 		}
@@ -146,7 +147,7 @@ func TestMatrix_SessionManagement(t *testing.T) {
 
 		// Create session with stale credential version (e.g. 99)
 		_, _, staleErr := app.Session.CreateSession(ctx, user2.ID, 99, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
-		if !errors.Is(staleErr, errors.ErrSessionInvalid) {
+		if !errors.Is(staleErr, autherr.ErrSessionInvalid) {
 			t.Fatalf("expected ErrSessionInvalid on stale credential version mint, got: %v", staleErr)
 		}
 
@@ -157,7 +158,7 @@ func TestMatrix_SessionManagement(t *testing.T) {
 
 		// Minting with previous version 0 now fails because version was bumped
 		_, _, bumpedErr := app.Session.CreateSession(ctx, user2.ID, 0, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
-		if !errors.Is(bumpedErr, errors.ErrSessionInvalid) {
+		if !errors.Is(bumpedErr, autherr.ErrSessionInvalid) {
 			t.Fatalf("expected ErrSessionInvalid after credential version bump, got: %v", bumpedErr)
 		}
 

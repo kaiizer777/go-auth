@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -22,8 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func appleTestConfig() config.ProviderConfig {
@@ -551,12 +552,12 @@ func TestAppleClientSecretRejectsNonP256(t *testing.T) {
 	if err == nil {
 		t.Fatal("P-384 key accepted for ES256; want configuration error")
 	}
-	var appErr *errors.Error
+	var appErr *autherr.Error
 	if !errors.As(err, &appErr) {
-		t.Fatalf("error type = %T; want *errors.Error", err)
+		t.Fatalf("error type = %T; want *autherr.Error", err)
 	}
-	if appErr.Code() != errors.CodeInvalidConfig {
-		t.Fatalf("code = %q; want %q", appErr.Code(), errors.CodeInvalidConfig)
+	if appErr.Code() != autherr.CodeInvalidConfig {
+		t.Fatalf("code = %q; want %q", appErr.Code(), autherr.CodeInvalidConfig)
 	}
 	if appErr.HTTPStatus() != http.StatusInternalServerError {
 		t.Fatalf("status = %d; want 500", appErr.HTTPStatus())

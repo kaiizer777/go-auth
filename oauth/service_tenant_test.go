@@ -2,15 +2,16 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -210,7 +211,7 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session issued for an untrusted tenant: %+v", sess)
 	}
-	if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 		t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 	}
 

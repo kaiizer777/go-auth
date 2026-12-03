@@ -2,7 +2,7 @@ package oauth
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -224,7 +224,7 @@ func TestLinkEmailOwnershipRejectsForeignAddress(t *testing.T) {
 			if sess != nil {
 				t.Fatalf("session minted for %v; the rejection must not authorize the link", sess.UserID)
 			}
-			requireCode(t, err, errors.CodeOAuthAccountLinkConflict, http.StatusConflict)
+			requireCode(t, err, autherr.CodeOAuthAccountLinkConflict, http.StatusConflict)
 			requireIdentityRows(t, database, 2, 0, 1)
 
 			owner, ownerSession := signIn(t, database, cfg, victimAddr)
@@ -412,12 +412,12 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		storeErr  error
-		wantCode  errors.Code
+		wantCode  autherr.Code
 		wantLinks int
 	}{
-		{name: "store failure is internal", storeErr: stderrors.New("store failure"), wantCode: errors.CodeInternalError},
-		{name: "record not found is a miss", storeErr: errors.ErrNotFound, wantLinks: 1},
-		{name: "user not found is a miss", storeErr: errors.ErrUserNotFound, wantLinks: 1},
+		{name: "store failure is internal", storeErr: errors.New("store failure"), wantCode: autherr.CodeInternalError},
+		{name: "record not found is a miss", storeErr: autherr.ErrNotFound, wantLinks: 1},
+		{name: "user not found is a miss", storeErr: autherr.ErrUserNotFound, wantLinks: 1},
 		{name: "nil owner without error is a miss", wantLinks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -558,7 +558,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v after verification claimed the address", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireLinkGone(t, database)
 	})
 
@@ -590,7 +590,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v after recovery claimed the address", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireLinkGone(t, database)
 	})
 
@@ -601,7 +601,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; want none", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 0, 0)
 	})
 
@@ -708,7 +708,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v through the google link", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 1, 0)
 	})
 
@@ -731,7 +731,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		if sess != nil {
 			t.Fatalf("session minted for %v; want rejection", sess.UserID)
 		}
-		requireCode(t, err, errors.CodeOAuthEmailUnverified, http.StatusBadRequest)
+		requireCode(t, err, autherr.CodeOAuthEmailUnverified, http.StatusBadRequest)
 		requireIdentityRows(t, database, 1, 0, 1)
 	})
 

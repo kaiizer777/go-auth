@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // testTokenKEK is a fixed valid keyring: kid "test-kid" plus the 32 bytes 0x00-0x1f.
@@ -83,7 +84,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 	tests := []struct {
 		name                 string
 		mutate               func(*Config)
-		wantErr              *errors.Error
+		wantErr              *autherr.Error
 		wantTTL              time.Duration
 		wantSameSite         http.SameSite
 		wantMicrosoftTenant  string
@@ -149,7 +150,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL:  "https://example.com/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthProviderUnknown,
+			wantErr: autherr.ErrOAuthProviderUnknown,
 		},
 		{
 			name: "enabled provider missing client id rejected",
@@ -159,7 +160,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL:  "https://example.com/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthClientIDRequired,
+			wantErr: autherr.ErrOAuthClientIDRequired,
 		},
 		{
 			name: "enabled provider missing redirect rejected",
@@ -169,7 +170,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientSecret: "gsecret",
 				})
 			},
-			wantErr: errors.ErrOAuthRedirectURLRequired,
+			wantErr: autherr.ErrOAuthRedirectURLRequired,
 		},
 		{
 			name: "google missing secret rejected",
@@ -179,7 +180,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL: "https://example.com/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "github missing secret rejected",
@@ -189,7 +190,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL: "https://example.com/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "apple missing secret and keys rejected",
@@ -199,7 +200,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL: "https://example.com/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "apple partial keys rejected",
@@ -208,21 +209,21 @@ func TestConfigValidate_OAuth(t *testing.T) {
 				p.PrivateKey = ""
 				c.OAuth.Providers = enabled("apple", p)
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "negative state TTL rejected",
 			mutate: func(c *Config) {
 				c.OAuth.StateTTL = -time.Minute
 			},
-			wantErr: errors.ErrOAuthStateTTLInvalid,
+			wantErr: autherr.ErrOAuthStateTTLInvalid,
 		},
 		{
 			name: "sub-second state TTL rejected",
 			mutate: func(c *Config) {
 				c.OAuth.StateTTL = 500 * time.Millisecond
 			},
-			wantErr: errors.ErrOAuthStateTTLInvalid,
+			wantErr: autherr.ErrOAuthStateTTLInvalid,
 		},
 		{
 			name: "zero state TTL defaults",
@@ -245,7 +246,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			mutate: func(c *Config) {
 				c.OAuth.StateSecret = "x"
 			},
-			wantErr: errors.ErrOAuthStateSecretTooShort,
+			wantErr: autherr.ErrOAuthStateSecretTooShort,
 		},
 		{
 			name: "enabled provider without state secret rejected",
@@ -257,7 +258,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURL:  "https://example.com/auth/oauth/google/callback",
 				})
 			},
-			wantErr: errors.ErrOAuthStateSecretRequired,
+			wantErr: autherr.ErrOAuthStateSecretRequired,
 		},
 		{
 			name: "no providers without secret passes",
@@ -279,21 +280,21 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			mutate: func(c *Config) {
 				c.OAuth.TokenKEK = "not-a-keyring"
 			},
-			wantErr: errors.ErrOAuthTokenKEKInvalid,
+			wantErr: autherr.ErrOAuthTokenKEKInvalid,
 		},
 		{
 			name: "token keyring with non-base64 key rejected",
 			mutate: func(c *Config) {
 				c.OAuth.TokenKEK = "kid:not-base64!"
 			},
-			wantErr: errors.ErrOAuthTokenKEKInvalid,
+			wantErr: autherr.ErrOAuthTokenKEKInvalid,
 		},
 		{
 			name: "token keyring with short key rejected",
 			mutate: func(c *Config) {
 				c.OAuth.TokenKEK = "kid:AAECAwQFBgcICQoLDA0ODw=="
 			},
-			wantErr: errors.ErrOAuthTokenKEKInvalid,
+			wantErr: autherr.ErrOAuthTokenKEKInvalid,
 		},
 		{
 			name: "valid token keyring passes with no providers",
@@ -307,28 +308,28 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			mutate: func(c *Config) {
 				c.OAuth.StateCookieName = "bad name"
 			},
-			wantErr: errors.ErrOAuthStateCookieNameInvalid,
+			wantErr: autherr.ErrOAuthStateCookieNameInvalid,
 		},
 		{
 			name: "state cookie name collides with session cookie rejected",
 			mutate: func(c *Config) {
 				c.OAuth.StateCookieName = c.SessionCookieName
 			},
-			wantErr: errors.ErrOAuthStateCookieNameCollision,
+			wantErr: autherr.ErrOAuthStateCookieNameCollision,
 		},
 		{
 			name: "state cookie name collides with CSRF cookie rejected",
 			mutate: func(c *Config) {
 				c.OAuth.StateCookieName = c.CSRFCookieName
 			},
-			wantErr: errors.ErrOAuthStateCookieNameCollision,
+			wantErr: autherr.ErrOAuthStateCookieNameCollision,
 		},
 		{
 			name: "bad state cookie path rejected",
 			mutate: func(c *Config) {
 				c.OAuth.StateCookiePath = "relative/path"
 			},
-			wantErr: errors.ErrOAuthStateCookiePathInvalid,
+			wantErr: autherr.ErrOAuthStateCookiePathInvalid,
 		},
 		{
 			name: "microsoft config valid defaults",
@@ -350,7 +351,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientSecret: "ms-client-secret",
 				}
 			},
-			wantErr: errors.ErrOAuthClientIDRequired,
+			wantErr: autherr.ErrOAuthClientIDRequired,
 		},
 		{
 			name: "microsoft config missing client secret rejected",
@@ -359,7 +360,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID: "ms-client-id",
 				}
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "microsoft config missing redirect uri rejected",
@@ -370,7 +371,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "",
 				}
 			},
-			wantErr: errors.ErrOAuthRedirectURLRequired,
+			wantErr: autherr.ErrOAuthRedirectURLRequired,
 		},
 		{
 			name: "microsoft config missing state secret rejected",
@@ -381,7 +382,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientSecret: "ms-client-secret",
 				}
 			},
-			wantErr: errors.ErrOAuthStateSecretRequired,
+			wantErr: autherr.ErrOAuthStateSecretRequired,
 		},
 		{
 			name: "microsoft uppercase tenant and trusted tenants normalised",
@@ -406,7 +407,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					Tenant:       "not a tenant!!",
 				}
 			},
-			wantErr: errors.ErrOAuthTenantInvalid,
+			wantErr: autherr.ErrOAuthTenantInvalid,
 		},
 		{
 			name: "microsoft bare single-label tenant rejected",
@@ -418,7 +419,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					Tenant:       "mytenant",
 				}
 			},
-			wantErr: errors.ErrOAuthTenantInvalid,
+			wantErr: autherr.ErrOAuthTenantInvalid,
 		},
 		{
 			name: "microsoft provider map allowed",
@@ -436,7 +437,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			mutate: func(c *Config) {
 				c.OAuth.Providers = map[string]ProviderConfig{"unsupported-idp": {}}
 			},
-			wantErr: errors.ErrOAuthProviderUnknown,
+			wantErr: autherr.ErrOAuthProviderUnknown,
 		},
 		{
 			name: "discord enabled valid defaults scopes",
@@ -458,7 +459,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientIDRequired,
+			wantErr: autherr.ErrOAuthClientIDRequired,
 		},
 		{
 			name: "discord missing client secret rejected",
@@ -469,7 +470,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "discord missing redirect uri rejected",
@@ -480,7 +481,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "",
 				}
 			},
-			wantErr: errors.ErrOAuthRedirectURLRequired,
+			wantErr: autherr.ErrOAuthRedirectURLRequired,
 		},
 		{
 			name: "discord missing state secret rejected",
@@ -492,7 +493,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthStateSecretRequired,
+			wantErr: autherr.ErrOAuthStateSecretRequired,
 		},
 		{
 			name: "facebook enabled valid defaults version and scopes",
@@ -514,7 +515,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI: "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientIDRequired,
+			wantErr: autherr.ErrOAuthClientIDRequired,
 		},
 		{
 			name: "facebook missing app secret rejected",
@@ -525,7 +526,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI: "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "facebook missing redirect uri rejected",
@@ -536,12 +537,12 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI: "",
 				}
 			},
-			wantErr: errors.ErrOAuthRedirectURLRequired,
+			wantErr: autherr.ErrOAuthRedirectURLRequired,
 		},
 		{
 			name:    "facebook graph version without v prefix rejected",
 			mutate:  facebookVersion("19.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook invalid graph version below 19 rejected",
@@ -553,7 +554,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "v18.0",
 				}
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook valid graph version 20 allowed",
@@ -577,7 +578,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "18.0",
 				})
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook map graph version without v prefix rejected",
@@ -589,87 +590,87 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "19.0",
 				})
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version NaN rejected",
 			mutate:  facebookVersion("vNaN"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version infinity rejected",
 			mutate:  facebookVersion("vInf"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version signed infinity rejected",
 			mutate:  facebookVersion("v+Inf"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version long infinity rejected",
 			mutate:  facebookVersion("vInfinity"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version negative infinity rejected",
 			mutate:  facebookVersion("v-Inf"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version exponent rejected",
 			mutate:  facebookVersion("v1e5"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version hex float rejected",
 			mutate:  facebookVersion("v0x1p5"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version underscore rejected",
 			mutate:  facebookVersion("v1_9.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version trailing dot rejected",
 			mutate:  facebookVersion("v19."),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version leading dot rejected",
 			mutate:  facebookVersion("v.19"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version signed rejected",
 			mutate:  facebookVersion("v+19.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version missing minor rejected",
 			mutate:  facebookVersion("v19"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version extra segment rejected",
 			mutate:  facebookVersion("v19.0.1"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version uppercase prefix rejected",
 			mutate:  facebookVersion("V19.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version leading whitespace rejected",
 			mutate:  facebookVersion(" v19.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version trailing whitespace rejected",
 			mutate:  facebookVersion("v19.0 "),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook map graph version NaN rejected",
@@ -681,7 +682,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "vNaN",
 				})
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook map graph version below 19 rejected",
@@ -693,12 +694,12 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "v18.0",
 				})
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name:    "facebook graph version leading zero rejected",
 			mutate:  facebookVersion("v019.0"),
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook map graph version leading zero rejected",
@@ -710,7 +711,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					GraphVersion: "19.00",
 				})
 			},
-			wantErr: errors.ErrOAuthGraphVersionInvalid,
+			wantErr: autherr.ErrOAuthGraphVersionInvalid,
 		},
 		{
 			name: "facebook missing state secret rejected",
@@ -722,7 +723,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI: "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthStateSecretRequired,
+			wantErr: autherr.ErrOAuthStateSecretRequired,
 		},
 		{
 			name: "x enabled valid defaults scopes",
@@ -744,7 +745,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientIDRequired,
+			wantErr: autherr.ErrOAuthClientIDRequired,
 		},
 		{
 			name: "x missing client secret rejected",
@@ -755,7 +756,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthClientSecretRequired,
+			wantErr: autherr.ErrOAuthClientSecretRequired,
 		},
 		{
 			name: "x missing redirect uri rejected",
@@ -766,7 +767,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "",
 				}
 			},
-			wantErr: errors.ErrOAuthRedirectURLRequired,
+			wantErr: autherr.ErrOAuthRedirectURLRequired,
 		},
 		{
 			name: "x missing state secret rejected",
@@ -778,7 +779,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					RedirectURI:  "https://example.com/callback",
 				}
 			},
-			wantErr: errors.ErrOAuthStateSecretRequired,
+			wantErr: autherr.ErrOAuthStateSecretRequired,
 		},
 		{
 			name: "x provider map allowed",
@@ -855,8 +856,8 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Validate = %v; want %v", err, tt.wantErr)
 			}
-			var appErr *errors.Error
-			if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidConfig {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
 				t.Fatalf("Validate code = %v; want CONFIG_INVALID", err)
 			}
 		})
@@ -923,7 +924,7 @@ func TestValidateGraphVersion(t *testing.T) {
 			if gotErr := err != nil; gotErr != tt.wantErr {
 				t.Fatalf("ValidateGraphVersion(%q) error = %v; wantErr %v", tt.version, err, tt.wantErr)
 			}
-			if tt.wantErr && !errors.Is(err, errors.ErrOAuthGraphVersionInvalid) {
+			if tt.wantErr && !errors.Is(err, autherr.ErrOAuthGraphVersionInvalid) {
 				t.Fatalf("ValidateGraphVersion(%q) error = %v; want ErrOAuthGraphVersionInvalid", tt.version, err)
 			}
 		})
@@ -971,15 +972,15 @@ func TestConfigValidate_MapMicrosoftTenantNormalisation(t *testing.T) {
 		name    string
 		tenant  string
 		want    string
-		wantErr *errors.Error
+		wantErr *autherr.Error
 	}{
 		{name: "named authority lowercased", tenant: "Common", want: "common"},
 		{name: "surrounding space trimmed", tenant: " common ", want: "common"},
 		{name: "uppercase guid lowercased", tenant: "  9188040D-6C67-4C5B-B112-36A304B66DAD  ", want: "9188040d-6c67-4c5b-b112-36a304b66dad"},
 		{name: "domain lowercased", tenant: "Contoso.OnMicrosoft.com", want: "contoso.onmicrosoft.com"},
 		{name: "empty defaults to common", tenant: "", want: "common"},
-		{name: "garbage rejected", tenant: "not a tenant!!", wantErr: errors.ErrOAuthTenantInvalid},
-		{name: "single label rejected", tenant: "mytenant", wantErr: errors.ErrOAuthTenantInvalid},
+		{name: "garbage rejected", tenant: "not a tenant!!", wantErr: autherr.ErrOAuthTenantInvalid},
+		{name: "single label rejected", tenant: "mytenant", wantErr: autherr.ErrOAuthTenantInvalid},
 	}
 
 	for _, tt := range tests {
@@ -1008,14 +1009,14 @@ func TestConfigValidate_TenantValidationParity(t *testing.T) {
 		name    string
 		tenant  string
 		want    string
-		wantErr *errors.Error
+		wantErr *autherr.Error
 	}{
 		{name: "named authority", tenant: " Common ", want: "common"},
 		{name: "uppercase guid", tenant: "  9188040D-6C67-4C5B-B112-36A304B66DAD  ", want: "9188040d-6c67-4c5b-b112-36a304b66dad"},
 		{name: "mixed-case domain", tenant: "Contoso.OnMicrosoft.com", want: "contoso.onmicrosoft.com"},
 		{name: "empty", tenant: "", want: "common"},
-		{name: "garbage", tenant: "not a tenant!!", wantErr: errors.ErrOAuthTenantInvalid},
-		{name: "single label", tenant: "mytenant", wantErr: errors.ErrOAuthTenantInvalid},
+		{name: "garbage", tenant: "not a tenant!!", wantErr: autherr.ErrOAuthTenantInvalid},
+		{name: "single label", tenant: "mytenant", wantErr: autherr.ErrOAuthTenantInvalid},
 	}
 
 	for _, tt := range tests {
@@ -1167,8 +1168,8 @@ func TestValidateRejectedConfigLeavesAllowedOriginsAlone(t *testing.T) {
 	origins := []string{" https://app.example.com/ ", "app.example.com"}
 	cfg.AllowedOrigins = origins
 
-	if err := cfg.Validate(); !errors.Is(err, errors.ErrAllowedOriginInvalid) {
-		t.Fatalf("Validate = %v; want %v", err, errors.ErrAllowedOriginInvalid)
+	if err := cfg.Validate(); !errors.Is(err, autherr.ErrAllowedOriginInvalid) {
+		t.Fatalf("Validate = %v; want %v", err, autherr.ErrAllowedOriginInvalid)
 	}
 	if origins[0] != " https://app.example.com/ " {
 		t.Fatalf("caller origin = %q; want the input left untouched", origins[0])

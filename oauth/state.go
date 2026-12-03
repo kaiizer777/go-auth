@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // OAuthStatePayload bundles the state token with the PKCE verifier for callback validation.
@@ -51,7 +51,7 @@ func GenerateNonce() (string, error) {
 
 // ErrOAuthEntropyReadFailed surfaces CSPRNG failures as a domain 500
 // so Part 3 handlers matching on domain codes never see a bare stdlib error.
-var ErrOAuthEntropyReadFailed = errors.New(errors.CodeInternalError, "failed to generate oauth entropy", nil)
+var ErrOAuthEntropyReadFailed = autherr.New(autherr.CodeInternalError, "failed to generate oauth entropy", nil)
 
 // consumedStates records state tokens that completed validation, keyed by
 // token with the payload expiry. Package-level so every Service instance in
@@ -139,7 +139,7 @@ func stateCookiePolicy(cfg *config.Config, providerID string) (secure bool, same
 // restart, failing in-flight logins at random with no startup warning.
 func stateSigningKey(secret string) ([]byte, error) {
 	if secret == "" {
-		return nil, errors.ErrOAuthStateSecretRequired
+		return nil, autherr.ErrOAuthStateSecretRequired
 	}
 	return []byte(secret), nil
 }
@@ -159,23 +159,23 @@ func verifyStateSignature(signed string, key []byte) (OAuthStatePayload, error) 
 	var payload OAuthStatePayload
 	parts := strings.Split(signed, ".")
 	if len(parts) != 2 {
-		return payload, errors.ErrOAuthStateInvalid
+		return payload, autherr.ErrOAuthStateInvalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return payload, errors.ErrOAuthStateInvalid
+		return payload, autherr.ErrOAuthStateInvalid
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return payload, errors.ErrOAuthStateInvalid
+		return payload, autherr.ErrOAuthStateInvalid
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write(raw)
 	if subtle.ConstantTimeCompare(mac.Sum(nil), sig) != 1 {
-		return payload, errors.ErrOAuthStateInvalid
+		return payload, autherr.ErrOAuthStateInvalid
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return payload, errors.ErrOAuthStateInvalid
+		return payload, autherr.ErrOAuthStateInvalid
 	}
 	return payload, nil
 }
@@ -246,7 +246,7 @@ func ValidateState(w http.ResponseWriter, r *http.Request, cfg *config.Config, p
 	cfg = ensureOAuthConfig(cfg)
 	cookie, cookieErr := r.Cookie(cfg.OAuth.StateCookieName)
 	if cookieErr != nil {
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	key, err := stateSigningKey(cfg.OAuth.StateSecret)
 	if err != nil {
@@ -256,26 +256,26 @@ func ValidateState(w http.ResponseWriter, r *http.Request, cfg *config.Config, p
 	if err != nil {
 		// Unverifiable value can never be a live login; sweep it.
 		ClearStateCookie(w, cfg, providerID)
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	if len(stateParam) != len(payload.Token) {
 		// A length mismatch is a token mismatch: no cookie clearing, and no
 		// allocation sized by the caller-controlled parameter.
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	if subtle.ConstantTimeCompare([]byte(stateParam), []byte(payload.Token)) != 1 {
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	if time.Now().After(payload.ExpiresAt) {
 		ClearStateCookie(w, cfg, providerID)
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	if payload.ProviderID == "" || payload.ProviderID != providerID {
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	ClearStateCookie(w, cfg, providerID)
 	if !consumeStateToken(payload.Token, payload.ExpiresAt) {
-		return nil, errors.ErrOAuthStateInvalid
+		return nil, autherr.ErrOAuthStateInvalid
 	}
 	return &payload, nil
 }

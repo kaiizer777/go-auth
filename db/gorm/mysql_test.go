@@ -3,7 +3,7 @@ package gormstore
 import (
 	"context"
 	"database/sql"
-	stderrors "errors"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestMySQLDefaultMigrationsEmbedded(t *testing.T) {
@@ -269,102 +269,102 @@ func TestNormalizeMySQLError(t *testing.T) {
 		{
 			name:    "foreign key violation via mysql 1452 error",
 			err:     &mysqlDriver.MySQLError{Number: 1452, Message: "Cannot add or update a child row: a foreign key constraint fails"},
-			wantErr: errors.ErrUserNotFound,
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "foreign key violation via mysql string",
-			err:     stderrors.New("Error 1452 (23000): Cannot add or update a child row: a foreign key constraint fails"),
-			wantErr: errors.ErrUserNotFound,
+			err:     errors.New("Error 1452 (23000): Cannot add or update a child row: a foreign key constraint fails"),
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "foreign key violation via postgres pgconn error",
 			err:     &pgconn.PgError{Code: "23503", Message: "insert or update on table \"oauth_accounts\" violates foreign key constraint \"fk_oauth_accounts_user_id\""},
-			wantErr: errors.ErrUserNotFound,
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "foreign key violation via postgres string",
-			err:     stderrors.New("ERROR: insert or update on table \"oauth_accounts\" violates foreign key constraint \"fk_oauth_accounts_user_id\" (SQLSTATE 23503)"),
-			wantErr: errors.ErrUserNotFound,
+			err:     errors.New("ERROR: insert or update on table \"oauth_accounts\" violates foreign key constraint \"fk_oauth_accounts_user_id\" (SQLSTATE 23503)"),
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "foreign key violation via gorm sentinel",
 			err:     gorm.ErrForeignKeyViolated,
-			wantErr: errors.ErrUserNotFound,
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "email duplicate via MySQLError",
 			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'test@example.com' for key 'users.idx_users_email_lower'"},
-			wantErr: errors.ErrEmailAlreadyExists,
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "totp used code duplicate via MySQLError",
 			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry '...' for key 'totp_used_codes.uq_totp_used_codes_user_code'"},
-			wantErr: errors.ErrTOTPCodeReplayed,
+			wantErr: autherr.ErrTOTPCodeReplayed,
 		},
 		{
 			name:    "totp secret duplicate via MySQLError",
 			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry '...' for key 'totp_secrets.uq_totp_secrets_user_id'"},
-			wantErr: errors.ErrTOTPAlreadyEnabled,
+			wantErr: autherr.ErrTOTPAlreadyEnabled,
 		},
 		{
 			name:    "oauth account duplicate via MySQLError",
 			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'github-123' for key 'oauth_accounts.uq_oauth_accounts_provider_uid'"},
-			wantErr: errors.ErrOAuthAccountAlreadyLinked,
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
 		},
 		{
 			name:    "email duplicate via string",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'test@example.com' for key 'idx_users_email_lower'"),
-			wantErr: errors.ErrEmailAlreadyExists,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'test@example.com' for key 'idx_users_email_lower'"),
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "totp used code duplicate via string",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'code' for key 'uq_totp_used_codes_user_code'"),
-			wantErr: errors.ErrTOTPCodeReplayed,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'code' for key 'uq_totp_used_codes_user_code'"),
+			wantErr: autherr.ErrTOTPCodeReplayed,
 		},
 		{
 			name:    "totp secret duplicate via string",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'uid' for key 'uq_totp_secrets_user_id'"),
-			wantErr: errors.ErrTOTPAlreadyEnabled,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'uid' for key 'uq_totp_secrets_user_id'"),
+			wantErr: autherr.ErrTOTPAlreadyEnabled,
 		},
 		{
 			name:    "oauth account duplicate via string",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'p-uid' for key 'uq_oauth_accounts_provider_uid'"),
-			wantErr: errors.ErrOAuthAccountAlreadyLinked,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'p-uid' for key 'uq_oauth_accounts_provider_uid'"),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
 		},
 		{
 			name:    "claimed email duplicate via MySQLError",
 			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'a@b.example' for key 'claimed_emails.PRIMARY'"},
-			wantErr: errors.ErrEmailClaimed,
+			wantErr: autherr.ErrEmailClaimed,
 		},
 		{
 			name:    "claimed email duplicate via postgres string",
-			err:     stderrors.New("ERROR: duplicate key value violates unique constraint \"uq_claimed_emails_email\" (SQLSTATE 23505)"),
-			wantErr: errors.ErrEmailClaimed,
+			err:     errors.New("ERROR: duplicate key value violates unique constraint \"uq_claimed_emails_email\" (SQLSTATE 23505)"),
+			wantErr: autherr.ErrEmailClaimed,
 		},
 		{
 			name:    "claimed email primary key via postgres string",
-			err:     stderrors.New("ERROR: duplicate key value violates unique constraint \"claimed_emails_pkey\" (SQLSTATE 23505)"),
-			wantErr: errors.ErrEmailClaimed,
+			err:     errors.New("ERROR: duplicate key value violates unique constraint \"claimed_emails_pkey\" (SQLSTATE 23505)"),
+			wantErr: autherr.ErrEmailClaimed,
 		},
 		{
 			name:    "users duplicate whose value contains the claim table name",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'claimed_emails@example.com' for key 'users.idx_users_email_lower'"),
-			wantErr: errors.ErrEmailAlreadyExists,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'claimed_emails@example.com' for key 'users.idx_users_email_lower'"),
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "claimed email foreign key is not a claim conflict",
-			err:     stderrors.New("ERROR: insert or update on table \"claimed_emails\" violates foreign key constraint \"fk_claimed_emails_owner_user_id\" (SQLSTATE 23503)"),
-			wantErr: errors.ErrUserNotFound,
+			err:     errors.New("ERROR: insert or update on table \"claimed_emails\" violates foreign key constraint \"fk_claimed_emails_owner_user_id\" (SQLSTATE 23503)"),
+			wantErr: autherr.ErrUserNotFound,
 		},
 		{
 			name:    "unmapped 1062 key returns ErrDuplicateKey",
-			err:     stderrors.New("Error 1062 (23000): Duplicate entry 'foo' for key 'other_table.idx_foo'"),
-			wantErr: errors.ErrDuplicateKey,
+			err:     errors.New("Error 1062 (23000): Duplicate entry 'foo' for key 'other_table.idx_foo'"),
+			wantErr: autherr.ErrDuplicateKey,
 		},
 		{
 			name:    "non-1062 error returns original error",
-			err:     stderrors.New("Error 1146 (42S02): Table 'test.unknown' doesn't exist"),
-			wantErr: stderrors.New("Error 1146 (42S02): Table 'test.unknown' doesn't exist"),
+			err:     errors.New("Error 1146 (42S02): Table 'test.unknown' doesn't exist"),
+			wantErr: errors.New("Error 1146 (42S02): Table 'test.unknown' doesn't exist"),
 		},
 	}
 
@@ -397,7 +397,7 @@ func TestConnect_MySQLPingFailureAndPoolSettings(t *testing.T) {
 		capturedCtx = ctx
 		capturedDB = db
 		capturedStats = db.Stats()
-		return stderrors.New("mysql ping connection refused")
+		return errors.New("mysql ping connection refused")
 	}
 
 	cfg := config.Config{
@@ -419,9 +419,9 @@ func TestConnect_MySQLPingFailureAndPoolSettings(t *testing.T) {
 		t.Fatal("Connect expected mysql ping failure error, got nil")
 	}
 
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseUnavailable {
-		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), errors.CodeDatabaseUnavailable)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseUnavailable {
+		t.Fatalf("Connect error code = %v; want %v", appErr.Code(), autherr.CodeDatabaseUnavailable)
 	}
 	if !strings.Contains(err.Error(), "db ping failed") {
 		t.Fatalf("Connect error message = %q; want containing 'db ping failed'", err.Error())
@@ -451,7 +451,7 @@ func TestConnect_MySQLMigrationFailure(t *testing.T) {
 		runMySQLMigrationsFn = oldRunMySQLMigrations
 	})
 
-	expectedErr := errors.New(errors.CodeMigrationFailed, "mysql migration syntax error", stderrors.New("table exists"))
+	expectedErr := autherr.New(autherr.CodeMigrationFailed, "mysql migration syntax error", errors.New("table exists"))
 	runMySQLMigrationsFn = func(databaseURL, migrationsPath string) error {
 		return expectedErr
 	}
@@ -527,8 +527,8 @@ func TestPrepareMySQLMigrationDSN_MultiStatements(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when preparing invalid DSN, got nil")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeDatabaseError {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 		t.Fatalf("expected CodeDatabaseError, got: %v", err)
 	}
 }

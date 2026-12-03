@@ -2,7 +2,7 @@ package config
 
 import (
 	"bytes"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // TestConfigValidate_FailingValidationLeavesConfigUntouched pins the no-write
@@ -34,8 +34,8 @@ func TestConfigValidate_FailingValidationLeavesConfigUntouched(t *testing.T) {
 	cfg.TOTP.EncryptionKey = "not-a-64-byte-hex-key"
 	want := cfg.clone()
 
-	if err := cfg.Validate(); !errors.Is(err, errors.ErrTOTPEncryptionKeyInvalid) {
-		t.Fatalf("Validate = %v; want %v", err, errors.ErrTOTPEncryptionKeyInvalid)
+	if err := cfg.Validate(); !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
+		t.Fatalf("Validate = %v; want %v", err, autherr.ErrTOTPEncryptionKeyInvalid)
 	}
 	if cfg.SessionIdleTimeout != 0 {
 		t.Fatalf("SessionIdleTimeout = %v; want 0 (default written before the failing check)", cfg.SessionIdleTimeout)
@@ -69,8 +69,8 @@ func TestValidateGraphVersion_ParityWithConfigValidate(t *testing.T) {
 
 			validateErr := ValidateGraphVersion(version)
 			configErr := cfg.Validate()
-			got := errors.Is(configErr, errors.ErrOAuthGraphVersionInvalid)
-			want := errors.Is(validateErr, errors.ErrOAuthGraphVersionInvalid)
+			got := errors.Is(configErr, autherr.ErrOAuthGraphVersionInvalid)
+			want := errors.Is(validateErr, autherr.ErrOAuthGraphVersionInvalid)
 			if got != want {
 				t.Fatalf("Config.Validate error = %v; ValidateGraphVersion error = %v", configErr, validateErr)
 			}
@@ -223,7 +223,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = ""
 			},
-			wantErr: errors.ErrDatabaseURLRequired,
+			wantErr: autherr.ErrDatabaseURLRequired,
 		},
 		{
 			name: "valid keyword value DSN with host and dbname",
@@ -247,7 +247,7 @@ func TestConfigValidate(t *testing.T) {
 				c.DatabaseURL = "random-invalid-string"
 				c.BaseURL = "https://example.com"
 			},
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name: "missing base URL",
@@ -255,8 +255,8 @@ func TestConfigValidate(t *testing.T) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = ""
 			},
-			wantErr:    errors.ErrBaseURLRequired,
-			notWantErr: errors.ErrBaseURLInvalid,
+			wantErr:    autherr.ErrBaseURLRequired,
+			notWantErr: autherr.ErrBaseURLInvalid,
 		},
 		{
 			name: "negative max open connections",
@@ -265,7 +265,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.MaxOpenConns = -1
 			},
-			wantErr: errors.ErrMaxOpenConnsNegative,
+			wantErr: autherr.ErrMaxOpenConnsNegative,
 		},
 		{
 			name: "negative max idle connections",
@@ -274,7 +274,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.MaxIdleConns = -1
 			},
-			wantErr: errors.ErrMaxIdleConnsNegative,
+			wantErr: autherr.ErrMaxIdleConnsNegative,
 		},
 		{
 			name: "max idle exceeds max open",
@@ -284,7 +284,7 @@ func TestConfigValidate(t *testing.T) {
 				c.MaxOpenConns = 5
 				c.MaxIdleConns = 10
 			},
-			wantErr: errors.ErrMaxIdleExceedsOpen,
+			wantErr: autherr.ErrMaxIdleExceedsOpen,
 		},
 		{
 			name: "max open zero permits positive max idle (unlimited connections)",
@@ -312,8 +312,8 @@ func TestConfigValidate(t *testing.T) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "example.com"
 			},
-			wantErr:    errors.ErrBaseURLInvalid,
-			notWantErr: errors.ErrBaseURLRequired,
+			wantErr:    autherr.ErrBaseURLInvalid,
+			notWantErr: autherr.ErrBaseURLRequired,
 		},
 		{
 			name: "base URL with unparsable value",
@@ -321,8 +321,8 @@ func TestConfigValidate(t *testing.T) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = ":not-a-url"
 			},
-			wantErr:    errors.ErrBaseURLInvalid,
-			notWantErr: errors.ErrBaseURLRequired,
+			wantErr:    autherr.ErrBaseURLInvalid,
+			notWantErr: autherr.ErrBaseURLRequired,
 		},
 		{
 			name: "base URL with non-http scheme",
@@ -330,8 +330,8 @@ func TestConfigValidate(t *testing.T) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "ftp://example.com"
 			},
-			wantErr:    errors.ErrBaseURLInvalid,
-			notWantErr: errors.ErrBaseURLRequired,
+			wantErr:    autherr.ErrBaseURLInvalid,
+			notWantErr: autherr.ErrBaseURLRequired,
 		},
 		{
 			name: "base URL trailing slash removed",
@@ -348,7 +348,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.ConnMaxLifetime = -time.Second
 			},
-			wantErr: errors.ErrConnMaxLifetimeNegative,
+			wantErr: autherr.ErrConnMaxLifetimeNegative,
 		},
 		{
 			name: "negative conn max idle time",
@@ -357,7 +357,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.ConnMaxIdleTime = -time.Second
 			},
-			wantErr: errors.ErrConnMaxIdleTimeNegative,
+			wantErr: autherr.ErrConnMaxIdleTimeNegative,
 		},
 		{
 			name: "negative email dispatch timeout",
@@ -366,7 +366,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.EmailDispatchTimeout = -time.Second
 			},
-			wantErr: errors.ErrEmailDispatchTimeoutNegative,
+			wantErr: autherr.ErrEmailDispatchTimeoutNegative,
 		},
 		{
 			name: "zero durations permitted as no-limit",
@@ -431,7 +431,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.Argon2.Memory = 19455
 			},
-			wantErr: errors.ErrArgon2MemoryTooLow,
+			wantErr: autherr.ErrArgon2MemoryTooLow,
 		},
 		{
 			name: "argon2 memory at boundary",
@@ -449,7 +449,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.Argon2.Time = 1
 			},
-			wantErr: errors.ErrArgon2TimeTooLow,
+			wantErr: autherr.ErrArgon2TimeTooLow,
 		},
 		{
 			name: "argon2 time at boundary",
@@ -485,7 +485,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.Argon2.SaltLength = 15
 			},
-			wantErr: errors.ErrArgon2SaltLengthTooShort,
+			wantErr: autherr.ErrArgon2SaltLengthTooShort,
 		},
 		{
 			name: "argon2 salt length at boundary",
@@ -503,7 +503,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.Argon2.KeyLength = 31
 			},
-			wantErr: errors.ErrArgon2KeyLengthTooShort,
+			wantErr: autherr.ErrArgon2KeyLengthTooShort,
 		},
 		{
 			name: "argon2 key length at boundary",
@@ -521,7 +521,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.PasswordMinLength = 7
 			},
-			wantErr: errors.ErrPasswordMinLengthTooShort,
+			wantErr: autherr.ErrPasswordMinLengthTooShort,
 		},
 		{
 			name: "password max length less than min length",
@@ -531,7 +531,7 @@ func TestConfigValidate(t *testing.T) {
 				c.PasswordMinLength = 10
 				c.PasswordMaxLength = 9
 			},
-			wantErr: errors.ErrPasswordMaxLengthInvalid,
+			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
 		{
 			name: "password max length equal to min length",
@@ -541,7 +541,7 @@ func TestConfigValidate(t *testing.T) {
 				c.PasswordMinLength = 10
 				c.PasswordMaxLength = 10
 			},
-			wantErr: errors.ErrPasswordMaxLengthInvalid,
+			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
 		{
 			name: "password max length exceeds 128",
@@ -550,7 +550,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.PasswordMaxLength = 129
 			},
-			wantErr: errors.ErrPasswordMaxLengthInvalid,
+			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
 		{
 			name: "password limits at boundary",
@@ -569,7 +569,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.VerificationTokenExpiry = 14 * time.Minute
 			},
-			wantErr: errors.ErrVerificationTokenExpiryInvalid,
+			wantErr: autherr.ErrVerificationTokenExpiryInvalid,
 		},
 		{
 			name: "verification token expiry above 60m",
@@ -578,7 +578,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.VerificationTokenExpiry = 61 * time.Minute
 			},
-			wantErr: errors.ErrVerificationTokenExpiryInvalid,
+			wantErr: autherr.ErrVerificationTokenExpiryInvalid,
 		},
 		{
 			name: "verification token expiry boundaries valid",
@@ -596,7 +596,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.PasswordResetTokenExpiry = 14 * time.Minute
 			},
-			wantErr: errors.ErrPasswordResetTokenExpiryInvalid,
+			wantErr: autherr.ErrPasswordResetTokenExpiryInvalid,
 		},
 		{
 			name: "password reset token expiry above 60m",
@@ -605,7 +605,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.PasswordResetTokenExpiry = 61 * time.Minute
 			},
-			wantErr: errors.ErrPasswordResetTokenExpiryInvalid,
+			wantErr: autherr.ErrPasswordResetTokenExpiryInvalid,
 		},
 		{
 			name: "password reset token expiry boundaries valid",
@@ -632,7 +632,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.AllowedOrigins = []string{"app.example.com"}
 			},
-			wantErr: errors.ErrAllowedOriginInvalid,
+			wantErr: autherr.ErrAllowedOriginInvalid,
 		},
 		{
 			name: "allowed origins invalid with non-http scheme",
@@ -641,7 +641,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.AllowedOrigins = []string{"ftp://app.example.com"}
 			},
-			wantErr: errors.ErrAllowedOriginInvalid,
+			wantErr: autherr.ErrAllowedOriginInvalid,
 		},
 		{
 			name: "allowed origins invalid with path",
@@ -650,7 +650,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.AllowedOrigins = []string{"https://app.example.com/api"}
 			},
-			wantErr: errors.ErrAllowedOriginInvalid,
+			wantErr: autherr.ErrAllowedOriginInvalid,
 		},
 		{
 			name: "allowed origins invalid empty string",
@@ -659,7 +659,7 @@ func TestConfigValidate(t *testing.T) {
 				c.BaseURL = "https://example.com"
 				c.AllowedOrigins = []string{""}
 			},
-			wantErr: errors.ErrAllowedOriginInvalid,
+			wantErr: autherr.ErrAllowedOriginInvalid,
 		},
 	}
 
@@ -893,8 +893,8 @@ func TestConfig_AbsoluteLessThanIdle_Error(t *testing.T) {
 			cfg.SessionAbsoluteMaxAge = tt.absoluteAge
 
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrSessionAbsoluteMaxAgeInvalid) {
-				t.Fatalf("Validate() err = %v; want %v", err, errors.ErrSessionAbsoluteMaxAgeInvalid)
+			if !errors.Is(err, autherr.ErrSessionAbsoluteMaxAgeInvalid) {
+				t.Fatalf("Validate() err = %v; want %v", err, autherr.ErrSessionAbsoluteMaxAgeInvalid)
 			}
 		})
 	}
@@ -955,8 +955,8 @@ func TestConfig_RateLimitMax_Error(t *testing.T) {
 			tt.mutate(&cfg)
 
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrRateLimitMaxInvalid) {
-				t.Fatalf("Validate() err = %v; want %v", err, errors.ErrRateLimitMaxInvalid)
+			if !errors.Is(err, autherr.ErrRateLimitMaxInvalid) {
+				t.Fatalf("Validate() err = %v; want %v", err, autherr.ErrRateLimitMaxInvalid)
 			}
 		})
 	}
@@ -991,8 +991,8 @@ func TestConfig_SessionIdleTimeoutNegative_Error(t *testing.T) {
 	cfg.SessionIdleTimeout = -5 * time.Minute
 
 	err := cfg.Validate()
-	if !errors.Is(err, errors.ErrSessionIdleTimeoutInvalid) {
-		t.Fatalf("Validate() err = %v; want %v", err, errors.ErrSessionIdleTimeoutInvalid)
+	if !errors.Is(err, autherr.ErrSessionIdleTimeoutInvalid) {
+		t.Fatalf("Validate() err = %v; want %v", err, autherr.ErrSessionIdleTimeoutInvalid)
 	}
 }
 
@@ -1027,8 +1027,8 @@ func TestConfig_RateLimitWindowNegative_Error(t *testing.T) {
 			tt.mutate(&cfg)
 
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrRateLimitWindowInvalid) {
-				t.Fatalf("Validate() err = %v; want %v", err, errors.ErrRateLimitWindowInvalid)
+			if !errors.Is(err, autherr.ErrRateLimitWindowInvalid) {
+				t.Fatalf("Validate() err = %v; want %v", err, autherr.ErrRateLimitWindowInvalid)
 			}
 		})
 	}
@@ -1042,8 +1042,8 @@ func TestConfig_SessionCookieSameSiteNoneWithoutSecure_Error(t *testing.T) {
 	cfg.SessionCookieSecure = false
 
 	err := cfg.Validate()
-	if !errors.Is(err, errors.ErrSessionSameSiteNoneInsecure) {
-		t.Fatalf("Validate() err = %v; want %v", err, errors.ErrSessionSameSiteNoneInsecure)
+	if !errors.Is(err, autherr.ErrSessionSameSiteNoneInsecure) {
+		t.Fatalf("Validate() err = %v; want %v", err, autherr.ErrSessionSameSiteNoneInsecure)
 	}
 }
 
@@ -1105,10 +1105,10 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			cfg := baseCfg()
 			cfg.SessionCookieName = name
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrSessionCookieNameInvalid) {
+			if !errors.Is(err, autherr.ErrSessionCookieNameInvalid) {
 				t.Errorf("Validate(%q) err = %v; want ErrSessionCookieNameInvalid", name, err)
 			}
-			if !errors.Is(err, errors.ErrInvalidCookieName) {
+			if !errors.Is(err, autherr.ErrInvalidCookieName) {
 				t.Errorf("Validate(%q) err = %v; want ErrInvalidCookieName alias", name, err)
 			}
 		}
@@ -1128,10 +1128,10 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			cfg := baseCfg()
 			cfg.SessionCookiePath = p
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrSessionCookiePathInvalid) {
+			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
 				t.Errorf("Validate(path=%q) err = %v; want ErrSessionCookiePathInvalid", p, err)
 			}
-			if !errors.Is(err, errors.ErrInvalidCookiePath) {
+			if !errors.Is(err, autherr.ErrInvalidCookiePath) {
 				t.Errorf("Validate(path=%q) err = %v; want ErrInvalidCookiePath alias", p, err)
 			}
 		}
@@ -1151,7 +1151,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			cfg := baseCfg()
 			cfg.SessionCookieDomain = d
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrSessionCookieDomainInvalid) {
+			if !errors.Is(err, autherr.ErrSessionCookieDomainInvalid) {
 				t.Errorf("Validate(domain=%q) err = %v; want ErrSessionCookieDomainInvalid", d, err)
 			}
 		}
@@ -1163,7 +1163,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			cfg := baseCfg()
 			cfg.CSRFCookieName = name
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrCSRFCookieNameInvalid) {
+			if !errors.Is(err, autherr.ErrCSRFCookieNameInvalid) {
 				t.Errorf("Validate(csrf_cookie=%q) err = %v; want ErrCSRFCookieNameInvalid", name, err)
 			}
 		}
@@ -1180,7 +1180,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 	t.Run("CSRF cookie name collides with session cookie name", func(t *testing.T) {
 		cfg := baseCfg()
 		cfg.CSRFCookieName = cfg.SessionCookieName
-		if err := cfg.Validate(); !errors.Is(err, errors.ErrCSRFCookieNameCollision) {
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrCSRFCookieNameCollision) {
 			t.Errorf("Validate() err = %v; want ErrCSRFCookieNameCollision", err)
 		}
 	})
@@ -1191,7 +1191,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			cfg := baseCfg()
 			cfg.CSRFHeaderName = h
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrCSRFHeaderNameInvalid) {
+			if !errors.Is(err, autherr.ErrCSRFHeaderNameInvalid) {
 				t.Errorf("Validate(csrf_header=%q) err = %v; want ErrCSRFHeaderNameInvalid", h, err)
 			}
 		}
@@ -1230,7 +1230,7 @@ func TestConfig_DatabaseURL_Validation(t *testing.T) {
 		{
 			name:    "rejects postgres scheme with unsupported socket query parameter",
 			url:     "postgres:///mydb?socket=/var/run/postgresql/.s.PGSQL.5432",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "valid postgresql scheme with credentials and socket query",
@@ -1240,37 +1240,37 @@ func TestConfig_DatabaseURL_Validation(t *testing.T) {
 		{
 			name:    "missing host and query socket in postgres url",
 			url:     "postgres:///mydb",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "empty host query parameter in postgres url",
 			url:     "postgresql:///mydb?host=",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "empty database URL returns ErrDatabaseURLRequired",
 			url:     "",
-			wantErr: errors.ErrDatabaseURLRequired,
+			wantErr: autherr.ErrDatabaseURLRequired,
 		},
 		{
 			name:    "malformed scheme prefix",
 			url:     "://bad-url",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "unsupported scheme http",
 			url:     "http://localhost:5432/mydb",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "unsupported scheme mysql",
 			url:     "mysql://user:pass@localhost:3306/mydb",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "missing host in postgres url",
 			url:     "postgres://",
-			wantErr: errors.ErrDatabaseURLInvalid,
+			wantErr: autherr.ErrDatabaseURLInvalid,
 		},
 		{
 			name:    "valid keyword dsn with password containing scheme separator",
@@ -1333,7 +1333,7 @@ func TestConfig_CookieDomain_RFC6265Boundaries(t *testing.T) {
 			cfg := baseCfg()
 			cfg.SessionCookieDomain = tt.domain
 			err := cfg.Validate()
-			if !errors.Is(err, errors.ErrSessionCookieDomainInvalid) {
+			if !errors.Is(err, autherr.ErrSessionCookieDomainInvalid) {
 				t.Fatalf("Validate(domain=%q) err = %v; want ErrSessionCookieDomainInvalid", tt.domain, err)
 			}
 		})
@@ -1369,7 +1369,7 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 	t.Run("min length below 8 is rejected", func(t *testing.T) {
 		cfg := baseCfg()
 		cfg.PasswordMinLength = 7
-		if err := cfg.Validate(); !errors.Is(err, errors.ErrPasswordMinLengthTooShort) {
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMinLengthTooShort) {
 			t.Fatalf("expected ErrPasswordMinLengthTooShort, got %v", err)
 		}
 	})
@@ -1378,7 +1378,7 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 		cfg := baseCfg()
 		cfg.PasswordMinLength = 8
 		cfg.PasswordMaxLength = 129
-		if err := cfg.Validate(); !errors.Is(err, errors.ErrPasswordMaxLengthInvalid) {
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMaxLengthInvalid) {
 			t.Fatalf("expected ErrPasswordMaxLengthInvalid, got %v", err)
 		}
 	})
@@ -1387,7 +1387,7 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 		cfg := baseCfg()
 		cfg.PasswordMinLength = 130
 		cfg.PasswordMaxLength = 140
-		if err := cfg.Validate(); !errors.Is(err, errors.ErrPasswordMaxLengthInvalid) {
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMaxLengthInvalid) {
 			t.Fatalf("expected ErrPasswordMaxLengthInvalid, got %v", err)
 		}
 	})
@@ -1636,7 +1636,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	badFrame.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	badFrame.BaseURL = "https://example.com"
 	badFrame.SecurityHeaders.FrameOptions = `ALLOW`
-	if err := badFrame.Validate(); !stderrors.Is(err, errors.ErrFrameOptionsInvalid) {
+	if err := badFrame.Validate(); !errors.Is(err, autherr.ErrFrameOptionsInvalid) {
 		t.Errorf(`FrameOptions err = %v`, err)
 	}
 
@@ -1644,7 +1644,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	negHSTS.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	negHSTS.BaseURL = "https://example.com"
 	negHSTS.SecurityHeaders.HSTSMaxAge = -time.Second
-	if err := negHSTS.Validate(); !stderrors.Is(err, errors.ErrHSTSMaxAgeNegative) {
+	if err := negHSTS.Validate(); !errors.Is(err, autherr.ErrHSTSMaxAgeNegative) {
 		t.Errorf(`HSTSMaxAge err = %v`, err)
 	}
 
@@ -1652,7 +1652,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	subSecondHSTS.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	subSecondHSTS.BaseURL = "https://example.com"
 	subSecondHSTS.SecurityHeaders.HSTSMaxAge = 500 * time.Millisecond
-	if err := subSecondHSTS.Validate(); !stderrors.Is(err, errors.ErrHSTSMaxAgeTooSmall) {
+	if err := subSecondHSTS.Validate(); !errors.Is(err, autherr.ErrHSTSMaxAgeTooSmall) {
 		t.Errorf(`sub-second HSTSMaxAge err = %v`, err)
 	}
 
@@ -1660,7 +1660,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	badRef.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	badRef.BaseURL = "https://example.com"
 	badRef.SecurityHeaders.ReferrerPolicy = `nope`
-	if err := badRef.Validate(); !stderrors.Is(err, errors.ErrReferrerPolicyInvalid) {
+	if err := badRef.Validate(); !errors.Is(err, autherr.ErrReferrerPolicyInvalid) {
 		t.Errorf(`ReferrerPolicy err = %v`, err)
 	}
 
@@ -1668,7 +1668,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	zeroCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	zeroCSRF.BaseURL = "https://example.com"
 	zeroCSRF.CSRFCookieMaxAge = -time.Second
-	if err := zeroCSRF.Validate(); !stderrors.Is(err, errors.ErrCSRFCookieMaxAgeInvalid) {
+	if err := zeroCSRF.Validate(); !errors.Is(err, autherr.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`CSRFCookieMaxAge err = %v`, err)
 	}
 
@@ -1676,7 +1676,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	subSecondCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	subSecondCSRF.BaseURL = "https://example.com"
 	subSecondCSRF.CSRFCookieMaxAge = 500 * time.Millisecond
-	if err := subSecondCSRF.Validate(); !stderrors.Is(err, errors.ErrCSRFCookieMaxAgeInvalid) {
+	if err := subSecondCSRF.Validate(); !errors.Is(err, autherr.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`sub-second CSRFCookieMaxAge err = %v`, err)
 	}
 }
@@ -1716,7 +1716,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for unsupported database type, got nil")
 		}
-		if !errors.Is(err, errors.ErrDatabaseUnsupported) {
+		if !errors.Is(err, autherr.ErrDatabaseUnsupported) {
 			t.Errorf("got %v, want ErrDatabaseUnsupported", err)
 		}
 	})
@@ -1813,7 +1813,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for empty MongoDB database, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidConfig) {
+		if !errors.Is(err, autherr.ErrInvalidConfig) {
 			t.Errorf("got %v, want ErrInvalidConfig", err)
 		}
 	})
@@ -1832,7 +1832,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for negative ConnectTimeout, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidConfig) {
+		if !errors.Is(err, autherr.ErrInvalidConfig) {
 			t.Errorf("got %v, want ErrInvalidConfig", err)
 		}
 	})
@@ -1851,7 +1851,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for negative ServerSelectionTimeout, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidConfig) {
+		if !errors.Is(err, autherr.ErrInvalidConfig) {
 			t.Errorf("got %v, want ErrInvalidConfig", err)
 		}
 	})
@@ -1870,7 +1870,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for negative MaxConnIdleTime, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidConfig) {
+		if !errors.Is(err, autherr.ErrInvalidConfig) {
 			t.Errorf("got %v, want ErrInvalidConfig", err)
 		}
 	})
@@ -1885,7 +1885,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for negative connectTimeoutMS query, got nil")
 		}
-		if !errors.Is(err, errors.ErrInvalidConfig) {
+		if !errors.Is(err, autherr.ErrInvalidConfig) {
 			t.Errorf("got %v, want ErrInvalidConfig", err)
 		}
 	})

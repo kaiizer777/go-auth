@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // DiscordProvider implements OAuth 2.0 authentication for Discord API v10.
@@ -86,7 +86,7 @@ func (p *DiscordProvider) ExchangeCode(ctx context.Context, code, codeVerifier s
 // FetchUserInfo retrieves and normalizes the Discord user profile via /users/@me.
 func (p *DiscordProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.AccessToken == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "access token required", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "access token required", nil)
 	}
 
 	raw, err := getJSON(ctx, p.client, p.userInfoURL, tokens.AccessToken)
@@ -96,7 +96,7 @@ func (p *DiscordProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken)
 
 	id, _ := raw["id"].(string)
 	if strings.TrimSpace(id) == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "discord user id missing", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "discord user id missing", nil)
 	}
 
 	username, _ := raw["username"].(string)

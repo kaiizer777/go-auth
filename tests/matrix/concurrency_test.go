@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +18,9 @@ import (
 	ptotp "github.com/pquerna/otp/totp"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 	mongostore "github.com/kaiizer777/go-auth/db/mongo"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/totp"
 )
 
@@ -83,7 +84,7 @@ func TestMatrix_ClaimedEmailRace(t *testing.T) {
 				}
 			}
 			for name, cerr := range map[string]error{"signup": signupErr, "link": linkErr} {
-				if cerr != nil && !errors.Is(cerr, errors.ErrEmailClaimed) {
+				if cerr != nil && !errors.Is(cerr, autherr.ErrEmailClaimed) {
 					t.Fatalf("round %d: %s error = %v; want nil or ErrEmailClaimed", round, name, cerr)
 				}
 			}

@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 // fetchCSRFPair returns a valid CSRF cookie+token via GET /auth/csrf.
@@ -60,9 +60,9 @@ func postJSON(h http.Handler, path string, payload any, cookie *http.Cookie, tok
 	return rec
 }
 
-func errCode(t *testing.T, rec *httptest.ResponseRecorder) apperrors.Code {
+func errCode(t *testing.T, rec *httptest.ResponseRecorder) autherr.Code {
 	t.Helper()
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
 	}
@@ -77,7 +77,7 @@ func TestCSRFAuth_SignupEnforcedThenSucceeds(t *testing.T) {
 	if bare.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 without CSRF, got %d", bare.Code)
 	}
-	if c := errCode(t, bare); c != apperrors.CodeCSRFTokenMissing {
+	if c := errCode(t, bare); c != autherr.CodeCSRFTokenMissing {
 		t.Fatalf("expected CSRF_TOKEN_MISSING, got %s", c)
 	}
 
@@ -115,7 +115,7 @@ func TestCSRFAuth_AllRoutesAndAliasesEnforce(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d", rec.Code)
 			}
-			if c := errCode(t, rec); c != apperrors.CodeCSRFTokenInvalid {
+			if c := errCode(t, rec); c != autherr.CodeCSRFTokenInvalid {
 				t.Fatalf("expected CSRF_TOKEN_INVALID, got %s", c)
 			}
 		})
@@ -153,7 +153,7 @@ func TestCSRFAuth_LoginBearerExemptAndAmbiguous(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 ambiguous transport, got %d", rec.Code)
 	}
-	if c := errCode(t, rec); c != apperrors.CodeCSRFTokenInvalid {
+	if c := errCode(t, rec); c != autherr.CodeCSRFTokenInvalid {
 		t.Fatalf("expected CSRF_TOKEN_INVALID, got %s", c)
 	}
 }

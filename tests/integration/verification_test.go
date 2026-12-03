@@ -4,16 +4,17 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
@@ -88,8 +89,8 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected replay of consumed token to fail, got nil error")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeInvalidToken {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidToken {
 		t.Fatalf("expected CodeInvalidToken on replay, got: %v", err)
 	}
 }
@@ -137,8 +138,8 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error on expired token, got nil")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeTokenExpired {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeTokenExpired {
 		t.Fatalf("expected CodeTokenExpired, got: %v", err)
 	}
 
@@ -191,8 +192,8 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 				successCount.Add(1)
 				return
 			}
-			var appErr *errors.Error
-			if errors.As(err, &appErr) && appErr.Code() == errors.CodeInvalidToken {
+			var appErr *autherr.Error
+			if errors.As(err, &appErr) && appErr.Code() == autherr.CodeInvalidToken {
 				invalidTokenCount.Add(1)
 			}
 		}()

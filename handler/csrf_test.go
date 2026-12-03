@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // csrfPair fetches a valid CSRF cookie+token via GET /auth/csrf.
@@ -34,9 +34,9 @@ func csrfPair(t *testing.T, h http.Handler) (*http.Cookie, string) {
 	return nil, ""
 }
 
-func decodeErrCode(t *testing.T, rec *httptest.ResponseRecorder) errors.Code {
+func decodeErrCode(t *testing.T, rec *httptest.ResponseRecorder) autherr.Code {
 	t.Helper()
-	var resp errors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
 	}
@@ -107,7 +107,7 @@ func TestGetCSRFToken_CookieNameCollisionRejected(t *testing.T) {
 		t.Fatalf("expected 500 collision reject, got %d", rec.Code)
 	}
 	// Prod masking collapses 500s to INTERNAL_ERROR; status is the contract.
-	if code := decodeErrCode(t, rec); code != errors.CodeInternalError {
+	if code := decodeErrCode(t, rec); code != autherr.CodeInternalError {
 		t.Fatalf("expected INTERNAL_ERROR, got %s", code)
 	}
 	if strings.Contains(rec.Body.String(), sidVal) {
@@ -202,7 +202,7 @@ func TestStateChangingRoutes_RejectMissingCSRF(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d", rec.Code)
 			}
-			if code := decodeErrCode(t, rec); code != errors.CodeCSRFTokenMissing {
+			if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenMissing {
 				t.Fatalf("expected CSRF_TOKEN_MISSING, got %s", code)
 			}
 		})
@@ -222,7 +222,7 @@ func TestStateChangingRoutes_RejectMismatch(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d", rec.Code)
 			}
-			if code := decodeErrCode(t, rec); code != errors.CodeCSRFTokenInvalid {
+			if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenInvalid {
 				t.Fatalf("expected CSRF_TOKEN_INVALID, got %s", code)
 			}
 		})
@@ -240,7 +240,7 @@ func TestLogin_XAuthTypeBearerExempt(t *testing.T) {
 	if rec.Code == http.StatusForbidden {
 		t.Fatalf("bearer-declared request must not be CSRF-gated: %s", rec.Body.String())
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeInvalidCredentials {
+	if code := decodeErrCode(t, rec); code != autherr.CodeInvalidCredentials {
 		t.Fatalf("expected INVALID_CREDENTIALS (proof CSRF passed), got %d %s", rec.Code, code)
 	}
 }
@@ -256,7 +256,7 @@ func TestLogin_AuthorizationBearerNotExempt(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("Authorization header must not bypass CSRF on login, got %d", rec.Code)
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeCSRFTokenMissing {
+	if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenMissing {
 		t.Fatalf("expected CSRF_TOKEN_MISSING, got %s", code)
 	}
 }
@@ -273,7 +273,7 @@ func TestLogin_XAuthTypeBearerWithSessionCookieRejected(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 ambiguous transport, got %d", rec.Code)
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeCSRFTokenInvalid {
+	if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenInvalid {
 		t.Fatalf("expected CSRF_TOKEN_INVALID, got %s", code)
 	}
 }
@@ -313,13 +313,13 @@ func TestCSRF_EdgeCases(t *testing.T) {
 		name      string
 		cookieVal string
 		headerVal string
-		wantCode  errors.Code
+		wantCode  autherr.Code
 	}{
-		{"empty header", validCookie.Value, "", errors.CodeCSRFTokenMissing},
-		{"empty cookie", "", validToken, errors.CodeCSRFTokenMissing},
-		{"short cookie and header", strings.Repeat("a", 63), strings.Repeat("a", 63), errors.CodeCSRFTokenInvalid},
-		{"non-hex cookie and header", strings.Repeat("z", 64), strings.Repeat("z", 64), errors.CodeCSRFTokenInvalid},
-		{"oversized header", validCookie.Value, strings.Repeat("a", 8192), errors.CodeCSRFTokenInvalid},
+		{"empty header", validCookie.Value, "", autherr.CodeCSRFTokenMissing},
+		{"empty cookie", "", validToken, autherr.CodeCSRFTokenMissing},
+		{"short cookie and header", strings.Repeat("a", 63), strings.Repeat("a", 63), autherr.CodeCSRFTokenInvalid},
+		{"non-hex cookie and header", strings.Repeat("z", 64), strings.Repeat("z", 64), autherr.CodeCSRFTokenInvalid},
+		{"oversized header", validCookie.Value, strings.Repeat("a", 8192), autherr.CodeCSRFTokenInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

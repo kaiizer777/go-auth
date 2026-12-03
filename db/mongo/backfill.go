@@ -2,7 +2,7 @@ package mongostore
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -52,7 +52,7 @@ func BackfillOAuthAccountVerified(ctx context.Context, database *mongo.Database)
 	if err == nil {
 		return nil
 	}
-	if !stderrors.Is(err, mongo.ErrNoDocuments) {
+	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return err
 	}
 
@@ -75,7 +75,7 @@ func BackfillOAuthAccountVerified(ctx context.Context, database *mongo.Database)
 	perr := markers.FindOne(ctx, bson.M{"_id": oauthVerifiedProgressID}).Decode(&progress)
 	if perr == nil {
 		lastUserID = progress.LastUserID
-	} else if !stderrors.Is(perr, mongo.ErrNoDocuments) {
+	} else if !errors.Is(perr, mongo.ErrNoDocuments) {
 		return perr
 	}
 
@@ -261,7 +261,7 @@ func BackfillClaimedEmails(ctx context.Context, database *mongo.Database) error 
 				addConflict(key, existing.OwnerUserID)
 				addConflict(key, ownerID)
 				continue
-			case derr != nil && !stderrors.Is(derr, mongo.ErrNoDocuments):
+			case derr != nil && !errors.Is(derr, mongo.ErrNoDocuments):
 				_ = cursor.Close(ctx)
 				return derr
 			case derr != nil:
@@ -441,7 +441,7 @@ func VerifyOAuthAccountTenantScope(ctx context.Context, database *mongo.Database
 	if err == nil {
 		return nil
 	}
-	if !stderrors.Is(err, mongo.ErrNoDocuments) {
+	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return err
 	}
 
@@ -470,7 +470,7 @@ func BackfillMicrosoftOIDLinks(ctx context.Context, database *mongo.Database) er
 	if err == nil {
 		return nil
 	}
-	if !stderrors.Is(err, mongo.ErrNoDocuments) {
+	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return err
 	}
 

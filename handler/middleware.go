@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -181,7 +181,7 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 					if isResponseCommitted(rw) {
 						panic(http.ErrAbortHandler)
 					}
-					apperrors.WriteHTTP(w, apperrors.New(apperrors.CodeInternalError, "internal server error", nil))
+					autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "internal server error", nil))
 				}
 			}()
 			next.ServeHTTP(rw, r)
@@ -203,7 +203,7 @@ func RequireAuth(sessionSvc session.Service, cfg *config.Config) func(http.Handl
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if sessionSvc == nil {
-				apperrors.WriteHTTP(w, apperrors.New(apperrors.CodeInternalError, "session service unconfigured", nil))
+				autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 				return
 			}
 
@@ -217,14 +217,14 @@ func RequireAuth(sessionSvc session.Service, cfg *config.Config) func(http.Handl
 				isBearer = true
 				rawID, err = session.ReadBearerToken(r)
 				if err != nil {
-					apperrors.WriteHTTP(w, err)
+					autherr.WriteHTTP(w, err)
 					return
 				}
 			} else {
 				// No Authorization header: authenticate via session cookie.
 				rawID, err = session.ReadSessionCookie(r, cfg)
 				if err != nil {
-					apperrors.WriteHTTP(w, err)
+					autherr.WriteHTTP(w, err)
 					return
 				}
 			}
@@ -232,22 +232,22 @@ func RequireAuth(sessionSvc session.Service, cfg *config.Config) func(http.Handl
 			// 3. Validate session lifetime & state
 			sess, err := sessionSvc.GetSession(r.Context(), rawID)
 			if err != nil {
-				apperrors.WriteHTTP(w, err)
+				autherr.WriteHTTP(w, err)
 				return
 			}
 			if sess == nil {
-				apperrors.WriteHTTP(w, apperrors.ErrSessionNotFound)
+				autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 				return
 			}
 
 			// Enforce transport binding: cookie sessions must be delivered via cookie;
 			// bearer sessions must be delivered via Authorization: Bearer.
 			if isBearer && sess.Type != db.SessionTypeBearer {
-				apperrors.WriteHTTP(w, apperrors.ErrSessionInvalid)
+				autherr.WriteHTTP(w, autherr.ErrSessionInvalid)
 				return
 			}
 			if !isBearer && sess.Type != db.SessionTypeCookie {
-				apperrors.WriteHTTP(w, apperrors.ErrSessionInvalid)
+				autherr.WriteHTTP(w, autherr.ErrSessionInvalid)
 				return
 			}
 

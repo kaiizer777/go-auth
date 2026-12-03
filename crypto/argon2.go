@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 // HashParams defines the parameters for Argon2id hashing.
@@ -36,11 +36,11 @@ func DefaultHashParams() HashParams {
 
 // Predefined sentinel errors for Argon2 operations.
 var (
-	ErrInvalidHashFormat     = errors.New(errors.CodeInternalError, "invalid argon2id hash format", nil)
-	ErrInvalidHashParams     = errors.New(errors.CodeInternalError, "invalid argon2 hash parameters", nil)
+	ErrInvalidHashFormat     = autherr.New(autherr.CodeInternalError, "invalid argon2id hash format", nil)
+	ErrInvalidHashParams     = autherr.New(autherr.CodeInternalError, "invalid argon2 hash parameters", nil)
 	ErrArgon2ParamsInvalid   = ErrInvalidHashParams
-	ErrSaltReadFailed        = errors.New(errors.CodeInternalError, "failed to generate crypto salt", nil)
-	ErrDummySecretReadFailed = errors.New(errors.CodeInternalError, "failed to generate dummy secret", nil)
+	ErrSaltReadFailed        = autherr.New(autherr.CodeInternalError, "failed to generate crypto salt", nil)
+	ErrDummySecretReadFailed = autherr.New(autherr.CodeInternalError, "failed to generate dummy secret", nil)
 )
 
 // wipeBytes securely clears sensitive bytes in memory and prevents compiler dead-store elimination.

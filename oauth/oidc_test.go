@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -10,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 // A superseded fetch must not authorize a kid absent from the committed set:
@@ -98,8 +99,8 @@ func TestJWKSManager_SupersededRefreshRejectsUncommittedKid(t *testing.T) {
 	if res.err == nil {
 		t.Fatal("superseded refresh authorized a kid absent from the committed set")
 	}
-	var appErr *apperrors.Error
-	if !apperrors.As(res.err, &appErr) || appErr.Code() != apperrors.CodeOAuthIDTokenInvalid {
+	var appErr *autherr.Error
+	if !errors.As(res.err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 		t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", res.err)
 	}
 	if got := requests.Load(); got != 3 {
@@ -309,8 +310,8 @@ func TestJWKSManager_RolloverRefreshFailureStaysAuthError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected not-found error, got nil")
 	}
-	var appErr *apperrors.Error
-	if !apperrors.As(err, &appErr) || appErr.Code() != apperrors.CodeOAuthIDTokenInvalid {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 		t.Fatalf("expected auth failure CodeOAuthIDTokenInvalid, got %v", err)
 	}
 	if got := requests.Load(); got != 2 {
@@ -386,8 +387,8 @@ func TestMicrosoftVerifyIDToken_ClaimsMatrix(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected rejection, got nil")
 			}
-			var appErr *apperrors.Error
-			if !apperrors.As(err, &appErr) || appErr.Code() != apperrors.CodeOAuthIDTokenInvalid {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 				t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", err)
 			}
 		})
@@ -424,8 +425,8 @@ func TestVerifyRS256JWT_KeyIssuerExactMatch(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected issuer mismatch rejection, got nil")
 			}
-			var appErr *apperrors.Error
-			if !apperrors.As(err, &appErr) || appErr.Code() != apperrors.CodeOAuthIDTokenInvalid {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeOAuthIDTokenInvalid {
 				t.Fatalf("expected CodeOAuthIDTokenInvalid, got %v", err)
 			}
 		})

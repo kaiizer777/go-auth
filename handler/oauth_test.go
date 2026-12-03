@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -44,7 +45,7 @@ func (f *stubOAuthProvider) ExchangeCode(_ context.Context, code, _ string) (*oa
 		return nil, f.exchErr
 	}
 	if code == "" {
-		return nil, errors.New(errors.CodeOAuthProviderError, "oauth token exchange failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed", nil)
 	}
 	return &oauth.TokenResponse{AccessToken: "stub-access"}, nil
 }
@@ -220,7 +221,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d; want 500 (%s)", rec.Code, rec.Body.String())
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeInternalError {
+		if code := decodeErrCode(t, rec); code != autherr.CodeInternalError {
 			t.Fatalf("code = %s; want INTERNAL_ERROR", code)
 		}
 	})
@@ -234,7 +235,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("%s: status = %d; want 404", path, rec.Code)
 			}
-			if code := decodeErrCode(t, rec); code != errors.CodeOAuthProviderNotFound {
+			if code := decodeErrCode(t, rec); code != autherr.CodeOAuthProviderNotFound {
 				t.Fatalf("%s: code = %s; want OAUTH_PROVIDER_NOT_FOUND", path, code)
 			}
 		}
@@ -256,13 +257,13 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("status = %d; want 403", rec.Code)
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeOAuthStateInvalid {
+		if code := decodeErrCode(t, rec); code != autherr.CodeOAuthStateInvalid {
 			t.Fatalf("code = %s; want OAUTH_STATE_INVALID", code)
 		}
-		if _, err := store.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-1"); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.OAuthAccounts().GetByProvider(context.Background(), "google", "", "sub-1"); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("unexpected oauth link created: err = %v", err)
 		}
-		if _, err := store.Users().GetByEmail(context.Background(), "jane@example.com"); !errors.Is(err, errors.ErrNotFound) {
+		if _, err := store.Users().GetByEmail(context.Background(), "jane@example.com"); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("unexpected user created: err = %v", err)
 		}
 	})
@@ -313,7 +314,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d; want 400 (%s)", rec.Code, rec.Body.String())
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeOAuthEmailUnverified {
+		if code := decodeErrCode(t, rec); code != autherr.CodeOAuthEmailUnverified {
 			t.Fatalf("code = %s; want OAUTH_EMAIL_UNVERIFIED", code)
 		}
 		if links, err := store.OAuthAccounts().GetByUserID(context.Background(), victim.ID); err != nil || len(links) != 0 {
@@ -423,7 +424,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusBadGateway {
 			t.Fatalf("status = %d; want 502", rec.Code)
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeOAuthProviderError {
+		if code := decodeErrCode(t, rec); code != autherr.CodeOAuthProviderError {
 			t.Fatalf("code = %s; want OAUTH_PROVIDER_ERROR", code)
 		}
 	})
@@ -511,7 +512,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 			if rec.Code != http.StatusInternalServerError {
 				t.Fatalf("%s: status = %d; want 500", tc.name, rec.Code)
 			}
-			if code := decodeErrCode(t, rec); code != errors.CodeInternalError {
+			if code := decodeErrCode(t, rec); code != autherr.CodeInternalError {
 				t.Fatalf("%s: code = %s; want INTERNAL_ERROR", tc.name, code)
 			}
 		}
@@ -531,7 +532,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("status = %d; want 409 (%s)", rec.Code, rec.Body.String())
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeOAuthAccountLinkConflict {
+		if code := decodeErrCode(t, rec); code != autherr.CodeOAuthAccountLinkConflict {
 			t.Fatalf("code = %s; want OAUTH_ACCOUNT_LINK_CONFLICT", code)
 		}
 	})
@@ -674,7 +675,7 @@ func TestOAuthCallbackFormPostProviderError(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d; want 502", rec.Code)
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeOAuthProviderError {
+	if code := decodeErrCode(t, rec); code != autherr.CodeOAuthProviderError {
 		t.Fatalf("code = %s; want OAUTH_PROVIDER_ERROR", code)
 	}
 }
@@ -730,7 +731,7 @@ func TestOAuthCallbackFailureHasNoCacheHeaders(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want 400 (%s)", rec.Code, rec.Body.String())
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeOAuthEmailUnverified {
+	if code := decodeErrCode(t, rec); code != autherr.CodeOAuthEmailUnverified {
 		t.Fatalf("code = %s; want OAUTH_EMAIL_UNVERIFIED", code)
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "" {
@@ -777,7 +778,7 @@ func TestOAuthRateLimited(t *testing.T) {
 		if secondRec.Code != http.StatusTooManyRequests {
 			t.Fatalf("second initiate: status = %d; want 429", secondRec.Code)
 		}
-		if code := decodeErrCode(t, secondRec); code != errors.CodeRateLimitExceeded {
+		if code := decodeErrCode(t, secondRec); code != autherr.CodeRateLimitExceeded {
 			t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
 		}
 	})
@@ -792,7 +793,7 @@ func TestOAuthRateLimited(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("callback: status = %d; want 429", rec.Code)
 		}
-		if code := decodeErrCode(t, rec); code != errors.CodeRateLimitExceeded {
+		if code := decodeErrCode(t, rec); code != autherr.CodeRateLimitExceeded {
 			t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
 		}
 	})
@@ -810,7 +811,7 @@ func TestOAuthRateLimited(t *testing.T) {
 	t.Run("upstream rate limit with Retry-After header", func(t *testing.T) {
 		mockSvc := &stubCallbackOAuthService{
 			callbackFn: func(ctx context.Context, w http.ResponseWriter, r *http.Request, providerID, code, state string, sessType db.SessionType) (*session.Session, string, string, error) {
-				return nil, "", "", &oauth.RateLimitError{RetryAfter: 42, Err: errors.ErrOAuthRateLimitExceeded}
+				return nil, "", "", &oauth.RateLimitError{RetryAfter: 42, Err: autherr.ErrOAuthRateLimitExceeded}
 			},
 		}
 		h := New(config.DefaultConfig(), nil, WithOAuthService(mockSvc, map[string]oauth.Provider{"x": &stubOAuthProvider{id: "x"}}))
@@ -950,7 +951,7 @@ func TestOAuthCallbackFormPostOversize(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want 400 (%s)", rec.Code, rec.Body.String())
 	}
-	if code := decodeErrCode(t, rec); code != errors.CodeValidationError {
+	if code := decodeErrCode(t, rec); code != autherr.CodeValidationError {
 		t.Fatalf("code = %s; want VALIDATION_ERROR", code)
 	}
 	cleared := false

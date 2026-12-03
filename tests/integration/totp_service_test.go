@@ -14,11 +14,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/totp"
 )
@@ -110,7 +110,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 
 	// 1. Unverified user rejected
 	_, err = svc.Enroll(ctx, user.ID.String())
-	if !errors.Is(err, apperrors.ErrEmailNotVerified) {
+	if !errors.Is(err, autherr.ErrEmailNotVerified) {
 		t.Fatalf("expected ErrEmailNotVerified, got %v", err)
 	}
 
@@ -164,7 +164,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 
 	// 5. Code replay prevention
 	err = svc.VerifyCode(ctx, user.ID.String(), validCode, "127.0.0.1")
-	if !errors.Is(err, apperrors.ErrTOTPCodeReplayed) {
+	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed, got %v", err)
 	}
 
@@ -208,7 +208,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 
 	// Token must be hard-deleted
 	_, err = svc.ValidateChallengeToken(ctx, rawToken)
-	if !errors.Is(err, apperrors.ErrTwoFactorTokenInvalid) {
+	if !errors.Is(err, autherr.ErrTwoFactorTokenInvalid) {
 		t.Fatalf("expected ErrTwoFactorTokenInvalid after consume, got %v", err)
 	}
 
@@ -217,7 +217,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 		t.Fatalf("consume backup code 0: %v", err)
 	}
 	// Re-consumption fails
-	if err := svc.VerifyBackupCode(ctx, user.ID.String(), backupCodes[0], "127.0.0.1"); !errors.Is(err, apperrors.ErrBackupCodeInvalid) {
+	if err := svc.VerifyBackupCode(ctx, user.ID.String(), backupCodes[0], "127.0.0.1"); !errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("expected ErrBackupCodeInvalid on consumed backup code, got %v", err)
 	}
 
