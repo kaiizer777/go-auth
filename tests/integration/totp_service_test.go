@@ -104,7 +104,10 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 		AttemptWindow:        5 * time.Minute,
 	}
 	limiter := ratelimit.NewLimiter(time.Minute, 10)
-	svc := totp.NewServiceWithStore(gormstore.New(database), cfg, limiter, nil)
+	svc, err := totp.NewServiceWithStore(gormstore.New(database), cfg, limiter, nil)
+	if err != nil {
+		t.Fatalf("totp.NewServiceWithStore: %v", err)
+	}
 
 	ctx := context.Background()
 

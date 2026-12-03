@@ -164,7 +164,11 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	}
 
 	if h.totpSvc == nil && (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil {
-		h.totpSvc = totp.NewServiceWithStore(h.store, cfg.TOTP, h.totpLimiter, slog.Default())
+		var err error
+		h.totpSvc, err = totp.NewServiceWithStore(h.store, cfg.TOTP, h.totpLimiter, slog.Default())
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	h.registerRoutes()

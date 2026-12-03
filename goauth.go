@@ -188,7 +188,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		}
 		totpLimiter = ratelimit.NewLimiter(window, maxAttempts)
 		totpLimiter.StartCleanup(cleanupTick, limiterDone)
-		totpSvc = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
+		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
+		if err != nil {
+			close(limiterDone)
+			return nil, err
+		}
 	}
 
 	handlerOpts := []handler.Option{
