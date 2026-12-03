@@ -27,6 +27,14 @@ linters:
     gosec:
       severity: medium
       confidence: medium
+    revive:
+      rules:
+        - name: exported
+        - name: var-naming
+        - name: error-naming
+        - name: context-as-argument
+        - name: redefines-builtin-id
+        - name: var-declaration
   exclusions:
     generated: lax
     paths:
