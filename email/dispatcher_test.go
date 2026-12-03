@@ -721,6 +721,9 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 
 	activeStarted := make(chan struct{})
 	releaseActive := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseActive) }) }
+	defer release()
 	var activeDone, pendingDone atomic.Bool
 
 	d.sendVerification = func(ctx context.Context, p VerificationEmailPayload) error {
@@ -749,12 +752,16 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 	}()
 
 	// Wait until Shutdown has marked the dispatcher closed before releasing the active slot.
+	deadline := time.Now().Add(2 * time.Second)
 	for {
 		d.mu.RLock()
 		closed := d.closed
 		d.mu.RUnlock()
 		if closed {
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for dispatcher to mark closed during shutdown")
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -765,7 +772,7 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 		t.Fatalf("expected ErrDispatcherClosed after shutdown started, got %v", err)
 	}
 
-	close(releaseActive)
+	release()
 
 	if err := <-shutdownErrCh; err != nil {
 		t.Fatalf("shutdown failed: %v", err)
