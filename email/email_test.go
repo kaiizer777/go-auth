@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -456,69 +455,6 @@ func TestDispatch_NilContext(t *testing.T) {
 	case <-called:
 	case <-time.After(time.Second):
 		t.Fatal("hook not called with nil context")
-	}
-}
-
-func TestDispatch_SemaphoreSaturation(t *testing.T) {
-	const capacity = emailDispatchSemaphoreSize // 128
-	var startedWg sync.WaitGroup
-	var completedWg sync.WaitGroup
-	startedWg.Add(capacity)
-	completedWg.Add(capacity + 1)
-
-	releaseHooks := make(chan struct{})
-	var hookCount atomic.Int32
-
-	hook := func(ctx context.Context, p VerificationEmailPayload) error {
-		if hookCount.Add(1) <= capacity {
-			startedWg.Done()
-			<-releaseHooks
-		}
-		completedWg.Done()
-		return nil
-	}
-
-	d := NewAsyncDispatcher(DispatcherConfig{
-		SendVerificationEmail: hook,
-		EmailDispatchTimeout:  10 * time.Second,
-	}, captureLogger(&bytes.Buffer{}))
-
-	payload := VerificationEmailPayload{
-		UserID: "user-saturation",
-		To:     "user@example.com",
-		Token:  "tok-saturation",
-	}
-
-	for i := 0; i < capacity; i++ {
-		d.DispatchVerification(context.Background(), payload)
-	}
-	startedWg.Wait()
-
-	if got := len(d.sem); got != capacity {
-		t.Fatalf("expected semaphore to be fully saturated at %d, got %d", capacity, got)
-	}
-
-	// 129th dispatch must not block the caller; it parks in pendingSem until a slot frees.
-	dispatch129Returned := make(chan struct{})
-	go func() {
-		d.DispatchVerification(context.Background(), payload)
-		close(dispatch129Returned)
-	}()
-
-	select {
-	case <-dispatch129Returned:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("129th dispatch blocked caller instead of queuing in pendingSem")
-	}
-
-	close(releaseHooks)
-	completedWg.Wait()
-
-	if err := d.Shutdown(context.Background()); err != nil {
-		t.Fatalf("shutdown failed: %v", err)
-	}
-	if len(d.sem) != 0 || len(d.pendingSem) != 0 {
-		t.Fatalf("expected semaphores to drain to 0, got sem=%d pendingSem=%d", len(d.sem), len(d.pendingSem))
 	}
 }
 

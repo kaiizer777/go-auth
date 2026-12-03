@@ -614,3 +614,99 @@ func TestDispatch_PreCancelledContextSync(t *testing.T) {
 		t.Fatalf("expected cancellation log, got: %s", logBuf.String())
 	}
 }
+
+func TestDispatch_NilHookShortCircuitsWithoutQueueing(t *testing.T) {
+	var logBuf bytes.Buffer
+	d := NewAsyncDispatcher(DispatcherConfig{}, captureLogger(&logBuf))
+
+	// Saturate semaphores so any accidental dispatch attempt would overflow/drop instead of logging nil hook.
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+	for i := 0; i < cap(d.pendingSem); i++ {
+		d.pendingSem <- struct{}{}
+	}
+	defer func() {
+		for len(d.sem) > 0 {
+			<-d.sem
+		}
+		for len(d.pendingSem) > 0 {
+			<-d.pendingSem
+		}
+	}()
+
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@example.com", Token: "t1"})
+	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: "b@example.com", Token: "t2"})
+
+	logs := logBuf.String()
+	if strings.Count(logs, "email hook is nil") != 2 {
+		t.Fatalf("expected 2 nil-hook warnings, got: %s", logs)
+	}
+	if strings.Contains(logs, "queue overflow") {
+		t.Fatalf("nil-hook dispatch should not reach queue: %s", logs)
+	}
+}
+
+func TestDispatch_ClosedWithFullQueuesReturnsErrDispatcherClosed(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{}, captureLogger(&bytes.Buffer{}))
+
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+	for i := 0; i < cap(d.pendingSem); i++ {
+		d.pendingSem <- struct{}{}
+	}
+	defer func() {
+		for len(d.sem) > 0 {
+			<-d.sem
+		}
+		for len(d.pendingSem) > 0 {
+			<-d.pendingSem
+		}
+	}()
+
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+
+	err := d.Dispatch(context.Background(), "overflow-closed", func(ctx context.Context) error {
+		return nil
+	})
+	if !errors.Is(err, ErrDispatcherClosed) {
+		t.Fatalf("expected ErrDispatcherClosed, got %v", err)
+	}
+}
+
+func TestDispatch_PendingWorkerSkipsCallbackIfClosedAfterSemAcquire(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 2 * time.Second,
+	}, captureLogger(&bytes.Buffer{}))
+
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+
+	var called atomic.Bool
+	if err := d.Dispatch(context.Background(), "pending-close-race", func(ctx context.Context) error {
+		called.Store(true)
+		return nil
+	}); err != nil {
+		t.Fatalf("dispatch failed: %v", err)
+	}
+
+	// Mark closed without closing closeChan so the pending worker takes the d.sem branch.
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+
+	<-d.sem
+	d.wg.Wait()
+
+	for len(d.sem) > 0 {
+		<-d.sem
+	}
+
+	if called.Load() {
+		t.Fatal("expected pending worker not to invoke callback when closed after acquiring d.sem")
+	}
+}

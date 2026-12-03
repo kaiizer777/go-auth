@@ -1562,3 +1562,35 @@ func TestEnroll_WritesOwnerBoundEnvelope(t *testing.T) {
 		t.Fatal("enrolment row opened for another user; AAD binding is missing")
 	}
 }
+
+func TestNewServiceWithStore_TypedNilLimiter(t *testing.T) {
+	t.Parallel()
+
+	store := setupTestStore(t)
+	var typedNilLimiter *ratelimit.Limiter
+	svc, err := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, typedNilLimiter, nil)
+	if err != nil {
+		t.Fatalf("NewServiceWithStore: %v", err)
+	}
+
+	user := createTestUser(t, store, "typed-nil-limiter@example.com", true)
+	enrollResp, err := svc.Enroll(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	code, err := ptotp.GenerateCode(enrollResp.Secret, time.Now())
+	if err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
+	if _, err := svc.ConfirmEnrollment(context.Background(), user.ID, code); err != nil {
+		t.Fatalf("ConfirmEnrollment with typed-nil limiter: %v", err)
+	}
+
+	code2, err := ptotp.GenerateCode(enrollResp.Secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatalf("GenerateCode 2: %v", err)
+	}
+	if err := svc.VerifyCode(context.Background(), user.ID, code2, "127.0.0.1"); err != nil {
+		t.Fatalf("VerifyCode with typed-nil limiter: %v", err)
+	}
+}
