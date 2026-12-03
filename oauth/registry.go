@@ -21,19 +21,22 @@ type Registry interface {
 	List() []string
 }
 
-type providerRegistry struct {
+// ProviderRegistry is a thread-safe Registry implementation backed by an in-memory map.
+type ProviderRegistry struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
 }
 
+var _ Registry = (*ProviderRegistry)(nil)
+
 // NewRegistry initializes an empty thread-safe provider registry.
-func NewRegistry() Registry {
-	return &providerRegistry{
+func NewRegistry() *ProviderRegistry {
+	return &ProviderRegistry{
 		providers: make(map[string]Provider),
 	}
 }
 
-func (r *providerRegistry) Register(p Provider) error {
+func (r *ProviderRegistry) Register(p Provider) error {
 	if p == nil {
 		return autherr.New(autherr.CodeInvalidConfig, "cannot register nil oauth provider", nil)
 	}
@@ -50,7 +53,7 @@ func (r *providerRegistry) Register(p Provider) error {
 	return nil
 }
 
-func (r *providerRegistry) Get(providerID string) (Provider, error) {
+func (r *ProviderRegistry) Get(providerID string) (Provider, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	p, ok := r.providers[CanonicalProviderSlug(providerID)]
@@ -60,7 +63,7 @@ func (r *providerRegistry) Get(providerID string) (Provider, error) {
 	return p, nil
 }
 
-func (r *providerRegistry) List() []string {
+func (r *ProviderRegistry) List() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	keys := make([]string, 0, len(r.providers))

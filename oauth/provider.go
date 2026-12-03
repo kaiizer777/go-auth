@@ -70,9 +70,6 @@ type OAuthToken struct { //nolint:revive // exported public API type; renaming w
 	Raw          map[string]any `json:"-"`
 }
 
-// TokenResponse is a backward-compatible alias for OAuthToken.
-type TokenResponse = OAuthToken
-
 // OAuthUser represents normalized profile data retrieved from an OAuth provider.
 type OAuthUser struct { //nolint:revive // exported public API type; renaming would break callers
 	ProviderID string `json:"provider_id"`
@@ -87,9 +84,6 @@ type OAuthUser struct { //nolint:revive // exported public API type; renaming wo
 	AvatarURL        string         `json:"avatar_url"`
 	RawClaims        map[string]any `json:"raw_claims,omitempty"`
 }
-
-// UserInfo is a backward-compatible alias for OAuthUser.
-type UserInfo = OAuthUser
 
 // Provider defines the standard contract required for any OAuth2 / OIDC identity provider.
 // AuthURL is the option-free authorization URL. Providers that additionally
@@ -329,8 +323,8 @@ func scopesOrDefault(cfg []string, defaults ...string) string {
 }
 
 // tokenFromRaw extracts the standard token fields, keeping the full body in Raw.
-func tokenFromRaw(raw map[string]any) *TokenResponse {
-	tok := &TokenResponse{Raw: raw}
+func tokenFromRaw(raw map[string]any) *OAuthToken {
+	tok := &OAuthToken{Raw: raw}
 	tok.AccessToken, _ = raw["access_token"].(string)
 	tok.TokenType, _ = raw["token_type"].(string)
 	tok.RefreshToken, _ = raw["refresh_token"].(string)
@@ -379,7 +373,7 @@ func executeJSON[T jsonObjectOrArray](req *http.Request, client *http.Client, fa
 }
 
 // postTokenForm POSTs an x-www-form-urlencoded token request and decodes the JSON response.
-func postTokenForm(ctx context.Context, client *http.Client, endpoint, form string) (*TokenResponse, error) {
+func postTokenForm(ctx context.Context, client *http.Client, endpoint, form string) (*OAuthToken, error) {
 	ctx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form))
