@@ -40,25 +40,19 @@ it with `ErrTOTPKeyringInvalid`, while a service built straight from that
 a different kid and list it in `Keyring` instead. A `Keyring` that defines
 `legacy` with no `EncryptionKey` set composes no duplicate and is accepted.
 
-An unusable key surface is never silent, but the two ways of building the service
-guard it differently:
+An unusable key surface fails fast at construction on both paths:
 
 - Through `Config.Validate` — called directly, or by `goauth.New`/`NewWithStore`,
   which validate before the TOTP service is constructed — an unusable composed
   ring (one that does not parse, or that collides with the reserved `legacy` kid)
-  returns `ErrTOTPKeyringInvalid` before any service exists. Nothing logs
-  `totp_crypto_config_invalid` on this path, because the constructor never runs.
-- `totp.NewServiceWithStore` — or its `NewTotpServiceWithStore` alias, or
-  `totp.NewService`/`NewTotpService`, which wrap it — called directly with a
-  `config.TOTPConfig` performs no validation. The service is constructed with the
-  construction error recorded; when a key surface is configured but unusable, the
-  constructor also logs a warning with event `totp_crypto_config_invalid`, while
-  no key surface at all is recorded silently. Operations that must seal or open a
-  secret then fail closed instead of proceeding, but not with a uniform error:
-  `Enroll`, `ConfirmEnrollment` and `VerifyCode` return the recorded construction
-  error, while `DisableTOTP` with a code swallows it and reports
-  `ErrInvalidCredentials`. Disabling with the password needs no key, and
-  `Status`/`IsTotpEnabled` need none either.
+  returns `ErrTOTPKeyringInvalid` (or `ErrTOTPEncryptionKeyInvalid` for an
+  invalid hex key) before any service exists.
+- `totp.NewServiceWithStore` — or its `NewTotpServiceWithStore` alias — called
+  directly with a `db.Store` and `config.TOTPConfig` validates both `store` and
+  the crypto configuration synchronously and returns `(Service, error)`. A `nil`
+  store returns `CodeDatabaseError`, and an empty or unusable `TOTPConfig` key
+  surface returns a `CodeInvalidConfig` error wrapping the underlying crypto
+  error rather than constructing a degraded service.
 
 ## Stored format and the legacy read path
 

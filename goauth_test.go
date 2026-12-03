@@ -573,3 +573,29 @@ func TestAuth_PurgeExpiredSessions(t *testing.T) {
 		t.Fatalf("expected 1 purged session, got %d", purged)
 	}
 }
+
+func TestNewWithStore_RejectsInvalidTOTPConfig(t *testing.T) {
+	t.Run("invalid hex encryption key fails fast", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.TOTP.EncryptionKey = "bad-key"
+
+		_, err := NewWithStore(memstore.New(), cfg)
+		if !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
+			t.Fatalf("NewWithStore err = %v; want ErrTOTPEncryptionKeyInvalid", err)
+		}
+	})
+
+	t.Run("malformed keyring fails fast", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.TOTP.Keyring = "k1:not-base64"
+
+		_, err := NewWithStore(memstore.New(), cfg)
+		if !errors.Is(err, autherr.ErrTOTPKeyringInvalid) {
+			t.Fatalf("NewWithStore err = %v; want ErrTOTPKeyringInvalid", err)
+		}
+	})
+}
