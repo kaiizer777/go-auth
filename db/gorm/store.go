@@ -648,31 +648,6 @@ func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 	return nil
 }
 
-func (s *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
-	rawJSON, err := json.Marshal(backupCodes)
-	if err != nil {
-		return err
-	}
-	return s.db.WithContext(ctx).Model(&db.TotpSecret{}).Where("user_id = ? AND enabled = true", userID).Updates(map[string]any{
-		"backup_codes": rawJSON,
-		"updated_at":   time.Now().UTC(),
-	}).Error
-}
-
-func (s *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	res := s.db.WithContext(ctx).Model(&db.TotpSecret{}).Where("id = ? AND enabled = true", secretID).Updates(map[string]any{
-		"backup_codes": backupCodesJSON,
-		"updated_at":   time.Now().UTC(),
-	})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return autherr.ErrTOTPNotEnrolled
-	}
-	return nil
-}
-
 func (s *totpStore) UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error) {
 	expectedJSON, err := json.Marshal(expectedCodes)
 	if err != nil {
@@ -864,7 +839,8 @@ func (s *claimedEmailStore) ReleaseByUserID(ctx context.Context, ownerID uuid.UU
 	return s.db.WithContext(ctx).Where("owner_user_id = ?", ownerID).Delete(&db.ClaimedEmail{}).Error
 }
 
-type gormStore struct {
+// GormStore is a GORM-backed implementation of db.Store.
+type GormStore struct {
 	db                 *gorm.DB
 	users              *userStore
 	sessions           *sessionStore
@@ -875,13 +851,31 @@ type gormStore struct {
 	claimedEmails      *claimedEmailStore
 }
 
+var (
+	_ db.Store                   = (*GormStore)(nil)
+	_ db.UserStore               = (*userStore)(nil)
+	_ db.SessionStore            = (*sessionStore)(nil)
+	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
+	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
+	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
+	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
+	_ db.TotpStore               = (*totpStore)(nil)
+	_ db.TotpSecretStore         = (*totpStore)(nil)
+	_ db.TotpBackupCodeStore     = (*totpStore)(nil)
+	_ db.TotpRewrapStore         = (*totpStore)(nil)
+	_ db.TotpReplayStore         = (*totpStore)(nil)
+	_ db.TotpChallengeStore      = (*totpStore)(nil)
+	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+)
+
 // New constructs a GORM-backed implementation of db.Store.
-func New(database *gorm.DB) db.Store {
+func New(database *gorm.DB) (*GormStore, error) {
 	if database == nil {
-		return nil
+		return nil, autherr.New(autherr.CodeInvalidConfig, "gorm database cannot be nil", autherr.ErrInvalidConfig)
 	}
 	registerUUIDCallback(database)
-	return &gormStore{
+	return &GormStore{
 		db:                 database,
 		users:              &userStore{db: database},
 		sessions:           &sessionStore{db: database},
@@ -890,24 +884,28 @@ func New(database *gorm.DB) db.Store {
 		oauthAccounts:      &oauthAccountStore{db: database},
 		totp:               &totpStore{db: database},
 		claimedEmails:      &claimedEmailStore{db: database},
-	}
+	}, nil
 }
 
-func (s *gormStore) Users() db.UserStore                             { return s.users }
-func (s *gormStore) Sessions() db.SessionStore                       { return s.sessions }
-func (s *gormStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
-func (s *gormStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
-func (s *gormStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
-func (s *gormStore) Totp() db.TotpStore                              { return s.totp }
-func (s *gormStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
+func (s *GormStore) Users() db.UserStore                             { return s.users }
+func (s *GormStore) Sessions() db.SessionStore                       { return s.sessions }
+func (s *GormStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
+func (s *GormStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+func (s *GormStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
+func (s *GormStore) Totp() db.TotpStore                              { return s.totp }
+func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
 
-func (s *gormStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+func (s *GormStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(New(tx))
+		txStore, err := New(tx)
+		if err != nil {
+			return err
+		}
+		return fn(txStore)
 	})
 }
 
-func (s *gormStore) Ping(ctx context.Context) error {
+func (s *GormStore) Ping(ctx context.Context) error {
 	sqlDB, err := s.db.DB()
 	if err != nil {
 		return err
@@ -915,7 +913,7 @@ func (s *gormStore) Ping(ctx context.Context) error {
 	return sqlDB.PingContext(ctx)
 }
 
-func (s *gormStore) Close() error {
+func (s *GormStore) Close() error {
 	sqlDB, err := s.db.DB()
 	if err != nil {
 		return err
@@ -923,6 +921,6 @@ func (s *gormStore) Close() error {
 	return sqlDB.Close()
 }
 
-func (s *gormStore) DB() *gorm.DB {
+func (s *GormStore) DB() *gorm.DB {
 	return s.db
 }
