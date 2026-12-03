@@ -171,7 +171,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	var oauthSvc oauth.Service
 	var oauthOpt handler.Option
 	if len(providers) > 0 {
-		oauthSvc = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+		oauthSvc, err = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+		if err != nil {
+			close(limiterDone)
+			return nil, err
+		}
 		oauthOpt = handler.WithOAuthRegistry(oauthSvc, registry)
 	}
 

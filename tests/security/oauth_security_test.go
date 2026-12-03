@@ -112,7 +112,10 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	if err != nil {
 		t.Fatalf("session.NewServiceWithStore: %v", err)
 	}
-	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	oauthSvc, err := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithStore: %v", err)
+	}
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
@@ -447,8 +450,11 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		if err != nil {
 			t.Fatalf("session.NewServiceWithStore: %v", err)
 		}
-		svc := oauth.NewServiceWithStore(store, sessSvc,
+		svc, err := oauth.NewServiceWithStore(store, sessSvc,
 			map[string]oauth.Provider{"google": stub}, &cfg)
+		if err != nil {
+			t.Fatalf("oauth.NewServiceWithStore: %v", err)
+		}
 
 		expiredCfg := cfg
 		expiredCfg.OAuth.StateTTL = time.Millisecond

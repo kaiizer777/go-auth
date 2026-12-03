@@ -254,7 +254,7 @@ func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 	const addr = "self-owned@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg), map[string]Provider{
+	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
 		"google": &stubProvider{id: "google", info: &UserInfo{
 			ProviderID: "google", ProviderUserID: "sub-self-google", Email: addr, EmailVerified: true}},
 		"facebook": &stubProvider{id: "facebook", info: &UserInfo{
@@ -292,7 +292,7 @@ func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 	const addr = "subject-only-owner@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg), map[string]Provider{
+	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
 		"apple": &stubProvider{id: "apple", info: &UserInfo{
 			ProviderID: "apple", ProviderUserID: "sub-subject-apple"}},
 		"x": &stubProvider{id: "x", info: &UserInfo{
@@ -428,7 +428,7 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 			signupPasswordVerified(t, database, cfg, addr, "StoreFault#2026!")
 			_, rawSession := signIn(t, database, cfg, addr)
 			base := rawSvc.(*service).store
-			svc := NewServiceWithStore(
+			svc := mustNewServiceWithStore(t, 
 				&storeEmailFault{Store: base, err: tc.storeErr},
 				mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
@@ -689,7 +689,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		cfg := serviceTestConfig()
 		google := &stubProvider{id: "google", info: &UserInfo{ProviderID: "google", ProviderUserID: "shared-sub", Email: addr}}
 		facebook := &stubProvider{id: "facebook", info: &UserInfo{ProviderID: "facebook", ProviderUserID: "shared-sub", Email: addr}}
-		svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
+		svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"google": google, "facebook": facebook}, cfg)
 
 		owner := db.User{ID: uuid.New(), Email: addr, PasswordHash: "hash", EmailVerified: true}

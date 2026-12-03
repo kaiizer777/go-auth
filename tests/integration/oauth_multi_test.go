@@ -254,7 +254,10 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	_ = reg.Register(mockMicrosoft)
 	_ = reg.Register(mockX)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	// 1. Google login creates new user and session
 	recG := httptest.NewRecorder()

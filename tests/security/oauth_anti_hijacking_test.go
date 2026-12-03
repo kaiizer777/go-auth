@@ -124,7 +124,10 @@ func TestSecurity_PreHijackingUnverifiedClaimTakeover(t *testing.T) {
 	reg := oauth.NewRegistry()
 	_ = reg.Register(mockMS)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	state, err := oauth.SetStateCookie(rec, &cfg, "microsoft", "v-pkce-123", "")
@@ -204,7 +207,10 @@ func TestSecurity_PreHijackingVerifiedClaimConflict(t *testing.T) {
 	defer mockMS.Close()
 	reg := oauth.NewRegistry()
 	_ = reg.Register(mockMS)
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	state, err := oauth.SetStateCookie(rec, &cfg, "microsoft", "v-pkce-verified", "")
@@ -254,7 +260,10 @@ func TestSecurity_Microsoft_nOauth_UntrustedTenantTakeover(t *testing.T) {
 	reg := oauth.NewRegistry()
 	_ = reg.Register(mockMS)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	state, err := oauth.SetStateCookie(rec, &cfg, "microsoft", "v-verifier", "")
@@ -349,7 +358,10 @@ func TestSecurity_UntrustedTenantNotLinkedForActiveSession(t *testing.T) {
 	}
 	reg := oauth.NewRegistry()
 	_ = reg.Register(&untrustedTenantProvider{info: info})
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	state, stateCookie := initiateState(t, svc, &cfg, "microsoft", rawSession)
 	cbReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback?state="+state, nil)
@@ -405,7 +417,10 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 	}
 	reg := oauth.NewRegistry()
 	_ = reg.Register(&untrustedTenantProvider{info: info})
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	state, stateCookie := initiateState(t, svc, &cfg, "microsoft", "")
 	cbReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback?state="+state, nil)
@@ -470,7 +485,10 @@ func TestSecurity_MissingEmailFailClosed(t *testing.T) {
 	reg := oauth.NewRegistry()
 	_ = reg.Register(mockX)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	state, err := oauth.SetStateCookie(rec, &cfg, "x", "v-verifier", "")
@@ -523,7 +541,10 @@ func TestSecurity_StateCookieTamperingAndReplay(t *testing.T) {
 	reg := oauth.NewRegistry()
 	_ = reg.Register(mockGoogle)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	rec := httptest.NewRecorder()
 	state, err := oauth.SetStateCookie(rec, &cfg, "google", "v-verifier", "")

@@ -107,12 +107,30 @@ func mustNewSessionService(t *testing.T, store db.Store, cfg *config.Config) ses
 	return svc
 }
 
+func mustNewServiceWithStore(t *testing.T, store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) Service {
+	t.Helper()
+	svc, err := NewServiceWithStore(store, sessionSvc, providers, cfg)
+	if err != nil {
+		t.Fatalf("NewServiceWithStore: %v", err)
+	}
+	return svc
+}
+
+func mustNewServiceWithRegistry(t *testing.T, store db.Store, sessionSvc session.Service, registry Registry, cfg *config.Config) Service {
+	t.Helper()
+	svc, err := NewServiceWithRegistry(store, sessionSvc, registry, cfg)
+	if err != nil {
+		t.Fatalf("NewServiceWithRegistry: %v", err)
+	}
+	return svc
+}
+
 func setupServiceTest(t *testing.T, info *UserInfo) (*memstore.Store, *config.Config, *stubProvider, Service) {
 	t.Helper()
 	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: info}
-	svc := NewServiceWithStore(store, mustNewSessionService(t, store, cfg),
+	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"google": stub}, cfg)
 	return store, cfg, stub, svc
 }
@@ -554,7 +572,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		t.Helper()
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
+		svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -988,7 +1006,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 			Store: base,
 			users: &failingGetByIDUserStore{UserStore: base.Users(), err: errors.New("dial tcp: connection refused")},
 		}
-		svc := NewServiceWithStore(broken, nil, nil, serviceTestConfig()).(*service)
+		svc := mustNewServiceWithStore(t, broken, nil, nil, serviceTestConfig()).(*service)
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
 		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
@@ -996,7 +1014,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 	t.Run("nil user from store fails closed", func(t *testing.T) {
 		_, _, _, rawSvc := setupServiceTest(t, nil)
 		base := rawSvc.(*service).store
-		svc := NewServiceWithStore(&wrappedTxStore{
+		svc := mustNewServiceWithStore(t, &wrappedTxStore{
 			Store: base,
 			users: nilUserStore{UserStore: base.Users()},
 		}, nil, nil, serviceTestConfig()).(*service)
@@ -1155,7 +1173,7 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 			Email: "attacker@example.test", EmailVerified: true,
 		}}
 		sessSvc := mustNewSessionService(t, database, cfg)
-		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
+		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
 
 		attacker, err := loginViaGoogle(t, svc, cfg)
 		if err != nil {
@@ -1201,7 +1219,7 @@ func TestInitiateFlowSkipsNonceForNonOIDC(t *testing.T) {
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: verifiedInfo()}
-	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := mustInitiate(t, svc, cfg, "google")
 	rec := httptest.NewRecorder()
@@ -1373,7 +1391,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 
 	hidden := &atomic.Bool{}
 	hidden.Store(true)
-	svc := NewServiceWithStore(&hidesEmailStore{Store: base, email: db.NormalizeEmail(addr), hidden: hidden},
+	svc := mustNewServiceWithStore(t, &hidesEmailStore{Store: base, email: db.NormalizeEmail(addr), hidden: hidden},
 		sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
@@ -1424,7 +1442,7 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	svc := NewServiceWithStore(base, sessSvc, map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithStore(t, base, sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
 	rec, req := callbackRequestWithSession(state, cookie, cfg, rawSession)
@@ -1500,7 +1518,7 @@ func TestInvalidateLinkLocksTheOwnerBeforeDeleting(t *testing.T) {
 	}
 
 	calls := make([]string, 0, 4)
-	svc := NewServiceWithStore(&lockOrderStore{Store: base, calls: &calls},
+	svc := mustNewServiceWithStore(t, &lockOrderStore{Store: base, calls: &calls},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	svc.(*service).invalidateLink(ctx, link)
@@ -1626,7 +1644,7 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, holder.ID, true); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := NewServiceWithStore(
+	svc := mustNewServiceWithStore(t, 
 		&createRejectsUserStore{Store: base, email: db.NormalizeEmail(addr)},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
@@ -1659,7 +1677,7 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, true); err != nil {
 		t.Fatalf("seed verified claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1697,7 +1715,7 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1785,7 +1803,7 @@ func TestTakeoverIsRetryable(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := NewServiceWithStore(base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	for i := 0; i < 2; i++ {
 		sess, err := loginViaGoogle(t, svc, cfg)
@@ -1891,7 +1909,7 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 	}
 
 	base := rawSvc.(*service).store
-	svc := NewServiceWithStore(&wrappedTxStore{
+	svc := mustNewServiceWithStore(t, &wrappedTxStore{
 		Store: base,
 		oauth: &hideFirstLinkStore{OAuthAccountStore: base.OAuthAccounts(), hidden: true},
 	}, sessSvc, map[string]Provider{"google": stub}, cfg)
@@ -1935,7 +1953,7 @@ func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	gate.remaining.Store(2)
-	svc := NewServiceWithStore(&gatedStore{Store: base, gate: gate},
+	svc := mustNewServiceWithStore(t, &gatedStore{Store: base, gate: gate},
 		sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	states := make([]string, 2)
@@ -2042,7 +2060,7 @@ func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
 	}
 
 	base := rawSvc.(*service).store
-	svc := NewServiceWithStore(&staleOwnerStore{Store: base, stale: &stale},
+	svc := mustNewServiceWithStore(t, &staleOwnerStore{Store: base, stale: &stale},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
@@ -2087,7 +2105,7 @@ func TestLinkOrCreateConcurrent(t *testing.T) {
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		stub := &stubProvider{id: "google", info: verifiedInfo()}
-		svc, ok := NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
+		svc, ok := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"google": stub}, cfg).(*service)
 		if !ok {
 			t.Fatal("NewServiceWithStore did not return *service")
@@ -2637,7 +2655,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 	}
 
 	stub := &stubProvider{id: "x", info: xInfo}
-	svc := NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
+	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
 		map[string]Provider{"x": stub}, cfg)
 
 	t.Run("unauthenticated registration with missing email fails closed", func(t *testing.T) {
@@ -2710,7 +2728,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		initRec := httptest.NewRecorder()
 
 		activeStub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-active-user-123", Email: ""}}
-		activeSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
+		activeSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
 
 		authURL, err := activeSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2782,7 +2800,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		initRec := httptest.NewRecorder()
 
 		stub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-subseq-user-456", Email: "", EmailVerified: false}}
-		xSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"x": stub}, cfg)
+		xSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"x": stub}, cfg)
 
 		authURL, err := xSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2859,7 +2877,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -2908,7 +2926,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -2947,7 +2965,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 			Email: "victim@example.com", EmailVerified: true, Name: "Attacker",
 			RawClaims: map[string]any{"untrusted_tenant": true},
 		}}
-		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
+		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft?link=true", nil)
 		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
@@ -3023,7 +3041,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3089,7 +3107,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3144,7 +3162,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := NewServiceWithStore(database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3201,7 +3219,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			accounts: faultyAccounts,
 		}
 
-		svc := NewServiceWithStore(faultyStore, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithStore(t, faultyStore, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3295,7 +3313,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 		p.tokenURL = graph.URL + "/oauth/access_token"
 		p.debugURL = graph.URL + "/debug_token"
 		p.userInfoURL = graph.URL + "/me"
-		return database, cfg, NewServiceWithStore(database, mustNewSessionService(t, database, cfg),
+		return database, cfg, mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"facebook": p}, cfg)
 	}
 
@@ -3348,7 +3366,7 @@ func TestProviderLookupCanonicalSlug(t *testing.T) {
 	if err := reg.Register(&stubProvider{id: "custom-idp", info: info}); err != nil {
 		t.Fatalf("register dynamic provider: %v", err)
 	}
-	svc := NewServiceWithRegistry(database, mustNewSessionService(t, database, cfg), reg, cfg)
+	svc := mustNewServiceWithRegistry(t, database, mustNewSessionService(t, database, cfg), reg, cfg)
 	inner := svc.(*service)
 
 	p, err := inner.providerFor("  Custom-IDP ")
@@ -3422,12 +3440,48 @@ func TestCallbackStateReplayAcrossSessions(t *testing.T) {
 	requireIdentityRows(t, database, 2, 1, 3)
 }
 
+func TestNewService_ConstructorGuards(t *testing.T) {
+	store := serviceTestStore(t)
+	validCfg := serviceTestConfig()
+	badKEKCfg := serviceTestConfig()
+	badKEKCfg.OAuth.TokenKEK = "k1:invalid-base64"
+
+	t.Run("nil store returns database error", func(t *testing.T) {
+		svc, err := NewServiceWithStore(nil, nil, nil, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("NewServiceWithStore(nil) err = %v, want CodeDatabaseError", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("nil cfg defaults and rejects missing TokenKEK", func(t *testing.T) {
+		svc, err := NewServiceWithStore(store, nil, nil, nil)
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || svc != nil {
+			t.Fatalf("NewServiceWithStore(nil cfg) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
+		}
+	})
+
+	t.Run("invalid TokenKEK returns ErrOAuthTokenKEKInvalid", func(t *testing.T) {
+		svc, err := NewServiceWithStore(store, nil, nil, badKEKCfg)
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) || svc != nil {
+			t.Fatalf("NewServiceWithStore(bad KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", svc, err)
+		}
+		regSvc, regErr := NewServiceWithRegistry(store, nil, NewRegistry(), badKEKCfg)
+		if !errors.Is(regErr, autherr.ErrOAuthTokenKEKInvalid) || regSvc != nil {
+			t.Fatalf("NewServiceWithRegistry(bad KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", regSvc, regErr)
+		}
+	})
+}
+
 // TestResolveLinkUserID pins the guards that keep a broken session store loud
 // and an absent context owner from becoming a link target.
 func TestResolveLinkUserID(t *testing.T) {
 	cfg := serviceTestConfig()
 	newSvc := func(sessSvc session.Service) *service {
-		return NewServiceWithStore(nil, sessSvc, nil, cfg).(*service)
+		return &service{store: serviceTestStore(t), sessionSvc: sessSvc, cfg: cfg}
 	}
 	sessionRequest := func() *http.Request {
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)

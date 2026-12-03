@@ -187,7 +187,10 @@ func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, prov
 	if err := registry.Register(provider); err != nil {
 		t.Fatalf("register provider: %v", err)
 	}
-	oauthSvc := oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+	oauthSvc, err := oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),

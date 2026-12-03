@@ -84,34 +84,49 @@ type service struct {
 	refreshFlight singleflight.Group
 }
 
-// newTokenSealer builds the immutable token sealer from cfg.OAuth.TokenKEK. A
-// missing or unparsable keyring yields a nil sealer, so InitiateFlow and
-// HandleCallback fail closed instead of issuing an unusable login; config
-// validation already rejects a malformed specification at startup.
-func newTokenSealer(cfg *config.Config) *crypto.TokenSealer {
+// newTokenSealer builds the immutable token sealer from cfg.OAuth.TokenKEK.
+func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
+	if cfg.OAuth.TokenKEK == "" {
+		return nil, autherr.ErrOAuthTokenKEKMissing
+	}
 	ring, err := crypto.ParseKeyring(cfg.OAuth.TokenKEK)
 	if err != nil {
-		return nil
+		return nil, autherr.Wrap(autherr.ErrOAuthTokenKEKInvalid, autherr.CodeInvalidConfig, "invalid oauth token_kek")
 	}
-	return crypto.NewTokenSealer(ring)
+	return crypto.NewTokenSealer(ring), nil
+}
+
+func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
+	if store == nil {
+		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+	}
+	if cfg == nil {
+		defaultCfg := config.DefaultConfig()
+		cfg = &defaultCfg
+	}
+	sealer, err := newTokenSealer(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, sealer, nil
 }
 
 // NewServiceWithRegistry wires the OAuth linking engine using an abstract db.Store and dynamic Registry.
-func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry Registry, cfg *config.Config) Service {
-	if cfg == nil {
-		defaultCfg := config.DefaultConfig()
-		cfg = &defaultCfg
+func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry Registry, cfg *config.Config) (Service, error) {
+	cfg, sealer, err := initService(store, cfg)
+	if err != nil {
+		return nil, err
 	}
-	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: newTokenSealer(cfg)}
+	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer}, nil
 }
 
 // NewServiceWithStore wires the OAuth linking engine using an abstract db.Store.
-func NewServiceWithStore(store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) Service {
-	if cfg == nil {
-		defaultCfg := config.DefaultConfig()
-		cfg = &defaultCfg
+func NewServiceWithStore(store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) (Service, error) {
+	cfg, sealer, err := initService(store, cfg)
+	if err != nil {
+		return nil, err
 	}
-	return &service{store: store, sessionSvc: sessionSvc, providers: providers, cfg: cfg, sealer: newTokenSealer(cfg)}
+	return &service{store: store, sessionSvc: sessionSvc, providers: providers, cfg: cfg, sealer: sealer}, nil
 }
 
 // clientIP extracts the remote IP, stripping the port. Direct-connection IP for v1.

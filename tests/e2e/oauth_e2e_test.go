@@ -75,7 +75,10 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	}
 
 	reg := oauth.NewRegistry()
-	oauthSvc := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
+	oauthSvc, err := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	oauthHandler, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
@@ -783,7 +786,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("session.NewServiceWithStore: %v", err)
 		}
-		accessor := oauth.NewServiceWithRegistry(store, sessSvc, *pReg, &cfg)
+		accessor, err := oauth.NewServiceWithRegistry(store, sessSvc, *pReg, &cfg)
+		if err != nil {
+			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+		}
 		refreshedAt := time.Now()
 		token, err := accessor.LinkedAccountToken(context.Background(), seededUser.ID, "x")
 		if err != nil {

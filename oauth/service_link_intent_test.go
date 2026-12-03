@@ -88,7 +88,7 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 		t.Parallel()
 		store, cfg, _, _ := setupServiceTest(t, verifiedInfo())
 		broken := &failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)}
-		svc := NewServiceWithStore(store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
+		svc := mustNewServiceWithStore(t, store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)
 		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
 		_, err := svc.InitiateFlow(httptest.NewRecorder(), req, "google")
@@ -211,7 +211,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 			t.Fatalf("create session: %v", err)
 		}
 		state, cookie := signedInitiate(t, svc, cfg, "google", "/auth/oauth/google?link=true", rawToken)
-		broken := NewServiceWithStore(store,
+		broken := mustNewServiceWithStore(t, store,
 			&failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)},
 			map[string]Provider{"google": stub}, cfg)
 		rec, req := callbackRequest(state, cookie)

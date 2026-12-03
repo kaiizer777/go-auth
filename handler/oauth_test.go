@@ -78,7 +78,10 @@ func oauthTestEnv(t *testing.T, info *oauth.UserInfo, opts ...Option) (*memstore
 	if err != nil {
 		t.Fatalf("NewServiceWithStore: %v", err)
 	}
-	oauthSvc := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	oauthSvc, err := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithStore: %v", err)
+	}
 	args := []Option{
 		WithStore(store),
 		WithSessionService(sessionSvc),
@@ -203,7 +206,10 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewServiceWithStore: %v", err)
 		}
-		oauthSvc := oauth.NewServiceWithStore(store, sessSvc, providers, &cfg)
+		oauthSvc, err := oauth.NewServiceWithStore(store, sessSvc, providers, &cfg)
+		if err != nil {
+			t.Fatalf("oauth.NewServiceWithStore: %v", err)
+		}
 		h, err := New(cfg, nil, WithStore(store), WithOAuthService(oauthSvc, providers))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
@@ -223,7 +229,10 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewServiceWithStore: %v", err)
 		}
-		oauthSvc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+		oauthSvc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+		if err != nil {
+			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+		}
 		h, err := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)

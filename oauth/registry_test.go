@@ -185,11 +185,23 @@ func TestProviderRegistry(t *testing.T) {
 		}
 	})
 
+	t.Run("nil store returns database error", func(t *testing.T) {
+		reg := NewRegistry()
+		svc, err := NewServiceWithRegistry(nil, nil, reg, serviceTestConfig())
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
 	t.Run("service wires dynamic registry lookup", func(t *testing.T) {
 		reg := NewRegistry()
 		_ = reg.Register(&dummyProvider{id: "google"})
 
-		svc := NewServiceWithRegistry(nil, nil, reg, nil)
+		svc := mustNewServiceWithRegistry(t, serviceTestStore(t), nil, reg, serviceTestConfig())
 		s, ok := svc.(*service)
 		if !ok {
 			t.Fatalf("expected *service, got %T", svc)
