@@ -46,6 +46,10 @@ linters:
         linters:
           - staticcheck
         text: "omit type"
+      - path: _test\.go$
+        linters:
+          - gosec
+        text: "G101|G104|G115|G117|G124|G404"
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
