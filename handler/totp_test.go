@@ -12,36 +12,66 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/totp"
 )
 
 type mockTotpService struct {
-	totp.Service
-	confirmFn func(ctx context.Context, userID, code string) ([]string, error)
-	disableFn func(ctx context.Context, userID, password, code string) error
-	enrollFn  func(ctx context.Context, userID string) (*totp.EnrollmentResponse, error)
+	confirmFn func(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
+	disableFn func(ctx context.Context, userID uuid.UUID, password, code string) error
+	enrollFn  func(ctx context.Context, userID uuid.UUID) (*totp.EnrollmentResponse, error)
 }
 
-func (m *mockTotpService) ConfirmEnrollment(ctx context.Context, userID, code string) ([]string, error) {
+var _ totp.Service = (*mockTotpService)(nil)
+
+func (m *mockTotpService) Enroll(ctx context.Context, userID uuid.UUID) (*totp.EnrollmentResponse, error) {
+	if m.enrollFn != nil {
+		return m.enrollFn(ctx, userID)
+	}
+	return &totp.EnrollmentResponse{Secret: "JBSWY3DPEHPK3PXP"}, nil
+}
+
+func (m *mockTotpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, code string) ([]string, error) {
 	if m.confirmFn != nil {
 		return m.confirmFn(ctx, userID, code)
 	}
 	return []string{"CODE1", "CODE2"}, nil
 }
 
-func (m *mockTotpService) DisableTOTP(ctx context.Context, userID, password, code string) error {
+func (m *mockTotpService) CreateChallengeToken(context.Context, uuid.UUID) (string, error) {
+	return "", nil
+}
+
+func (m *mockTotpService) ValidateChallengeToken(context.Context, string) (*db.TwoFactorToken, error) {
+	return nil, nil
+}
+
+func (m *mockTotpService) RecordTokenAttempt(context.Context, string) (int, error) {
+	return 0, nil
+}
+
+func (m *mockTotpService) VerifyCode(context.Context, uuid.UUID, string, string) error {
+	return nil
+}
+
+func (m *mockTotpService) VerifyBackupCode(context.Context, uuid.UUID, string, string) error {
+	return nil
+}
+
+func (m *mockTotpService) ConsumeChallengeToken(context.Context, string) (*db.User, error) {
+	return nil, nil
+}
+
+func (m *mockTotpService) DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error {
 	if m.disableFn != nil {
 		return m.disableFn(ctx, userID, password, code)
 	}
 	return nil
 }
 
-func (m *mockTotpService) Enroll(ctx context.Context, userID string) (*totp.EnrollmentResponse, error) {
-	if m.enrollFn != nil {
-		return m.enrollFn(ctx, userID)
-	}
-	return &totp.EnrollmentResponse{Secret: "JBSWY3DPEHPK3PXP"}, nil
+func (m *mockTotpService) Status(context.Context, uuid.UUID) (bool, error) {
+	return false, nil
 }
 
 func TestHandleTotpConfirm_RateLimiting(t *testing.T) {
@@ -50,7 +80,7 @@ func TestHandleTotpConfirm_RateLimiting(t *testing.T) {
 	userID := uuid.New()
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
 	mockSvc := &mockTotpService{
-		confirmFn: func(ctx context.Context, uID, code string) ([]string, error) {
+		confirmFn: func(ctx context.Context, uID uuid.UUID, code string) ([]string, error) {
 			if code == "123456" {
 				return []string{"BACKUP1"}, nil
 			}
@@ -103,7 +133,7 @@ func TestHandleTotpConfirm_RateLimitResetOnSuccess(t *testing.T) {
 	userID := uuid.New()
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
 	mockSvc := &mockTotpService{
-		confirmFn: func(ctx context.Context, uID, code string) ([]string, error) {
+		confirmFn: func(ctx context.Context, uID uuid.UUID, code string) ([]string, error) {
 			if code == "654321" {
 				return []string{"BACKUP1"}, nil
 			}
@@ -154,7 +184,7 @@ func TestHandleTotpDisable_RateLimiting_IPAndUser(t *testing.T) {
 	userID := uuid.New()
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
 	mockSvc := &mockTotpService{
-		disableFn: func(ctx context.Context, uID, password, code string) error {
+		disableFn: func(ctx context.Context, uID uuid.UUID, password, code string) error {
 			return autherr.ErrInvalidCredentials
 		},
 	}
@@ -207,7 +237,7 @@ func TestHandleTotpDisable_RateLimitResetOnSuccess(t *testing.T) {
 	userID := uuid.New()
 	limiter := ratelimit.NewLimiter(time.Minute, 2)
 	mockSvc := &mockTotpService{
-		disableFn: func(ctx context.Context, uID, password, code string) error {
+		disableFn: func(ctx context.Context, uID uuid.UUID, password, code string) error {
 			if password == "correct-pass" {
 				return nil
 			}
@@ -258,7 +288,7 @@ func TestHandleTotpDisable_PreservesPasswordWhitespace(t *testing.T) {
 	userID := uuid.New()
 	var capturedPassword string
 	mockSvc := &mockTotpService{
-		disableFn: func(ctx context.Context, uID, password, code string) error {
+		disableFn: func(ctx context.Context, uID uuid.UUID, password, code string) error {
 			capturedPassword = password
 			return nil
 		},
@@ -291,10 +321,10 @@ func TestHandleTotp_CacheControlHeaders(t *testing.T) {
 
 	userID := uuid.New()
 	mockSvc := &mockTotpService{
-		enrollFn: func(ctx context.Context, uID string) (*totp.EnrollmentResponse, error) {
+		enrollFn: func(ctx context.Context, uID uuid.UUID) (*totp.EnrollmentResponse, error) {
 			return &totp.EnrollmentResponse{Secret: "SECRET"}, nil
 		},
-		confirmFn: func(ctx context.Context, uID, code string) ([]string, error) {
+		confirmFn: func(ctx context.Context, uID uuid.UUID, code string) ([]string, error) {
 			return []string{"BACKUP1"}, nil
 		},
 	}

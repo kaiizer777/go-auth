@@ -316,7 +316,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	user := createVerifiedUser(t, dbConn, email, rawPass)
 
 	// Enroll and enable TOTP directly
-	enrollRes, err := app.Totp().Enroll(context.Background(), user.ID.String())
+	enrollRes, err := app.Totp().Enroll(context.Background(), user.ID)
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate code: %v", err)
 	}
-	backupCodes, err := app.Totp().ConfirmEnrollment(context.Background(), user.ID.String(), code)
+	backupCodes, err := app.Totp().ConfirmEnrollment(context.Background(), user.ID, code)
 	if err != nil {
 		t.Fatalf("confirm enrollment: %v", err)
 	}
@@ -463,12 +463,12 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 	user := createVerifiedUser(t, dbConn, email, rawPass)
 
 	// Setup TOTP
-	enrollRes, err := app.Totp().Enroll(context.Background(), user.ID.String())
+	enrollRes, err := app.Totp().Enroll(context.Background(), user.ID)
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
 	code, _ := ptotp.GenerateCode(enrollRes.Secret, time.Now().UTC())
-	_, _ = app.Totp().ConfirmEnrollment(context.Background(), user.ID.String(), code)
+	_, _ = app.Totp().ConfirmEnrollment(context.Background(), user.ID, code)
 
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
 	sess, rawID, err := app.Session.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
@@ -548,9 +548,9 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 	rawPass := "SecurePass#2026!"
 	user := createVerifiedUser(t, dbConn, email, rawPass)
 
-	enrollRes, _ := app.Totp().Enroll(context.Background(), user.ID.String())
+	enrollRes, _ := app.Totp().Enroll(context.Background(), user.ID)
 	code, _ := ptotp.GenerateCode(enrollRes.Secret, time.Now().UTC())
-	_, _ = app.Totp().ConfirmEnrollment(context.Background(), user.ID.String(), code)
+	_, _ = app.Totp().ConfirmEnrollment(context.Background(), user.ID, code)
 
 	// Intercept login to obtain challenge token
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)

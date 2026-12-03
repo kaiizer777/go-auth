@@ -221,7 +221,7 @@ func fetchTotpCSRFPair(t *testing.T, h http.Handler) (*http.Cookie, string) {
 	return cookie, res.CSRFToken
 }
 
-func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID string) (string, []string) {
+func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID uuid.UUID) (string, []string) {
 	t.Helper()
 	enrollRes, err := app.Totp().Enroll(context.Background(), userID)
 	if err != nil {
@@ -281,7 +281,7 @@ func TestConcurrentCodeReplayRace(t *testing.T) {
 	email := "concurrency_totp@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	const concurrency = 16
 	challengeTokens := make([]string, concurrency)
@@ -387,7 +387,7 @@ func TestChallengeTokenMistypeRetry(t *testing.T) {
 	email := "mistype_retry@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -438,7 +438,7 @@ func TestChallengeTokenExhaustion(t *testing.T) {
 	email := "exhaustion@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, user.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -489,7 +489,7 @@ func TestTwoFactorTokenHardDelete(t *testing.T) {
 	email := "hard_delete@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -520,7 +520,7 @@ func TestExpiredChallengeToken(t *testing.T) {
 	email := "expired_token@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -556,7 +556,7 @@ func TestReplayedTOTPCode(t *testing.T) {
 	email := "replay_code@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	code, _ := ptotp.GenerateCode(secret, time.Now().UTC())
 
@@ -594,7 +594,7 @@ func TestInvalidBackupCode(t *testing.T) {
 	email := "invalid_backup@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, user.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -625,7 +625,7 @@ func TestBackupCodeSingleUse(t *testing.T) {
 	email := "single_backup@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, backupCodes := enrollAndConfirmUser(t, app, user.ID.String())
+	_, backupCodes := enrollAndConfirmUser(t, app, user.ID)
 	if len(backupCodes) != 10 {
 		t.Fatalf("expected 10 backup codes, got %d", len(backupCodes))
 	}
@@ -676,7 +676,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 	email := "disable_auth@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, user.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	// Create active session directly via Session service
 	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
@@ -733,7 +733,7 @@ func TestDisableWithBothValidCredentials(t *testing.T) {
 	email := "disable_both@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
 	if err != nil {
@@ -811,7 +811,7 @@ func TestUnenrolledUserVerify(t *testing.T) {
 	}
 
 	// Calling verify directly on service for unenrolled user returns ErrTOTPNotEnrolled
-	err := app.Totp().VerifyCode(context.Background(), user.ID.String(), "123456", "")
+	err := app.Totp().VerifyCode(context.Background(), user.ID, "123456", "")
 	if err == nil || (!errors.Is(err, autherr.ErrTOTPNotEnrolled) && !strings.Contains(err.Error(), "no active totp enrollment")) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}
@@ -825,7 +825,7 @@ func TestLoginWith2FAEnabledNeverIssuesSession(t *testing.T) {
 	email := "intercept_nosession@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, user.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
 	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", db.LoginRequest{
@@ -866,7 +866,7 @@ func TestDualKeyRateLimit_IP(t *testing.T) {
 	email := "ip_ratelimit@example.com"
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, user.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	const clientIP = "203.0.113.50:12345"
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -923,8 +923,8 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 	rawPass := "SecurePass#2026!"
 	userA := createTotpSecUser(t, dbConn, emailA, rawPass, true)
 	userB := createTotpSecUser(t, dbConn, emailB, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, userA.ID.String())
-	_, _ = enrollAndConfirmUser(t, app, userB.ID.String())
+	_, _ = enrollAndConfirmUser(t, app, userA.ID)
+	_, _ = enrollAndConfirmUser(t, app, userB.ID)
 
 	tokA := interceptLogin(t, app, emailA, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
@@ -1076,7 +1076,7 @@ func TestSlogZeroLeak_TOTPSecret(t *testing.T) {
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
 
 	// Enroll & confirm
-	secret, _ := enrollAndConfirmUser(t, app, user.ID.String())
+	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	validCode, _ := ptotp.GenerateCode(secret, time.Now().UTC())
 
@@ -1116,7 +1116,7 @@ func TestSlogZeroLeak_BackupCodes(t *testing.T) {
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
 
-	_, backupCodes := enrollAndConfirmUser(t, app, user.ID.String())
+	_, backupCodes := enrollAndConfirmUser(t, app, user.ID)
 	challengeToken := interceptLogin(t, app, email, rawPass)
 
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)

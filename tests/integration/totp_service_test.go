@@ -116,7 +116,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Unverified user rejected
-	_, err = svc.Enroll(ctx, user.ID.String())
+	_, err = svc.Enroll(ctx, user.ID)
 	if !errors.Is(err, autherr.ErrEmailNotVerified) {
 		t.Fatalf("expected ErrEmailNotVerified, got %v", err)
 	}
@@ -127,13 +127,13 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	}
 
 	// 2. Initial status: false
-	status, err := svc.Status(ctx, user.ID.String())
+	status, err := svc.Status(ctx, user.ID)
 	if err != nil || status {
 		t.Fatalf("expected status=false, got status=%v, err=%v", status, err)
 	}
 
 	// 3. Enroll user
-	enrollResp, err := svc.Enroll(ctx, user.ID.String())
+	enrollResp, err := svc.Enroll(ctx, user.ID)
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	}
 
 	// Status still false while pending
-	status, err = svc.Status(ctx, user.ID.String())
+	status, err = svc.Status(ctx, user.ID)
 	if err != nil || status {
 		t.Fatalf("expected status=false while pending, got %v", status)
 	}
@@ -155,7 +155,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate totp code: %v", err)
 	}
-	backupCodes, err := svc.ConfirmEnrollment(ctx, user.ID.String(), validCode)
+	backupCodes, err := svc.ConfirmEnrollment(ctx, user.ID, validCode)
 	if err != nil {
 		t.Fatalf("confirm enrollment: %v", err)
 	}
@@ -164,13 +164,13 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	}
 
 	// Status now true
-	status, err = svc.Status(ctx, user.ID.String())
+	status, err = svc.Status(ctx, user.ID)
 	if err != nil || !status {
 		t.Fatalf("expected status=true after confirm, got %v", status)
 	}
 
 	// 5. Code replay prevention
-	err = svc.VerifyCode(ctx, user.ID.String(), validCode, "127.0.0.1")
+	err = svc.VerifyCode(ctx, user.ID, validCode, "127.0.0.1")
 	if !errors.Is(err, autherr.ErrTOTPCodeReplayed) {
 		t.Fatalf("expected ErrTOTPCodeReplayed, got %v", err)
 	}
@@ -186,12 +186,12 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 			t.Fatalf("generate drift code step: %v", err)
 		}
 	}
-	if err := svc.VerifyCode(ctx, user.ID.String(), driftCode, "127.0.0.1"); err != nil {
+	if err := svc.VerifyCode(ctx, user.ID, driftCode, "127.0.0.1"); err != nil {
 		t.Fatalf("verify drift code: %v", err)
 	}
 
 	// 7. Challenge Token Flow
-	rawToken, err := svc.CreateChallengeToken(ctx, user.ID.String())
+	rawToken, err := svc.CreateChallengeToken(ctx, user.ID)
 	if err != nil {
 		t.Fatalf("create challenge token: %v", err)
 	}
@@ -220,20 +220,20 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	}
 
 	// 8. Backup Code Consumption
-	if err := svc.VerifyBackupCode(ctx, user.ID.String(), backupCodes[0], "127.0.0.1"); err != nil {
+	if err := svc.VerifyBackupCode(ctx, user.ID, backupCodes[0], "127.0.0.1"); err != nil {
 		t.Fatalf("consume backup code 0: %v", err)
 	}
 	// Re-consumption fails
-	if err := svc.VerifyBackupCode(ctx, user.ID.String(), backupCodes[0], "127.0.0.1"); !errors.Is(err, autherr.ErrBackupCodeInvalid) {
+	if err := svc.VerifyBackupCode(ctx, user.ID, backupCodes[0], "127.0.0.1"); !errors.Is(err, autherr.ErrBackupCodeInvalid) {
 		t.Fatalf("expected ErrBackupCodeInvalid on consumed backup code, got %v", err)
 	}
 
 	// 9. Disable TOTP with fresh password
-	if err := svc.DisableTOTP(ctx, user.ID.String(), rawPassword, ""); err != nil {
+	if err := svc.DisableTOTP(ctx, user.ID, rawPassword, ""); err != nil {
 		t.Fatalf("disable totp: %v", err)
 	}
 
-	status, err = svc.Status(ctx, user.ID.String())
+	status, err = svc.Status(ctx, user.ID)
 	if err != nil || status {
 		t.Fatalf("expected status=false after disable, got %v", status)
 	}

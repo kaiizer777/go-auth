@@ -69,7 +69,7 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 	}
 
 	newCfg := config.TOTPConfig{Keyring: "k2:" + k2 + ",k1:" + k1}
-	rewritten, err := totp.RewrapSecrets(ctx, store, newCfg, nil)
+	rewritten, err := totp.RewrapSecrets(ctx, store.Totp(), newCfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
