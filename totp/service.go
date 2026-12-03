@@ -228,12 +228,12 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 		return nil, err
 	}
 
-	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
-			return err
-		}
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return nil, err
+	}
 
+	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		usedRecord := db.TotpUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
@@ -404,12 +404,12 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 		return autherr.ErrTOTPCodeInvalid
 	}
 
-	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
-			return err
-		}
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return err
+	}
 
+	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		usedRecord := db.TotpUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
@@ -634,12 +634,14 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 		return autherr.ErrInvalidCredentials
 	}
 
+	cutoff := time.Now().Add(-90 * time.Second)
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return err
+	}
+
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		if err := txStore.Totp().DeleteSecret(ctx, userID); err != nil {
-			return err
-		}
-		cutoff := time.Now().Add(-90 * time.Second)
-		if err := txStore.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 			return err
 		}
 		if codeUsed {
