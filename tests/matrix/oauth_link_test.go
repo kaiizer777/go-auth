@@ -2,14 +2,15 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestMatrix_OAuthLink(t *testing.T) {
@@ -130,7 +131,7 @@ func TestMatrix_OAuthLink(t *testing.T) {
 		_, err = store.OAuthAccounts().GetByProvider(ctx, providerID, "", providerUserID)
 		if err == nil {
 			t.Fatal("expected linked OAuth account to be deleted by cascade, but found it")
-		} else if !errors.Is(err, errors.ErrNotFound) {
+		} else if !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound for linked OAuth account, got: %v", err)
 		}
 

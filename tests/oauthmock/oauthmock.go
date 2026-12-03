@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	apperrors "github.com/kaiizer777/go-auth/errors"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/oauth"
 )
 
@@ -169,20 +169,20 @@ func (m *Mock) ExchangeCode(ctx context.Context, code, verifier string) (*oauth.
 	}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.tokenSrv.URL, strings.NewReader(form))
 	if err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth token request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth token request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token request failed", err)
 	}
 	defer drainBody(resp)
 	if resp.StatusCode != http.StatusOK {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth token exchange failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed", nil)
 	}
 	var raw map[string]any
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 	return &oauth.TokenResponse{
 		AccessToken: m.AccessToken, RefreshToken: m.RefreshToken, IDToken: m.IDToken, Raw: raw,
@@ -195,29 +195,29 @@ func (m *Mock) FetchUserInfo(ctx context.Context, tokens *oauth.TokenResponse) (
 	if m.jwksSrv != nil {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.jwksSrv.URL, nil)
 		if err != nil {
-			return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth jwks request failed", err)
+			return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth jwks request failed", err)
 		}
 		resp, err := m.client.Do(req)
 		if err != nil {
-			return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth jwks request failed", err)
+			return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth jwks request failed", err)
 		}
 		drainBody(resp)
 		if resp.StatusCode != http.StatusOK {
-			return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth jwks unavailable", nil)
+			return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth jwks unavailable", nil)
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.userSrv.URL, nil)
 	if err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth userinfo request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth userinfo request failed", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", err)
 	}
 	defer drainBody(resp)
 	if resp.StatusCode != http.StatusOK {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth userinfo request failed", nil)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", nil)
 	}
 	var raw struct {
 		Sub           string `json:"sub"`
@@ -226,7 +226,7 @@ func (m *Mock) FetchUserInfo(ctx context.Context, tokens *oauth.TokenResponse) (
 		Name          string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-		return nil, apperrors.New(apperrors.CodeOAuthProviderError, "oauth provider returned invalid response", err)
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
 	verified := false
 	switch v := raw.EmailVerified.(type) {

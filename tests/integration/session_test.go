@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +17,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.Auth, *gorm.DB, config.Config) {
@@ -439,7 +439,7 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	// In-flight login resumes and attempts to mint a session stamped with the
 	// old version: mint-time validation rejects it and persists nothing.
 	_, _, err = app.Session.CreateSession(context.Background(), user.ID, oldVersion, db.SessionTypeCookie, "127.0.0.1", "agent")
-	if !stderrors.Is(err, apperrors.ErrSessionInvalid) {
+	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid on stale mint, got %v", err)
 	}
 

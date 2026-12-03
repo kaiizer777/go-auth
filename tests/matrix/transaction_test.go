@@ -2,14 +2,15 @@ package matrix_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestMatrix_TransactionAbortAndRollback(t *testing.T) {
@@ -72,14 +73,14 @@ func TestMatrix_TransactionAbortAndRollback(t *testing.T) {
 		_, err := store.Users().GetByID(ctx, userAID)
 		if err == nil {
 			t.Fatalf("atomicity violation: user %s was found after tx abort", userAID)
-		} else if !errors.Is(err, errors.ErrNotFound) {
+		} else if !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound for user %s, got: %v", userAID, err)
 		}
 
 		_, err = store.Sessions().GetByID(ctx, sessID)
 		if err == nil {
 			t.Fatal("expected session creation to rollback, but it persisted")
-		} else if !errors.Is(err, errors.ErrNotFound) {
+		} else if !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound for session %s, got: %v", sessID, err)
 		}
 

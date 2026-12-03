@@ -16,12 +16,12 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	mongostore "github.com/kaiizer777/go-auth/db/mongo"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 )
 
 const matrixTestEncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -323,7 +323,7 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 	switch {
 	case errors.Is(txErr, errProbeAbort):
 		supportsTx = true
-	case errors.Is(txErr, apperrors.ErrTransactionUnsupported):
+	case errors.Is(txErr, autherr.ErrTransactionUnsupported):
 		supportsTx = false
 	default:
 		supportsTx = false

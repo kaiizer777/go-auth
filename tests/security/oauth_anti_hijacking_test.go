@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,10 +20,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/tests/oauthmock"
@@ -214,7 +215,7 @@ func TestSecurity_PreHijackingVerifiedClaimConflict(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session minted for %v; a proved claim must not be taken over", sess.UserID)
 	}
-	if !errors.Is(err, errors.ErrOAuthAccountLinkConflict) {
+	if !errors.Is(err, autherr.ErrOAuthAccountLinkConflict) {
 		t.Fatalf("expected ErrOAuthAccountLinkConflict, got %v", err)
 	}
 	var links int64
@@ -266,7 +267,7 @@ func TestSecurity_Microsoft_nOauth_UntrustedTenantTakeover(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected untrusted tenant to fail, got nil")
 	}
-	if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 		t.Fatalf("expected ErrOAuthTenantInvalid, got: %v", err)
 	}
 
@@ -346,7 +347,7 @@ func TestSecurity_UntrustedTenantNotLinkedForActiveSession(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session issued for %v; want none", sess.UserID)
 	}
-	if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 		t.Fatalf("expected ErrOAuthTenantInvalid (403), got %v", err)
 	}
 	var links int64
@@ -398,7 +399,7 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 	if sess != nil {
 		t.Fatalf("session issued for %v; want none", sess.UserID)
 	}
-	if !errors.Is(err, errors.ErrOAuthTenantInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 		t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
 	}
 
@@ -471,7 +472,7 @@ func TestSecurity_MissingEmailFailClosed(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected unauthenticated registration without email to fail closed, got nil")
 	}
-	if !errors.Is(err, errors.ErrOAuthEmailRequired) {
+	if !errors.Is(err, autherr.ErrOAuthEmailRequired) {
 		t.Fatalf("expected ErrOAuthEmailRequired (400), got %v", err)
 	}
 
@@ -522,14 +523,14 @@ func TestSecurity_StateCookieTamperingAndReplay(t *testing.T) {
 		tamperedReq.AddCookie(c)
 	}
 	_, _, _, err = svc.HandleCallback(ctx, httptest.NewRecorder(), tamperedReq, "google", "code", tampered, db.SessionTypeCookie)
-	if !errors.Is(err, errors.ErrOAuthStateInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthStateInvalid) {
 		t.Fatalf("expected ErrOAuthStateInvalid (403), got %v", err)
 	}
 
 	// 2. Missing cookie -> 403 Forbidden
 	noCookieReq := httptest.NewRequest("GET", "/auth/oauth/google/callback?state="+state, nil)
 	_, _, _, err = svc.HandleCallback(ctx, httptest.NewRecorder(), noCookieReq, "google", "code", state, db.SessionTypeCookie)
-	if !errors.Is(err, errors.ErrOAuthStateInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthStateInvalid) {
 		t.Fatalf("expected ErrOAuthStateInvalid (403), got %v", err)
 	}
 
@@ -553,7 +554,7 @@ func TestSecurity_StateCookieTamperingAndReplay(t *testing.T) {
 		replayReq.AddCookie(c)
 	}
 	_, _, _, err = svc.HandleCallback(ctx, httptest.NewRecorder(), replayReq, "google", "code", state, db.SessionTypeCookie)
-	if !errors.Is(err, errors.ErrOAuthStateInvalid) {
+	if !errors.Is(err, autherr.ErrOAuthStateInvalid) {
 		t.Fatalf("expected ErrOAuthStateInvalid on replay (403), got %v", err)
 	}
 }
@@ -584,7 +585,7 @@ func TestSecurity_AntiEnumerationDummyHashRunsOnce(t *testing.T) {
 	if loginErr == nil {
 		t.Fatal("expected login to fail for unknown email, got nil")
 	}
-	if !errors.Is(loginErr, errors.ErrInvalidCredentials) {
+	if !errors.Is(loginErr, autherr.ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials, got %v", loginErr)
 	}
 

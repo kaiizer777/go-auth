@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,10 +24,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	apperrors "github.com/kaiizer777/go-auth/errors"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -162,9 +163,9 @@ func secVerifier(t *testing.T, cookie *http.Cookie) string {
 	return payload.CodeVerifier
 }
 
-func secErrCode(t *testing.T, rec *httptest.ResponseRecorder) apperrors.Code {
+func secErrCode(t *testing.T, rec *httptest.ResponseRecorder) autherr.Code {
 	t.Helper()
-	var resp apperrors.Response
+	var resp autherr.Response
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
 	}
@@ -202,7 +203,7 @@ func TestOAuthSecurity_PrehijackUnverifiedRejectedVictimUntouched(t *testing.T) 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want 400 (%s)", rec.Code, rec.Body.String())
 	}
-	if code := secErrCode(t, rec); code != apperrors.CodeOAuthEmailUnverified {
+	if code := secErrCode(t, rec); code != autherr.CodeOAuthEmailUnverified {
 		t.Fatalf("code = %s; want OAUTH_EMAIL_UNVERIFIED", code)
 	}
 	var after db.User
@@ -233,7 +234,7 @@ func TestOAuthSecurity_LocalUnverifiedLinkConflict(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d; want 409 (%s)", rec.Code, rec.Body.String())
 	}
-	if code := secErrCode(t, rec); code != apperrors.CodeOAuthAccountLinkConflict {
+	if code := secErrCode(t, rec); code != autherr.CodeOAuthAccountLinkConflict {
 		t.Fatalf("code = %s; want OAUTH_ACCOUNT_LINK_CONFLICT", code)
 	}
 	if users, links, _ := secCounts(t, database); users != 1 || links != 0 {
@@ -402,7 +403,7 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden || secErrCode(t, rec) != apperrors.CodeOAuthStateInvalid {
+			if rec.Code != http.StatusForbidden || secErrCode(t, rec) != autherr.CodeOAuthStateInvalid {
 				t.Fatalf("%s: status = %d body %s; want 403 OAUTH_STATE_INVALID", name, rec.Code, rec.Body.String())
 			}
 		}
@@ -426,7 +427,7 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		req.AddCookie(secFindCookie(w.Result().Cookies(), expCfg.OAuth.StateCookieName))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden || secErrCode(t, rec) != apperrors.CodeOAuthStateInvalid {
+		if rec.Code != http.StatusForbidden || secErrCode(t, rec) != autherr.CodeOAuthStateInvalid {
 			t.Fatalf("expired state: status = %d body %s; want 403 OAUTH_STATE_INVALID", rec.Code, rec.Body.String())
 		}
 	})
@@ -452,7 +453,7 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
 		_, _, _, err = svc.HandleCallback(req.Context(), rec, req, "google", "code-1", expiredState, db.SessionTypeCookie)
-		secRequireCode(t, err, apperrors.CodeOAuthStateInvalid, http.StatusForbidden)
+		secRequireCode(t, err, autherr.CodeOAuthStateInvalid, http.StatusForbidden)
 
 		w2 := httptest.NewRecorder()
 		if _, err := oauth.SetStateCookie(w2, &cfg, "google", "verifier", ""); err != nil {
@@ -461,7 +462,7 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		req2 := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback", nil)
 		req2.AddCookie(secFindCookie(w2.Result().Cookies(), cfg.OAuth.StateCookieName))
 		_, _, _, err = svc.HandleCallback(req2.Context(), httptest.NewRecorder(), req2, "google", "code-1", "", db.SessionTypeCookie)
-		secRequireCode(t, err, apperrors.CodeOAuthStateInvalid, http.StatusForbidden)
+		secRequireCode(t, err, autherr.CodeOAuthStateInvalid, http.StatusForbidden)
 	})
 }
 
@@ -514,13 +515,13 @@ func secServiceDB(t *testing.T) (*gorm.DB, config.Config) {
 	return database, cfg
 }
 
-func secRequireCode(t *testing.T, err error, want apperrors.Code, status int) {
+func secRequireCode(t *testing.T, err error, want autherr.Code, status int) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected %s; got nil", want)
 	}
-	var appErr *apperrors.Error
-	if !apperrors.As(err, &appErr) {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) {
 		t.Fatalf("error type = %T; want *errors.Error", err)
 	}
 	if appErr.Code() != want {
@@ -550,7 +551,7 @@ func TestOAuthSecurity_TamperedVerifier502(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d; want 502 (%s)", rec.Code, rec.Body.String())
 	}
-	if code := secErrCode(t, rec); code != apperrors.CodeOAuthProviderError {
+	if code := secErrCode(t, rec); code != autherr.CodeOAuthProviderError {
 		t.Fatalf("code = %s; want OAUTH_PROVIDER_ERROR", code)
 	}
 	if got, _ := m.ObservedVerifier(); got == original {
@@ -586,7 +587,7 @@ func TestOAuthSecurity_ReplayFails(t *testing.T) {
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("replayed state reuse: status = %d; want 403 (%s)", rec2.Code, rec2.Body.String())
 	}
-	if code := secErrCode(t, rec2); code != apperrors.CodeOAuthStateInvalid {
+	if code := secErrCode(t, rec2); code != autherr.CodeOAuthStateInvalid {
 		t.Fatalf("replay code = %s; want OAUTH_STATE_INVALID", code)
 	}
 
@@ -601,7 +602,7 @@ func TestOAuthSecurity_ReplayFails(t *testing.T) {
 	if rec2b.Code != http.StatusBadGateway {
 		t.Fatalf("replayed code reuse: status = %d; want 502 (%s)", rec2b.Code, rec2b.Body.String())
 	}
-	if code := secErrCode(t, rec2b); code != apperrors.CodeOAuthProviderError {
+	if code := secErrCode(t, rec2b); code != autherr.CodeOAuthProviderError {
 		t.Fatalf("replay code = %s; want OAUTH_PROVIDER_ERROR", code)
 	}
 

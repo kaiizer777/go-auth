@@ -4,16 +4,17 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
@@ -192,8 +193,8 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error on expired reset token, got nil")
 	}
-	var appErr *errors.Error
-	if !errors.As(err, &appErr) || appErr.Code() != errors.CodeTokenExpired {
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeTokenExpired {
 		t.Fatalf("expected CodeTokenExpired, got: %v", err)
 	}
 
