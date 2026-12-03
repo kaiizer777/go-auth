@@ -61,7 +61,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	truncateTables(t, sqlDB)
 
-	idp := oauthmock.NewFacebookIdP(cfg.BaseURL + "/auth/oauth/facebook/callback")
+	idp := oauthmock.NewFacebookIDP(cfg.BaseURL + "/auth/oauth/facebook/callback")
 	t.Cleanup(idp.Close)
 	idp.UserID = "fb-postgres-uid-1"
 	idp.Email = "pending-pg@example.com"

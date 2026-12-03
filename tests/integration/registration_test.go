@@ -22,7 +22,11 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -79,7 +83,11 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -119,7 +127,11 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
-	defer authInst.Close()
+	defer func() {
+		if err := authInst.Close(); err != nil {
+			t.Errorf("authInst.Close failed: %v", err)
+		}
+	}()
 
 	const concurrency = 8
 	var wg sync.WaitGroup

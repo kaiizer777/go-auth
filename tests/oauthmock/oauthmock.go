@@ -1,6 +1,6 @@
 // Package oauthmock provides two test doubles for OAuth flows: Mock implements
 // oauth.Provider for provider-agnostic service and handler tests, while the IdP
-// servers (NewMicrosoftIdP and friends) emulate a provider's real HTTP surface
+// servers (NewMicrosoftIDP and friends) emulate a provider's real HTTP surface
 // so adapter tests can drive the actual adapter through oauth.WithEndpoints.
 package oauthmock
 

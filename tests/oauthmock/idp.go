@@ -50,6 +50,7 @@ const msForeignTenant = "99999999-9999-9999-9999-999999999999"
 // adapter rejects it. The zero value mints a valid token.
 type IDTokenFault string
 
+// IDTokenFault values select which aspect of a minted id_token to corrupt.
 const (
 	FaultNone         IDTokenFault = ""
 	FaultBadIssuer    IDTokenFault = "bad_issuer"
@@ -57,8 +58,8 @@ const (
 	FaultBadSignature IDTokenFault = "bad_signature"
 )
 
-// MicrosoftIdP emulates Entra ID authorize, token, JWKS, and userinfo.
-type MicrosoftIdP struct {
+// MicrosoftIDP emulates Entra ID authorize, token, JWKS, and userinfo.
+type MicrosoftIDP struct {
 	Server *httptest.Server
 
 	ClientID     string
@@ -89,17 +90,17 @@ type MicrosoftIdP struct {
 
 // AttestDomain opts the IdP into the xms_edov attestation, which is what the
 // adapter treats as proof that the tenant owns the address domain.
-func (i *MicrosoftIdP) AttestDomain() { i.edov = "1" }
+func (i *MicrosoftIDP) AttestDomain() { i.edov = "1" }
 
-// NewMicrosoftIdP starts a Microsoft-shaped IdP with consumer-safe defaults.
+// NewMicrosoftIDP starts a Microsoft-shaped IdP with consumer-safe defaults.
 // redirectURI is the callback the provider has on file; it defaults to
 // DefaultRedirectURI when omitted.
-func NewMicrosoftIdP(redirectURI ...string) (*MicrosoftIdP, error) {
+func NewMicrosoftIDP(redirectURI ...string) (*MicrosoftIDP, error) {
 	priv, n, e, err := GenerateRSAKey()
 	if err != nil {
 		return nil, fmt.Errorf("generate microsoft idp key: %w", err)
 	}
-	idp := &MicrosoftIdP{
+	idp := &MicrosoftIDP{
 		ClientID:     "ms-idp-client-id",
 		ClientSecret: "ms-idp-client-secret",
 		TenantID:     "11111111-1111-1111-1111-111111111111",
@@ -130,9 +131,9 @@ func NewMicrosoftIdP(redirectURI ...string) (*MicrosoftIdP, error) {
 }
 
 // Close shuts the IdP down.
-func (i *MicrosoftIdP) Close() { i.Server.Close() }
+func (i *MicrosoftIDP) Close() { i.Server.Close() }
 
-func (i *MicrosoftIdP) token(w http.ResponseWriter, r *http.Request) {
+func (i *MicrosoftIDP) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -215,13 +216,13 @@ func corruptSignature(token string) (string, error) {
 	return parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-func (i *MicrosoftIdP) keys(w http.ResponseWriter, _ *http.Request) {
+func (i *MicrosoftIDP) keys(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{"keys": []any{BuildJWK(i.kid, i.n, i.e)}})
 }
 
 // userinfo returns the documented Microsoft Graph /oidc/userinfo shape: no
 // oid, no tid. The ID token carries those; this endpoint does not.
-func (i *MicrosoftIdP) userinfo(w http.ResponseWriter, r *http.Request) {
+func (i *MicrosoftIDP) userinfo(w http.ResponseWriter, r *http.Request) {
 	if bearerToken(r) != msAccessToken {
 		http.Error(w, "invalid access token", http.StatusUnauthorized)
 		return
@@ -245,8 +246,8 @@ type DebugToken struct {
 	IsValid bool
 }
 
-// FacebookIdP emulates the Graph authorize, token, debug_token, and /me surface.
-type FacebookIdP struct {
+// FacebookIDP emulates the Graph authorize, token, debug_token, and /me surface.
+type FacebookIDP struct {
 	Server *httptest.Server
 
 	AppID     string
@@ -262,11 +263,11 @@ type FacebookIdP struct {
 	codes *authorizeCodes
 }
 
-// NewFacebookIdP starts a Graph-shaped IdP with an email-returning profile.
+// NewFacebookIDP starts a Graph-shaped IdP with an email-returning profile.
 // redirectURI is the callback the provider has on file; it defaults to
 // DefaultRedirectURI when omitted.
-func NewFacebookIdP(redirectURI ...string) *FacebookIdP {
-	idp := &FacebookIdP{
+func NewFacebookIDP(redirectURI ...string) *FacebookIDP {
+	idp := &FacebookIDP{
 		AppID:     "fb-idp-app-id",
 		AppSecret: "fb-idp-app-secret",
 		UserID:    "fb-idp-user-1",
@@ -293,9 +294,9 @@ func NewFacebookIdP(redirectURI ...string) *FacebookIdP {
 }
 
 // Close shuts the IdP down.
-func (i *FacebookIdP) Close() { i.Server.Close() }
+func (i *FacebookIDP) Close() { i.Server.Close() }
 
-func (i *FacebookIdP) token(w http.ResponseWriter, r *http.Request) {
+func (i *FacebookIDP) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -319,7 +320,7 @@ func (i *FacebookIdP) token(w http.ResponseWriter, r *http.Request) {
 
 // debugToken enforces the Confused Deputy defense: the app token and its
 // appsecret_proof must be the ones this app can produce.
-func (i *FacebookIdP) debugToken(w http.ResponseWriter, r *http.Request) {
+func (i *FacebookIDP) debugToken(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -343,7 +344,7 @@ func (i *FacebookIdP) debugToken(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-func (i *FacebookIdP) me(w http.ResponseWriter, r *http.Request) {
+func (i *FacebookIDP) me(w http.ResponseWriter, r *http.Request) {
 	token := bearerToken(r)
 	if token == "" || token != i.userToken() {
 		writeOAuthError(w, "invalid_token")
@@ -369,10 +370,10 @@ func (i *FacebookIdP) me(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (i *FacebookIdP) userToken() string { return "fb-idp-user-token-" + i.UserID }
+func (i *FacebookIDP) userToken() string { return "fb-idp-user-token-" + i.UserID }
 
-// DiscordIdP emulates the Discord authorize, token, and /users/@me surface.
-type DiscordIdP struct {
+// DiscordIDP emulates the Discord authorize, token, and /users/@me surface.
+type DiscordIDP struct {
 	Server *httptest.Server
 
 	ClientID     string
@@ -386,11 +387,11 @@ type DiscordIdP struct {
 	codes *authorizeCodes
 }
 
-// NewDiscordIdP starts a Discord-shaped IdP with a verified email profile.
+// NewDiscordIDP starts a Discord-shaped IdP with a verified email profile.
 // redirectURI is the callback the provider has on file; it defaults to
 // DefaultRedirectURI when omitted.
-func NewDiscordIdP(redirectURI ...string) *DiscordIdP {
-	idp := &DiscordIdP{
+func NewDiscordIDP(redirectURI ...string) *DiscordIDP {
+	idp := &DiscordIDP{
 		ClientID:     "discord-idp-client-id",
 		ClientSecret: "discord-idp-client-secret",
 		UserID:       "803511102246789120",
@@ -416,11 +417,11 @@ func NewDiscordIdP(redirectURI ...string) *DiscordIdP {
 }
 
 // Close shuts the IdP down.
-func (i *DiscordIdP) Close() { i.Server.Close() }
+func (i *DiscordIDP) Close() { i.Server.Close() }
 
-func (i *DiscordIdP) accessToken() string { return "discord-idp-access-token" }
+func (i *DiscordIDP) accessToken() string { return "discord-idp-access-token" }
 
-func (i *DiscordIdP) token(w http.ResponseWriter, r *http.Request) {
+func (i *DiscordIDP) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -444,7 +445,7 @@ func (i *DiscordIdP) token(w http.ResponseWriter, r *http.Request) {
 	}, ac))
 }
 
-func (i *DiscordIdP) me(w http.ResponseWriter, r *http.Request) {
+func (i *DiscordIDP) me(w http.ResponseWriter, r *http.Request) {
 	if bearerToken(r) != i.accessToken() {
 		writeOAuthError(w, "invalid_token")
 		return

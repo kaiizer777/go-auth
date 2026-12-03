@@ -98,12 +98,12 @@ func TestMigrations_Lifecycle(t *testing.T) {
 	}()
 
 	// Up may return ErrNoChange if already applied
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Up() failed: %v", err)
 	}
 
 	// 3. Up idempotency: running Up again must return ErrNoChange
-	if err := m.Up(); err != migrate.ErrNoChange {
+	if err := m.Up(); !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("expected ErrNoChange on re-running Up, got: %v", err)
 	}
 
@@ -176,7 +176,7 @@ func TestMigrations_Claim000014IsDDLOnly(t *testing.T) {
 		_, _ = m.Close()
 		_ = migrateDB.Close()
 	}()
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Up() failed: %v", err)
 	}
 	_, _ = migrateDB.Exec("TRUNCATE TABLE sessions, verification_tokens, password_reset_tokens, oauth_accounts, totp_secrets, totp_used_codes, two_factor_tokens, claimed_emails, users CASCADE")
@@ -252,7 +252,7 @@ func TestMigrations_DownRefusedOnSeededDB(t *testing.T) {
 		_ = sqlDB.Close()
 	}()
 
-	if err := m.Migrate(7); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(7); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(7) failed: %v", err)
 	}
 
@@ -324,7 +324,7 @@ func TestMigrations_DownRefusedOnSeededDB(t *testing.T) {
 	if users != 1 {
 		t.Fatalf("users = %d after down; want 1 (down drops only oauth_accounts)", users)
 	}
-	if err := m2.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m2.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("re-applying m2.Up() failed: %v", err)
 	}
 	if _, err := sqlDB2.Exec(`DELETE FROM users WHERE email = 'down-rollback@example.com'`); err != nil {
@@ -363,7 +363,7 @@ func TestMigration000008_UpAndDown(t *testing.T) {
 
 	// Pin to 000008: head is 000009, so a bare Up() would leave the totp-down
 	// assertion stepping down the wrong migration.
-	if err := m.Migrate(8); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(8); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(8) failed: %v", err)
 	}
 
@@ -432,7 +432,7 @@ func TestMigration000008_UpAndDown(t *testing.T) {
 	}
 
 	// 5. Restore Up
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring 000008 up failed: %v", err)
 	}
 }
@@ -464,7 +464,7 @@ func TestMigration000008_DownRefusedOnSeededDB(t *testing.T) {
 		_ = sqlDB.Close()
 	}()
 
-	if err := m.Migrate(8); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(8); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(8) failed: %v", err)
 	}
 
@@ -535,7 +535,7 @@ func TestMigration000009_UpAndDown(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	if err := m.Migrate(8); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(8); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(8) failed: %v", err)
 	}
 
@@ -632,7 +632,7 @@ func TestMigration000009_UpAndDown(t *testing.T) {
 	if _, err := sqlDB.Exec(`DELETE FROM users WHERE email LIKE 'legacy-%@example.com'`); err != nil {
 		t.Fatalf("failed to remove seed users: %v", err)
 	}
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring head failed: %v", err)
 	}
 }
@@ -664,7 +664,7 @@ func TestMigration000010_UpAndDown(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	if err := m.Migrate(9); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(9); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(9) failed: %v", err)
 	}
 
@@ -722,7 +722,7 @@ func TestMigration000010_UpAndDown(t *testing.T) {
 		t.Fatalf("failed to cleanup user: %v", err)
 	}
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring head failed: %v", err)
 	}
 }
@@ -756,7 +756,7 @@ func TestMigration000011_TenantQualifiesIdentityKey(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	if err := m.Migrate(10); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(10); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(10) failed: %v", err)
 	}
 	if !postgresIndexExists(t, sqlDB, "uq_oauth_accounts_provider_uid") {
@@ -818,7 +818,7 @@ func TestMigration000011_TenantQualifiesIdentityKey(t *testing.T) {
 	}
 
 	_, _ = sqlDB.Exec(`DELETE FROM users WHERE id = $1`, userID)
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring head failed: %v", err)
 	}
 }
@@ -852,7 +852,7 @@ func TestMigration000012_UpAndDown(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	if err := m.Migrate(11); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(11); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(11) failed: %v", err)
 	}
 	requireNoOAuthTokenColumns(t, sqlDB)
@@ -928,7 +928,7 @@ func TestMigration000012_UpAndDown(t *testing.T) {
 		t.Fatalf("re-added columns = (%q, %q, %q); want the empty backfill", reUpAccess, reUpFingerprint, reUpScope)
 	}
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring head failed: %v", err)
 	}
 }
@@ -1051,7 +1051,7 @@ func TestMigration000013_UpAndDown(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 
-	if err := m.Migrate(12); err != nil && err != migrate.ErrNoChange {
+	if err := m.Migrate(12); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("m.Migrate(12) failed: %v", err)
 	}
 
@@ -1132,7 +1132,7 @@ func TestMigration000013_UpAndDown(t *testing.T) {
 	}
 	requireHint(t, "")
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("restoring head failed: %v", err)
 	}
 }
