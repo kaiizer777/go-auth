@@ -38,7 +38,10 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
 
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
 	k1 := testRewrapKeyBase64(0x11)
 	k2 := testRewrapKeyBase64(0x22)
 

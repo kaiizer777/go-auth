@@ -744,31 +744,43 @@ func TestMongoConnect_ZeroConnectTimeout(t *testing.T) {
 }
 
 func TestMongoStore_NilClientOperations(t *testing.T) {
-	store := New(nil, nil, false)
+	opts := options.Client().ApplyURI("mongodb://127.0.0.1:27017")
+	client, err := mongo.Connect(opts)
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	defer func() { _ = client.Disconnect(context.Background()) }()
+	dbInst := client.Database("test_db")
 
-	if err := store.Ping(context.Background()); !errors.Is(err, autherr.ErrDatabaseUnsupported) {
-		t.Errorf("Ping() on nil client: expected ErrDatabaseUnsupported, got %v", err)
+	tests := []struct {
+		name     string
+		client   *mongo.Client
+		database *mongo.Database
+	}{
+		{name: "nil client and database", client: nil, database: nil},
+		{name: "nil client", client: nil, database: dbInst},
+		{name: "nil database", client: client, database: nil},
 	}
 
-	if err := store.Close(); err != nil {
-		t.Errorf("Close() on nil client: expected nil, got %v", err)
-	}
-
-	err := store.Transaction(context.Background(), func(txStore db.Store) error {
-		return nil
-	})
-	if !errors.Is(err, autherr.ErrTransactionUnsupported) {
-		t.Errorf("Transaction() on nil client: expected ErrTransactionUnsupported, got %v", err)
-	}
-
-	if store.Users() == nil || store.Sessions() == nil || store.VerificationTokens() == nil ||
-		store.PasswordResetTokens() == nil || store.OAuthAccounts() == nil || store.Totp() == nil {
-		t.Errorf("expected non-nil sub-stores on MongoStore")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := New(tc.client, tc.database, false)
+			if store != nil {
+				t.Fatalf("expected nil store, got %v", store)
+			}
+			if !errors.Is(err, autherr.ErrInvalidConfig) {
+				t.Fatalf("expected ErrInvalidConfig, got %v", err)
+			}
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+				t.Fatalf("expected *autherr.Error with CodeInvalidConfig, got %v", err)
+			}
+		})
 	}
 }
 
 func TestMongoStore_ResolveCtx_DynamicBinding(t *testing.T) {
-	store := New(nil, nil, false)
+	store := &MongoStore{}
 	ctx := context.Background()
 
 	// Base store without session returns caller's context unchanged
@@ -796,7 +808,10 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	defer func() { _ = client.Disconnect(context.Background()) }()
 
 	dbInst := client.Database("test_db")
-	store := New(client, dbInst, true)
+	store, err := New(client, dbInst, true)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
 
 	if store.Client() != client || store.Database() != dbInst {
 		t.Fatal("Client() or Database() mismatch")
@@ -918,8 +933,6 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	_, err = store.Totp().GetSecretByUserIDForUpdate(ctx, uid)
 	assertCanceled("Totp.GetSecretByUserIDForUpdate", err)
 	assertCanceled("Totp.EnableSecret", store.Totp().EnableSecret(ctx, sec.ID, []byte("[]")))
-	assertCanceled("Totp.UpdateBackupCodes", store.Totp().UpdateBackupCodes(ctx, uid, []string{"1"}))
-	assertCanceled("Totp.UpdateBackupCodesJSON", store.Totp().UpdateBackupCodesJSON(ctx, sec.ID, []byte("[]")))
 	_, err = store.Totp().UpdateBackupCodesCAS(ctx, uid, []string{"1"}, []string{"2"})
 	assertCanceled("Totp.UpdateBackupCodesCAS", err)
 	assertCanceled("Totp.DeleteSecret", store.Totp().DeleteSecret(ctx, uid))

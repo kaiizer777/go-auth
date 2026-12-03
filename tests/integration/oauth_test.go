@@ -93,7 +93,10 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
 	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)

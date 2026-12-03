@@ -18,7 +18,11 @@ import (
 func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
@@ -79,7 +83,11 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
@@ -123,7 +131,11 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}

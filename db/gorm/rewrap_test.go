@@ -173,7 +173,10 @@ func TestAutoMigrate_DefaultModels(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	store := New(database)
+	store, err := New(database)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	u := &db.User{Email: "am@example.com", PasswordHash: "h", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := store.Users().Create(ctx, u); err != nil {
 		t.Fatalf("Users.Create after AutoMigrate: %v", err)

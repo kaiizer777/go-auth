@@ -57,17 +57,17 @@ func setupTestDB(t *testing.T) (*gormdriver.DB, db.Store) {
 		t.Fatalf("failed to add totp_secrets.secret_kid: %v", err)
 	}
 
-	store := New(database)
-	if store == nil {
-		t.Fatalf("New returned nil store")
+	store, err := New(database)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
 	}
 
 	return database, store
 }
 
 func TestStore_ConstructorsAndAccessors(t *testing.T) {
-	if s := New(nil); s != nil {
-		t.Fatalf("expected New(nil) to return nil, got %v", s)
+	if s, err := New(nil); s != nil || !errors.Is(err, autherr.ErrInvalidConfig) {
+		t.Fatalf("expected New(nil) to return (nil, ErrInvalidConfig), got (%v, %v)", s, err)
 	}
 
 	database, store := setupTestDB(t)
@@ -91,7 +91,8 @@ func TestStore_ConstructorsAndAccessors(t *testing.T) {
 		t.Fatal("Totp() is nil")
 	}
 
-	gs, ok := store.(*gormStore)
+	var s db.Store = store
+	gs, ok := s.(*GormStore)
 	if !ok || gs.DB() != database {
 		t.Fatal("DB() did not return underlying database")
 	}
@@ -1488,22 +1489,8 @@ func TestTotpStore_AllMethods(t *testing.T) {
 		t.Fatalf("GetSecretByUserIDForUpdate failed: %v", err)
 	}
 
-	// 7. UpdateBackupCodes
-	if err := totp.UpdateBackupCodes(ctx, userID, []string{"bc1", "bc2"}); err != nil {
-		t.Fatalf("UpdateBackupCodes failed: %v", err)
-	}
-
-	// 8. UpdateBackupCodesJSON
-	if err := totp.UpdateBackupCodesJSON(ctx, secret.ID, []byte(`["raw1"]`)); err != nil {
-		t.Fatalf("UpdateBackupCodesJSON failed: %v", err)
-	}
-	// Missing secret returns ErrTOTPNotEnrolled
-	if err := totp.UpdateBackupCodesJSON(ctx, uuid.New(), []byte(`["raw1"]`)); !errors.Is(err, autherr.ErrTOTPNotEnrolled) {
-		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
-	}
-
-	// 8b. UpdateBackupCodesCAS
-	casSuccess, err := totp.UpdateBackupCodesCAS(ctx, userID, []string{"raw1"}, []string{"raw2"})
+	// 7. UpdateBackupCodesCAS
+	casSuccess, err := totp.UpdateBackupCodesCAS(ctx, userID, []string{"code3", "code4"}, []string{"raw2"})
 	if err != nil || !casSuccess {
 		t.Fatalf("UpdateBackupCodesCAS expected success, got %v, err=%v", casSuccess, err)
 	}
@@ -2004,29 +1991,74 @@ func TestUserStore_DeleteReleasesEveryClaim(t *testing.T) {
 
 // lockingUserStore records whether the owner row was read with the row lock.
 type lockingUserStore struct {
-	db.UserStore
+	inner  db.UserStore
 	locked *bool
+}
+
+var _ db.UserStore = (*lockingUserStore)(nil)
+
+func (s *lockingUserStore) Create(ctx context.Context, user *db.User) error {
+	return s.inner.Create(ctx, user)
+}
+
+func (s *lockingUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.inner.GetByID(ctx, id)
 }
 
 func (s *lockingUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.locked = true
-	return s.UserStore.GetByIDForUpdate(ctx, id)
+	return s.inner.GetByIDForUpdate(ctx, id)
+}
+
+func (s *lockingUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return s.inner.GetByEmail(ctx, email)
+}
+
+func (s *lockingUserStore) Update(ctx context.Context, user *db.User) error {
+	return s.inner.Update(ctx, user)
+}
+
+func (s *lockingUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	return s.inner.UpdatePassword(ctx, id, passwordHash)
+}
+
+func (s *lockingUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return s.inner.IncrementCredentialVersion(ctx, userID)
+}
+
+func (s *lockingUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return s.inner.SetEmailVerified(ctx, id, verified)
+}
+
+func (s *lockingUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.inner.Delete(ctx, id)
 }
 
 // lockingStore propagates the recorder through Transaction, so a release that runs
 // inside a transaction still reports which read it used.
 type lockingStore struct {
-	db.Store
+	inner  db.Store
 	locked *bool
 }
 
+var _ db.Store = (*lockingStore)(nil)
+
 func (s *lockingStore) Users() db.UserStore {
-	return &lockingUserStore{UserStore: s.Store.Users(), locked: s.locked}
+	return &lockingUserStore{inner: s.inner.Users(), locked: s.locked}
 }
 
+func (s *lockingStore) Sessions() db.SessionStore                       { return s.inner.Sessions() }
+func (s *lockingStore) VerificationTokens() db.VerificationTokenStore   { return s.inner.VerificationTokens() }
+func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.inner.PasswordResetTokens() }
+func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore             { return s.inner.OAuthAccounts() }
+func (s *lockingStore) Totp() db.TotpStore                              { return s.inner.Totp() }
+func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore             { return s.inner.ClaimedEmails() }
+func (s *lockingStore) Ping(ctx context.Context) error                  { return s.inner.Ping(ctx) }
+func (s *lockingStore) Close() error                                    { return s.inner.Close() }
+
 func (s *lockingStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
-	return s.Store.Transaction(ctx, func(tx db.Store) error {
-		return fn(&lockingStore{Store: tx, locked: s.locked})
+	return s.inner.Transaction(ctx, func(tx db.Store) error {
+		return fn(&lockingStore{inner: tx, locked: s.locked})
 	})
 }
 
@@ -2047,7 +2079,7 @@ func TestReleaseLinkClaimLocksTheOwnerRow(t *testing.T) {
 	}
 
 	locked := false
-	wrapped := &lockingStore{Store: store, locked: &locked}
+	wrapped := &lockingStore{inner: store, locked: &locked}
 	if err := wrapped.Transaction(ctx, func(tx db.Store) error {
 		if derr := tx.OAuthAccounts().Delete(ctx, link.ID); derr != nil {
 			return derr

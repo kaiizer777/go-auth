@@ -137,7 +137,11 @@ func setupTotpSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goa
 		fn(&cfg)
 	}
 
-	app, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}

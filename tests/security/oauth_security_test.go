@@ -96,7 +96,10 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
 	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
@@ -352,7 +355,11 @@ func TestOAuthSecurity_OAuthOnlyLoginDummyHashCost(t *testing.T) {
 
 func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email, pass string) db.User {
 	t.Helper()
-	authSvc, err := auth.NewWithStore(cfg, gormstore.New(database), cfg.EmailHooks)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -445,7 +452,10 @@ func TestOAuthSecurity_StateRejected(t *testing.T) {
 		database, cfg := secServiceDB(t)
 		stub := oauthmock.New("google", "sub-x", "x@example.com", true)
 		defer stub.Close()
-		store := gormstore.New(database)
+		store, err := gormstore.New(database)
+		if err != nil {
+			t.Fatalf("gormstore.New: %v", err)
+		}
 		sessSvc, err := session.NewServiceWithStore(store, &cfg)
 		if err != nil {
 			t.Fatalf("session.NewServiceWithStore: %v", err)

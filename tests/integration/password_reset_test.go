@@ -20,7 +20,11 @@ import (
 func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
@@ -153,7 +157,11 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
@@ -219,7 +227,11 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 	database, cfg := setupDB(t)
 
-	authInst, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}

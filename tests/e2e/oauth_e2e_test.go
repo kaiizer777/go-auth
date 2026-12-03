@@ -64,7 +64,10 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 		fn(&cfg)
 	}
 
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed: %v", err)
+	}
 	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore failed: %v", err)
@@ -781,7 +784,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			Update("token_expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
 			t.Fatalf("expire x link: %v", err)
 		}
-		store := gormstore.New(dbConn)
+		store, err := gormstore.New(dbConn)
+		if err != nil {
+			t.Fatalf("gormstore.New: %v", err)
+		}
 		sessSvc, err := session.NewServiceWithStore(store, &cfg)
 		if err != nil {
 			t.Fatalf("session.NewServiceWithStore: %v", err)
@@ -1040,7 +1046,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 7: hard delete cascade deletes oauth_accounts", func(t *testing.T) {
 		_, dbConn, _, _ := setupOAuthE2EStack(t)
 		ctx := context.Background()
-		store := gormstore.New(dbConn)
+		store, err := gormstore.New(dbConn)
+		if err != nil {
+			t.Fatalf("gormstore.New: %v", err)
+		}
 
 		u := db.User{
 			ID:            uuid.New(),
@@ -1481,7 +1490,11 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		// Once password signup claims the address, the unverified link is deleted.
-		authSvc, err := auth.NewWithStore(cfg, gormstore.New(dbConn), cfg.EmailHooks)
+		store, err := gormstore.New(dbConn)
+		if err != nil {
+			t.Fatalf("gormstore.New: %v", err)
+		}
+		authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}

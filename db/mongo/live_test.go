@@ -805,7 +805,10 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 		_ = client.Disconnect(context.Background())
 	})
 	ctx := context.Background()
-	store := New(client, database, false)
+	store, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
 	oauth := store.OAuthAccounts()
 	links := database.Collection("oauth_accounts")
 

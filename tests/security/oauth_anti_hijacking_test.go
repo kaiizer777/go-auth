@@ -76,7 +76,11 @@ func setupAntiHijackingDB(t *testing.T) (*gorm.DB, db.Store) {
 	if err := database.Exec(ddl).Error; err != nil {
 		t.Fatalf("schema error: %v", err)
 	}
-	return database, gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	return database, store
 }
 
 func TestSecurity_PreHijackingUnverifiedClaimTakeover(t *testing.T) {

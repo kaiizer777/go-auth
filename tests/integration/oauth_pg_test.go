@@ -44,7 +44,10 @@ func pgSetupOAuth(t *testing.T, mocks map[string]*oauthmock.Mock) (http.Handler,
 	cfg.OAuth.TokenKEK = testTokenKEK
 	cfg.SessionCookieSecure = false
 	cfg.DisableAsyncEmailDispatch = true
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
 	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
