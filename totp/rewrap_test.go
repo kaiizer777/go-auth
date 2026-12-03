@@ -473,6 +473,19 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 	}
 }
 
+func TestRewrapSecrets_NilStoreReturnsError(t *testing.T) {
+	t.Parallel()
+
+	rewritten, err := RewrapSecrets(context.Background(), nil, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+		t.Fatalf("err = %v, want CodeDatabaseError", err)
+	}
+	if rewritten != 0 {
+		t.Fatalf("rewritten = %d, want 0", rewritten)
+	}
+}
+
 // cancelAfterWriteStore cancels the sweep context after a successful CAS write,
 // which is how the resume test interrupts a run between two committed rows.
 type cancelAfterWriteStore struct {
