@@ -10,6 +10,7 @@ import (
 // Code represents a machine-readable error classification.
 type Code string
 
+// Machine-readable error codes returned by go-auth.
 const (
 	CodeInvalidConfig       Code = "INVALID_CONFIG"
 	CodeDatabaseError       Code = "DATABASE_ERROR"
@@ -19,12 +20,12 @@ const (
 	CodeNotFound            Code = "NOT_FOUND"
 	CodeMethodNotAllowed    Code = "METHOD_NOT_ALLOWED"
 
-	// Phase 2: email hook dispatch (log correlation only)
+	// Email hook dispatch codes (log correlation only).
 	CodeEmailHookNil         Code = "EMAIL_HOOK_NIL"
 	CodeEmailDispatchFailed  Code = "EMAIL_DISPATCH_FAILED"
 	CodeEmailDispatchTimeout Code = "EMAIL_DISPATCH_TIMEOUT"
 
-	// Phase 3 Core Auth error codes
+	// Core authentication error codes.
 	CodeInvalidCredentials Code = "INVALID_CREDENTIALS" // #nosec G101 -- error code constant, not a credential
 	CodeUnauthenticated    Code = "UNAUTHENTICATED"
 	CodeEmailNotVerified   Code = "EMAIL_NOT_VERIFIED"
@@ -40,11 +41,11 @@ const (
 	CodeEmailAlreadyExists Code = "EMAIL_ALREADY_EXISTS"
 	CodeUserNotFound       Code = "USER_NOT_FOUND"
 
-	// Multi-Factor Authentication (MFA) error codes
+	// Multi-Factor Authentication (MFA) error codes.
 	CodeMFARequired    Code = "MFA_REQUIRED"
 	CodeMFAInvalidCode Code = "MFA_INVALID_CODE"
 
-	// OAuth2 and OIDC error codes
+	// OAuth2 and OIDC error codes.
 	CodeOAuthStateInvalid         Code = "OAUTH_STATE_INVALID"
 	CodeOAuthCallbackFailed       Code = "OAUTH_CALLBACK_FAILED"
 	CodeOAuthProviderError        Code = "OAUTH_PROVIDER_ERROR"
@@ -60,24 +61,24 @@ const (
 	CodeOAuthIDTokenInvalid       Code = "OAUTH_ID_TOKEN_INVALID"
 	CodeOAuthTenantInvalid        Code = "OAUTH_TENANT_INVALID"
 
-	// OAuth token refresh error codes
+	// OAuth token refresh error codes.
 	CodeOAuthTokenDecryptionFailed Code = "OAUTH_TOKEN_DECRYPTION_FAILED"
 	CodeOAuthReauthRequired        Code = "OAUTH_REAUTH_REQUIRED"
 	CodeOAuthRefreshUnsupported    Code = "OAUTH_REFRESH_UNSUPPORTED"
 
-	// Phase 4 Session errors
+	// Session error codes.
 	CodeSessionNotFound Code = "SESSION_NOT_FOUND" // 401
 	CodeSessionExpired  Code = "SESSION_EXPIRED"   // 401
 	CodeSessionInvalid  Code = "SESSION_INVALID"   // 401
 
-	// Phase 4 CSRF errors
+	// CSRF error codes.
 	CodeCSRFTokenMissing Code = "CSRF_TOKEN_MISSING" // 403
 	CodeCSRFTokenInvalid Code = "CSRF_TOKEN_INVALID" // 403
 
-	// Phase 4 Rate limiting
+	// Rate limiting error codes.
 	CodeRateLimitExceeded Code = "RATE_LIMIT_EXCEEDED" // 429
 
-	// Phase 7 Multi-Factor Authentication (TOTP 2FA)
+	// Multi-Factor Authentication (TOTP 2FA) error codes.
 	CodeTOTPNotEnrolled              Code = "TOTP_NOT_ENROLLED"                // 400
 	CodeTOTPAlreadyEnabled           Code = "TOTP_ALREADY_ENABLED"             // 409
 	CodeTOTPCodeInvalid              Code = "TOTP_CODE_INVALID"                // 400
@@ -88,12 +89,12 @@ const (
 	CodeTwoFactorMaxAttemptsExceeded Code = "TWO_FACTOR_MAX_ATTEMPTS_EXCEEDED" // 429
 	CodeTOTPRateLimitExceeded        Code = "TOTP_RATE_LIMIT_EXCEEDED"         // 429
 
-	// Phase 8 Multi-Database Storage Abstraction
+	// Multi-Database Storage Abstraction error codes.
 	CodeDatabaseUnsupported    Code = "DATABASE_UNSUPPORTED"    // 400
 	CodeTransactionUnsupported Code = "TRANSACTION_UNSUPPORTED" // 501
 	CodeDatabaseAdapterFailed  Code = "DATABASE_ADAPTER_FAILED" // 500
 
-	// Casing aliases
+	// Casing aliases for TOTP error codes.
 	CodeTotpNotEnrolled       = CodeTOTPNotEnrolled
 	CodeTotpAlreadyEnabled    = CodeTOTPAlreadyEnabled
 	CodeTotpCodeInvalid       = CodeTOTPCodeInvalid
@@ -102,39 +103,39 @@ const (
 	CodeTotpRateLimitExceeded = CodeTOTPRateLimitExceeded
 
 	// Deprecated: Use CodeInvalidConfig instead.
-	INVALID_CONFIG = CodeInvalidConfig
+	INVALID_CONFIG = CodeInvalidConfig //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeDatabaseError instead.
-	DATABASE_ERROR = CodeDatabaseError
+	DATABASE_ERROR = CodeDatabaseError //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeDatabaseUnavailable instead.
-	DATABASE_UNAVAILABLE = CodeDatabaseUnavailable
+	DATABASE_UNAVAILABLE = CodeDatabaseUnavailable //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeMigrationFailed instead.
-	MIGRATION_FAILED = CodeMigrationFailed
+	MIGRATION_FAILED = CodeMigrationFailed //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeInternalError instead.
-	INTERNAL_ERROR = CodeInternalError
+	INTERNAL_ERROR = CodeInternalError //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeNotFound instead.
-	NOT_FOUND = CodeNotFound
+	NOT_FOUND = CodeNotFound //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeMethodNotAllowed instead.
-	METHOD_NOT_ALLOWED = CodeMethodNotAllowed
+	METHOD_NOT_ALLOWED = CodeMethodNotAllowed //nolint:revive // deprecated public API alias preserved for backward compatibility
 
 	// Deprecated: Use CodeEmailHookNil instead.
-	EMAIL_HOOK_NIL = CodeEmailHookNil
+	EMAIL_HOOK_NIL = CodeEmailHookNil //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeEmailDispatchFailed instead.
-	EMAIL_DISPATCH_FAILED = CodeEmailDispatchFailed
+	EMAIL_DISPATCH_FAILED = CodeEmailDispatchFailed //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeEmailDispatchTimeout instead.
-	EMAIL_DISPATCH_TIMEOUT = CodeEmailDispatchTimeout
+	EMAIL_DISPATCH_TIMEOUT = CodeEmailDispatchTimeout //nolint:revive // deprecated public API alias preserved for backward compatibility
 
 	// Deprecated: Use CodeSessionNotFound instead.
-	SESSION_NOT_FOUND = CodeSessionNotFound
+	SESSION_NOT_FOUND = CodeSessionNotFound //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeSessionExpired instead.
-	SESSION_EXPIRED = CodeSessionExpired
+	SESSION_EXPIRED = CodeSessionExpired //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeSessionInvalid instead.
-	SESSION_INVALID = CodeSessionInvalid
+	SESSION_INVALID = CodeSessionInvalid //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeCSRFTokenMissing instead.
-	CSRF_TOKEN_MISSING = CodeCSRFTokenMissing
+	CSRF_TOKEN_MISSING = CodeCSRFTokenMissing //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeCSRFTokenInvalid instead.
-	CSRF_TOKEN_INVALID = CodeCSRFTokenInvalid
+	CSRF_TOKEN_INVALID = CodeCSRFTokenInvalid //nolint:revive // deprecated public API alias preserved for backward compatibility
 	// Deprecated: Use CodeRateLimitExceeded instead.
-	RATE_LIMIT_EXCEEDED = CodeRateLimitExceeded
+	RATE_LIMIT_EXCEEDED = CodeRateLimitExceeded //nolint:revive // deprecated public API alias preserved for backward compatibility
 )
 
 // HTTPStatus maps error codes deterministically to HTTP response status codes.

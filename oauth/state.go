@@ -18,7 +18,7 @@ import (
 )
 
 // OAuthStatePayload bundles the state token with the PKCE verifier for callback validation.
-type OAuthStatePayload struct {
+type OAuthStatePayload struct { //nolint:revive // exported public API type; renaming would break callers
 	Token        string    `json:"t"`
 	ProviderID   string    `json:"p"`
 	CodeVerifier string    `json:"v"`

@@ -33,32 +33,32 @@ type Limiter struct {
 }
 
 // NewLimiter creates a Limiter with the given window duration and attempt cap.
-// If duration <= 0, it defaults to 1 minute; if max <= 0, it defaults to 1.
-func NewLimiter(duration time.Duration, max int) *Limiter {
+// If duration <= 0, it defaults to 1 minute; if maxAttempts <= 0, it defaults to 1.
+func NewLimiter(duration time.Duration, maxAttempts int) *Limiter {
 	if duration <= 0 {
 		duration = time.Minute
 	}
-	if max <= 0 {
-		max = 1
+	if maxAttempts <= 0 {
+		maxAttempts = 1
 	}
 	return &Limiter{
 		windows:    make(map[string]*windowEntry),
 		duration:   duration,
-		max:        max,
+		max:        maxAttempts,
 		maxEntries: defaultMaxEntries,
 		stopCh:     make(chan struct{}),
 	}
 }
 
 // SetMaxEntries overrides the maximum allowed entries in the limiter window map.
-// If max <= 0, defaultMaxEntries is used.
-func (l *Limiter) SetMaxEntries(max int) {
+// If maxEntries <= 0, defaultMaxEntries is used.
+func (l *Limiter) SetMaxEntries(maxEntries int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if max <= 0 {
-		max = defaultMaxEntries
+	if maxEntries <= 0 {
+		maxEntries = defaultMaxEntries
 	}
-	l.maxEntries = max
+	l.maxEntries = maxEntries
 }
 
 // Key builds the composite IP and account rate limit key.

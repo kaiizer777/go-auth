@@ -17,7 +17,7 @@ import (
 )
 
 // randReader is the CSPRNG entropy source for CSRF token generation, package-scoped for unit test injection.
-var randReader io.Reader = rand.Reader
+var randReader = rand.Reader
 
 var safeMethods = map[string]bool{
 	http.MethodGet:     true,

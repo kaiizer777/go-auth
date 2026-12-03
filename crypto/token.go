@@ -10,7 +10,7 @@ import (
 )
 
 // randReader is the CSPRNG entropy source, package-scoped to allow mock injection during unit tests.
-var randReader io.Reader = rand.Reader
+var randReader = rand.Reader
 
 // Predefined sentinel errors for token operations.
 var (

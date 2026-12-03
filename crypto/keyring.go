@@ -45,11 +45,11 @@ type Keyring struct {
 	byID    map[string]int
 }
 
-// String and GoString redact the whole ring. Without them a caller formatting
-// the exported value would get the unexported entries field rendered by fmt,
-// which prints key bytes in decimal because fmt cannot call methods through an
-// unexported field.
-func (Keyring) String() string   { return redactedMarker }
+// String redacts the whole ring. Without it, formatting an exported value
+// would print key bytes in decimal via the unexported entries field.
+func (Keyring) String() string { return redactedMarker }
+
+// GoString redacts the keyring when formatted with %#v.
 func (Keyring) GoString() string { return "crypto.Keyring{" + redactedMarker + "}" }
 
 // Format is what actually holds: fmt consults a Formatter for every verb, so

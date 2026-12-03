@@ -332,7 +332,7 @@ func TestSentinels(t *testing.T) {
 
 func TestWrap(t *testing.T) {
 	t.Run("nil cause returns true nil interface", func(t *testing.T) {
-		var err error = Wrap(nil, CodeDatabaseError, "wrapped")
+		err := Wrap(nil, CodeDatabaseError, "wrapped")
 		if err != nil {
 			t.Fatalf("expected nil interface, got non-nil: %v", err)
 		}
