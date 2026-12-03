@@ -54,6 +54,7 @@ func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("login: expected 200, got %d: %v", resp.StatusCode, body)
 	}
@@ -82,6 +83,7 @@ func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 	}
 
 	sessResp, sessBody := getJSON(t, client, server.URL+"/auth/session")
+	_ = sessResp.Body.Close()
 	if sessResp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /auth/session: expected 200, got %d: %v", sessResp.StatusCode, sessBody)
 	}
@@ -119,6 +121,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = loginResp.Body.Close()
 	if loginResp.StatusCode != http.StatusOK {
 		t.Fatalf("login: expected 200, got %d: %v", loginResp.StatusCode, loginBody)
 	}
@@ -136,6 +139,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 	}
 
 	logoutResp, logoutBody := postJSON(t, client, server.URL+"/auth/logout", nil)
+	_ = logoutResp.Body.Close()
 	if logoutResp.StatusCode != http.StatusOK {
 		t.Fatalf("logout: expected 200, got %d: %v", logoutResp.StatusCode, logoutBody)
 	}
@@ -165,6 +169,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 	}
 
 	replayResp, replayBody := replaySessionCookie(t, newJarlessClient(), server.URL, sid.Value)
+	_ = replayResp.Body.Close()
 	if replayResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("replay of logged-out session: expected 401, got %d: %v", replayResp.StatusCode, replayBody)
 	}
@@ -173,6 +178,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 	}
 
 	anonResp, anonBody := getJSON(t, newJarlessClient(), server.URL+"/auth/session")
+	_ = anonResp.Body.Close()
 	if anonResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("request without credentials: expected 401, got %d: %v", anonResp.StatusCode, anonBody)
 	}
@@ -208,6 +214,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = loginA.Body.Close()
 	if loginA.StatusCode != http.StatusOK {
 		t.Fatalf("login A: expected 200, got %d: %v", loginA.StatusCode, bodyA)
 	}
@@ -227,6 +234,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = loginB.Body.Close()
 	if loginB.StatusCode != http.StatusOK {
 		t.Fatalf("login B: expected 200, got %d: %v", loginB.StatusCode, bodyB)
 	}
@@ -251,6 +259,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	}
 
 	listResp, listBody := getJSON(t, clientA, server.URL+"/auth/sessions")
+	_ = listResp.Body.Close()
 	if listResp.StatusCode != http.StatusOK {
 		t.Fatalf("list sessions: expected 200, got %d: %v", listResp.StatusCode, listBody)
 	}
@@ -281,6 +290,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	}
 
 	logoutResp, logoutBody := postJSON(t, clientA, server.URL+"/auth/logout", nil)
+	_ = logoutResp.Body.Close()
 	if logoutResp.StatusCode != http.StatusOK {
 		t.Fatalf("logout A: expected 200, got %d: %v", logoutResp.StatusCode, logoutBody)
 	}
@@ -288,10 +298,13 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 		t.Fatalf("logout A did not clear the %q cookie", sessionCookieName)
 	}
 
-	if respA, bodyRespA := getJSON(t, clientA, server.URL+"/auth/session"); respA.StatusCode != http.StatusUnauthorized {
+	respA, bodyRespA := getJSON(t, clientA, server.URL+"/auth/session")
+	_ = respA.Body.Close()
+	if respA.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("device A after logout: expected 401, got %d: %v", respA.StatusCode, bodyRespA)
 	}
 	replayA, replayBodyA := replaySessionCookie(t, newJarlessClient(), server.URL, sidA.Value)
+	_ = replayA.Body.Close()
 	if replayA.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("replay of device A session: expected 401, got %d: %v", replayA.StatusCode, replayBodyA)
 	}
@@ -312,6 +325,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	}
 
 	revokeResp, revokeBody := deleteJSON(t, clientB, server.URL+"/auth/sessions", nil)
+	_ = revokeResp.Body.Close()
 	if revokeResp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke all: expected 200, got %d: %v", revokeResp.StatusCode, revokeBody)
 	}
@@ -327,6 +341,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	}
 
 	replayB, replayBodyB := replaySessionCookie(t, newJarlessClient(), server.URL, sidB.Value)
+	_ = replayB.Body.Close()
 	if replayB.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("replay of revoked session: expected 401, got %d: %v", replayB.StatusCode, replayBodyB)
 	}
@@ -347,6 +362,7 @@ func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 func currentSessionID(t *testing.T, client *http.Client, serverURL string) string {
 	t.Helper()
 	resp, body := getJSON(t, client, serverURL+"/auth/session")
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /auth/session: expected 200, got %d: %v", resp.StatusCode, body)
 	}

@@ -24,6 +24,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 		"password": password,
 	}
 	resp, body := postJSON(t, client, server.URL+"/auth/login", loginPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on login before registration, got %d", resp.StatusCode)
 	}
@@ -37,6 +38,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 		"password": password,
 	}
 	resp, body = postJSON(t, client, server.URL+"/auth/signup", signupPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on signup, got %d: %v", resp.StatusCode, body)
 	}
@@ -52,6 +54,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 
 	// 4. Attempt login before verification with RequireEmailVerification: true -> 403 EMAIL_NOT_VERIFIED
 	resp, body = postJSON(t, client, server.URL+"/auth/login", loginPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 before email verification, got %d", resp.StatusCode)
 	}
@@ -64,6 +67,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 		"token": verificationToken,
 	}
 	resp, body = postJSON(t, client, server.URL+"/auth/verify", verifyPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on email verification, got %d: %v", resp.StatusCode, body)
 	}
@@ -73,6 +77,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 
 	// 6. Verify single-use: replay verification token -> 400 INVALID_TOKEN or TOKEN_EXPIRED
 	resp, body = postJSON(t, client, server.URL+"/auth/verify", verifyPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 on token replay, got %d: %v", resp.StatusCode, body)
 	}
@@ -91,6 +96,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 
 	// 8. Attempt login after verification -> 200 OK with user_id
 	resp, body = postJSON(t, client, server.URL+"/auth/login", loginPayload)
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on login after verification, got %d: %v", resp.StatusCode, body)
 	}
@@ -111,6 +117,7 @@ func TestAuthLifecycle_VerificationAliasRoute(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on /api/auth/signup, got %d", resp.StatusCode)
 	}
@@ -121,6 +128,7 @@ func TestAuthLifecycle_VerificationAliasRoute(t *testing.T) {
 	resp, body := postJSON(t, client, server.URL+"/api/auth/verify-email", map[string]string{
 		"token": token,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on /api/auth/verify-email alias, got %d: %v", resp.StatusCode, body)
 	}
@@ -140,6 +148,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on first signup, got %d", resp.StatusCode)
 	}
@@ -151,6 +160,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 	respVerify, _ := postJSON(t, client, server.URL+"/auth/verify", map[string]string{
 		"token": verificationToken,
 	})
+	_ = respVerify.Body.Close()
 	if respVerify.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on verify, got %d", respVerify.StatusCode)
 	}
@@ -160,6 +170,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    email,
 		"password": "AttackerPassword-456!",
 	})
+	_ = respDup.Body.Close()
 	if respDup.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on duplicate signup, got %d", respDup.StatusCode)
 	}
@@ -172,6 +183,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    "ANTI-ENUMERATION@EXAMPLE.COM",
 		"password": "YetAnotherPassword!",
 	})
+	_ = respUpper.Body.Close()
 	if respUpper.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on uppercase duplicate signup, got %d", respUpper.StatusCode)
 	}
@@ -193,6 +205,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    email,
 		"password": password,
 	})
+	_ = respLogin.Body.Close()
 	if respLogin.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on correct login, got %d: %v", respLogin.StatusCode, bodyLogin)
 	}
@@ -205,6 +218,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    email,
 		"password": "WrongPassword-123!",
 	})
+	_ = respWrongPass.Body.Close()
 	if respWrongPass.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on wrong password, got %d", respWrongPass.StatusCode)
 	}
@@ -217,6 +231,7 @@ func TestAuthLifecycle_LoginAndAntiEnumeration(t *testing.T) {
 		"email":    "nonexistent-user@example.com",
 		"password": password,
 	})
+	_ = respUnknown.Body.Close()
 	if respUnknown.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on unknown user login, got %d", respUnknown.StatusCode)
 	}
@@ -286,6 +301,7 @@ func TestAuthLifecycle_InputValidationRejections(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp, body := postJSON(t, client, server.URL+tt.path, tt.payload)
+			_ = resp.Body.Close()
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("expected status %d, got %d: %v", tt.wantStatus, resp.StatusCode, body)
 			}

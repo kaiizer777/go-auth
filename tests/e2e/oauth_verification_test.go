@@ -91,6 +91,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 		if findCookie(resp, cfg.SessionCookieName) == nil {
 			t.Fatalf("unverified login %d set no session cookie", i)
 		}
+		_ = resp.Body.Close()
 	}
 
 	var user db.User
@@ -132,6 +133,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 	if code := responseErrorCode(t, resp); code != "OAUTH_EMAIL_UNVERIFIED" {
 		t.Fatalf("error code = %q; want OAUTH_EMAIL_UNVERIFIED", code)
 	}
+	_ = resp.Body.Close()
 
 	// The reset token is delivered to the mailbox, so consuming it proves the
 	// address: the account is claimed and email verified.
@@ -156,6 +158,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 	if code := responseErrorCode(t, resp); code != "OAUTH_EMAIL_UNVERIFIED" {
 		t.Fatalf("error code = %q; want OAUTH_EMAIL_UNVERIFIED", code)
 	}
+	_ = resp.Body.Close()
 
 	var claimed db.User
 	if err := database.Where("id = ?", user.ID).First(&claimed).Error; err != nil {
