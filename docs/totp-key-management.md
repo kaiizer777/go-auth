@@ -47,7 +47,7 @@ An unusable key surface fails fast at construction on both paths:
   ring (one that does not parse, or that collides with the reserved `legacy` kid)
   returns `ErrTOTPKeyringInvalid` (or `ErrTOTPEncryptionKeyInvalid` for an
   invalid hex key) before any service exists.
-- `totp.NewServiceWithStore` — or its `NewTotpServiceWithStore` alias — called
+- `totp.NewServiceWithStore` called
   directly with a `db.Store` and `config.TOTPConfig` validates both `store` and
   the crypto configuration synchronously and returns `(Service, error)`. A `nil`
   store returns `CodeDatabaseError`, and an empty or unusable `TOTPConfig` key

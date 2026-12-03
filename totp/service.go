@@ -59,11 +59,11 @@ type totpService struct {
 	logger  *slog.Logger
 }
 
-func isNilStore(store any) bool {
-	if store == nil {
+func isNilStore(v any) bool {
+	if v == nil {
 		return true
 	}
-	rv := reflect.ValueOf(store)
+	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
 		return rv.IsNil()
@@ -76,6 +76,9 @@ func isNilStore(store any) bool {
 func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
 	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+	}
+	if isNilStore(limiter) {
+		limiter = nil
 	}
 	if logger == nil {
 		logger = slog.Default()
