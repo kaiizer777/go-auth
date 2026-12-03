@@ -79,22 +79,29 @@ func (s *MongoStore) resolveCtx(ctx context.Context) context.Context {
 }
 
 // Users returns the user store.
-func (s *MongoStore) Users() db.UserStore                             { return s.users }
+func (s *MongoStore) Users() db.UserStore { return s.users }
+
 // Sessions returns the session store.
-func (s *MongoStore) Sessions() db.SessionStore                       { return s.sessions }
+func (s *MongoStore) Sessions() db.SessionStore { return s.sessions }
+
 // VerificationTokens returns the verification token store.
-func (s *MongoStore) VerificationTokens() db.VerificationTokenStore   { return s.verificationTokens }
+func (s *MongoStore) VerificationTokens() db.VerificationTokenStore { return s.verificationTokens }
+
 // PasswordResetTokens returns the password reset token store.
 func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+
 // OAuthAccounts returns the OAuth account store.
-func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore             { return s.oauthAccounts }
+func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
+
 // Totp returns the TOTP store.
-func (s *MongoStore) Totp() db.TotpStore                              { return s.totp }
+func (s *MongoStore) Totp() db.TotpStore { return s.totp }
+
 // ClaimedEmails returns the claimed email store.
-func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore             { return s.claimedEmails }
+func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
 
 // Client returns the underlying MongoDB client.
-func (s *MongoStore) Client() *mongo.Client     { return s.client }
+func (s *MongoStore) Client() *mongo.Client { return s.client }
+
 // Database returns the underlying MongoDB database.
 func (s *MongoStore) Database() *mongo.Database { return s.database }
 

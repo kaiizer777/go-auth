@@ -49,7 +49,7 @@ type Keyring struct {
 // would print key bytes in decimal via the unexported entries field.
 func (Keyring) String() string { return redactedMarker }
 
-// GoString redacts the keyring when formatted with %#v.
+// GoString returns a redacted Go-syntax representation when called directly.
 func (Keyring) GoString() string { return "crypto.Keyring{" + redactedMarker + "}" }
 
 // Format is what actually holds: fmt consults a Formatter for every verb, so
