@@ -2,6 +2,7 @@ package mongostore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -14,9 +15,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 func TestDocumentSerialization_RoundTrip(t *testing.T) {
@@ -541,52 +542,52 @@ func TestNormalizeMongoError(t *testing.T) {
 		{
 			name:    "email duplicate by index name",
 			err:     makeDupErr("E11000 duplicate key error collection: test.users index: uq_users_email dup key: { email: \"user@example.com\" }"),
-			wantErr: errors.ErrEmailAlreadyExists,
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "email duplicate by field name",
 			err:     makeDupErr("E11000 duplicate key error collection: test.users index: email_1 dup key: { email: \"user@example.com\" }"),
-			wantErr: errors.ErrEmailAlreadyExists,
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "totp used code duplicate",
 			err:     makeDupErr("E11000 duplicate key error collection: test.totp_used_codes index: uq_totp_used_codes_user_code dup key: { user_id: \"uid\", code_hash: BinData(0, ...) }"),
-			wantErr: errors.ErrTOTPCodeReplayed,
+			wantErr: autherr.ErrTOTPCodeReplayed,
 		},
 		{
 			name:    "totp secrets duplicate user",
 			err:     makeDupErr("E11000 duplicate key error collection: test.totp_secrets index: uq_totp_secrets_user_id dup key: { user_id: \"uid\" }"),
-			wantErr: errors.ErrTOTPAlreadyEnabled,
+			wantErr: autherr.ErrTOTPAlreadyEnabled,
 		},
 		{
 			name:    "oauth account duplicate provider uid",
 			err:     makeDupErr("E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_uid dup key: { provider_id: \"google\", provider_user_id: \"123\" }"),
-			wantErr: errors.ErrOAuthAccountAlreadyLinked,
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
 		},
 		{
 			name:    "oauth account duplicate with email in dup key maps to oauth account error",
 			err:     makeDupErr("E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_uid dup key: { provider_id: \"google\", email: \"user@example.com\" }"),
-			wantErr: errors.ErrOAuthAccountAlreadyLinked,
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
 		},
 		{
 			name:    "claim duplicate maps to claim sentinel",
 			err:     makeDupErr(`E11000 duplicate key error collection: test.claimed_emails index: _id_ dup key: { _id: "user@example.com" }`),
-			wantErr: errors.ErrEmailClaimed,
+			wantErr: autherr.ErrEmailClaimed,
 		},
 		{
 			name:    "users duplicate whose value contains the claim collection name stays an email duplicate",
 			err:     makeDupErr(`E11000 duplicate key error collection: test.users index: uq_users_email dup key: { email: "claimed_emails@example.com" }`),
-			wantErr: errors.ErrEmailAlreadyExists,
+			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
 			name:    "unmapped duplicate key error with email substring maps to ErrDuplicateKey",
 			err:     unmappedEmailErr,
-			wantErr: errors.ErrDuplicateKey,
+			wantErr: autherr.ErrDuplicateKey,
 		},
 		{
 			name:    "unmapped duplicate key error maps to ErrDuplicateKey",
 			err:     unmappedErr,
-			wantErr: errors.ErrDuplicateKey,
+			wantErr: autherr.ErrDuplicateKey,
 		},
 	}
 
@@ -744,7 +745,7 @@ func TestMongoConnect_ZeroConnectTimeout(t *testing.T) {
 func TestMongoStore_NilClientOperations(t *testing.T) {
 	store := New(nil, nil, false)
 
-	if err := store.Ping(context.Background()); !errors.Is(err, errors.ErrDatabaseUnsupported) {
+	if err := store.Ping(context.Background()); !errors.Is(err, autherr.ErrDatabaseUnsupported) {
 		t.Errorf("Ping() on nil client: expected ErrDatabaseUnsupported, got %v", err)
 	}
 
@@ -755,7 +756,7 @@ func TestMongoStore_NilClientOperations(t *testing.T) {
 	err := store.Transaction(context.Background(), func(txStore db.Store) error {
 		return nil
 	})
-	if !errors.Is(err, errors.ErrTransactionUnsupported) {
+	if !errors.Is(err, autherr.ErrTransactionUnsupported) {
 		t.Errorf("Transaction() on nil client: expected ErrTransactionUnsupported, got %v", err)
 	}
 

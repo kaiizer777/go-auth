@@ -4,7 +4,7 @@ package mongostore
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,9 +17,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/errors"
 )
 
 // requireMongoURI returns the live MongoDB DSN. The mongodb build tag opts this
@@ -167,7 +167,7 @@ func TestVerifyOAuthAccountTenantScope_RunsOncePerSchemaVersion(t *testing.T) {
 	}
 	var marker bson.M
 	err = database.Collection("schema_migrations").FindOne(ctx, bson.M{"_id": oauthTenantScopeCheckID}).Decode(&marker)
-	if !stderrors.Is(err, mongo.ErrNoDocuments) {
+	if !errors.Is(err, mongo.ErrNoDocuments) {
 		t.Fatalf("a refused sweep must not record its marker: %v", err)
 	}
 
@@ -420,7 +420,7 @@ func TestBackfillOAuthAccountVerified_BatchingAndResumability(t *testing.T) {
 	// Verify progress marker was cleaned up
 	var prog bson.M
 	err = markers.FindOne(ctx, bson.M{"_id": oauthVerifiedProgressID}).Decode(&prog)
-	if !stderrors.Is(err, mongo.ErrNoDocuments) {
+	if !errors.Is(err, mongo.ErrNoDocuments) {
 		t.Fatalf("expected progress marker to be deleted, got err: %v", err)
 	}
 
@@ -522,7 +522,7 @@ func TestBackfillMicrosoftOIDLinks(t *testing.T) {
 		if err := links.FindOne(ctx, bson.M{"_id": olderVerifiedID}).Decode(&doc); err != nil {
 			t.Fatalf("run %d: verified link should survive: %v", run, err)
 		}
-		if err := links.FindOne(ctx, bson.M{"_id": newerUnverifiedID}).Decode(&doc); !stderrors.Is(err, mongo.ErrNoDocuments) {
+		if err := links.FindOne(ctx, bson.M{"_id": newerUnverifiedID}).Decode(&doc); !errors.Is(err, mongo.ErrNoDocuments) {
 			t.Fatalf("run %d: unverified duplicate should be deleted, err=%v", run, err)
 		}
 
@@ -538,10 +538,10 @@ func TestBackfillMicrosoftOIDLinks(t *testing.T) {
 		if err := links.FindOne(ctx, bson.M{"_id": tripleNewestVerifiedID}).Decode(&doc); err != nil {
 			t.Fatalf("run %d: newest verified triple link should survive: %v", run, err)
 		}
-		if err := links.FindOne(ctx, bson.M{"_id": tripleOldUnverifiedID}).Decode(&doc); !stderrors.Is(err, mongo.ErrNoDocuments) {
+		if err := links.FindOne(ctx, bson.M{"_id": tripleOldUnverifiedID}).Decode(&doc); !errors.Is(err, mongo.ErrNoDocuments) {
 			t.Fatalf("run %d: old unverified triple duplicate should be deleted, err=%v", run, err)
 		}
-		if err := links.FindOne(ctx, bson.M{"_id": tripleOlderVerifiedID}).Decode(&doc); !stderrors.Is(err, mongo.ErrNoDocuments) {
+		if err := links.FindOne(ctx, bson.M{"_id": tripleOlderVerifiedID}).Decode(&doc); !errors.Is(err, mongo.ErrNoDocuments) {
 			t.Fatalf("run %d: older verified triple duplicate should be deleted, err=%v", run, err)
 		}
 
@@ -549,7 +549,7 @@ func TestBackfillMicrosoftOIDLinks(t *testing.T) {
 		if err := links.FindOne(ctx, bson.M{"_id": validCreatedAtID}).Decode(&doc); err != nil {
 			t.Fatalf("run %d: valid created_at link should survive: %v", run, err)
 		}
-		if err := links.FindOne(ctx, bson.M{"_id": missingCreatedAtID}).Decode(&doc); !stderrors.Is(err, mongo.ErrNoDocuments) {
+		if err := links.FindOne(ctx, bson.M{"_id": missingCreatedAtID}).Decode(&doc); !errors.Is(err, mongo.ErrNoDocuments) {
 			t.Fatalf("run %d: duplicate missing created_at should be deleted, err=%v", run, err)
 		}
 	}
@@ -781,11 +781,11 @@ func TestUserStore_Delete_Cascade(t *testing.T) {
 	}
 
 	_, err = store.VerificationTokens().GetByTokenHash(ctx, []byte("vtok_hash_1"))
-	if err == nil || !stderrors.Is(err, errors.ErrNotFound) {
+	if err == nil || !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after cascade delete, got err = %v", err)
 	}
 
-	if _, err := store.ClaimedEmails().Get(ctx, "link-only@example.com"); !stderrors.Is(err, errors.ErrNotFound) {
+	if _, err := store.ClaimedEmails().Get(ctx, "link-only@example.com"); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("claim survived its owner's deletion, err = %v", err)
 	}
 }
@@ -906,7 +906,7 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	}
 
 	// Missing accounts: the unconditional path reports not-found, CAS misses.
-	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, errors.ErrNotFound) {
+	if err := oauth.SaveOAuthTokens(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthTokens = %v; want ErrRecordNotFound", err)
 	}
 	if won, err := oauth.SaveOAuthTokensCAS(ctx, uuid.New(), winner, db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {
@@ -967,7 +967,7 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	if accessOnly.TokenExpiresAt == nil || !accessOnly.TokenExpiresAt.Equal(accessExpiry) {
 		t.Fatalf("access-only expiry = %v; want %v", accessOnly.TokenExpiresAt, accessExpiry)
 	}
-	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !stderrors.Is(err, errors.ErrNotFound) {
+	if err := oauth.SaveOAuthAccess(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("missing-account SaveOAuthAccess = %v; want ErrRecordNotFound", err)
 	}
 	if won, err := oauth.SaveOAuthTokensIfUnset(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {
