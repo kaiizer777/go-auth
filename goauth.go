@@ -128,7 +128,10 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		return nil, err
 	}
 
-	sessionSvc := session.NewServiceWithStore(store, &cfg)
+	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	loginLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginMax)
 	loginIPLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginIPMax)
@@ -168,7 +171,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	var oauthSvc oauth.Service
 	var oauthOpt handler.Option
 	if len(providers) > 0 {
-		oauthSvc = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+		oauthSvc, err = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+		if err != nil {
+			close(limiterDone)
+			return nil, err
+		}
 		oauthOpt = handler.WithOAuthRegistry(oauthSvc, registry)
 	}
 
@@ -185,7 +192,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		}
 		totpLimiter = ratelimit.NewLimiter(window, maxAttempts)
 		totpLimiter.StartCleanup(cleanupTick, limiterDone)
-		totpSvc = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
+		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
+		if err != nil {
+			close(limiterDone)
+			return nil, err
+		}
 	}
 
 	handlerOpts := []handler.Option{
@@ -205,7 +216,11 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	if totpLimiter != nil {
 		handlerOpts = append(handlerOpts, handler.WithTotpLimiter(totpLimiter))
 	}
-	h := handler.New(cfg, authSvc, handlerOpts...)
+	h, err := handler.New(cfg, authSvc, handlerOpts...)
+	if err != nil {
+		close(limiterDone)
+		return nil, err
+	}
 
 	a := &Auth{
 		store: store,

@@ -17,20 +17,28 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
-	"github.com/kaiizer777/go-auth/session"
 )
 
-// TestInitiateFlowRequiresTokenSealer pins the fail-closed gate: without a
-// keyring no grant could be sealed, so the flow is refused before a state
-// cookie is planted.
+// TestInitiateFlowRequiresTokenSealer pins the fail-closed gate: missing or
+// invalid TokenKEK fails at construction, and a nil sealer on an internal
+// service still refuses to plant a state cookie.
 func TestInitiateFlowRequiresTokenSealer(t *testing.T) {
 	cfg := serviceTestConfig()
 	cfg.OAuth.TokenKEK = ""
-	svc := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, cfg)
+	if svc, err := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, cfg); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || svc != nil {
+		t.Fatalf("NewServiceWithStore(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
+	}
 
+	badKEK := serviceTestConfig()
+	badKEK.OAuth.TokenKEK = "k1:not-valid-base64"
+	if svc, err := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, badKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) || svc != nil {
+		t.Fatalf("NewServiceWithStore(invalid KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", svc, err)
+	}
+
+	bare := &service{store: serviceTestStore(t), providers: map[string]Provider{"google": &stubProvider{id: "google"}}, cfg: cfg}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
-	if _, err := svc.InitiateFlow(rec, req, "google"); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
+	if _, err := bare.InitiateFlow(rec, req, "google"); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 		t.Fatalf("InitiateFlow err = %v; want ErrOAuthTokenKEKMissing", err)
 	}
 	for _, c := range rec.Result().Cookies() {
@@ -40,15 +48,20 @@ func TestInitiateFlowRequiresTokenSealer(t *testing.T) {
 	}
 }
 
-// TestHandleCallbackRequiresTokenSealer pins the guard ahead of the exchange:
-// the authorization code is not burned and no user, link, or session appears.
+// TestHandleCallbackRequiresTokenSealer pins the fail-fast constructor gate and
+// the defense-in-depth guard ahead of the exchange when sealer is nil.
 func TestHandleCallbackRequiresTokenSealer(t *testing.T) {
 	database, cfg, stub, svc := setupServiceTest(t, verifiedInfo())
 	state, cookie := mustInitiate(t, svc, cfg, "google")
 
 	noKEK := serviceTestConfig()
 	noKEK.OAuth.TokenKEK = ""
-	bare := NewServiceWithStore(database, session.NewServiceWithStore(database, noKEK), map[string]Provider{"google": stub}, noKEK)
+	sessSvc := mustNewSessionService(t, database, noKEK)
+	if constructed, err := NewServiceWithStore(database, sessSvc, map[string]Provider{"google": stub}, noKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || constructed != nil {
+		t.Fatalf("NewServiceWithStore(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", constructed, err)
+	}
+
+	bare := &service{store: database, sessionSvc: sessSvc, providers: map[string]Provider{"google": stub}, cfg: noKEK}
 
 	rec, req := callbackRequest(state, cookie)
 	_, _, _, err := bare.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -192,7 +205,7 @@ func TestTokenPersistence(t *testing.T) {
 		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed owner: %v", err)
 		}
-		_, rawSession, err := session.NewServiceWithStore(database, cfg).
+		_, rawSession, err := mustNewSessionService(t, database, cfg).
 			CreateSession(context.Background(), owner.ID, owner.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("create session: %v", err)
@@ -538,7 +551,7 @@ func TestTokenPersistence(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
 		noKEK := serviceTestConfig()
 		noKEK.OAuth.TokenKEK = ""
-		svc := NewServiceWithStore(rawSvc.(*service).store, nil, nil, noKEK).(*service)
+		svc := &service{store: rawSvc.(*service).store, cfg: noKEK}
 
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), "", tokenTestGrant())
 
@@ -572,7 +585,7 @@ func TestTokenPersistence(t *testing.T) {
 				}
 			},
 		}
-		svc := NewServiceWithStore(proxy, nil, nil, serviceTestConfig()).(*service)
+		svc := mustNewServiceWithStore(t, proxy, nil, nil, serviceTestConfig()).(*service)
 
 		_, _, _, err := svc.createUserAndLink(context.Background(), "google", verifiedInfo(), tokenTestGrant())
 		if err != nil {

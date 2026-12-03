@@ -108,7 +108,10 @@ func setupTestEnv(t *testing.T, modifyCfg ...func(*config.Config)) (*memstore.St
 	if err != nil {
 		t.Fatalf("failed to create auth.Service: %v", err)
 	}
-	h := New(cfg, svc, WithStore(store))
+	h, err := New(cfg, svc, WithStore(store))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 	return store, svc, h, capture
 }
 
@@ -822,7 +825,10 @@ func Test500InternalErrorMasking(t *testing.T) {
 		},
 	}
 
-	h := New(config.DefaultConfig(), mockSvc)
+	h, err := New(config.DefaultConfig(), mockSvc)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
 		Email:    "test500@example.com",
 		Password: "validpassword123",
@@ -928,7 +934,10 @@ func TestRoutingAndAliases(t *testing.T) {
 	}
 
 	// In legacy mode (nil session service), logout returns 200 OK
-	legacyH := New(testConfig(), svc)
+	legacyH, err := New(testConfig(), svc)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 	recLegacyLogout := executeRequest(t, legacyH, http.MethodPost, "/auth/logout", nil)
 	if recLegacyLogout.Code != http.StatusOK {
 		t.Fatalf("expected status 200 on legacy logout, got %d", recLegacyLogout.Code)
@@ -1237,7 +1246,10 @@ func TestTamperedCookiesAndHeaders(t *testing.T) {
 			return nil
 		},
 	}
-	h := New(config.DefaultConfig(), mockSvc)
+	h, err := New(config.DefaultConfig(), mockSvc)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	cases := []struct {
 		name       string
@@ -1311,7 +1323,10 @@ func TestAdversarialPayloadResilience_JSONEndpoints(t *testing.T) {
 			return nil, nil
 		},
 	}
-	h := New(config.DefaultConfig(), mockSvc)
+	h, err := New(config.DefaultConfig(), mockSvc)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	t.Run("SQL injection in email fields rejected by validation", func(t *testing.T) {
 		sqliEmails := []string{
@@ -1373,7 +1388,10 @@ func TestAuthHandler_LoginRateLimiting(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
 	loginLimiter := ratelimit.NewLimiter(15*time.Minute, 3)
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
@@ -1453,7 +1471,10 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
 	loginLimiter := ratelimit.NewLimiter(15*time.Minute, 2)
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
@@ -1465,7 +1486,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	pass := "ValidPassword123!"
 
 	// Signup user
-	_, _, err := svc.Signup(context.Background(), db.SignupRequest{
+	_, _, err = svc.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1509,7 +1530,10 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
@@ -1634,7 +1658,10 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
@@ -1682,7 +1709,10 @@ func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 func TestSessionService_StaleMintRejectedAfterVersionBump(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	email := "stale-mint@example.com"
 	pass := "ValidPassword123!"
@@ -1944,7 +1974,10 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	// IP limiter max: 2, Account limiter max: 2
 	ipLimiter := ratelimit.NewLimiter(15*time.Minute, 2)
@@ -1960,7 +1993,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	email := "dual_reset@example.com"
 	pass := "SecurePassword123!"
 
-	_, _, err := svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
+	_, _, err = svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
@@ -2061,10 +2094,16 @@ func TestAuthHandler_DualTierRateLimit_SignupMassRegistration(t *testing.T) {
 func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := config.DefaultConfig()
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	mockAuth := &mockAuthService{}
-	h := New(cfg, mockAuth, WithStore(store), WithSessionService(sessSvc))
+	h, err := New(cfg, mockAuth, WithStore(store), WithSessionService(sessSvc))
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
 
 	userID := uuid.New()
 	if err := store.Users().Create(context.Background(), &db.User{ID: userID, Email: userID.String() + "@seed.example", PasswordHash: "hash", CredentialVersion: 0}); err != nil {

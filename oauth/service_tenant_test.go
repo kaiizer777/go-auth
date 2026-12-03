@@ -19,7 +19,7 @@ import (
 // the given Microsoft identity and returns the minted session.
 func loginMicrosoft(t *testing.T, store db.Store, cfg *config.Config, info *UserInfo) *session.Session {
 	t.Helper()
-	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg),
+	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -192,7 +192,7 @@ func TestUntrustedTenantEvictionIsTenantScoped(t *testing.T) {
 		t.Fatalf("create tenant B link: %v", err)
 	}
 
-	svc := NewServiceWithStore(store, session.NewServiceWithStore(store, cfg), map[string]Provider{"microsoft": &stubProvider{
+	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg), map[string]Provider{"microsoft": &stubProvider{
 		id: "microsoft",
 		info: &UserInfo{
 			ProviderID:       "microsoft",

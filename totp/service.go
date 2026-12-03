@@ -66,18 +66,17 @@ type Service interface {
 type TotpService = Service //nolint:revive // exported public API alias; renaming would break callers
 
 type totpService struct {
-	store     db.Store
-	cfg       config.TOTPConfig
-	crypto    *Crypto
-	cryptoErr error
-	limiter   Limiter
-	logger    *slog.Logger
+	store   db.Store
+	cfg     config.TOTPConfig
+	crypto  *Crypto
+	limiter Limiter
+	logger  *slog.Logger
 }
 
 // NewServiceWithStore constructs a concrete TotpService instance backed by db.Store.
-func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
+func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
 	if store == nil {
-		panic("totp: nil db.Store")
+		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -95,41 +94,23 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 		cfg.AttemptWindow = 5 * time.Minute
 	}
 
-	var crypt *Crypto
-	var cryptErr error
-	if cfg.EncryptionKey != "" || cfg.Keyring != "" {
-		crypt, cryptErr = NewCrypto(cfg)
-		if cryptErr != nil {
-			// TOTP stays wired up because a key surface is configured; refusing
-			// loudly here beats silently serving 2FA-less logins.
-			logger.Warn("totp crypto configuration is unusable",
-				slog.String("event", "totp_crypto_config_invalid"), slog.Any("error", cryptErr))
-		}
-	} else {
-		cryptErr = autherr.ErrTOTPEncryptionKeyInvalid
+	crypt, err := NewCrypto(cfg)
+	if err != nil {
+		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid totp crypto configuration")
 	}
 
 	return &totpService{
-		store:     store,
-		cfg:       cfg,
-		crypto:    crypt,
-		cryptoErr: cryptErr,
-		limiter:   limiter,
-		logger:    logger,
-	}
+		store:   store,
+		cfg:     cfg,
+		crypto:  crypt,
+		limiter: limiter,
+		logger:  logger,
+	}, nil
 }
 
 // NewTotpServiceWithStore is an alias for NewServiceWithStore.
-func NewTotpServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
+func NewTotpServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
 	return NewServiceWithStore(store, cfg, limiter, logger)
-}
-
-// getCrypto returns the initialized Crypto instance or the initialization error.
-func (s *totpService) getCrypto() (*Crypto, error) {
-	if s.cryptoErr != nil {
-		return nil, s.cryptoErr
-	}
-	return s.crypto, nil
 }
 
 // parseUUID validates and parses a string UUID into uuid.UUID.
@@ -173,17 +154,12 @@ func (s *totpService) Enroll(ctx context.Context, userID string) (*EnrollmentRes
 		return nil, err
 	}
 
-	crypt, err := s.getCrypto()
-	if err != nil {
-		return nil, err
-	}
-
 	key, err := GenerateKey(s.cfg.Issuer, user.Email)
 	if err != nil {
 		return nil, err
 	}
 
-	encSecret, err := crypt.Encrypt(uid, []byte(key.Secret()))
+	encSecret, err := s.crypto.Encrypt(uid, []byte(key.Secret()))
 	if err != nil {
 		return nil, err
 	}
@@ -235,12 +211,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID, code string
 		return nil, autherr.ErrTOTPAlreadyEnabled
 	}
 
-	crypt, err := s.getCrypto()
-	if err != nil {
-		return nil, err
-	}
-
-	rawSecretBytes, err := crypt.Decrypt(uid, pending.EncryptedSecret)
+	rawSecretBytes, err := s.crypto.Decrypt(uid, pending.EncryptedSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -439,12 +410,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID, code, clientIP str
 		return autherr.ErrTOTPCodeReplayed
 	}
 
-	crypt, err := s.getCrypto()
-	if err != nil {
-		return err
-	}
-
-	rawSecretBytes, err := crypt.Decrypt(uid, secretRecord.EncryptedSecret)
+	rawSecretBytes, err := s.crypto.Decrypt(uid, secretRecord.EncryptedSecret)
 	if err != nil {
 		return err
 	}
@@ -663,24 +629,21 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID, password, code st
 	var codeUsed bool
 	var codeHash []byte
 	if !authed && trimmedCode != "" {
-		crypt, err := s.getCrypto()
+		rawSecretBytes, err := s.crypto.Decrypt(uid, secretRecord.EncryptedSecret)
 		if err == nil {
-			rawSecretBytes, err := crypt.Decrypt(uid, secretRecord.EncryptedSecret)
-			if err == nil {
-				valid, err := ValidateCode(trimmedCode, string(rawSecretBytes))
-				if err == nil && valid {
-					codeHash = CodeHash(trimmedCode, uid.String())
-					cutoff := time.Now().Add(-90 * time.Second)
-					used, err := s.store.Totp().HasUsedCode(ctx, uid, codeHash, cutoff)
-					if err != nil {
-						return err
-					}
-					if used {
-						return autherr.ErrTOTPCodeReplayed
-					}
-					authed = true
-					codeUsed = true
+			valid, err := ValidateCode(trimmedCode, string(rawSecretBytes))
+			if err == nil && valid {
+				codeHash = CodeHash(trimmedCode, uid.String())
+				cutoff := time.Now().Add(-90 * time.Second)
+				used, err := s.store.Totp().HasUsedCode(ctx, uid, codeHash, cutoff)
+				if err != nil {
+					return err
 				}
+				if used {
+					return autherr.ErrTOTPCodeReplayed
+				}
+				authed = true
+				codeUsed = true
 			}
 		}
 	}

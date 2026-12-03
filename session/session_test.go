@@ -20,6 +20,15 @@ func setupTestStore(t *testing.T) *memstore.Store {
 	return memstore.New()
 }
 
+func mustNewService(t *testing.T, store db.Store, cfg *config.Config) Service {
+	t.Helper()
+	svc, err := NewServiceWithStore(store, cfg)
+	if err != nil {
+		t.Fatalf("NewServiceWithStore: %v", err)
+	}
+	return svc
+}
+
 func testConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.SessionIdleTimeout = 30 * time.Minute
@@ -126,18 +135,23 @@ func TestHashID_Deterministic(t *testing.T) {
 func TestNewService_NilGuards(t *testing.T) {
 	cfg := testConfig()
 
-	t.Run("nil DB panics", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Errorf("expected panic on NewService with nil DB, got none")
-			}
-		}()
-		_ = NewServiceWithStore(nil, cfg)
+	t.Run("nil DB returns error", func(t *testing.T) {
+		svc, err := NewServiceWithStore(nil, cfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
 	})
 
 	t.Run("nil cfg defaults", func(t *testing.T) {
 		store := setupTestStore(t)
-		svc := NewServiceWithStore(store, nil)
+		svc, err := NewServiceWithStore(store, nil)
+		if err != nil {
+			t.Fatalf("NewServiceWithStore(store, nil): %v", err)
+		}
 		if svc == nil {
 			t.Fatalf("expected non-nil service")
 		}
@@ -156,7 +170,7 @@ func TestNewService_NilGuards(t *testing.T) {
 func TestCreateSession_StoresHash(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -202,7 +216,7 @@ func TestCreateSession_StoresHash(t *testing.T) {
 func TestCreateSession_SessionTypeValidation(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -229,7 +243,7 @@ func TestCreateSession_SessionTypeValidation(t *testing.T) {
 func TestCreateSession_RejectsStaleCredentialVersion(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	if err := store.Users().Create(context.Background(), &db.User{
@@ -261,7 +275,7 @@ func TestCreateSession_RejectsStaleCredentialVersion(t *testing.T) {
 func TestCreateSession_RejectsMissingUser(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	missingID := uuid.New()
 	sess, rawID, err := svc.CreateSession(context.Background(), missingID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
@@ -283,7 +297,7 @@ func TestCreateSession_RejectsMissingUser(t *testing.T) {
 func TestGetSession_RejectsMissingUser(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	orphanID := uuid.New()
 	rawID, err := generateRawID()
@@ -320,7 +334,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 func TestRotateSession_RejectsMissingUser(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	orphanID := uuid.New()
 	rawID, err := generateRawID()
@@ -357,7 +371,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 func TestRotateSession_CredentialMismatch(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	if err := store.Users().Create(context.Background(), &db.User{
@@ -401,7 +415,7 @@ func TestRotateSession_CredentialMismatch(t *testing.T) {
 func TestGetSession_CredentialMismatch(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	if err := store.Users().Create(context.Background(), &db.User{
@@ -437,7 +451,7 @@ func TestGetSession_CredentialMismatch(t *testing.T) {
 func TestGetSession_IdleTimeout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -476,7 +490,7 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		Store:     baseStore,
 		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
 	}
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, baseStore, userID)
@@ -518,7 +532,7 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 func TestGetSession_AbsoluteTimeout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -553,7 +567,7 @@ func TestGetSession_AbsoluteTimeout(t *testing.T) {
 func TestGetSession_Valid(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -613,7 +627,7 @@ func TestGetSession_Valid(t *testing.T) {
 func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -658,7 +672,7 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -727,7 +741,7 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 func TestRawIDValidation_MalformedInputs(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	malformedIDs := []struct {
 		name  string
@@ -767,7 +781,7 @@ func TestRawIDValidation_MalformedInputs(t *testing.T) {
 func TestGetSession_UnknownToken(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	sess, err := svc.GetSession(context.Background(), "0123456789abcdef0123456789abcdef")
 	if sess != nil {
@@ -781,7 +795,7 @@ func TestGetSession_UnknownToken(t *testing.T) {
 func TestInvalidateSession_DeletesRow(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	invID := uuid.New()
 	seedTestUser(t, store, invID)
@@ -806,7 +820,7 @@ func TestInvalidateSession_DeletesRow(t *testing.T) {
 func TestInvalidateSession_Idempotent(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	invID2 := uuid.New()
 	seedTestUser(t, store, invID2)
@@ -826,7 +840,7 @@ func TestInvalidateSession_Idempotent(t *testing.T) {
 func TestInvalidateAllUserSessions(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userA := uuid.New()
 	userB := uuid.New()
@@ -873,7 +887,7 @@ func TestInvalidateAllUserSessions(t *testing.T) {
 func TestRotateSession_Transaction(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -922,7 +936,7 @@ func TestRotateSession_Transaction(t *testing.T) {
 func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -961,7 +975,7 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		Store:     baseStore,
 		sessStore: &bumpBeforeDeleteSessionStore{SessionStore: baseStore.Sessions()},
 	}
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, baseStore, userID)
@@ -999,7 +1013,7 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -1034,7 +1048,7 @@ func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 func TestRotateSession_UnknownToken(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	sess, newRawID, err := svc.RotateSession(context.Background(), "0123456789abcdef0123456789abcdef", "1.1.1.1", "agent")
 	if sess != nil || newRawID != "" {
@@ -1048,7 +1062,7 @@ func TestRotateSession_UnknownToken(t *testing.T) {
 func TestRotateSession_ConcurrentOrDoubleRotate(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	dblID := uuid.New()
 	seedTestUser(t, store, dblID)
@@ -1076,7 +1090,7 @@ func TestRotateSession_ConcurrentOrDoubleRotate(t *testing.T) {
 func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -1121,7 +1135,7 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	rawID, _ := generateRawID()
 	now := time.Now().UTC()
@@ -1162,7 +1176,7 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	t.Run("fails when absolute timeout elapses right at rotation", func(t *testing.T) {
 		rawID, _ := generateRawID()
@@ -1226,7 +1240,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 func TestService_ListSessions_PurgesExpired(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
 	ctx := context.Background()
@@ -1313,7 +1327,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 		Store:     baseStore,
 		sessStore: &noopDeleteSessionStore{SessionStore: baseStore.Sessions()},
 	}
-	svc := NewServiceWithStore(wrappedStore, cfg)
+	svc := mustNewService(t, wrappedStore, cfg)
 	userID := uuid.New()
 	seedTestUser(t, baseStore, userID)
 	ctx := context.Background()
@@ -1375,7 +1389,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
@@ -1434,7 +1448,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 func TestInvalidateAllUserSessions_MissingUserNoOp(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 
 	missingID := uuid.New()
 	if err := svc.InvalidateAllUserSessions(context.Background(), missingID); err != nil {
@@ -1449,7 +1463,7 @@ func TestInvalidateAllUserSessions_MissingUserNoOp(t *testing.T) {
 func TestService_ListSessions_Limit50(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 	userID := uuid.New()
 	ctx := context.Background()
 
@@ -1483,7 +1497,7 @@ func TestService_ListSessions_Limit50(t *testing.T) {
 func TestService_PurgeExpired(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 	userA := uuid.New()
 	userB := uuid.New()
 	ctx := context.Background()
@@ -1546,7 +1560,7 @@ func TestService_PurgeExpired(t *testing.T) {
 func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 	userID := uuid.New()
 	ctx := context.Background()
 
@@ -1602,7 +1616,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 func TestRotateSession_HighConcurrencyRace(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc := NewServiceWithStore(store, cfg)
+	svc := mustNewService(t, store, cfg)
 	userID := uuid.New()
 	seedTestUser(t, store, userID)
 

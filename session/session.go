@@ -33,15 +33,15 @@ type service struct {
 }
 
 // NewServiceWithStore constructs a concrete session Service backed by a db.Store.
-func NewServiceWithStore(store db.Store, cfg *config.Config) Service {
+func NewServiceWithStore(store db.Store, cfg *config.Config) (Service, error) {
 	if store == nil {
-		panic("session: nil db.Store")
+		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg
 	}
-	return &service{store: store, cfg: cfg}
+	return &service{store: store, cfg: cfg}, nil
 }
 
 // generateRawID creates a cryptographically random 128-bit session ID.

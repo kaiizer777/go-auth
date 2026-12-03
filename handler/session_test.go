@@ -21,6 +21,15 @@ func setupSessionTestStore(t *testing.T) *memstore.Store {
 	return memstore.New()
 }
 
+func mustNewSessionService(t *testing.T, store db.Store, cfg *config.Config) session.Service {
+	t.Helper()
+	svc, err := session.NewServiceWithStore(store, cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	return svc
+}
+
 func testSessionConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.SessionIdleTimeout = 30 * time.Minute
@@ -43,7 +52,7 @@ func seedSessionTestUser(t *testing.T, store db.Store, userID uuid.UUID) {
 func TestSessionHandler_GetCurrentSession(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -90,7 +99,7 @@ func TestSessionHandler_GetCurrentSession(t *testing.T) {
 func TestSessionHandler_GetCurrentSession_MissingContext(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
@@ -105,7 +114,7 @@ func TestSessionHandler_GetCurrentSession_MissingContext(t *testing.T) {
 func TestSessionHandler_Logout(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -162,7 +171,7 @@ func TestSessionHandler_Logout(t *testing.T) {
 func TestSessionHandler_ListSessions(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -244,7 +253,7 @@ func TestSessionHandler_ListSessions(t *testing.T) {
 func TestSessionHandler_ListSessions_MissingContext(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
@@ -259,7 +268,7 @@ func TestSessionHandler_ListSessions_MissingContext(t *testing.T) {
 func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -290,7 +299,7 @@ func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
 func TestSessionHandler_InvalidateAllSessions_MissingContext(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
@@ -304,7 +313,7 @@ func TestSessionHandler_InvalidateAllSessions_MissingContext(t *testing.T) {
 
 func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
 	store := setupSessionTestStore(t)
-	sessSvc := session.NewServiceWithStore(store, nil)
+	sessSvc := mustNewSessionService(t, store, nil)
 	h := NewSessionHandlerWithStore(sessSvc, store, nil)
 
 	if h.cfg == nil {
@@ -318,7 +327,7 @@ func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
 func TestSessionHandler_RotateSession(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -382,7 +391,7 @@ func TestSessionHandler_RotateSession(t *testing.T) {
 func TestSessionHandler_RotateSession_CookieNoTokenLeakOnHeaderOrQuery(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()
@@ -438,7 +447,7 @@ func TestSessionHandler_RotateSession_CookieNoTokenLeakOnHeaderOrQuery(t *testin
 func TestSessionHandler_RotateSession_BearerReturnsToken(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()
-	sessSvc := session.NewServiceWithStore(store, cfg)
+	sessSvc := mustNewSessionService(t, store, cfg)
 	h := NewSessionHandlerWithStore(sessSvc, store, cfg)
 
 	userID := uuid.New()

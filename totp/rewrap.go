@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 )
@@ -33,7 +34,7 @@ const rewrapBatchSize = 200
 // already rewritten travels with the error.
 func RewrapSecrets(ctx context.Context, store db.Store, cfg config.TOTPConfig, logger *slog.Logger) (int, error) {
 	if store == nil {
-		panic("totp: nil db.Store")
+		return 0, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {

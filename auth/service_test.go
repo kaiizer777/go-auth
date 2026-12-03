@@ -2272,7 +2272,10 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 		t.Fatalf("legacy account cannot request a password reset: %v", rerr)
 	}
 
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("NewServiceWithStore: %v", err)
+	}
 	_, raw, cerr := sessSvc.CreateSession(ctx, user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if cerr != nil {
 		t.Fatalf("create session: %v", cerr)

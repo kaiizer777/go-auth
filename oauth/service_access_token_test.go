@@ -54,7 +54,7 @@ func (p *stubRefreshProvider) calls() int {
 func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresAt *time.Time) (*memstore.Store, *service, db.OAuthAccount, db.User) {
 	t.Helper()
 	store := serviceTestStore(t)
-	svc := NewServiceWithStore(store, nil, map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
+	svc := mustNewServiceWithStore(t, store, nil, map[string]Provider{"google": provider}, serviceTestConfig()).(*service)
 	owner := db.User{ID: uuid.New(), Email: "access-owner@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := store.Users().Create(context.Background(), &owner); err != nil {
 		t.Fatalf("seed owner: %v", err)
@@ -79,12 +79,12 @@ func tokenAccessEnv(t *testing.T, provider Provider, grant *OAuthToken, expiresA
 	return store, svc, link, owner
 }
 
-// keyringlessService builds a service over store with no token keyring: the
-// shape an embedder gets when OAuth.TokenKEK is unset.
+// keyringlessService builds a service over store with no token keyring for
+// defense-in-depth runtime tests of LinkedAccountToken.
 func keyringlessService(store db.Store, provider Provider) Service {
 	cfg := serviceTestConfig()
 	cfg.OAuth.TokenKEK = ""
-	return NewServiceWithStore(store, nil, map[string]Provider{"google": provider}, cfg)
+	return &service{store: store, providers: map[string]Provider{"google": provider}, cfg: cfg}
 }
 
 func reloadTokenLink(t *testing.T, store *memstore.Store, id uuid.UUID) db.OAuthAccount {

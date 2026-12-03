@@ -9,12 +9,17 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 )
 
-func testSecurityApp(cfg config.Config) http.Handler {
-	return New(cfg, nil)
+func testSecurityApp(t *testing.T, cfg config.Config) http.Handler {
+	t.Helper()
+	h, err := New(cfg, nil)
+	if err != nil {
+		t.Fatalf("handler.New: %v", err)
+	}
+	return h
 }
 
 func TestSecurityHeaders_StandardResponse(t *testing.T) {
-	h := testSecurityApp(config.DefaultConfig())
+	h := testSecurityApp(t, config.DefaultConfig())
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -34,7 +39,7 @@ func TestSecurityHeaders_StandardResponse(t *testing.T) {
 }
 
 func TestSecurityHeaders_NotFoundAndMethodNotAllowed(t *testing.T) {
-	h := testSecurityApp(config.DefaultConfig())
+	h := testSecurityApp(t, config.DefaultConfig())
 	for _, tc := range []struct {
 		name   string
 		method string
@@ -55,7 +60,7 @@ func TestSecurityHeaders_NotFoundAndMethodNotAllowed(t *testing.T) {
 }
 
 func TestSecurityHeaders_Preflight(t *testing.T) {
-	h := testSecurityApp(config.DefaultConfig())
+	h := testSecurityApp(t, config.DefaultConfig())
 	req := httptest.NewRequest(http.MethodOptions, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
 	req.Header.Set("Access-Control-Request-Method", "GET")

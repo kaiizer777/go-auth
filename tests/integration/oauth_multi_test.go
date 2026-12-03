@@ -220,7 +220,10 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.OAuth.StateSecret = "super-secret-integration-test-state-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	sessSvc := session.NewServiceWithStore(store, &cfg)
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
 
 	reg := oauth.NewRegistry()
 
@@ -251,7 +254,10 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	_ = reg.Register(mockMicrosoft)
 	_ = reg.Register(mockX)
 
-	svc := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	svc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
+	if err != nil {
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
+	}
 
 	// 1. Google login creates new user and session
 	recG := httptest.NewRecorder()
