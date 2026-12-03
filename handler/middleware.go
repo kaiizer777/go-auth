@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 
 	"github.com/google/uuid"
 
@@ -194,8 +195,29 @@ func Recover() func(http.Handler) http.Handler {
 	return Recovery(nil)
 }
 
+// SessionGetter resolves a session by raw token for authentication middleware.
+type SessionGetter interface {
+	GetSession(ctx context.Context, rawID string) (*session.Session, error)
+}
+
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // RequireAuth validates session credentials from cookies or Bearer headers.
-func RequireAuth(sessionSvc session.Service, cfg *config.Config) func(http.Handler) http.Handler {
+func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler) http.Handler {
+	if isNilInterface(sessionSvc) {
+		sessionSvc = nil
+	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg

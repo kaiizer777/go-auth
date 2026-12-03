@@ -86,9 +86,8 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	oauthHandler, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
-		handler.WithOAuthService(oauthSvc, nil),
 	)
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)

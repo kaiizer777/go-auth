@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -19,16 +20,32 @@ import (
 	"github.com/kaiizer777/go-auth/totp"
 )
 
+// Pinger checks backend storage availability for the /health endpoint.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// OAuthService handles OAuth flow initiation and callback completion.
+type OAuthService interface {
+	InitiateFlow(w http.ResponseWriter, r *http.Request, providerID string) (string, error)
+	HandleCallback(ctx context.Context, w http.ResponseWriter, r *http.Request, providerID, code, state string, sessionType db.SessionType) (*session.Session, string, string, error)
+}
+
+// OAuthRegistry resolves configured OAuth providers by slug.
+type OAuthRegistry interface {
+	Get(providerID string) (oauth.Provider, error)
+}
+
 // Handler maintains the HTTP router, storage connection, and configuration.
 type Handler struct {
 	mux             *http.ServeMux
 	store           db.Store
+	pinger          Pinger
 	cfg             config.Config
 	authSvc         auth.Service
 	sessionSvc      session.Service
-	oauthSvc        oauth.Service
-	oauthProviders  map[string]oauth.Provider
-	oauthRegistry   oauth.Registry
+	oauthSvc        OAuthService
+	oauthRegistry   OAuthRegistry
 	sessHandler     *SessionHandler
 	loginLimiter    *ratelimit.Limiter
 	signupLimiter   *ratelimit.Limiter
@@ -48,6 +65,16 @@ type Option func(*Handler)
 func WithStore(store db.Store) Option {
 	return func(h *Handler) {
 		h.store = store
+		if h.pinger == nil && !isNilInterface(store) {
+			h.pinger = store
+		}
+	}
+}
+
+// WithPinger attaches a health-check Pinger to the Handler.
+func WithPinger(pinger Pinger) Option {
+	return func(h *Handler) {
+		h.pinger = pinger
 	}
 }
 
@@ -65,19 +92,9 @@ func WithSessionHandler(sh *SessionHandler) Option {
 	}
 }
 
-// WithOAuthService attaches the OAuth linking service. providers widens the
-// handler's provider gate: a slug reachable only through that map is no longer
-// rejected as unknown before the service sees it.
-func WithOAuthService(svc oauth.Service, providers map[string]oauth.Provider) Option {
-	return func(h *Handler) {
-		h.oauthSvc = svc
-		h.oauthProviders = providers
-	}
-}
-
 // WithOAuthRegistry attaches the OAuth linking service and the registry that
 // resolves dynamic providers, so the handler's gate accepts them.
-func WithOAuthRegistry(svc oauth.Service, registry oauth.Registry) Option {
+func WithOAuthRegistry(svc OAuthService, registry OAuthRegistry) Option {
 	return func(h *Handler) {
 		h.oauthSvc = svc
 		h.oauthRegistry = registry
@@ -135,6 +152,21 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	for _, opt := range opts {
 		opt(h)
 	}
+	if isNilInterface(h.store) {
+		h.store = nil
+	}
+	if isNilInterface(h.pinger) {
+		h.pinger = nil
+	}
+	if isNilInterface(h.sessionSvc) {
+		h.sessionSvc = nil
+	}
+	if isNilInterface(h.oauthSvc) {
+		h.oauthSvc = nil
+	}
+	if isNilInterface(h.oauthRegistry) {
+		h.oauthRegistry = nil
+	}
 
 	// OAuth limiter default mirrors the login IP tier. Zero Max disables
 	// throttling, matching the login/signup/reset behavior. Mounted routes
@@ -151,8 +183,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 		}
 	}
 
-	if h.sessHandler == nil && h.sessionSvc != nil && h.store != nil {
-		h.sessHandler = NewSessionHandlerWithStore(h.sessionSvc, h.store, &cfg)
+	if h.sessHandler == nil && h.sessionSvc != nil {
+		h.sessHandler = NewSessionHandlerWithStore(h.sessionSvc, &cfg)
 	}
 
 	if h.totpLimiter == nil && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
@@ -226,11 +258,11 @@ func MethodNotAllowedHandler() http.Handler {
 func (h *Handler) registerRoutes() {
 	// Base routes mounted in Phase 1; additional auth routes mount in subsequent phases.
 	h.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if h.store == nil {
+		if h.pinger == nil {
 			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
-		if err := h.store.Ping(r.Context()); err != nil {
+		if err := h.pinger.Ping(r.Context()); err != nil {
 			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
@@ -311,9 +343,9 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
 	}
 
-	// An attached provider map or registry without a service still mounts the
+	// An attached registry without a service still mounts the
 	// routes so the nil-service 500 reports the wiring bug instead of a 404.
-	if h.oauthSvc != nil || h.oauthProviders != nil || h.oauthRegistry != nil {
+	if h.oauthSvc != nil || h.oauthRegistry != nil {
 		// Mounted RAW outside csrf.Middleware/PreAuthMiddleware: Apple
 		// form_post callbacks carry no CSRF cookie+header, and RFC 6749
 		// state validation in HandleCallback is the CSRF defense.

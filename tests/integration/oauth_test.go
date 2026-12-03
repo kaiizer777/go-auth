@@ -121,7 +121,7 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
+		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
 	)
 	if err != nil {

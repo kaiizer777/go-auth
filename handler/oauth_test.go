@@ -206,7 +206,6 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		store := setupTestStore(t)
 		custom := &stubOAuthProvider{id: "custom-map", info: &oauth.OAuthUser{
 			ProviderID: "custom-map", ProviderUserID: "map-sub", Email: "map@example.com", EmailVerified: true}}
-		providers := map[string]oauth.Provider{"custom-map": custom}
 		reg := oauth.NewRegistry()
 		if err := reg.Register(custom); err != nil {
 			t.Fatalf("reg.Register: %v", err)
@@ -219,7 +218,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 		}
-		h, err := New(cfg, nil, WithStore(store), WithOAuthService(oauthSvc, providers))
+		h, err := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
@@ -251,8 +250,11 @@ func TestOAuthInitiateRoute(t *testing.T) {
 
 	t.Run("attached providers without a service report the wiring bug", func(t *testing.T) {
 		cfg := oauthTestConfig()
-		providers := map[string]oauth.Provider{"google": &stubOAuthProvider{id: "google"}}
-		h, err := New(cfg, nil, WithOAuthService(nil, providers))
+		reg := oauth.NewRegistry()
+		if err := reg.Register(&stubOAuthProvider{id: "google"}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		h, err := New(cfg, nil, WithOAuthRegistry(nil, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
@@ -858,7 +860,11 @@ func TestOAuthRateLimited(t *testing.T) {
 				return nil, "", "", &oauth.RateLimitError{RetryAfter: 42, Err: autherr.ErrOAuthRateLimitExceeded}
 			},
 		}
-		h, err := New(config.DefaultConfig(), nil, WithOAuthService(mockSvc, map[string]oauth.Provider{"x": &stubOAuthProvider{id: "x"}}))
+		reg := oauth.NewRegistry()
+		if err := reg.Register(&stubOAuthProvider{id: "x"}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		h, err := New(config.DefaultConfig(), nil, WithOAuthRegistry(mockSvc, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
