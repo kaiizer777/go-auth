@@ -32,7 +32,7 @@ import (
 // testTokenKEK is the fixed valid keyring the OAuth service seals grants with.
 const testTokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 
-func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Handler, *gorm.DB, *oauth.Registry, config.Config) {
+func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Handler, *gorm.DB, *oauth.ProviderRegistry, config.Config) {
 	t.Helper()
 	name := fmt.Sprintf("file:oauth_e2e_%s?mode=memory&cache=shared", uuid.New().String())
 	database, err := gorm.Open(sqlite.Open(name), &gorm.Config{Logger: logger.Discard})
@@ -94,7 +94,7 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 		t.Fatalf("handler.New: %v", err)
 	}
 
-	return oauthHandler, database, &reg, cfg
+	return oauthHandler, database, reg, cfg
 }
 
 // initiateOAuth requests the login redirect and returns the provider authorize
@@ -172,7 +172,7 @@ func responseCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) *
 // probeIdentity drives the same adapter instance the journey registered, so
 // assertions read adapter output (identity, verification, raw claims) rather
 // than a fixture.
-func probeIdentity(t *testing.T, p oauth.Provider) *oauth.UserInfo {
+func probeIdentity(t *testing.T, p oauth.Provider) *oauth.OAuthUser {
 	t.Helper()
 	pkce, err := oauth.GeneratePKCE()
 	if err != nil {
@@ -792,7 +792,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("session.NewServiceWithStore: %v", err)
 		}
-		accessor, err := oauth.NewServiceWithRegistry(store, sessSvc, *pReg, &cfg)
+		accessor, err := oauth.NewServiceWithRegistry(store, sessSvc, pReg, &cfg)
 		if err != nil {
 			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 		}
