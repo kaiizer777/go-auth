@@ -121,7 +121,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 		// 1. Setup verified user and enroll TOTP
 		user := createTestUser(t, store, fmt.Sprintf("concurrency_barrier_%s@example.com", uuid.New().String()[:8]), "Password#2026!", true)
 
-		enrollRes, err := app.TOTP.Enroll(ctx, user.ID)
+		enrollRes, err := app.TotpService().Enroll(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("TOTP.Enroll failed: %v", err)
 		}
@@ -130,13 +130,13 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 		if err != nil {
 			t.Fatalf("generate confirm code: %v", err)
 		}
-		_, err = app.TOTP.ConfirmEnrollment(ctx, user.ID, confirmCode)
+		_, err = app.TotpService().ConfirmEnrollment(ctx, user.ID, confirmCode)
 		if err != nil {
 			t.Fatalf("ConfirmEnrollment failed: %v", err)
 		}
 
 		// 2. Issue a single challenge token
-		challengeToken, err := app.TOTP.CreateChallengeToken(ctx, user.ID)
+		challengeToken, err := app.TotpService().CreateChallengeToken(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("CreateChallengeToken failed: %v", err)
 		}

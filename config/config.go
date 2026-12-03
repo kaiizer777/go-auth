@@ -495,8 +495,18 @@ func DefaultConfig() Config {
 // keeps its original values instead of the half-applied defaults that were
 // written before the failing check.
 func (c *Config) Validate() error {
+	return c.validateWithOptions(true)
+}
+
+// ValidateForExternalStore validates and normalizes configuration for callers
+// injecting a pre-built db.Store, skipping DatabaseURL validation.
+func (c *Config) ValidateForExternalStore() error {
+	return c.validateWithOptions(false)
+}
+
+func (c *Config) validateWithOptions(requireDB bool) error {
 	working := c.clone()
-	if err := working.validate(); err != nil {
+	if err := working.validate(requireDB); err != nil {
 		return err
 	}
 	*c = *working
@@ -534,116 +544,118 @@ func (c *Config) clone() *Config {
 
 // validate is the mutating body of Validate: it defaults and normalizes c in
 // place and reports the first failing check.
-func (c *Config) validate() error {
-	if c.DatabaseType == "" {
-		c.DatabaseType = DatabaseTypePostgres
-	}
-	switch c.DatabaseType {
-	case DatabaseTypePostgres:
-		if c.DatabaseURL == "" {
-			return autherr.ErrDatabaseURLRequired
+func (c *Config) validate(requireDB bool) error {
+	if requireDB {
+		if c.DatabaseType == "" {
+			c.DatabaseType = DatabaseTypePostgres
 		}
-		lowerURL := strings.ToLower(c.DatabaseURL)
-		if strings.HasPrefix(lowerURL, "postgres://") || strings.HasPrefix(lowerURL, "postgresql://") {
-			parsedDBURL, err := url.Parse(c.DatabaseURL)
-			if err != nil || (parsedDBURL.Host == "" && parsedDBURL.Query().Get("host") == "") || parsedDBURL.Query().Has("socket") {
+		switch c.DatabaseType {
+		case DatabaseTypePostgres:
+			if c.DatabaseURL == "" {
+				return autherr.ErrDatabaseURLRequired
+			}
+			lowerURL := strings.ToLower(c.DatabaseURL)
+			if strings.HasPrefix(lowerURL, "postgres://") || strings.HasPrefix(lowerURL, "postgresql://") {
+				parsedDBURL, err := url.Parse(c.DatabaseURL)
+				if err != nil || (parsedDBURL.Host == "" && parsedDBURL.Query().Get("host") == "") || parsedDBURL.Query().Has("socket") {
+					return autherr.ErrDatabaseURLInvalid
+				}
+			} else if urlSchemePrefixRegex.MatchString(c.DatabaseURL) || !dsnParamRegex.MatchString(c.DatabaseURL) {
 				return autherr.ErrDatabaseURLInvalid
 			}
-		} else if urlSchemePrefixRegex.MatchString(c.DatabaseURL) || !dsnParamRegex.MatchString(c.DatabaseURL) {
-			return autherr.ErrDatabaseURLInvalid
-		}
-	case DatabaseTypeMySQL:
-		if c.DatabaseURL == "" {
-			return autherr.ErrDatabaseURLRequired
-		}
-		if !strings.Contains(strings.ToLower(c.DatabaseURL), "parsetime=true") {
-			return autherr.ErrDatabaseURLInvalid
-		}
-		if c.MaxOpenConns == 0 {
-			c.MaxOpenConns = 25
-		}
-		if c.MaxOpenConns < 1 {
-			return autherr.ErrMaxOpenConnsNegative
-		}
-	case DatabaseTypeMongo, "mongo":
-		if c.DatabaseURL == "" {
-			return autherr.ErrDatabaseURLRequired
-		}
-		lowerURL := strings.ToLower(c.DatabaseURL)
-		if !strings.HasPrefix(lowerURL, "mongodb://") && !strings.HasPrefix(lowerURL, "mongodb+srv://") {
-			return autherr.ErrDatabaseURLInvalid
-		}
-		parsedURL, err := url.Parse(c.DatabaseURL)
-		if err != nil {
-			return autherr.ErrDatabaseURLInvalid
-		}
+		case DatabaseTypeMySQL:
+			if c.DatabaseURL == "" {
+				return autherr.ErrDatabaseURLRequired
+			}
+			if !strings.Contains(strings.ToLower(c.DatabaseURL), "parsetime=true") {
+				return autherr.ErrDatabaseURLInvalid
+			}
+			if c.MaxOpenConns == 0 {
+				c.MaxOpenConns = 25
+			}
+			if c.MaxOpenConns < 1 {
+				return autherr.ErrMaxOpenConnsNegative
+			}
+		case DatabaseTypeMongo, "mongo":
+			if c.DatabaseURL == "" {
+				return autherr.ErrDatabaseURLRequired
+			}
+			lowerURL := strings.ToLower(c.DatabaseURL)
+			if !strings.HasPrefix(lowerURL, "mongodb://") && !strings.HasPrefix(lowerURL, "mongodb+srv://") {
+				return autherr.ErrDatabaseURLInvalid
+			}
+			parsedURL, err := url.Parse(c.DatabaseURL)
+			if err != nil {
+				return autherr.ErrDatabaseURLInvalid
+			}
 
-		q := parsedURL.Query()
-		for _, param := range []string{"connectTimeoutMS", "serverSelectionTimeoutMS", "timeoutMS", "wtimeoutMS"} {
-			if val := q.Get(param); val != "" {
+			q := parsedURL.Query()
+			for _, param := range []string{"connectTimeoutMS", "serverSelectionTimeoutMS", "timeoutMS", "wtimeoutMS"} {
+				if val := q.Get(param); val != "" {
+					parsedVal, err := strconv.Atoi(val)
+					if err != nil || parsedVal <= 0 {
+						return autherr.ErrInvalidConfig
+					}
+				}
+			}
+			if val := q.Get("maxIdleTimeMS"); val != "" {
 				parsedVal, err := strconv.Atoi(val)
-				if err != nil || parsedVal <= 0 {
+				if err != nil || parsedVal < 0 {
 					return autherr.ErrInvalidConfig
 				}
 			}
-		}
-		if val := q.Get("maxIdleTimeMS"); val != "" {
-			parsedVal, err := strconv.Atoi(val)
-			if err != nil || parsedVal < 0 {
+
+			if c.MongoDB.Database == "" {
+				if c.MongoDB.DatabaseName != "" {
+					c.MongoDB.Database = c.MongoDB.DatabaseName
+				} else if c.Mongo.Database != "" {
+					c.MongoDB.Database = c.Mongo.Database
+				} else if c.Mongo.DatabaseName != "" {
+					c.MongoDB.Database = c.Mongo.DatabaseName
+				} else if dbName := strings.Trim(parsedURL.Path, "/"); dbName != "" {
+					c.MongoDB.Database = dbName
+				}
+			}
+			if c.MongoDB.ConnectTimeout == 0 && c.Mongo.ConnectTimeout != 0 {
+				c.MongoDB.ConnectTimeout = c.Mongo.ConnectTimeout
+			}
+			if c.MongoDB.ServerSelectionTimeout == 0 && c.Mongo.ServerSelectionTimeout != 0 {
+				c.MongoDB.ServerSelectionTimeout = c.Mongo.ServerSelectionTimeout
+			}
+			if c.MongoDB.MaxConnIdleTime == 0 && c.Mongo.MaxConnIdleTime != 0 {
+				c.MongoDB.MaxConnIdleTime = c.Mongo.MaxConnIdleTime
+			}
+			if !c.MongoDB.AllowNonTransactionalMongo && c.Mongo.AllowNonTransactionalMongo {
+				c.MongoDB.AllowNonTransactionalMongo = true
+			}
+
+			if c.MongoDB.ConnectTimeout == 0 {
+				c.MongoDB.ConnectTimeout = 10 * time.Second
+			}
+			if c.MongoDB.ServerSelectionTimeout == 0 {
+				c.MongoDB.ServerSelectionTimeout = 10 * time.Second
+			}
+			if c.MongoDB.MaxConnIdleTime == 0 {
+				c.MongoDB.MaxConnIdleTime = 30 * time.Minute
+			}
+
+			if c.MongoDB.Database == "" {
 				return autherr.ErrInvalidConfig
 			}
-		}
-
-		if c.MongoDB.Database == "" {
-			if c.MongoDB.DatabaseName != "" {
-				c.MongoDB.Database = c.MongoDB.DatabaseName
-			} else if c.Mongo.Database != "" {
-				c.MongoDB.Database = c.Mongo.Database
-			} else if c.Mongo.DatabaseName != "" {
-				c.MongoDB.Database = c.Mongo.DatabaseName
-			} else if dbName := strings.Trim(parsedURL.Path, "/"); dbName != "" {
-				c.MongoDB.Database = dbName
+			if c.MongoDB.ConnectTimeout <= 0 {
+				return autherr.ErrInvalidConfig
 			}
-		}
-		if c.MongoDB.ConnectTimeout == 0 && c.Mongo.ConnectTimeout != 0 {
-			c.MongoDB.ConnectTimeout = c.Mongo.ConnectTimeout
-		}
-		if c.MongoDB.ServerSelectionTimeout == 0 && c.Mongo.ServerSelectionTimeout != 0 {
-			c.MongoDB.ServerSelectionTimeout = c.Mongo.ServerSelectionTimeout
-		}
-		if c.MongoDB.MaxConnIdleTime == 0 && c.Mongo.MaxConnIdleTime != 0 {
-			c.MongoDB.MaxConnIdleTime = c.Mongo.MaxConnIdleTime
-		}
-		if !c.MongoDB.AllowNonTransactionalMongo && c.Mongo.AllowNonTransactionalMongo {
-			c.MongoDB.AllowNonTransactionalMongo = true
-		}
+			if c.MongoDB.ServerSelectionTimeout <= 0 {
+				return autherr.ErrInvalidConfig
+			}
+			if c.MongoDB.MaxConnIdleTime < 0 {
+				return autherr.ErrInvalidConfig
+			}
 
-		if c.MongoDB.ConnectTimeout == 0 {
-			c.MongoDB.ConnectTimeout = 10 * time.Second
+			c.Mongo = c.MongoDB
+		default:
+			return autherr.ErrDatabaseUnsupported
 		}
-		if c.MongoDB.ServerSelectionTimeout == 0 {
-			c.MongoDB.ServerSelectionTimeout = 10 * time.Second
-		}
-		if c.MongoDB.MaxConnIdleTime == 0 {
-			c.MongoDB.MaxConnIdleTime = 30 * time.Minute
-		}
-
-		if c.MongoDB.Database == "" {
-			return autherr.ErrInvalidConfig
-		}
-		if c.MongoDB.ConnectTimeout <= 0 {
-			return autherr.ErrInvalidConfig
-		}
-		if c.MongoDB.ServerSelectionTimeout <= 0 {
-			return autherr.ErrInvalidConfig
-		}
-		if c.MongoDB.MaxConnIdleTime < 0 {
-			return autherr.ErrInvalidConfig
-		}
-
-		c.Mongo = c.MongoDB
-	default:
-		return autherr.ErrDatabaseUnsupported
 	}
 	if c.BaseURL == "" {
 		return autherr.ErrBaseURLRequired

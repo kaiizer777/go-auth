@@ -350,7 +350,7 @@ func TestNewWithDB_RegistersTypedOAuthProviders(t *testing.T) {
 	}
 	defer func() { _ = a.Close() }()
 
-	if a.OAuth == nil {
+	if a.oauth == nil {
 		t.Fatal("typed-only microsoft config did not register a provider")
 	}
 }

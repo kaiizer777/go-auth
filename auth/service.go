@@ -58,7 +58,7 @@ func isNilValue(v any) bool {
 
 // NewWithStore constructs a new auth Service using an abstract db.Store.
 func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher) (Service, error) {
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
 	if isNilValue(store) {
