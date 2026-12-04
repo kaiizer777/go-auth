@@ -269,11 +269,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if totpLimiter != nil {
 		handlerOpts = append(handlerOpts, handler.WithTOTPLimiter(totpLimiter))
 	}
-	h, err := handler.New(cfg, authSvc, handlerOpts...)
-	if err != nil {
-		close(limiterDone)
-		return nil, err
-	}
+	h := handler.New(cfg, authSvc, handlerOpts...)
 
 	a := &Auth{
 		store:           store,
@@ -325,9 +321,6 @@ func (a *Auth) Close() error {
 	a.closeOnce.Do(func() {
 		if a.limiterDone != nil {
 			close(a.limiterDone)
-		}
-		if c, ok := a.Handler.(interface{ Close() }); ok {
-			c.Close()
 		}
 		if a.loginLimiter != nil {
 			a.loginLimiter.Close()
