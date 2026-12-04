@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed `totp.FastTestHashParams`, `totp.SetBackupHashParamsForTesting`,
   `totp.GenerateSecret`, and `totp.CodeHashString` from the `totp` public API
   (use `totp.GenerateKey` and `totp.CodeHash`).
+- Removed `totp.TotpService` and `totp.NewTotpServiceWithStore` (use `totp.Service`
+  and `totp.NewServiceWithStore`), and updated `totp.Service` user-scoped
+  methods (`Enroll`, `ConfirmEnrollment`, `CreateChallengeToken`, `VerifyCode`,
+  `VerifyBackupCode`, `DisableTOTP`, `Status`) to take `userID uuid.UUID`
+  instead of `string`.
+- `auth.NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher)`
+  now takes `auth.EmailDispatcher` instead of `email.Hooks`. Pass
+  `email.NewAsyncDispatcher(...)` or a custom `auth.EmailDispatcher` (or `nil`
+  to disable email dispatch).
 
 - Extracted database adapters into standalone Go submodules
   (`github.com/kaiizer777/go-auth/db/gorm` and
