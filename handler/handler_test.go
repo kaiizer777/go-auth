@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
+	"github.com/kaiizer777/go-auth/session"
 )
 
 type pingStore struct {
@@ -34,10 +34,7 @@ func (p *pingStore) Ping(ctx context.Context) error {
 
 func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -57,10 +54,7 @@ func TestNewHandler_HealthEndpoint_Healthy(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: false}))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: false}))
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -81,10 +75,7 @@ func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -105,10 +96,7 @@ func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 
 	req := httptest.NewRequest(http.MethodPost, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -129,10 +117,7 @@ func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 
 func TestNewHandler_NotFound(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/non-existent-endpoint", nil)
 	rec := httptest.NewRecorder()
@@ -191,10 +176,7 @@ func TestNewHandler_WrapsCORSMiddleware(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.AllowedOrigins = []string{"https://dashboard.example.com"}
 
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 
 	// Test GET with Origin
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -263,10 +245,7 @@ func TestResponseInterceptor_JSONContentTypeWithParameters(t *testing.T) {
 
 func TestNewHandler_HealthEndpoint_CanceledContext(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -405,10 +384,7 @@ func TestResponseInterceptor_BufferingAndDoubleWrite(t *testing.T) {
 
 func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 	cfg := config.DefaultConfig()
-	h, err := New(cfg, nil, WithPinger(&pingStore{healthy: true})) // authSvc is nil
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true})) // authSvc is nil
 
 	// Verify health route works
 	healthReq := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -548,152 +524,122 @@ func TestResponseInterceptor_UnwrapAndFlush(t *testing.T) {
 	}
 }
 
-func TestHandler_WithStore_MountsSessionAndTOTPRoutes(t *testing.T) {
+func TestHandler_WithStore_DoesNotAutoMountSessionOrTOTP(t *testing.T) {
 	store := memstore.New()
+	cfg := config.DefaultConfig()
 
-	keyring := "k1:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 32))
-	tests := []struct {
-		name          string
-		encryptionKey string
-		keyring       string
-		wantTOTP      bool
-	}{
-		{name: "encryption key only", encryptionKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", wantTOTP: true},
-		{name: "keyring only", keyring: keyring, wantTOTP: true},
-		{name: "both surfaces", encryptionKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", keyring: keyring, wantTOTP: true},
-		{name: "neither surface"},
-	}
+	t.Run("WithStore alone only wires pinger", func(t *testing.T) {
+		h := New(cfg, nil, WithStore(store))
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
-			cfg.TOTP.EncryptionKey = tt.encryptionKey
-			cfg.TOTP.Keyring = tt.keyring
+		reqHealth := httptest.NewRequest(http.MethodGet, "/health", nil)
+		recHealth := httptest.NewRecorder()
+		h.ServeHTTP(recHealth, reqHealth)
+		if recHealth.Code != http.StatusOK {
+			t.Fatalf("GET /health status = %d; want 200", recHealth.Code)
+		}
 
-			h, err := New(cfg, nil, WithStore(store))
-			if err != nil {
-				t.Fatalf("handler.New: %v", err)
-			}
+		reqSession := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
+		recSession := httptest.NewRecorder()
+		h.ServeHTTP(recSession, reqSession)
+		if recSession.Code != http.StatusNotFound {
+			t.Errorf("expected unmounted session route to return 404, got %d", recSession.Code)
+		}
 
-			// Verify session route is mounted (should return 401 Unauthorized, not 404)
-			reqSession := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
-			recSession := httptest.NewRecorder()
-			h.ServeHTTP(recSession, reqSession)
-			if recSession.Code == http.StatusNotFound {
-				t.Errorf("expected session route to be mounted, got 404")
-			}
+		reqTOTP := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
+		reqTOTP.Header.Set("Content-Type", "application/json")
+		recTOTP := httptest.NewRecorder()
+		h.ServeHTTP(recTOTP, reqTOTP)
+		if recTOTP.Code != http.StatusNotFound {
+			t.Errorf("expected unmounted TOTP route to return 404, got %d", recTOTP.Code)
+		}
+	})
 
-			// TOTP is mounted exactly when a key surface is configured.
-			reqTOTP := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
-			reqTOTP.Header.Set("Content-Type", "application/json")
-			recTOTP := httptest.NewRecorder()
-			h.ServeHTTP(recTOTP, reqTOTP)
-			if got := recTOTP.Code != http.StatusNotFound; got != tt.wantTOTP {
-				t.Errorf("TOTP route mounted = %v (status %d), want %v", got, recTOTP.Code, tt.wantTOTP)
-			}
-		})
-	}
+	t.Run("explicitly injected session and TOTP services mount routes", func(t *testing.T) {
+		sessSvc, err := session.NewServiceWithStore(store, &cfg)
+		if err != nil {
+			t.Fatalf("session.NewServiceWithStore: %v", err)
+		}
+		h := New(cfg, nil,
+			WithStore(store),
+			WithSessionService(sessSvc),
+			WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+			WithTOTPService(&mockTotpService{}),
+		)
+
+		reqSession := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
+		recSession := httptest.NewRecorder()
+		h.ServeHTTP(recSession, reqSession)
+		if recSession.Code == http.StatusNotFound {
+			t.Errorf("expected session route to be mounted, got 404")
+		}
+
+		reqTOTP := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
+		reqTOTP.Header.Set("Content-Type", "application/json")
+		recTOTP := httptest.NewRecorder()
+		h.ServeHTTP(recTOTP, reqTOTP)
+		if recTOTP.Code == http.StatusNotFound {
+			t.Errorf("expected TOTP route to be mounted, got 404")
+		}
+	})
 }
 
-func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
-	t.Run("nil handler close is safe", func(t *testing.T) {
-		var h *Handler
-		h.Close()
-		var ch *closeableHandler
-		ch.Close()
-	})
-
-	t.Run("no totpLimiter created when TOTP is unconfigured", func(t *testing.T) {
-		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 0
-		cfg.TOTP.MaxAttemptsPerWindow = 5
-		cfg.RateLimitCleanupTick = 0
-
-		h, err := New(cfg, nil, WithStore(memstore.New()))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
-		ch := h.(*closeableHandler)
-		defer ch.Close()
-
-		if ch.h.totpLimiter != nil {
-			t.Fatal("expected nil totpLimiter when TOTP is unconfigured")
-		}
-		if len(ch.h.ownedLimiters) != 0 {
-			t.Fatalf("ownedLimiters = %d; want 0", len(ch.h.ownedLimiters))
+func TestHandler_PureAssembler_LimitersAndZeroValue(t *testing.T) {
+	t.Run("zero-value Handler with mux serves without middleware chain", func(t *testing.T) {
+		h := &Handler{mux: http.NewServeMux()}
+		req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404, got %d", rec.Code)
 		}
 	})
 
-	t.Run("owned limiters are tracked and idempotently closed", func(t *testing.T) {
+	t.Run("New does not implement Close or construct limiters", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.RateLimitOAuthIPMax = 5
 		cfg.RateLimitOAuthWindow = time.Minute
-		cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		cfg.TOTP.MaxAttemptsPerWindow = 5
 		cfg.TOTP.AttemptWindow = time.Minute
-		cfg.RateLimitCleanupTick = 0
 
-		h, err := New(cfg, nil, WithStore(memstore.New()))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
+		h := New(cfg, nil, WithStore(memstore.New()), WithTOTPService(&mockTotpService{}))
+		if _, ok := any(h).(interface{ Close() }); ok {
+			t.Fatal("expected pure assembler Handler not to implement Close()")
 		}
-		closer, ok := h.(interface{ Close() })
-		if !ok {
-			t.Fatal("expected handler.New to return a handler implementing Close()")
+		if h.oauthIPLimiter != nil {
+			t.Fatal("expected nil oauthIPLimiter when omitted")
 		}
-		ch := h.(*closeableHandler)
-		if len(ch.h.ownedLimiters) != 2 {
-			t.Fatalf("ownedLimiters = %d; want 2", len(ch.h.ownedLimiters))
+		if h.totpLimiter != nil {
+			t.Fatal("expected nil totpLimiter when omitted")
 		}
-		closer.Close()
-		closer.Close()
 	})
 
-	t.Run("injected limiters are not owned by Handler", func(t *testing.T) {
+	t.Run("injected limiters are preserved", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 5
-		cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-		cfg.TOTP.MaxAttemptsPerWindow = 5
-
 		injectedOAuth := ratelimit.NewLimiter(time.Minute, 5)
 		defer injectedOAuth.Close()
 		injectedTOTP := ratelimit.NewLimiter(time.Minute, 5)
 		defer injectedTOTP.Close()
 
-		h, err := New(cfg, nil,
+		h := New(cfg, nil,
 			WithStore(memstore.New()),
 			WithOAuthIPLimiters(injectedOAuth),
 			WithTOTPLimiter(injectedTOTP),
 		)
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
-		ch := h.(*closeableHandler)
-		if len(ch.h.ownedLimiters) != 0 {
-			t.Fatalf("expected 0 ownedLimiters when caller injects limiters, got %d", len(ch.h.ownedLimiters))
-		}
-		if ch.h.oauthIPLimiter != injectedOAuth {
+		if h.oauthIPLimiter != injectedOAuth {
 			t.Fatal("expected injected oauthIPLimiter to be preserved")
 		}
-		if ch.h.totpLimiter != injectedTOTP {
+		if h.totpLimiter != injectedTOTP {
 			t.Fatal("expected injected totpLimiter to be preserved")
 		}
-		ch.Close()
 	})
 }
 
-func TestNewHandler_TypedNilDependenciesAndStorelessTOTP(t *testing.T) {
+func TestNewHandler_TypedNilDependencies(t *testing.T) {
 	t.Run("typed-nil WithPinger falls back to WithStore", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 0
-		cfg.RateLimitCleanupTick = 0
 		var nilPinger *pingStore
 
-		h, err := New(cfg, nil, WithPinger(nilPinger), WithStore(memstore.New()))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
-		defer h.(*closeableHandler).Close()
+		h := New(cfg, nil, WithPinger(nilPinger), WithStore(memstore.New()))
 
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		rec := httptest.NewRecorder()
@@ -705,19 +651,12 @@ func TestNewHandler_TypedNilDependenciesAndStorelessTOTP(t *testing.T) {
 
 	t.Run("typed-nil WithTOTPService does not mount TOTP routes", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 0
-		cfg.RateLimitCleanupTick = 0
 		var nilTOTP *mockTotpService
 
-		h, err := New(cfg, nil, WithTOTPService(nilTOTP))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
-		ch := h.(*closeableHandler)
-		defer ch.Close()
+		h := New(cfg, nil, WithTOTPService(nilTOTP))
 
-		if ch.h.totpSvc != nil {
-			t.Fatalf("expected nil totpSvc, got %v", ch.h.totpSvc)
+		if h.totpSvc != nil {
+			t.Fatalf("expected nil totpSvc, got %v", h.totpSvc)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
@@ -728,25 +667,22 @@ func TestNewHandler_TypedNilDependenciesAndStorelessTOTP(t *testing.T) {
 		}
 	})
 
-	t.Run("storeless WithTOTPService creates totpLimiter", func(t *testing.T) {
+	t.Run("storeless WithTOTPService mounts routes with nil totpLimiter", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 0
 		cfg.TOTP.MaxAttemptsPerWindow = 5
 		cfg.TOTP.AttemptWindow = time.Minute
-		cfg.RateLimitCleanupTick = 0
 
-		h, err := New(cfg, nil, WithTOTPService(&mockTotpService{}))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
-		ch := h.(*closeableHandler)
-		defer ch.Close()
+		h := New(cfg, nil, WithTOTPService(&mockTotpService{}))
 
-		if ch.h.totpLimiter == nil {
-			t.Fatal("expected non-nil totpLimiter for storeless WithTOTPService")
+		if h.totpLimiter != nil {
+			t.Fatal("expected nil totpLimiter when omitted")
 		}
-		if len(ch.h.ownedLimiters) != 1 {
-			t.Fatalf("ownedLimiters = %d; want 1", len(ch.h.ownedLimiters))
+		req := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound {
+			t.Fatal("expected TOTP route to be mounted")
 		}
 	})
 }

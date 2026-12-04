@@ -103,10 +103,15 @@ func setupTestEnv(t *testing.T, modifyCfg ...func(*config.Config)) (*memstore.St
 	if err != nil {
 		t.Fatalf("failed to create auth.Service: %v", err)
 	}
-	h, err := New(cfg, svc, WithStore(store))
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
 	if err != nil {
-		t.Fatalf("handler.New: %v", err)
+		t.Fatalf("failed to create session.Service: %v", err)
 	}
+	h := New(cfg, svc,
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+	)
 	return store, svc, h, capture
 }
 
@@ -820,10 +825,7 @@ func Test500InternalErrorMasking(t *testing.T) {
 		},
 	}
 
-	h, err := New(config.DefaultConfig(), mockSvc)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(config.DefaultConfig(), mockSvc)
 	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
 		Email:    "test500@example.com",
 		Password: "validpassword123",
@@ -929,10 +931,7 @@ func TestRoutingAndAliases(t *testing.T) {
 	}
 
 	// In legacy mode (nil session service), logout returns 200 OK
-	legacyH, err := New(testConfig(), svc)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	legacyH := New(testConfig(), svc)
 	recLegacyLogout := executeRequest(t, legacyH, http.MethodPost, "/auth/logout", nil)
 	if recLegacyLogout.Code != http.StatusOK {
 		t.Fatalf("expected status 200 on legacy logout, got %d", recLegacyLogout.Code)
@@ -1246,10 +1245,7 @@ func TestTamperedCookiesAndHeaders(t *testing.T) {
 			return nil
 		},
 	}
-	h, err := New(config.DefaultConfig(), mockSvc)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(config.DefaultConfig(), mockSvc)
 
 	cases := []struct {
 		name       string
@@ -1323,10 +1319,7 @@ func TestAdversarialPayloadResilience_JSONEndpoints(t *testing.T) {
 			return nil, nil
 		},
 	}
-	h, err := New(config.DefaultConfig(), mockSvc)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(config.DefaultConfig(), mockSvc)
 
 	t.Run("SQL injection in email fields rejected by validation", func(t *testing.T) {
 		sqliEmails := []string{
@@ -2100,10 +2093,11 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 	}
 
 	mockAuth := &mockAuthService{}
-	h, err := New(cfg, mockAuth, WithStore(store), WithSessionService(sessSvc))
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, mockAuth,
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+	)
 
 	userID := uuid.New()
 	if err := store.Users().Create(context.Background(), &db.User{ID: userID, Email: userID.String() + "@seed.example", PasswordHash: "hash", CredentialVersion: 0}); err != nil {
@@ -2166,33 +2160,21 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 	})
 }
 
-func TestAuthHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
-	t.Run("nil auth handler close is safe", func(t *testing.T) {
-		var h *AuthHandler
-		h.Close()
-	})
-
-	t.Run("self-created IP limiters are owned and closed idempotently", func(t *testing.T) {
+func TestAuthHandler_PureAssembler_Limiters(t *testing.T) {
+	t.Run("omitted IP limiters remain nil", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.RateLimitLoginIPMax = 5
 		cfg.RateLimitSignupIPMax = 5
 		cfg.RateLimitResetIPMax = 5
-		cfg.RateLimitCleanupTick = 0
 
 		authH := NewAuthHandler(&mockAuthService{}, WithAuthConfig(&cfg))
-		if len(authH.ownedLimiters) != 3 {
-			t.Fatalf("ownedLimiters = %d; want 3", len(authH.ownedLimiters))
+		if authH.loginIPLimiter != nil || authH.signupIPLimiter != nil || authH.resetIPLimiter != nil {
+			t.Fatal("expected omitted IP limiters to remain nil")
 		}
-		authH.Close()
-		authH.Close()
 	})
 
-	t.Run("caller-injected limiters are not owned or closed by AuthHandler", func(t *testing.T) {
+	t.Run("caller-injected limiters are preserved", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitLoginIPMax = 5
-		cfg.RateLimitSignupIPMax = 5
-		cfg.RateLimitResetIPMax = 5
-
 		loginIP := ratelimit.NewLimiter(time.Minute, 5)
 		defer loginIP.Close()
 		signupIP := ratelimit.NewLimiter(time.Minute, 5)
@@ -2204,10 +2186,9 @@ func TestAuthHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 			WithAuthConfig(&cfg),
 			WithAuthIPLimiters(loginIP, signupIP, resetIP),
 		)
-		if len(authH.ownedLimiters) != 0 {
-			t.Fatalf("ownedLimiters = %d; want 0", len(authH.ownedLimiters))
+		if authH.loginIPLimiter != loginIP || authH.signupIPLimiter != signupIP || authH.resetIPLimiter != resetIP {
+			t.Fatal("expected injected IP limiters to be preserved")
 		}
-		authH.Close()
 	})
 }
 
@@ -2223,7 +2204,6 @@ func TestAuthHandler_NilServiceFailsClosed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			defer tc.h.Close()
 			endpoints := []struct {
 				name string
 				fn   func(http.ResponseWriter, *http.Request)

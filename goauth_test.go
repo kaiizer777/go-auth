@@ -125,15 +125,15 @@ func (h *closeTrackingHandler) Close() {
 	h.closed.Store(true)
 }
 
-func TestAuth_Close_ClosesHandler(t *testing.T) {
+func TestAuth_Close_DoesNotCloseHandler(t *testing.T) {
 	ch := &closeTrackingHandler{Handler: http.NewServeMux()}
 	auth := &Auth{Handler: ch}
 
 	if err := auth.Close(); err != nil {
 		t.Fatalf("auth.Close() failed: %v", err)
 	}
-	if !ch.closed.Load() {
-		t.Fatal("expected Auth.Close() to call Handler.Close()")
+	if ch.closed.Load() {
+		t.Fatal("expected Auth.Close() not to call Handler.Close()")
 	}
 }
 
