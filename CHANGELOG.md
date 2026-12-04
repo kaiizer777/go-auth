@@ -49,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shipped in `v0.2.0`: `goauth.New`, `goauth.NewWithDB`, `db.Connect`,
   `db.MigrationsFS`, and all `*gorm.DB`-accepting service/handler constructors
   (`auth.New`, `session.NewService`, `oauth.NewService`, `totp.NewService`,
-  `totp.NewTotpService`) were removed. Callers construct a `db.Store` via
+  `totp.NewTotpService`) were removed, as was the `*gorm.DB` parameter of
+  `handler.New`. Callers construct a `db.Store` via
   `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect`, or
   `mongo.Connect` + `mongostore.New`) and pass it to `goauth.NewWithStore` or the
   corresponding `*WithStore` constructors.
@@ -130,7 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed `UpdateBackupCodes` and `UpdateBackupCodesJSON` from the TOTP store
   port, and deleted both implementations from the GORM and Mongo adapters.
   `UpdateBackupCodesCAS` (now on `db.TOTPBackupCodeStore`) is the only
-  backup-code write path.
+  backup-code update path; enrollment still writes the initial hashed codes
+  through `EnableSecret`.
 - Renamed `MongoStore.Totp()` to `MongoStore.TOTP()` (it now returns
   `db.TOTPStore`), and renamed the MongoDB document types
   `mongostore.TotpSecretDoc` and `mongostore.TotpUsedCodeDoc` to `TOTPSecretDoc`
@@ -236,9 +238,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `goauth.WithOAuthRegistry(r)` supplies a caller-owned provider registry, so
   providers outside the built-in set can be served without a `config` entry.
 - Added `config.Config.ValidateForExternalStore()`, the validation entry point
-  for callers that supply a pre-built `db.Store`. It applies every rule except
-  the `DatabaseURL` requirement and format checks. `config.Config.Validate()` is
-  unchanged.
+  for callers that supply a pre-built `db.Store`. It skips the whole
+  database-dialect block: the `DatabaseURL` requirement and format checks, the
+  unsupported-database-type rejection, and the per-dialect defaults and
+  normalization (MySQL `MaxOpenConns`, the Mongo database name and timeout
+  defaults). The `DatabaseType` default and every other validation rule still
+  apply. `config.Config.Validate()` is unchanged.
 - Exported the OAuth provider registry implementation as
   `oauth.ProviderRegistry`; it satisfies `oauth.Registry` and is returned by
   `oauth.NewRegistry()`. Its zero value is usable — `Register` allocates the
@@ -372,9 +377,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cfg.TOTP.MaxAttemptsPerWindow`) is gone — pass
   `handler.WithTOTPLimiter(limiter)` to keep per-IP and per-user TOTP attempt
   throttling. `goauth.NewWithStore` still wires it.
-- Service and handler constructors now detect a typed-nil dependency instead of
-  only a nil interface, so a nil `db.Store` or session service fails fast with
-  `autherr.CodeDatabaseError` rather than panicking on first use.
+- Service constructors now detect a typed-nil dependency instead of only a nil
+  interface, so a nil `db.Store` or session service fails fast with
+  `autherr.CodeDatabaseError` rather than panicking on first use. The handler
+  constructors detect a typed-nil service too, but they normalize it to `nil`
+  and return a handler without an error, so the affected routes answer `404`.
 - `auth.EmailDispatcher` methods return no error. `auth` no longer logs delivery
   failures, recovers panics, or applies `config.EmailDispatchTimeout` — the
   dispatcher owns dispatch errors, panic containment and the timeout. Use
@@ -479,8 +486,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   database handle instead of returning a store that panics on first use. Handle
   the returned error at every call site.
 - A handler built directly is unthrottled on every endpoint and returns `404`
-  on the session and TOTP routes until the services and limiters are supplied
-  explicitly. Use `goauth.NewWithStore` for the previous wiring, or pass
+  on the session and TOTP routes until the required services are supplied — the
+  session routes need both a session service and a session handler, the TOTP
+  routes need a TOTP service. Missing limiters leave the mounted routes
+  unthrottled. Use `goauth.NewWithStore` for the previous wiring, or pass
   `WithSessionService` / `WithSessionHandler` / `WithTOTPService` and
   `WithRateLimiters` / `WithIPRateLimiters` / `WithOAuthIPLimiters` /
   `WithTOTPLimiter`.
