@@ -83,13 +83,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oauth.NewServiceWithRegistry` now return `(Service, error)` with fail-fast
   validation on nil stores or invalid configuration. `oauth.NewServiceWithStore`
   was removed, and `oauth.NewRegistry()` now returns `*oauth.ProviderRegistry`.
-- `handler.New` now returns `*handler.Handler` (instead of `http.Handler`) and,
-  together with `handler.NewAuthHandler`, acts as a pure assembler: it no
-  longer auto-constructs `session.Service` or `totp.Service` from `WithStore`
-  (which now only wires the health-check `Pinger`) or owns background
-  rate-limiter goroutines (`Handler.Close()` and `AuthHandler.Close()` removed).
-  Pass pre-constructed services via `WithSessionService` / `WithTOTPService` and
-  limiters via `With*Limiter*` options, or use `goauth.NewWithStore`.
+- `handler.New` now returns `*handler.Handler` instead of
+  `(http.Handler, error)` (it no longer returns an `error`) and, together with
+  `handler.NewAuthHandler`, acts as a pure assembler: it no longer
+  auto-constructs `session.Service` or `totp.Service` from `WithStore` (which
+  now only wires the health-check `Pinger`) or owns background rate-limiter
+  goroutines (`Handler.Close()` and `AuthHandler.Close()` removed). Pass
+  pre-constructed services via `WithSessionService` / `WithTOTPService` and
+  limiters via `With*Limiter*` options, or use `goauth.NewWithStore`;
+  misconfiguration surfaces from those explicit service constructors or
+  `goauth.NewWithStore` rather than `handler.New`.
 
 ### Added
 
