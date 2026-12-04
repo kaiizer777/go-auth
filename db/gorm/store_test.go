@@ -2047,14 +2047,18 @@ func (s *lockingStore) Users() db.UserStore {
 	return &lockingUserStore{inner: s.inner.Users(), locked: s.locked}
 }
 
-func (s *lockingStore) Sessions() db.SessionStore                       { return s.inner.Sessions() }
-func (s *lockingStore) VerificationTokens() db.VerificationTokenStore   { return s.inner.VerificationTokens() }
-func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.inner.PasswordResetTokens() }
-func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore             { return s.inner.OAuthAccounts() }
-func (s *lockingStore) TOTP() db.TOTPStore                              { return s.inner.TOTP() }
-func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore             { return s.inner.ClaimedEmails() }
-func (s *lockingStore) Ping(ctx context.Context) error                  { return s.inner.Ping(ctx) }
-func (s *lockingStore) Close() error                                    { return s.inner.Close() }
+func (s *lockingStore) Sessions() db.SessionStore { return s.inner.Sessions() }
+func (s *lockingStore) VerificationTokens() db.VerificationTokenStore {
+	return s.inner.VerificationTokens()
+}
+func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.inner.PasswordResetTokens()
+}
+func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore { return s.inner.OAuthAccounts() }
+func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
+func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
+func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
+func (s *lockingStore) Close() error                        { return s.inner.Close() }
 
 func (s *lockingStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.inner.Transaction(ctx, func(tx db.Store) error {

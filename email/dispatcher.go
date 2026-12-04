@@ -40,7 +40,6 @@ type AsyncDispatcher struct {
 	logger            *slog.Logger
 	sem               chan struct{}
 	pendingSem        chan struct{}
-	closeChan         chan struct{}
 	shutdownDone      chan struct{}
 	wg                sync.WaitGroup
 	mu                sync.RWMutex
@@ -56,7 +55,6 @@ func NewAsyncDispatcher(opts DispatcherConfig, logger *slog.Logger) *AsyncDispat
 		async:        !opts.DisableAsyncEmailDispatch,
 		sem:          make(chan struct{}, emailDispatchSemaphoreSize),
 		pendingSem:   make(chan struct{}, emailDispatchPendingSize),
-		closeChan:    make(chan struct{}),
 		shutdownDone: make(chan struct{}),
 	}
 	if logger != nil {
@@ -102,12 +100,13 @@ func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload Veri
 		return
 	}
 
+	if d.sendVerification == nil {
+		d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "verification", func(c context.Context) error {
-		if d.sendVerification == nil {
-			d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendVerification(c, payload)
 	})
 }
@@ -127,12 +126,13 @@ func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload Pas
 		return
 	}
 
+	if d.sendPasswordReset == nil {
+		d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildResetURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "password_reset", func(c context.Context) error {
-		if d.sendPasswordReset == nil {
-			d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendPasswordReset(c, payload)
 	})
 }
@@ -142,7 +142,6 @@ func (d *AsyncDispatcher) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
 	if !d.closed {
 		d.closed = true
-		close(d.closeChan)
 		go func() {
 			d.wg.Wait()
 			close(d.shutdownDone)
@@ -170,6 +169,13 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 	if err := ctx.Err(); err != nil {
 		d.logger.Error("email dispatch cancelled before acquisition", "op", op, "err", err)
 		return err
+	}
+	d.mu.RLock()
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed {
+		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
+		return ErrDispatcherClosed
 	}
 	if d.async {
 		select {
@@ -230,8 +236,6 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 				releasePending()
 				defer func() { <-d.sem }()
 				d.runWithRecovery(ctx, op, run)
-			case <-d.closeChan:
-				d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
 			case <-waitCtx.Done():
 				d.logger.Warn("email dispatch queue saturated, giving up", "op", op, "code", string(autherr.CodeEmailDispatchTimeout))
 			}

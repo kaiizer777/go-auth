@@ -166,13 +166,16 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		}
 	}
 
-	emailDispatcher := email.NewAsyncDispatcher(email.DispatcherConfig{
-		BaseURL:                   cfg.BaseURL,
-		DisableAsyncEmailDispatch: cfg.DisableAsyncEmailDispatch,
-		EmailDispatchTimeout:      cfg.EmailDispatchTimeout,
-		SendVerificationEmail:     sendVerification,
-		SendPasswordResetEmail:    sendPasswordReset,
-	}, slog.Default())
+	var emailDispatcher *email.AsyncDispatcher
+	if sendVerification != nil || sendPasswordReset != nil {
+		emailDispatcher = email.NewAsyncDispatcher(email.DispatcherConfig{
+			BaseURL:                   cfg.BaseURL,
+			DisableAsyncEmailDispatch: cfg.DisableAsyncEmailDispatch,
+			EmailDispatchTimeout:      cfg.EmailDispatchTimeout,
+			SendVerificationEmail:     sendVerification,
+			SendPasswordResetEmail:    sendPasswordReset,
+		}, slog.Default())
+	}
 
 	authSvc, err := auth.NewWithStore(cfg, store, emailDispatcher)
 	if err != nil {

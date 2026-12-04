@@ -614,3 +614,176 @@ func TestDispatch_PreCancelledContextSync(t *testing.T) {
 		t.Fatalf("expected cancellation log, got: %s", logBuf.String())
 	}
 }
+
+func TestDispatch_NilHookShortCircuitsWithoutQueueing(t *testing.T) {
+	var logBuf bytes.Buffer
+	d := NewAsyncDispatcher(DispatcherConfig{}, captureLogger(&logBuf))
+
+	// Saturate semaphores so any accidental dispatch attempt would overflow/drop instead of logging nil hook.
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+	for i := 0; i < cap(d.pendingSem); i++ {
+		d.pendingSem <- struct{}{}
+	}
+	defer func() {
+		for len(d.sem) > 0 {
+			<-d.sem
+		}
+		for len(d.pendingSem) > 0 {
+			<-d.pendingSem
+		}
+	}()
+
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@example.com", Token: "t1"})
+	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: "b@example.com", Token: "t2"})
+
+	logs := logBuf.String()
+	if strings.Count(logs, "email hook is nil") != 2 {
+		t.Fatalf("expected 2 nil-hook warnings, got: %s", logs)
+	}
+	if strings.Contains(logs, "queue overflow") {
+		t.Fatalf("nil-hook dispatch should not reach queue: %s", logs)
+	}
+}
+
+func TestDispatch_ClosedWithFullQueuesReturnsErrDispatcherClosed(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{}, captureLogger(&bytes.Buffer{}))
+
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+	for i := 0; i < cap(d.pendingSem); i++ {
+		d.pendingSem <- struct{}{}
+	}
+	defer func() {
+		for len(d.sem) > 0 {
+			<-d.sem
+		}
+		for len(d.pendingSem) > 0 {
+			<-d.pendingSem
+		}
+	}()
+
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+
+	err := d.Dispatch(context.Background(), "overflow-closed", func(ctx context.Context) error {
+		return nil
+	})
+	if !errors.Is(err, ErrDispatcherClosed) {
+		t.Fatalf("expected ErrDispatcherClosed, got %v", err)
+	}
+}
+
+func TestDispatch_PendingWorkerDrainsCallbackIfClosedAfterAccept(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 2 * time.Second,
+	}, captureLogger(&bytes.Buffer{}))
+
+	for i := 0; i < cap(d.sem); i++ {
+		d.sem <- struct{}{}
+	}
+
+	var called atomic.Bool
+	if err := d.Dispatch(context.Background(), "pending-close-race", func(ctx context.Context) error {
+		called.Store(true)
+		return nil
+	}); err != nil {
+		t.Fatalf("dispatch failed: %v", err)
+	}
+
+	// Mark closed after acceptance so the pending worker still drains once d.sem opens.
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+
+	<-d.sem
+	d.wg.Wait()
+
+	for len(d.sem) > 0 {
+		<-d.sem
+	}
+
+	if !called.Load() {
+		t.Fatal("expected pending worker to drain callback when closed after acceptance")
+	}
+}
+
+func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
+	d := NewAsyncDispatcher(DispatcherConfig{
+		EmailDispatchTimeout: 2 * time.Second,
+	}, captureLogger(&bytes.Buffer{}))
+
+	d.sem = make(chan struct{}, 1)
+	d.pendingSem = make(chan struct{}, 1)
+
+	activeStarted := make(chan struct{})
+	releaseActive := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseActive) }) }
+	defer release()
+	var activeDone, pendingDone atomic.Bool
+
+	d.sendVerification = func(ctx context.Context, p VerificationEmailPayload) error {
+		switch p.To {
+		case "active@example.com":
+			close(activeStarted)
+			<-releaseActive
+			activeDone.Store(true)
+		case "pending@example.com":
+			pendingDone.Store(true)
+		}
+		return nil
+	}
+
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
+	<-activeStarted
+
+	// Acquired pendingSem synchronously while active slot is held.
+	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+
+	shutdownErrCh := make(chan error, 1)
+	go func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		shutdownErrCh <- d.Shutdown(shutdownCtx)
+	}()
+
+	// Wait until Shutdown has marked the dispatcher closed before releasing the active slot.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		d.mu.RLock()
+		closed := d.closed
+		d.mu.RUnlock()
+		if closed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for dispatcher to mark closed during shutdown")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := d.Dispatch(context.Background(), "post-shutdown", func(ctx context.Context) error {
+		return nil
+	}); !errors.Is(err, ErrDispatcherClosed) {
+		t.Fatalf("expected ErrDispatcherClosed after shutdown started, got %v", err)
+	}
+
+	release()
+
+	if err := <-shutdownErrCh; err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if !activeDone.Load() {
+		t.Fatal("expected active dispatch to complete before shutdown returned")
+	}
+	if !pendingDone.Load() {
+		t.Fatal("expected accepted pending dispatch to drain during shutdown")
+	}
+	if len(d.sem) != 0 || len(d.pendingSem) != 0 {
+		t.Fatalf("expected semaphores to drain to 0, got sem=%d, pendingSem=%d", len(d.sem), len(d.pendingSem))
+	}
+}

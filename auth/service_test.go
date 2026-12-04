@@ -2057,3 +2057,54 @@ func BenchmarkLoginExistingUser(b *testing.B) {
 		loginBenchSink = u
 	}
 }
+
+func TestService_DispatchEmails_DetachesCanceledAndNilContext(t *testing.T) {
+	store := setupTestStore(t)
+	verifErrCh := make(chan error, 2)
+	resetErrCh := make(chan error, 2)
+
+	dispatcher := email.NewAsyncDispatcher(email.DispatcherConfig{
+		DisableAsyncEmailDispatch: true,
+		SendVerificationEmail: func(ctx context.Context, p email.VerificationEmailPayload) error {
+			verifErrCh <- ctx.Err()
+			return nil
+		},
+		SendPasswordResetEmail: func(ctx context.Context, p email.PasswordResetEmailPayload) error {
+			resetErrCh <- ctx.Err()
+			return nil
+		},
+	}, nil)
+
+	svc, err := NewWithStore(testConfig(), store, dispatcher)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	as := svc.(*authService)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"})
+	as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}) //nolint:staticcheck // intentionally testing nil context guard
+	as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"})
+	as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}) //nolint:staticcheck // intentionally testing nil context guard
+
+	for i := 0; i < 2; i++ {
+		select {
+		case gotErr := <-verifErrCh:
+			if gotErr != nil {
+				t.Fatalf("expected detached verification ctx, got Err=%v", gotErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for verification email dispatch")
+		}
+		select {
+		case gotErr := <-resetErrCh:
+			if gotErr != nil {
+				t.Fatalf("expected detached reset ctx, got Err=%v", gotErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for password reset email dispatch")
+		}
+	}
+}

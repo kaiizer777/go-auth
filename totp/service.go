@@ -71,11 +71,11 @@ type totpService struct {
 	logger  *slog.Logger
 }
 
-func isNilStore(store any) bool {
-	if store == nil {
+func isNilStore(v any) bool {
+	if v == nil {
 		return true
 	}
-	rv := reflect.ValueOf(store)
+	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
 		return rv.IsNil()
@@ -88,6 +88,9 @@ func isNilStore(store any) bool {
 func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
 	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+	}
+	if isNilStore(limiter) {
+		limiter = nil
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -237,12 +240,12 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 		return nil, err
 	}
 
-	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
-			return err
-		}
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return nil, err
+	}
 
+	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		usedRecord := db.TOTPUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
@@ -413,12 +416,12 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 		return autherr.ErrTOTPCodeInvalid
 	}
 
-	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		// Evict expired replay records outside sliding 90s window to avoid cyclic collision lockout
-		if err := txStore.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
-			return err
-		}
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return err
+	}
 
+	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		usedRecord := db.TOTPUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
@@ -643,12 +646,14 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 		return autherr.ErrInvalidCredentials
 	}
 
+	cutoff := time.Now().Add(-90 * time.Second)
+	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+		return err
+	}
+
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
 		if err := txStore.TOTP().DeleteSecret(ctx, userID); err != nil {
-			return err
-		}
-		cutoff := time.Now().Add(-90 * time.Second)
-		if err := txStore.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 			return err
 		}
 		if codeUsed {
