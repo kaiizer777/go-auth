@@ -386,28 +386,6 @@ func TestPackageBuildsNoAEAD(t *testing.T) {
 	}
 }
 
-func TestGenerateSecret(t *testing.T) {
-	t.Parallel()
-
-	secret, uri, err := GenerateSecret("go-auth", "user@example.com")
-	if err != nil {
-		t.Fatalf("GenerateSecret failed: %v", err)
-	}
-
-	if len(secret) == 0 {
-		t.Error("expected non-empty secret")
-	}
-	if !strings.HasPrefix(uri, "otpauth://totp/") {
-		t.Errorf("expected otpauth uri prefix, got %q", uri)
-	}
-	if !strings.Contains(uri, "issuer=go-auth") {
-		t.Errorf("expected issuer in uri, got %q", uri)
-	}
-	if !strings.Contains(uri, "user%40example.com") && !strings.Contains(uri, "user@example.com") {
-		t.Errorf("expected account in uri, got %q", uri)
-	}
-}
-
 func TestGenerateQRCodeDataURI(t *testing.T) {
 	t.Parallel()
 
@@ -429,10 +407,11 @@ func TestGenerateQRCodeDataURI(t *testing.T) {
 func TestValidateCodeCurrentStep(t *testing.T) {
 	t.Parallel()
 
-	secret, _, err := GenerateSecret("go-auth", "alice@example.com")
+	key, err := GenerateKey("go-auth", "alice@example.com")
 	if err != nil {
-		t.Fatalf("GenerateSecret failed: %v", err)
+		t.Fatalf("GenerateKey failed: %v", err)
 	}
+	secret := key.Secret()
 
 	now := time.Now().UTC()
 	code, err := ptotp.GenerateCodeCustom(secret, now, ptotp.ValidateOpts{
@@ -456,10 +435,11 @@ func TestValidateCodeCurrentStep(t *testing.T) {
 func TestValidateCodeDrift(t *testing.T) {
 	t.Parallel()
 
-	secret, _, err := GenerateSecret("go-auth", "bob@example.com")
+	key, err := GenerateKey("go-auth", "bob@example.com")
 	if err != nil {
-		t.Fatalf("GenerateSecret failed: %v", err)
+		t.Fatalf("GenerateKey failed: %v", err)
 	}
+	secret := key.Secret()
 
 	baseTime := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
@@ -512,10 +492,11 @@ func TestValidateCodeDrift(t *testing.T) {
 func TestValidateCodeWrong(t *testing.T) {
 	t.Parallel()
 
-	secret, _, err := GenerateSecret("go-auth", "charlie@example.com")
+	key, err := GenerateKey("go-auth", "charlie@example.com")
 	if err != nil {
-		t.Fatalf("GenerateSecret failed: %v", err)
+		t.Fatalf("GenerateKey failed: %v", err)
 	}
+	secret := key.Secret()
 
 	valid, _ := ValidateCode("000000", secret)
 	if valid {
@@ -556,18 +537,5 @@ func TestCodeHashDistinct(t *testing.T) {
 	h5 := CodeHash("1", "234")
 	if bytes.Equal(h4, h5) {
 		t.Error("delimiter failure: ambiguous concatenation produced identical code hash")
-	}
-}
-
-func TestCodeHashString(t *testing.T) {
-	t.Parallel()
-
-	s := CodeHashString("123456")
-	if len(s) != 64 {
-		t.Errorf("expected 64 hex chars, got %d (%s)", len(s), s)
-	}
-	raw, err := hex.DecodeString(s)
-	if err != nil || len(raw) != 32 {
-		t.Errorf("invalid hex string: %v", err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"image/png"
 	"time"
@@ -102,15 +101,6 @@ func GenerateKey(issuer, accountName string) (*otp.Key, error) {
 	})
 }
 
-// GenerateSecret generates an RFC 6238 compliant base32 TOTP secret and otpauth URI.
-func GenerateSecret(issuer, accountName string) (secret string, uri string, err error) {
-	key, err := GenerateKey(issuer, accountName)
-	if err != nil {
-		return "", "", fmt.Errorf("totp: failed to generate secret: %w", err)
-	}
-	return key.Secret(), key.URL(), nil
-}
-
 // GenerateQRCodeDataURI generates a PNG QR code data URI from a TOTP key.
 func GenerateQRCodeDataURI(key *otp.Key, width, height int) (string, error) {
 	img, err := key.Image(width, height)
@@ -144,10 +134,4 @@ func ValidateCodeAtTime(code, secret string, t time.Time) (bool, error) {
 func CodeHash(code, userID string) []byte {
 	h := sha256.Sum256([]byte(code + ":" + userID))
 	return h[:]
-}
-
-// CodeHashString calculates a SHA-256 digest of code and returns the hex-encoded string.
-func CodeHashString(code string) string {
-	h := sha256.Sum256([]byte(code))
-	return hex.EncodeToString(h[:])
 }

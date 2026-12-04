@@ -95,11 +95,6 @@ func RawSessionIDFromContext(ctx context.Context) (string, bool) {
 	return "", false
 }
 
-// RawIDFromContext returns the raw session token from ctx.
-func RawIDFromContext(ctx context.Context) (string, bool) {
-	return RawSessionIDFromContext(ctx)
-}
-
 type recoveryResponseWriter struct {
 	http.ResponseWriter
 	committed bool
@@ -188,11 +183,6 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 		})
 	}
-}
-
-// Recover returns a default panic recovery middleware using slog.Default().
-func Recover() func(http.Handler) http.Handler {
-	return Recovery(nil)
 }
 
 // SessionGetter resolves a session by raw token for authentication middleware.

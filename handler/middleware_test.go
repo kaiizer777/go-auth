@@ -287,10 +287,6 @@ func TestRequireAuth_ContextKeys(t *testing.T) {
 	if !ok || rID != rawID {
 		t.Errorf("RawSessionIDFromContext = (%q, %v), want (%q, true)", rID, ok, rawID)
 	}
-	rID2, ok := RawIDFromContext(ctx)
-	if !ok || rID2 != rawID {
-		t.Errorf("RawIDFromContext = (%q, %v), want (%q, true)", rID2, ok, rawID)
-	}
 
 	// Test empty context
 	emptyCtx := context.Background()
@@ -585,8 +581,8 @@ func TestRecovery_RePanicsErrAbortHandler(t *testing.T) {
 	}
 }
 
-func TestRecover_DefaultLogger(t *testing.T) {
-	mw := Recover()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestRecovery_DefaultLogger(t *testing.T) {
+	mw := Recovery(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("testing default recover")
 	}))
 
@@ -596,7 +592,7 @@ func TestRecover_DefaultLogger(t *testing.T) {
 	mw.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 from default Recover(), got %d", rec.Code)
+		t.Fatalf("expected 500 from Recovery(nil), got %d", rec.Code)
 	}
 }
 
