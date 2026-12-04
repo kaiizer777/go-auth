@@ -9,6 +9,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,7 +66,7 @@ func run(args []string, now time.Time) error {
 	}
 
 	changelogPath := filepath.Join(root, changelogName)
-	doc, err := os.ReadFile(changelogPath)
+	doc, err := fs.ReadFile(os.DirFS(root), changelogName)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", changelogPath, err)
 	}
@@ -161,7 +162,7 @@ func collectEntries(root string) (map[string][]string, []string, error) {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
-			raw, err := os.ReadFile(path)
+			raw, err := fs.ReadFile(os.DirFS(dir), entry.Name())
 			if err != nil {
 				return nil, nil, fmt.Errorf("read %s: %w", path, err)
 			}
@@ -260,12 +261,10 @@ func writeFileAtomic(path string, data []byte) (err error) {
 	}()
 
 	if _, err = tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
+		return errors.Join(err, tmp.Close())
 	}
 	if err = tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
+		return errors.Join(err, tmp.Close())
 	}
 	if err = tmp.Close(); err != nil {
 		return err
