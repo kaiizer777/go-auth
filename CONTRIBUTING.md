@@ -64,9 +64,24 @@ Thank you for contributing to `go-auth`!
    - Root module releases use `vX.Y.Z`.
    - Adapter submodules use prefixed tags: `db/gorm/vX.Y.Z` and `db/mongo/vX.Y.Z`.
 
-5. **Submitting a Pull Request**:
+5. **Changesets & Release Notes**:
+   - Every user-visible change ships with a short entry in `.changeset/`, in the bucket matching its impact:
+     - `.changeset/major/` — breaking changes
+     - `.changeset/minor/` — new features
+     - `.changeset/patch/` — fixes
+   - Drop one Markdown file per change, named after the branch or issue (e.g. `.changeset/minor/oauth-pkce.md`). One or two sentences on what changed for users, not how it was implemented:
+     ```markdown
+     Add PKCE support to the OAuth 2.0 authorization code flow.
+     ```
+   - Do not edit `CHANGELOG.md` by hand for unreleased work. At release time the entries are compiled into a dated section and deleted:
+     ```bash
+     go run scripts/release.go v0.4.0
+     ```
+
+6. **Submitting a Pull Request**:
    - Write clear, concise commit messages.
    - Open a PR against `main` explaining the changes and linking relevant issues.
+   - Include a `.changeset/` entry for every user-visible change.
    - PRs must adhere to the architectural rule mentioned above.
 
 ## Code of Conduct
