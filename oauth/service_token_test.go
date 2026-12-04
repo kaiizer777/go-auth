@@ -591,7 +591,7 @@ func TestTokenPersistence(t *testing.T) {
 			},
 		}
 		cfg := serviceTestConfig()
-	svc := mustNewServiceWithProviders(t, proxy, mustNewSessionService(t, serviceTestStore(t), cfg), nil, cfg).(*service)
+		svc := mustNewServiceWithProviders(t, proxy, mustNewSessionService(t, serviceTestStore(t), cfg), nil, cfg).(*service)
 
 		_, _, _, err := svc.createUserAndLink(context.Background(), "google", verifiedInfo(), tokenTestGrant())
 		if err != nil {

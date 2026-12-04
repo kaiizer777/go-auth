@@ -13,7 +13,9 @@
 // Linking policy: a provider identity with a verified email links to an existing
 // verified local account, creates a verified passwordless user when no local
 // account exists, or fails with a conflict if it matches an unverified local
-// account (pre-hijack defense). An unverified provider email never merges into
+// account (pre-hijack defense) unless the local account is an unclaimed
+// unverified placeholder for the same address, which is taken over cleanly.
+// An unverified provider email never merges into
 // or resolves an account by email; when a provider permits unverified links
 // (such as Facebook without assert_email_verified), it creates an unverified
 // link (oauth_accounts.verified = false) scoped to that account alone. An

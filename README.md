@@ -125,7 +125,7 @@ func (p *customProvider) FetchUserInfo(ctx context.Context, tokens *oauth.OAuthT
 	return &oauth.OAuthUser{ProviderUserID: "sub-123", Email: "user@example.com", EmailVerified: true}, nil
 }
 
-// Requires cfg.OAuth.TokenKEK (or GOAUTH_TOKEN_KEK) to seal provider tokens.
+// Requires cfg.OAuth.StateSecret (>= 32 bytes) and cfg.OAuth.TokenKEK (or GOAUTH_TOKEN_KEK) to seal state and provider tokens.
 auth, err := goauth.NewWithStore(store, cfg, goauth.WithOAuthProvider(&customProvider{}))
 ```
 

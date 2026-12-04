@@ -180,11 +180,11 @@ type TOTPSecretRewrap struct {
 
 // TOTPSecretStore defines storage operations for TOTP secret lifecycle.
 type TOTPSecretStore interface {
-	// CreateSecret persists a new pending TOTP secret for a user.
+	// CreateSecret persists a new TOTP secret record for a user.
 	CreateSecret(ctx context.Context, secret *TOTPSecret) error
 	// GetSecretByUserID returns the user's TOTP secret record.
 	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
-	// GetSecretByUserIDForUpdate returns the user's TOTP secret locked for update.
+	// GetSecretByUserIDForUpdate returns the user's enabled TOTP secret for update workflows.
 	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// EnableSecret activates a pending TOTP secret and stores its hashed backup codes.
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error

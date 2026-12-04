@@ -57,7 +57,7 @@ type Service interface {
 	VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error
 	// ConsumeChallengeToken validates and atomically consumes a challenge token, returning the user.
 	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error)
-	// DisableTOTP verifies the user's password and TOTP code before removing TOTP enrollment.
+	// DisableTOTP verifies either the user's password or TOTP code before removing TOTP enrollment.
 	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
 	// Status reports whether TOTP is enabled for userID.
 	Status(ctx context.Context, userID uuid.UUID) (bool, error)

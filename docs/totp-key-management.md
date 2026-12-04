@@ -42,8 +42,8 @@ a different kid and list it in `Keyring` instead. A `Keyring` that defines
 
 An unusable key surface fails fast at construction on both paths:
 
-- Through `Config.Validate` — called directly, or by `goauth.NewWithStore`,
-  which validates before the TOTP service is constructed — an unusable composed
+- Through `Config.Validate` (or `Config.ValidateForExternalStore`, called by
+  `goauth.NewWithStore` before the TOTP service is constructed) — an unusable composed
   ring (one that does not parse, or that collides with the reserved `legacy` kid)
   returns `ErrTOTPKeyringInvalid` (or `ErrTOTPEncryptionKeyInvalid` for an
   invalid hex key) before any service exists.
