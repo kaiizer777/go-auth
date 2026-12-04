@@ -118,7 +118,7 @@ func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s
 // OAuthAccounts returns the OAuth account store.
 func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
 
-// Totp returns the TOTP store.
+// TOTP returns the TOTP store.
 func (s *MongoStore) TOTP() db.TOTPStore { return s.totp }
 
 // ClaimedEmails returns the claimed email store.
@@ -1020,7 +1020,7 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) err
 }
 
 func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	var doc TotpSecretDoc
+	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -1032,7 +1032,7 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 }
 
 func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	var doc TotpSecretDoc
+	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {

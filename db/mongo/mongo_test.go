@@ -288,7 +288,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("TotpSecretDoc", func(t *testing.T) {
+	t.Run("TOTPSecretDoc", func(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()
 		secret := &db.TOTPSecret{
@@ -307,7 +307,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 			t.Fatalf("bson.Marshal failed: %v", err)
 		}
 
-		var unmarshaled TotpSecretDoc
+		var unmarshaled TOTPSecretDoc
 		if err := bson.Unmarshal(data, &unmarshaled); err != nil {
 			t.Fatalf("bson.Unmarshal failed: %v", err)
 		}
@@ -321,7 +321,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("TotpUsedCodeDoc", func(t *testing.T) {
+	t.Run("TOTPUsedCodeDoc", func(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()
 		used := &db.TOTPUsedCode{
@@ -337,7 +337,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 			t.Fatalf("bson.Marshal failed: %v", err)
 		}
 
-		var unmarshaled TotpUsedCodeDoc
+		var unmarshaled TOTPUsedCodeDoc
 		if err := bson.Unmarshal(data, &unmarshaled); err != nil {
 			t.Fatalf("bson.Unmarshal failed: %v", err)
 		}
