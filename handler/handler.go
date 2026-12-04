@@ -3,11 +3,9 @@ package handler
 import (
 	"bytes"
 	"context"
-	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
@@ -41,10 +39,11 @@ type OAuthRegistry interface {
 	Get(providerID string) (oauth.Provider, error)
 }
 
-// Handler maintains the HTTP router, storage connection, and configuration.
+// Handler is a pure HTTP router and middleware assembler for authentication,
+// session, OAuth, and TOTP endpoints.
 type Handler struct {
 	mux             *http.ServeMux
-	store           db.Store
+	chain           http.Handler
 	pinger          Pinger
 	cfg             config.Config
 	authSvc         auth.Service
@@ -61,17 +60,14 @@ type Handler struct {
 	oauthIPLimiter  *ratelimit.Limiter
 	totpSvc         totp.Service
 	totpLimiter     *ratelimit.Limiter
-	authHandler     *AuthHandler
-	ownedLimiters   []*ratelimit.Limiter
 }
 
 // Option configures optional dependencies for Handler.
 type Option func(*Handler)
 
-// WithStore attaches a db.Store to the Handler.
+// WithStore wires a db.Store as the health-check Pinger when no explicit Pinger is set.
 func WithStore(store db.Store) Option {
 	return func(h *Handler) {
-		h.store = store
 		if nilcheck.IsNil(h.pinger) && !nilcheck.IsNil(store) {
 			h.pinger = store
 		}
@@ -149,11 +145,11 @@ func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
 	}
 }
 
-// New initializes the handler scaffold, registers routes, and applies CORS middleware.
-// Direct callers should close the returned http.Handler via interface{ Close() }
-// when finished to stop owned rate-limiter cleanup goroutines, unless all
-// limiters are injected via options.
-func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler, error) {
+// New assembles a Handler from pre-constructed services and rate limiters,
+// mounts routes for non-nil dependencies, and wraps dispatch with SecurityHeaders
+// and CORS middleware. Nil optional services leave their routes unmounted; nil
+// limiters leave endpoints unthrottled.
+func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	h := &Handler{
 		mux:     http.NewServeMux(),
 		cfg:     cfg,
@@ -162,8 +158,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	for _, opt := range opts {
 		opt(h)
 	}
-	if nilcheck.IsNil(h.store) {
-		h.store = nil
+	if nilcheck.IsNil(h.authSvc) {
+		h.authSvc = nil
 	}
 	if nilcheck.IsNil(h.pinger) {
 		h.pinger = nil
@@ -181,71 +177,22 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 		h.totpSvc = nil
 	}
 
-	cleanupTick := rateLimitCleanupTick(&h.cfg)
-
-	// OAuth limiter default mirrors the login IP tier. Zero Max disables
-	// throttling, matching the login/signup/reset behavior. Mounted routes
-	// stay outside csrf.Middleware: throttling applies as its own wrapper.
-	if h.oauthIPLimiter == nil && h.cfg.RateLimitOAuthIPMax > 0 {
-		h.oauthIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitOAuthWindow, h.cfg.RateLimitOAuthIPMax)
-		h.oauthIPLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.oauthIPLimiter)
-	}
-
-	if h.sessionSvc == nil && h.store != nil {
-		var err error
-		h.sessionSvc, err = session.NewServiceWithStore(h.store, &cfg)
-		if err != nil {
-			h.Close()
-			return nil, err
-		}
-	}
-
-	if h.sessHandler == nil && h.sessionSvc != nil {
-		h.sessHandler = NewSessionHandler(h.sessionSvc, &cfg)
-	}
-
-	totpConfigured := (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil
-	if h.totpLimiter == nil && (h.totpSvc != nil || totpConfigured) && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
-		window := h.cfg.TOTP.AttemptWindow
-		if window <= 0 {
-			window = 5 * time.Minute
-		}
-		h.totpLimiter = ratelimit.NewLimiter(window, h.cfg.TOTP.MaxAttemptsPerWindow)
-		h.totpLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.totpLimiter)
-	}
-
-	if h.totpSvc == nil && totpConfigured {
-		var err error
-		h.totpSvc, err = totp.NewServiceWithStore(h.store, cfg.TOTP, h.totpLimiter, slog.Default())
-		if err != nil {
-			h.Close()
-			return nil, err
-		}
-	}
-
 	h.registerRoutes()
-	return &closeableHandler{
-		Handler: SecurityHeaders(&cfg)(CORS(cfg)(h)),
-		h:       h,
-	}, nil
+	h.chain = SecurityHeaders(&h.cfg)(CORS(h.cfg)(http.HandlerFunc(h.serveMux)))
+	return h
 }
 
-type closeableHandler struct {
-	http.Handler
-	h *Handler
-}
-
-func (c *closeableHandler) Close() {
-	if c == nil {
+// ServeHTTP handles requests, dispatching through SecurityHeaders and CORS middleware
+// and translating 404/405 to standardized JSON responses.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.chain != nil {
+		h.chain.ServeHTTP(w, r)
 		return
 	}
-	c.h.Close()
+	h.serveMux(w, r)
 }
 
-// ServeHTTP handles requests, dispatching to the router and translating 404/405 to standardized JSON responses.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) serveMux(w http.ResponseWriter, r *http.Request) {
 	ri := &responseInterceptor{ResponseWriter: w}
 	h.mux.ServeHTTP(ri, r)
 
@@ -265,28 +212,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(ri.body.Bytes())
 		}
 	}
-}
-
-// Close stops background cleanup goroutines for limiters created by Handler.
-func (h *Handler) Close() {
-	if h == nil {
-		return
-	}
-	for _, l := range h.ownedLimiters {
-		if l != nil {
-			l.Close()
-		}
-	}
-	if h.authHandler != nil {
-		h.authHandler.Close()
-	}
-}
-
-func rateLimitCleanupTick(cfg *config.Config) time.Duration {
-	if cfg != nil && cfg.RateLimitCleanupTick > 0 {
-		return cfg.RateLimitCleanupTick
-	}
-	return config.DefaultConfig().RateLimitCleanupTick
 }
 
 // NotFound writes a standardized 404 NOT_FOUND JSON error response.
@@ -338,7 +263,6 @@ func (h *Handler) registerRoutes() {
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
 		)
-		h.authHandler = authH
 		// Pre-auth handlers never consume the Authorization header, so the
 		// bearer exemption must not apply here (login CSRF bypass).
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)

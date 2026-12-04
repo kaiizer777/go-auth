@@ -41,7 +41,6 @@ type AuthHandler struct {
 	signupIPLimiter *ratelimit.Limiter
 	resetLimiter    *ratelimit.Limiter
 	resetIPLimiter  *ratelimit.Limiter
-	ownedLimiters   []*ratelimit.Limiter
 }
 
 // AuthOption configures optional dependencies for AuthHandler.
@@ -86,9 +85,8 @@ func WithAuthIPLimiters(loginIP, signupIP, resetIP *ratelimit.Limiter) AuthOptio
 	}
 }
 
-// NewAuthHandler constructs a new AuthHandler. Callers must call Close() when
-// finished to stop owned rate-limiter cleanup goroutines when IP limiters are
-// omitted.
+// NewAuthHandler constructs a new AuthHandler from injected services and optional
+// rate limiters. Nil limiters leave the corresponding endpoints unthrottled.
 func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	h := &AuthHandler{svc: svc}
 	for _, opt := range opts {
@@ -107,35 +105,7 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 		defaultCfg := config.DefaultConfig()
 		h.cfg = &defaultCfg
 	}
-	cleanupTick := rateLimitCleanupTick(h.cfg)
-	if h.loginIPLimiter == nil && h.cfg.RateLimitLoginIPMax > 0 {
-		h.loginIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitLoginWindow, h.cfg.RateLimitLoginIPMax)
-		h.loginIPLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.loginIPLimiter)
-	}
-	if h.signupIPLimiter == nil && h.cfg.RateLimitSignupIPMax > 0 {
-		h.signupIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitSignupWindow, h.cfg.RateLimitSignupIPMax)
-		h.signupIPLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.signupIPLimiter)
-	}
-	if h.resetIPLimiter == nil && h.cfg.RateLimitResetIPMax > 0 {
-		h.resetIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitResetWindow, h.cfg.RateLimitResetIPMax)
-		h.resetIPLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.resetIPLimiter)
-	}
 	return h
-}
-
-// Close stops background cleanup goroutines for limiters created by AuthHandler.
-func (h *AuthHandler) Close() {
-	if h == nil {
-		return
-	}
-	for _, l := range h.ownedLimiters {
-		if l != nil {
-			l.Close()
-		}
-	}
 }
 
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
