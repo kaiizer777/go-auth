@@ -146,9 +146,12 @@ func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
 }
 
 // New assembles a Handler from pre-constructed services and rate limiters,
-// mounts routes for non-nil dependencies, and wraps dispatch with SecurityHeaders
-// and CORS middleware. Nil optional services leave their routes unmounted; nil
-// limiters leave endpoints unthrottled.
+// mounts routes, and wraps dispatch with SecurityHeaders and CORS middleware.
+// GET /health is always mounted (returning unavailable when Pinger is nil);
+// optional feature routes mount when their required dependencies are provided
+// (with OAuth routes also mounting when an OAuthRegistry is attached without
+// an OAuthService to surface wiring errors), and nil limiters leave endpoints
+// unthrottled.
 func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	h := &Handler{
 		mux:     http.NewServeMux(),
