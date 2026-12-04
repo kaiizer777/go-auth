@@ -16,7 +16,7 @@ func TestIsNil(t *testing.T) {
 	nonNilMap := map[string]int{}
 	nonNilChan := make(chan int)
 	nonNilFunc := func() {}
-	type sample struct{ x int }
+	type sample struct{}
 	var wrappedNilIface any = nilPtr
 
 	tests := []struct {
