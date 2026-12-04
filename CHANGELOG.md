@@ -460,10 +460,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run the backfill `UPDATE` from the up file by hand, then `migrate force 9`.
 - A custom OAuth provider registered through `goauth.WithOAuthProvider` or
   `goauth.WithOAuthRegistry` requires the same keyring and state secret as a
-  configured provider: `goauth.NewWithStore` now fails with an
-  invalid-configuration error when `OAuth.TokenKEK` (or `GOAUTH_TOKEN_KEK`) is
-  missing, or when `OAuth.StateSecret` is empty. The state secret must be at
-  least 32 bytes, as for built-in providers.
+  configured provider: `goauth.NewWithStore` now fails with
+  `autherr.ErrOAuthTokenKEKMissing` when `OAuth.TokenKEK` (or `GOAUTH_TOKEN_KEK`)
+  is missing, and with `autherr.ErrOAuthStateSecretRequired` when
+  `OAuth.StateSecret` is empty. The state secret must be at least 32 bytes, as
+  for built-in providers; a shorter one is rejected with
+  `autherr.ErrOAuthStateSecretTooShort`.
 - `oauth.NewServiceWithRegistry` now fails fast when `cfg.OAuth.TokenKEK` is
   empty or unparsable, returning `autherr.ErrOAuthTokenKEKMissing` /
   `autherr.ErrOAuthTokenKEKInvalid` instead of building a service that cannot
