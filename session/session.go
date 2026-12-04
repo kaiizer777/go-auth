@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
 // Service defines session management operations.
@@ -40,22 +40,9 @@ type service struct {
 	cfg   *config.Config
 }
 
-func isNilStore(store db.Store) bool {
-	if store == nil {
-		return true
-	}
-	rv := reflect.ValueOf(store)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 // NewServiceWithStore constructs a session Service backed by a db.Store.
 func NewServiceWithStore(store db.Store, cfg *config.Config) (Service, error) {
-	if isNilStore(store) {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {

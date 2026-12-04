@@ -10,6 +10,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
 // RewrapStore defines the storage operations required to rewrap TOTP secrets.
@@ -39,7 +40,7 @@ const rewrapBatchSize = 200
 // open aborts the run because that row is a future lockout, and the count of rows
 // already rewritten travels with the error.
 func RewrapSecrets(ctx context.Context, store RewrapStore, cfg config.TOTPConfig, logger *slog.Logger) (int, error) {
-	if isNilStore(store) {
+	if nilcheck.IsNil(store) {
 		return 0, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	crypt, err := NewCrypto(cfg)

@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -105,21 +105,8 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 	return crypto.NewTokenSealer(ring), nil
 }
 
-func isNilInterface(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
-	if isNilInterface(store) {
+	if nilcheck.IsNil(store) {
 		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {
@@ -139,10 +126,10 @@ func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry
 	if err != nil {
 		return nil, err
 	}
-	if isNilInterface(sessionSvc) {
+	if nilcheck.IsNil(sessionSvc) {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "session service is required", nil)
 	}
-	if isNilInterface(registry) {
+	if nilcheck.IsNil(registry) {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "oauth registry is required", nil)
 	}
 	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer}, nil

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -73,7 +73,7 @@ type options struct {
 // WithOAuthProvider registers a custom OAuth provider on the Auth instance's registry.
 func WithOAuthProvider(p oauth.Provider) Option {
 	return func(o *options) {
-		if !isNilInterface(p) {
+		if !nilcheck.IsNil(p) {
 			o.oauthProviders = append(o.oauthProviders, p)
 		}
 	}
@@ -82,22 +82,9 @@ func WithOAuthProvider(p oauth.Provider) Option {
 // WithOAuthRegistry supplies an OAuth provider registry for NewWithStore.
 func WithOAuthRegistry(r oauth.Registry) Option {
 	return func(o *options) {
-		if !isNilInterface(r) {
+		if !nilcheck.IsNil(r) {
 			o.oauthRegistry = r
 		}
-	}
-}
-
-func isNilInterface(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
 	}
 }
 
@@ -152,7 +139,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if err := requireProviderTokenKEK(&cfg, hasCustomOAuth); err != nil {
 		return nil, err
 	}
-	if isNilInterface(store) {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
@@ -421,7 +408,7 @@ func (a *Auth) SessionService() session.Service {
 // OAuthService returns the configured OAuth service, or an unconfigured
 // implementation that fails closed with a typed autherr error.
 func (a *Auth) OAuthService() oauth.Service {
-	if a == nil || isNilInterface(a.oauth) {
+	if a == nil || nilcheck.IsNil(a.oauth) {
 		return unconfiguredOAuthService{}
 	}
 	return a.oauth
@@ -430,7 +417,7 @@ func (a *Auth) OAuthService() oauth.Service {
 // TOTPService returns the configured TOTP two-factor authentication service,
 // or an unconfigured implementation that fails closed with a typed autherr error.
 func (a *Auth) TOTPService() totp.Service {
-	if a == nil || isNilInterface(a.totp) {
+	if a == nil || nilcheck.IsNil(a.totp) {
 		return unconfiguredTOTPService{}
 	}
 	return a.totp
@@ -438,7 +425,7 @@ func (a *Auth) TOTPService() totp.Service {
 
 // PurgeExpiredSessions deletes all sessions past their absolute expiration or idle timeout across all users.
 func (a *Auth) PurgeExpiredSessions(ctx context.Context) (int64, error) {
-	if a == nil || isNilInterface(a.Session) {
+	if a == nil || nilcheck.IsNil(a.Session) {
 		return 0, nil
 	}
 	return a.Session.PurgeExpired(ctx)

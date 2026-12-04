@@ -15,6 +15,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
@@ -91,13 +92,13 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	for _, opt := range opts {
 		opt(h)
 	}
-	if isNilInterface(h.svc) {
+	if nilcheck.IsNil(h.svc) {
 		h.svc = nil
 	}
-	if isNilInterface(h.sessionSvc) {
+	if nilcheck.IsNil(h.sessionSvc) {
 		h.sessionSvc = nil
 	}
-	if isNilInterface(h.totpSvc) {
+	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
 	}
 	if h.cfg == nil {

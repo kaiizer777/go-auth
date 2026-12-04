@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"reflect"
 
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -190,22 +190,9 @@ type SessionGetter interface {
 	GetSession(ctx context.Context, rawID string) (*session.Session, error)
 }
 
-func isNilInterface(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 // RequireAuth validates session credentials from cookies or Bearer headers.
 func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler) http.Handler {
-	if isNilInterface(sessionSvc) {
+	if nilcheck.IsNil(sessionSvc) {
 		sessionSvc = nil
 	}
 	if cfg == nil {

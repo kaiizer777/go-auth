@@ -14,6 +14,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -71,7 +72,7 @@ type Option func(*Handler)
 func WithStore(store db.Store) Option {
 	return func(h *Handler) {
 		h.store = store
-		if isNilInterface(h.pinger) && !isNilInterface(store) {
+		if nilcheck.IsNil(h.pinger) && !nilcheck.IsNil(store) {
 			h.pinger = store
 		}
 	}
@@ -158,22 +159,22 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	for _, opt := range opts {
 		opt(h)
 	}
-	if isNilInterface(h.store) {
+	if nilcheck.IsNil(h.store) {
 		h.store = nil
 	}
-	if isNilInterface(h.pinger) {
+	if nilcheck.IsNil(h.pinger) {
 		h.pinger = nil
 	}
-	if isNilInterface(h.sessionSvc) {
+	if nilcheck.IsNil(h.sessionSvc) {
 		h.sessionSvc = nil
 	}
-	if isNilInterface(h.oauthSvc) {
+	if nilcheck.IsNil(h.oauthSvc) {
 		h.oauthSvc = nil
 	}
-	if isNilInterface(h.oauthRegistry) {
+	if nilcheck.IsNil(h.oauthRegistry) {
 		h.oauthRegistry = nil
 	}
-	if isNilInterface(h.totpSvc) {
+	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
 	}
 

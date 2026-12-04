@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"reflect"
 	"sync"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
 // Service defines the business operations for core user authentication.
@@ -51,25 +51,12 @@ type authService struct {
 	onPreRecoveryLock func()
 }
 
-func isNilValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 // NewWithStore constructs a new auth Service using an abstract db.Store.
 func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher) (Service, error) {
 	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
-	if isNilValue(store) {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
@@ -604,7 +591,7 @@ func purgeUnverifiedLinks(ctx context.Context, store db.Store, userID uuid.UUID)
 }
 
 func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) {
-	if isNilValue(s.emailDispatcher) {
+	if nilcheck.IsNil(s.emailDispatcher) {
 		return
 	}
 	if ctx == nil {
@@ -614,7 +601,7 @@ func (s *authService) dispatchVerificationEmail(ctx context.Context, payload ema
 }
 
 func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) {
-	if isNilValue(s.emailDispatcher) {
+	if nilcheck.IsNil(s.emailDispatcher) {
 		return
 	}
 	if ctx == nil {
