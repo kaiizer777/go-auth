@@ -1,36 +1,21 @@
 version: 2
 updates:
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      - "/db/gorm"
+      - "/db/mongo"
+      - "/tests"
     schedule:
       interval: "weekly"
     labels:
       - "dependencies"
       - "go"
-
-  - package-ecosystem: "gomod"
-    directory: "/db/gorm"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
-      - "go"
-
-  - package-ecosystem: "gomod"
-    directory: "/db/mongo"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
-      - "go"
-
-  - package-ecosystem: "gomod"
-    directory: "/tests"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "dependencies"
-      - "go"
+    groups:
+      go-dependencies:
+        patterns:
+          - "*"
+        group-by: "dependency-name"
 
   - package-ecosystem: "github-actions"
     directory: "/"
