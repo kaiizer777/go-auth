@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0]
+## [0.3.0] - 2026-12-04
 
 ### Breaking Changes
 
@@ -34,7 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now takes `auth.EmailDispatcher` instead of `email.Hooks`. Pass
   `email.NewAsyncDispatcher(...)` or a custom `auth.EmailDispatcher` (or `nil`
   to disable email dispatch).
-
 - Extracted database adapters into standalone Go submodules
   (`github.com/kaiizer777/go-auth/db/gorm` and
   `github.com/kaiizer777/go-auth/db/mongo`) so the root module
@@ -80,6 +79,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from both key surfaces), `Crypto.Encrypt`/`Crypto.Decrypt` take the owning
   `uuid.UUID`, and `totp.NewCryptoFromBytes` is removed. The stored format is the
   shared envelope; the legacy `nonce||ciphertext||tag` layout is still read.
+- `session.NewServiceWithStore`, `totp.NewServiceWithStore`, and
+  `oauth.NewServiceWithRegistry` now return `(Service, error)` with fail-fast
+  validation on nil stores or invalid configuration. `oauth.NewServiceWithStore`
+  was removed, and `oauth.NewRegistry()` now returns `*oauth.ProviderRegistry`.
+- `handler.New` now returns `*handler.Handler` (instead of `http.Handler`) and,
+  together with `handler.NewAuthHandler`, acts as a pure assembler: it no
+  longer auto-constructs `session.Service` or `totp.Service` from `WithStore`
+  (which now only wires the health-check `Pinger`) or owns background
+  rate-limiter goroutines (`Handler.Close()` and `AuthHandler.Close()` removed).
+  Pass pre-constructed services via `WithSessionService` / `WithTOTPService` and
+  limiters via `With*Limiter*` options, or use `goauth.NewWithStore`.
 
 ### Added
 
@@ -202,7 +212,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   locks out the users it already migrated. Migration 000013 is additive and its
   down file drops only the key-id hint, so a rollback of the schema never changes
   a stored secret.
-
 - Migration 000011 adds `oauth_accounts.provider_tenant_id` as `NOT NULL`
   without a default and rolls the unique key over to
   `(provider_id, provider_tenant_id, provider_user_id)`. The column add requires
