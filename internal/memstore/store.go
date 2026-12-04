@@ -146,7 +146,7 @@ func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore {
 // OAuthAccounts returns the in-memory OAuthAccountStore.
 func (s *Store) OAuthAccounts() db.OAuthAccountStore { return &oauthAccountStore{s: s} }
 
-// Totp returns the in-memory TOTPStore.
+// TOTP returns the in-memory TOTPStore.
 func (s *Store) TOTP() db.TOTPStore { return &totpStore{s: s} }
 
 // ClaimedEmails returns the in-memory ClaimedEmailStore.

@@ -113,7 +113,7 @@ func (p ProviderConfig) GoString() string { return "config." + p.String() }
 
 // OAuthConfig groups configurations for all external identity providers.
 type OAuthConfig struct {
-	// Providers maps provider ID ("google", "github", "apple", "microsoft") to provider configuration.
+	// Providers maps provider ID ("google", "github", "apple", "microsoft", "facebook", "discord", "x") to provider configuration.
 	// Validate merges the typed sections below into this map and applies provider
 	// defaults there, so after validation this map is the authoritative source.
 	Providers       map[string]ProviderConfig
