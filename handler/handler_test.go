@@ -599,40 +599,60 @@ func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 	t.Run("nil handler close is safe", func(t *testing.T) {
 		var h *Handler
 		h.Close()
+		var ch *closeableHandler
+		ch.Close()
+	})
+
+	t.Run("no totpLimiter created when TOTP is unconfigured", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 0
+		cfg.TOTP.MaxAttemptsPerWindow = 5
+		cfg.RateLimitCleanupTick = 0
+
+		h, err := New(cfg, nil, WithStore(memstore.New()))
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
+		}
+		ch := h.(*closeableHandler)
+		defer ch.Close()
+
+		if ch.h.totpLimiter != nil {
+			t.Fatal("expected nil totpLimiter when TOTP is unconfigured")
+		}
+		if len(ch.h.ownedLimiters) != 0 {
+			t.Fatalf("ownedLimiters = %d; want 0", len(ch.h.ownedLimiters))
+		}
 	})
 
 	t.Run("owned limiters are tracked and idempotently closed", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.RateLimitOAuthIPMax = 5
 		cfg.RateLimitOAuthWindow = time.Minute
+		cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		cfg.TOTP.MaxAttemptsPerWindow = 5
 		cfg.TOTP.AttemptWindow = time.Minute
 		cfg.RateLimitCleanupTick = 0
 
-		h := &Handler{
-			mux:     http.NewServeMux(),
-			cfg:     cfg,
-			authSvc: nil,
+		h, err := New(cfg, nil, WithStore(memstore.New()))
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
 		}
-		cleanupTick := rateLimitCleanupTick(&h.cfg)
-		h.oauthIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitOAuthWindow, h.cfg.RateLimitOAuthIPMax)
-		h.oauthIPLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.oauthIPLimiter)
-
-		h.totpLimiter = ratelimit.NewLimiter(h.cfg.TOTP.AttemptWindow, h.cfg.TOTP.MaxAttemptsPerWindow)
-		h.totpLimiter.StartCleanup(cleanupTick, nil)
-		h.ownedLimiters = append(h.ownedLimiters, h.totpLimiter)
-
-		if len(h.ownedLimiters) != 2 {
-			t.Fatalf("ownedLimiters = %d; want 2", len(h.ownedLimiters))
+		closer, ok := h.(interface{ Close() })
+		if !ok {
+			t.Fatal("expected handler.New to return a handler implementing Close()")
 		}
-		h.Close()
-		h.Close()
+		ch := h.(*closeableHandler)
+		if len(ch.h.ownedLimiters) != 2 {
+			t.Fatalf("ownedLimiters = %d; want 2", len(ch.h.ownedLimiters))
+		}
+		closer.Close()
+		closer.Close()
 	})
 
 	t.Run("injected limiters are not owned by Handler", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.RateLimitOAuthIPMax = 5
+		cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		cfg.TOTP.MaxAttemptsPerWindow = 5
 
 		injectedOAuth := ratelimit.NewLimiter(time.Minute, 5)
@@ -640,15 +660,24 @@ func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 		injectedTOTP := ratelimit.NewLimiter(time.Minute, 5)
 		defer injectedTOTP.Close()
 
-		h := &Handler{
-			mux:            http.NewServeMux(),
-			cfg:            cfg,
-			oauthIPLimiter: injectedOAuth,
-			totpLimiter:    injectedTOTP,
+		h, err := New(cfg, nil,
+			WithStore(memstore.New()),
+			WithOAuthIPLimiters(injectedOAuth),
+			WithTotpLimiter(injectedTOTP),
+		)
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
 		}
-		if len(h.ownedLimiters) != 0 {
-			t.Fatalf("expected 0 ownedLimiters when caller injects limiters, got %d", len(h.ownedLimiters))
+		ch := h.(*closeableHandler)
+		if len(ch.h.ownedLimiters) != 0 {
+			t.Fatalf("expected 0 ownedLimiters when caller injects limiters, got %d", len(ch.h.ownedLimiters))
 		}
-		h.Close()
+		if ch.h.oauthIPLimiter != injectedOAuth {
+			t.Fatal("expected injected oauthIPLimiter to be preserved")
+		}
+		if ch.h.totpLimiter != injectedTOTP {
+			t.Fatal("expected injected totpLimiter to be preserved")
+		}
+		ch.Close()
 	})
 }

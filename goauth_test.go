@@ -116,6 +116,27 @@ func TestAuth_Close_WithStore(t *testing.T) {
 	}
 }
 
+type closeTrackingHandler struct {
+	http.Handler
+	closed atomic.Bool
+}
+
+func (h *closeTrackingHandler) Close() {
+	h.closed.Store(true)
+}
+
+func TestAuth_Close_ClosesHandler(t *testing.T) {
+	ch := &closeTrackingHandler{Handler: http.NewServeMux()}
+	auth := &Auth{Handler: ch}
+
+	if err := auth.Close(); err != nil {
+		t.Fatalf("auth.Close() failed: %v", err)
+	}
+	if !ch.closed.Load() {
+		t.Fatal("expected Auth.Close() to call Handler.Close()")
+	}
+}
+
 func TestAuth_Close_ConcurrentIdempotent(t *testing.T) {
 	tracker := &closeTrackingStore{inner: memstore.New()}
 	auth := &Auth{

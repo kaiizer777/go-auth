@@ -194,7 +194,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 		h.sessHandler = NewSessionHandlerWithStore(h.sessionSvc, &cfg)
 	}
 
-	if h.totpLimiter == nil && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
+	totpConfigured := (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil
+	if h.totpLimiter == nil && totpConfigured && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
 		window := h.cfg.TOTP.AttemptWindow
 		if window <= 0 {
 			window = 5 * time.Minute
@@ -204,7 +205,7 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 		h.ownedLimiters = append(h.ownedLimiters, h.totpLimiter)
 	}
 
-	if h.totpSvc == nil && (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil {
+	if h.totpSvc == nil && totpConfigured {
 		var err error
 		h.totpSvc, err = totp.NewServiceWithStore(h.store, cfg.TOTP, h.totpLimiter, slog.Default())
 		if err != nil {
@@ -214,7 +215,22 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	}
 
 	h.registerRoutes()
-	return SecurityHeaders(&cfg)(CORS(cfg)(h)), nil
+	return &closeableHandler{
+		Handler: SecurityHeaders(&cfg)(CORS(cfg)(h)),
+		h:       h,
+	}, nil
+}
+
+type closeableHandler struct {
+	http.Handler
+	h *Handler
+}
+
+func (c *closeableHandler) Close() {
+	if c == nil {
+		return
+	}
+	c.h.Close()
 }
 
 // ServeHTTP handles requests, dispatching to the router and translating 404/405 to standardized JSON responses.

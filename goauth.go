@@ -333,6 +333,9 @@ func (a *Auth) Close() error {
 		if a.limiterDone != nil {
 			close(a.limiterDone)
 		}
+		if c, ok := a.Handler.(interface{ Close() }); ok {
+			c.Close()
+		}
 		if a.loginLimiter != nil {
 			a.loginLimiter.Close()
 		}
