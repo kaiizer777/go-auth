@@ -92,7 +92,11 @@ func setupMultiOAuthDB(t *testing.T) (*gorm.DB, db.Store) {
 	if err := database.Exec("PRAGMA foreign_keys = ON;").Error; err != nil {
 		t.Fatalf("enable foreign_keys: %v", err)
 	}
-	return database, gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	return database, store
 }
 
 func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {

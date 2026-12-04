@@ -35,7 +35,7 @@ type Mock struct {
 	verifierCalls int
 	seenCodes     map[string]bool
 	challenges    map[string]struct{}
-	profile       *oauth.UserInfo
+	profile       *oauth.OAuthUser
 	rawClaims     map[string]any
 
 	// SingleUseCodes rejects an auth code on second use (replay tests).
@@ -74,7 +74,7 @@ func New(id, sub, email string, verified bool) *Mock {
 		RefreshToken: "mock-rt-" + id + "-7f3a9c1e",
 		IDToken:      "mock-id-" + id + "-7f3a9c1e",
 		ClientSecret: "mock-client-secret-7f3a9c1e",
-		profile: &oauth.UserInfo{
+		profile: &oauth.OAuthUser{
 			ProviderID: id, ProviderTenantID: mockTenant(id), ProviderUserID: sub,
 			Email: email, EmailVerified: verified, Name: "OAuth User",
 		},
@@ -156,7 +156,7 @@ func (m *Mock) AuthCodeURL(state, codeChallenge string, _ ...oauth.AuthCodeOptio
 }
 
 // ExchangeCode posts the code/verifier to the mock token server.
-func (m *Mock) ExchangeCode(ctx context.Context, code, verifier string) (*oauth.TokenResponse, error) {
+func (m *Mock) ExchangeCode(ctx context.Context, code, verifier string) (*oauth.OAuthToken, error) {
 	sent := verifier
 	if m.CorruptVerifier {
 		sent += "-tampered"
@@ -184,14 +184,14 @@ func (m *Mock) ExchangeCode(ctx context.Context, code, verifier string) (*oauth.
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
 		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned invalid response", err)
 	}
-	return &oauth.TokenResponse{
+	return &oauth.OAuthToken{
 		AccessToken: m.AccessToken, RefreshToken: m.RefreshToken, IDToken: m.IDToken, Raw: raw,
 	}, nil
 }
 
 // FetchUserInfo round-trips the mock JWKS (apple) and userinfo servers. The
 // verdict binds to the wire email_verified value ORed with the profile flag.
-func (m *Mock) FetchUserInfo(ctx context.Context, tokens *oauth.TokenResponse) (*oauth.UserInfo, error) {
+func (m *Mock) FetchUserInfo(ctx context.Context, tokens *oauth.OAuthToken) (*oauth.OAuthUser, error) {
 	if m.jwksSrv != nil {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.jwksSrv.URL, nil)
 		if err != nil {
@@ -244,7 +244,7 @@ func (m *Mock) FetchUserInfo(ctx context.Context, tokens *oauth.TokenResponse) (
 			claims[k] = v
 		}
 	}
-	return &oauth.UserInfo{
+	return &oauth.OAuthUser{
 		ProviderID: m.id, ProviderTenantID: m.profile.ProviderTenantID, ProviderUserID: raw.Sub,
 		Email: raw.Email, EmailVerified: verified || m.profile.EmailVerified,
 		Name: raw.Name, RawClaims: claims,

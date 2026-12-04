@@ -1622,7 +1622,7 @@ func TestMicrosoftProvider_PinnedTenantEmptyAllowlistKeepsLink(t *testing.T) {
 		t.Fatalf("create link: %v", err)
 	}
 
-	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
+	svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 	state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)

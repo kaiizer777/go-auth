@@ -18,7 +18,7 @@ import (
 )
 
 type totpSecretRecord struct {
-	secret    *db.TotpSecret
+	secret    *db.TOTPSecret
 	secretKid string
 }
 
@@ -29,7 +29,7 @@ type storeData struct {
 	passwordResetTokens map[string]*db.PasswordResetToken
 	oauthAccounts       map[uuid.UUID]*db.OAuthAccount
 	totpSecrets         map[uuid.UUID]*totpSecretRecord
-	totpUsedCodes       map[uuid.UUID]*db.TotpUsedCode
+	totpUsedCodes       map[uuid.UUID]*db.TOTPUsedCode
 	twoFactorTokens     map[uuid.UUID]*db.TwoFactorToken
 	claimedEmails       map[db.ClaimKeyValue]*db.ClaimedEmail
 }
@@ -42,7 +42,7 @@ func newStoreData() *storeData {
 		passwordResetTokens: make(map[string]*db.PasswordResetToken),
 		oauthAccounts:       make(map[uuid.UUID]*db.OAuthAccount),
 		totpSecrets:         make(map[uuid.UUID]*totpSecretRecord),
-		totpUsedCodes:       make(map[uuid.UUID]*db.TotpUsedCode),
+		totpUsedCodes:       make(map[uuid.UUID]*db.TOTPUsedCode),
 		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken),
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail),
 	}
@@ -56,7 +56,7 @@ func (d *storeData) clone() *storeData {
 		passwordResetTokens: make(map[string]*db.PasswordResetToken, len(d.passwordResetTokens)),
 		oauthAccounts:       make(map[uuid.UUID]*db.OAuthAccount, len(d.oauthAccounts)),
 		totpSecrets:         make(map[uuid.UUID]*totpSecretRecord, len(d.totpSecrets)),
-		totpUsedCodes:       make(map[uuid.UUID]*db.TotpUsedCode, len(d.totpUsedCodes)),
+		totpUsedCodes:       make(map[uuid.UUID]*db.TOTPUsedCode, len(d.totpUsedCodes)),
 		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken, len(d.twoFactorTokens)),
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail, len(d.claimedEmails)),
 	}
@@ -99,6 +99,24 @@ type Store struct {
 	data *storeData
 }
 
+var (
+	_ db.Store                   = (*Store)(nil)
+	_ db.UserStore               = (*userStore)(nil)
+	_ db.SessionStore            = (*sessionStore)(nil)
+	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
+	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
+	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
+	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
+	_ db.TOTPStore               = (*totpStore)(nil)
+	_ db.TOTPSecretStore         = (*totpStore)(nil)
+	_ db.TOTPBackupCodeStore     = (*totpStore)(nil)
+	_ db.TOTPRewrapStore         = (*totpStore)(nil)
+	_ db.TOTPReplayStore         = (*totpStore)(nil)
+	_ db.TOTPChallengeStore      = (*totpStore)(nil)
+	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+)
+
 // New constructs an empty in-memory db.Store.
 func New() *Store {
 	return newWithData(newStoreData())
@@ -128,8 +146,8 @@ func (s *Store) PasswordResetTokens() db.PasswordResetTokenStore {
 // OAuthAccounts returns the in-memory OAuthAccountStore.
 func (s *Store) OAuthAccounts() db.OAuthAccountStore { return &oauthAccountStore{s: s} }
 
-// Totp returns the in-memory TotpStore.
-func (s *Store) Totp() db.TotpStore { return &totpStore{s: s} }
+// TOTP returns the in-memory TOTPStore.
+func (s *Store) TOTP() db.TOTPStore { return &totpStore{s: s} }
 
 // ClaimedEmails returns the in-memory ClaimedEmailStore.
 func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore{s: s} }
@@ -238,14 +256,14 @@ func cloneOAuthAccount(a *db.OAuthAccount) *db.OAuthAccount {
 	return &cp
 }
 
-func cloneTotpSecret(sec *db.TotpSecret) *db.TotpSecret {
+func cloneTotpSecret(sec *db.TOTPSecret) *db.TOTPSecret {
 	cp := *sec
 	cp.EncryptedSecret = bytes.Clone(sec.EncryptedSecret)
 	cp.BackupCodes = bytes.Clone(sec.BackupCodes)
 	return &cp
 }
 
-func cloneTotpUsedCode(c *db.TotpUsedCode) *db.TotpUsedCode {
+func cloneTotpUsedCode(c *db.TOTPUsedCode) *db.TOTPUsedCode {
 	cp := *c
 	cp.CodeHash = bytes.Clone(c.CodeHash)
 	return &cp
@@ -429,7 +447,7 @@ func (u *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 	maps.DeleteFunc(u.s.data.totpSecrets, func(_ uuid.UUID, rec *totpSecretRecord) bool {
 		return rec.secret.UserID == id
 	})
-	maps.DeleteFunc(u.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TotpUsedCode) bool {
+	maps.DeleteFunc(u.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TOTPUsedCode) bool {
 		return c.UserID == id
 	})
 	maps.DeleteFunc(u.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
@@ -1036,11 +1054,11 @@ func (o *oauthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid
 	return true, nil
 }
 
-// --- TotpStore ---
+// --- TOTPStore ---
 
 type totpStore struct{ s *Store }
 
-func (t *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+func (t *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) error {
 	if err := checkCtx(ctx); err != nil {
 		return err
 	}
@@ -1073,7 +1091,7 @@ func (t *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) err
 	return nil
 }
 
-func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
@@ -1088,7 +1106,7 @@ func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 	return nil, autherr.ErrNotFound
 }
 
-func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
+func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
@@ -1103,7 +1121,7 @@ func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 	return nil, autherr.ErrNotFound
 }
 
-func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
@@ -1114,10 +1132,10 @@ func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 	defer t.s.mu.RUnlock()
 
 	afterStr := afterID.String()
-	var items []db.TotpSecretRewrap
+	var items []db.TOTPSecretRewrap
 	for _, rec := range t.s.data.totpSecrets {
 		if rec.secret.ID.String() > afterStr {
-			items = append(items, db.TotpSecretRewrap{
+			items = append(items, db.TOTPSecretRewrap{
 				ID:              rec.secret.ID,
 				UserID:          rec.secret.UserID,
 				EncryptedSecret: bytes.Clone(rec.secret.EncryptedSecret),
@@ -1125,7 +1143,7 @@ func (t *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 			})
 		}
 	}
-	slices.SortFunc(items, func(a, b db.TotpSecretRewrap) int {
+	slices.SortFunc(items, func(a, b db.TOTPSecretRewrap) int {
 		return cmp.Compare(a.ID.String(), b.ID.String())
 	})
 	if len(items) > limit {
@@ -1163,42 +1181,6 @@ func (t *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 		return autherr.ErrTOTPAlreadyEnabled
 	}
 	rec.secret.Enabled = true
-	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
-	rec.secret.UpdatedAt = time.Now().UTC()
-	return nil
-}
-
-func (t *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
-	if err := checkCtx(ctx); err != nil {
-		return err
-	}
-	rawJSON, err := json.Marshal(backupCodes)
-	if err != nil {
-		return err
-	}
-	t.s.mu.Lock()
-	defer t.s.mu.Unlock()
-
-	for _, rec := range t.s.data.totpSecrets {
-		if rec.secret.UserID == userID && rec.secret.Enabled {
-			rec.secret.BackupCodes = rawJSON
-			rec.secret.UpdatedAt = time.Now().UTC()
-		}
-	}
-	return nil
-}
-
-func (t *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	if err := checkCtx(ctx); err != nil {
-		return err
-	}
-	t.s.mu.Lock()
-	defer t.s.mu.Unlock()
-
-	rec, ok := t.s.data.totpSecrets[secretID]
-	if !ok || !rec.secret.Enabled {
-		return autherr.ErrTOTPNotEnrolled
-	}
 	rec.secret.BackupCodes = bytes.Clone(backupCodesJSON)
 	rec.secret.UpdatedAt = time.Now().UTC()
 	return nil
@@ -1255,7 +1237,7 @@ func (t *totpStore) DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUI
 	return nil
 }
 
-func (t *totpStore) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
+func (t *totpStore) IsTOTPEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
 	if err := checkCtx(ctx); err != nil {
 		return false, err
 	}
@@ -1285,7 +1267,7 @@ func (t *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash 
 	return false, nil
 }
 
-func (t *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+func (t *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TOTPUsedCode) error {
 	if err := checkCtx(ctx); err != nil {
 		return err
 	}
@@ -1314,7 +1296,7 @@ func (t *totpStore) PruneUsedCodes(ctx context.Context, userID uuid.UUID, before
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
 
-	maps.DeleteFunc(t.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TotpUsedCode) bool {
+	maps.DeleteFunc(t.s.data.totpUsedCodes, func(_ uuid.UUID, c *db.TOTPUsedCode) bool {
 		return c.UserID == userID && c.UsedAt.Before(before)
 	})
 	return nil

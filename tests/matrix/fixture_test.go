@@ -170,7 +170,10 @@ func setupSQLiteAdapter(t *testing.T) TestAdapter {
 	}
 
 	cfg := baseConfig()
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New failed for sqlite: %v", err)
+	}
 	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed for sqlite: %v", err)
@@ -221,7 +224,13 @@ func setupPostgresAdapter(t *testing.T, pgURL string) (TestAdapter, error) {
 		return TestAdapter{}, err
 	}
 
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		if sqlDB, dbErr := database.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return TestAdapter{}, err
+	}
 	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		if sqlDB, dbErr := database.DB(); dbErr == nil {
@@ -255,7 +264,13 @@ func setupMySQLAdapter(t *testing.T, dsn string) (TestAdapter, error) {
 		return TestAdapter{}, err
 	}
 
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		if sqlDB, dbErr := database.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return TestAdapter{}, err
+	}
 	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		if sqlDB, dbErr := database.DB(); dbErr == nil {
@@ -302,7 +317,11 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 	// The probe must perform a real write: an empty callback never issues
 	// startTransaction, so a standalone server has nothing to reject.
 	var supportsTx bool
-	probeStore := mongostore.New(store.Client(), store.Database(), false)
+	probeStore, err := mongostore.New(store.Client(), store.Database(), false)
+	if err != nil {
+		_ = app.Close()
+		return TestAdapter{}, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	txErr := probeStore.Transaction(ctx, func(txStore db.Store) error {

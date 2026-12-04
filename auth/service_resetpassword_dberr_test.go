@@ -11,7 +11,6 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 // TestService_ResetPassword_DBErrors covers DB errors on cheap-gate lookup,
@@ -21,7 +20,7 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("cheap-gate lookup DB error returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -49,7 +48,7 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("expired token (count>0 path) returns CodeTokenExpired", func(t *testing.T) {
 		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -100,7 +99,7 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("consumed token (count==0 path) returns CodeInvalidToken", func(t *testing.T) {
 		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -147,7 +146,7 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("password hash update error in transaction returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}

@@ -25,7 +25,7 @@ import (
 // stubOAuthProvider scripts provider responses for handler-level OAuth tests.
 type stubOAuthProvider struct {
 	id      string
-	info    *oauth.UserInfo
+	info    *oauth.OAuthUser
 	infoErr error
 	exchErr error
 }
@@ -40,17 +40,17 @@ func (f *stubOAuthProvider) AuthCodeURL(state, codeChallenge string, _ ...oauth.
 	return f.AuthURL(state, codeChallenge)
 }
 
-func (f *stubOAuthProvider) ExchangeCode(_ context.Context, code, _ string) (*oauth.TokenResponse, error) {
+func (f *stubOAuthProvider) ExchangeCode(_ context.Context, code, _ string) (*oauth.OAuthToken, error) {
 	if f.exchErr != nil {
 		return nil, f.exchErr
 	}
 	if code == "" {
 		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth token exchange failed", nil)
 	}
-	return &oauth.TokenResponse{AccessToken: "stub-access"}, nil
+	return &oauth.OAuthToken{AccessToken: "stub-access"}, nil
 }
 
-func (f *stubOAuthProvider) FetchUserInfo(_ context.Context, _ *oauth.TokenResponse) (*oauth.UserInfo, error) {
+func (f *stubOAuthProvider) FetchUserInfo(_ context.Context, _ *oauth.OAuthToken) (*oauth.OAuthUser, error) {
 	if f.infoErr != nil {
 		return nil, f.infoErr
 	}
@@ -65,7 +65,7 @@ func oauthTestConfig() config.Config {
 	return cfg
 }
 
-func oauthTestEnv(t *testing.T, info *oauth.UserInfo, opts ...Option) (*memstore.Store, http.Handler) {
+func oauthTestEnv(t *testing.T, info *oauth.OAuthUser, opts ...Option) (*memstore.Store, http.Handler) {
 	t.Helper()
 	store := setupTestStore(t)
 	cfg := oauthTestConfig()
@@ -73,19 +73,24 @@ func oauthTestEnv(t *testing.T, info *oauth.UserInfo, opts ...Option) (*memstore
 	appleInfo := *info
 	appleInfo.ProviderID = "apple"
 	appleStub := &stubOAuthProvider{id: "apple", info: &appleInfo}
-	providers := map[string]oauth.Provider{"google": stub, "apple": appleStub}
+	reg := oauth.NewRegistry()
+	for _, p := range []oauth.Provider{stub, appleStub} {
+		if err := reg.Register(p); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+	}
 	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
 	if err != nil {
 		t.Fatalf("NewServiceWithStore: %v", err)
 	}
-	oauthSvc, err := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	oauthSvc, err := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
 	if err != nil {
-		t.Fatalf("oauth.NewServiceWithStore: %v", err)
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 	}
 	args := []Option{
 		WithStore(store),
 		WithSessionService(sessionSvc),
-		WithOAuthService(oauthSvc, providers),
+		WithOAuthRegistry(oauthSvc, reg),
 	}
 	args = append(args, opts...)
 	h, err := New(cfg, nil, args...)
@@ -146,7 +151,7 @@ func stateCookie(t *testing.T, cookies []*http.Cookie) *http.Cookie {
 
 func TestOAuthInitiateRoute(t *testing.T) {
 	t.Run("sets state cookie and 302s to provider", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
+		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		state, cookies, loc := driveInitiate(t, h, "/auth/oauth/google")
 		if !strings.Contains(loc, "https://provider.example/auth") {
 			t.Fatalf("Location = %q; want provider URL", loc)
@@ -165,7 +170,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 	})
 
 	t.Run("apple initiate issues None Secure state cookie", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "apple", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
+		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "apple", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		_, cookies, _ := driveInitiate(t, h, "/auth/oauth/apple")
 		c := stateCookie(t, cookies)
 		if c.SameSite != http.SameSiteNoneMode {
@@ -177,7 +182,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 	})
 
 	t.Run("alias initiates identically", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
+		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		_, _, loc := driveInitiate(t, h, "/api/auth/oauth/google")
 		if !strings.Contains(loc, "https://provider.example/auth") {
 			t.Fatalf("alias Location = %q", loc)
@@ -185,7 +190,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 	})
 
 	t.Run("non-canonical casing dispatches", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
+		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/GOOGLE")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/GOOGLE/callback?code=c&state="+state, nil)
 		req.AddCookie(stateCookie(t, cookies))
@@ -199,18 +204,21 @@ func TestOAuthInitiateRoute(t *testing.T) {
 	t.Run("attached provider map dispatches", func(t *testing.T) {
 		cfg := oauthTestConfig()
 		store := setupTestStore(t)
-		custom := &stubOAuthProvider{id: "custom-map", info: &oauth.UserInfo{
+		custom := &stubOAuthProvider{id: "custom-map", info: &oauth.OAuthUser{
 			ProviderID: "custom-map", ProviderUserID: "map-sub", Email: "map@example.com", EmailVerified: true}}
-		providers := map[string]oauth.Provider{"custom-map": custom}
+		reg := oauth.NewRegistry()
+		if err := reg.Register(custom); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
 		sessSvc, err := session.NewServiceWithStore(store, &cfg)
 		if err != nil {
 			t.Fatalf("NewServiceWithStore: %v", err)
 		}
-		oauthSvc, err := oauth.NewServiceWithStore(store, sessSvc, providers, &cfg)
+		oauthSvc, err := oauth.NewServiceWithRegistry(store, sessSvc, reg, &cfg)
 		if err != nil {
-			t.Fatalf("oauth.NewServiceWithStore: %v", err)
+			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 		}
-		h, err := New(cfg, nil, WithStore(store), WithOAuthService(oauthSvc, providers))
+		h, err := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
@@ -221,7 +229,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		cfg := oauthTestConfig()
 		store := setupTestStore(t)
 		reg := oauth.NewRegistry()
-		if err := reg.Register(&stubOAuthProvider{id: "custom-idp", info: &oauth.UserInfo{
+		if err := reg.Register(&stubOAuthProvider{id: "custom-idp", info: &oauth.OAuthUser{
 			ProviderID: "custom-idp", ProviderUserID: "reg-sub", Email: "reg@example.com", EmailVerified: true}}); err != nil {
 			t.Fatalf("register provider: %v", err)
 		}
@@ -242,8 +250,11 @@ func TestOAuthInitiateRoute(t *testing.T) {
 
 	t.Run("attached providers without a service report the wiring bug", func(t *testing.T) {
 		cfg := oauthTestConfig()
-		providers := map[string]oauth.Provider{"google": &stubOAuthProvider{id: "google"}}
-		h, err := New(cfg, nil, WithOAuthService(nil, providers))
+		reg := oauth.NewRegistry()
+		if err := reg.Register(&stubOAuthProvider{id: "google"}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		h, err := New(cfg, nil, WithOAuthRegistry(nil, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
@@ -259,7 +270,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 	})
 
 	t.Run("unknown provider 404s", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
+		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		for _, path := range []string{"/auth/oauth/discord", "/api/auth/oauth/microsoft"} {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			rec := httptest.NewRecorder()
@@ -275,8 +286,8 @@ func TestOAuthInitiateRoute(t *testing.T) {
 }
 
 func TestOAuthCallbackRoute(t *testing.T) {
-	callbackInfo := func() *oauth.UserInfo {
-		return &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-1", Email: "jane@example.com", EmailVerified: true}
+	callbackInfo := func() *oauth.OAuthUser {
+		return &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-1", Email: "jane@example.com", EmailVerified: true}
 	}
 
 	t.Run("tampered state 403s without touching DB", func(t *testing.T) {
@@ -302,7 +313,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 
 	t.Run("unverified email registers unverified user", func(t *testing.T) {
 		store, h := oauthTestEnv(t,
-			&oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-9", Email: "new@example.com"})
+			&oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-9", Email: "new@example.com"})
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
 		req.AddCookie(stateCookie(t, cookies))
@@ -333,7 +344,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 
 	t.Run("unverified email cannot merge into existing account", func(t *testing.T) {
 		store, h := oauthTestEnv(t,
-			&oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-10", Email: "victim@example.com"})
+			&oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-10", Email: "victim@example.com"})
 		victim := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := store.Users().Create(context.Background(), &victim); err != nil {
 			t.Fatalf("seed: %v", err)
@@ -571,7 +582,7 @@ func TestOAuthCallbackRoute(t *testing.T) {
 }
 
 func TestOAuthCallbackBearerBranch(t *testing.T) {
-	bearerInfo := &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-bearer", Email: "bearer@example.com", EmailVerified: true}
+	bearerInfo := &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-bearer", Email: "bearer@example.com", EmailVerified: true}
 	cases := []struct {
 		name  string
 		apply func(*http.Request)
@@ -637,7 +648,7 @@ func TestOAuthCallbackBearerBranch(t *testing.T) {
 }
 
 func TestOAuthCallbackIssuesCSRF(t *testing.T) {
-	csrfInfo := &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-csrf", Email: "csrf@example.com", EmailVerified: true}
+	csrfInfo := &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-csrf", Email: "csrf@example.com", EmailVerified: true}
 
 	t.Run("302 sets CSRF cookie", func(t *testing.T) {
 		_, h := oauthTestEnv(t, csrfInfo)
@@ -698,7 +709,7 @@ func TestOAuthCallbackIssuesCSRF(t *testing.T) {
 }
 
 func TestOAuthCallbackFormPostProviderError(t *testing.T) {
-	_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-err", Email: "err@example.com", EmailVerified: true})
+	_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-err", Email: "err@example.com", EmailVerified: true})
 	state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 	form := url.Values{"error": {"access_denied"}, "state": {state}}.Encode()
 	req := httptest.NewRequest(http.MethodPost, "/auth/oauth/google/callback",
@@ -716,7 +727,7 @@ func TestOAuthCallbackFormPostProviderError(t *testing.T) {
 }
 
 func TestOAuthCallbackCookieJSONSetsNoStore(t *testing.T) {
-	_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-nostore-json", Email: "nostore-json@example.com", EmailVerified: true})
+	_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-nostore-json", Email: "nostore-json@example.com", EmailVerified: true})
 	state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
 	req.Header.Set("Accept", "application/json")
@@ -735,7 +746,7 @@ func TestOAuthCallbackCookieJSONSetsNoStore(t *testing.T) {
 }
 
 func TestOAuthCallbackRedirectSetsNoStore(t *testing.T) {
-	_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-nostore-302", Email: "nostore-302@example.com", EmailVerified: true})
+	_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-nostore-302", Email: "nostore-302@example.com", EmailVerified: true})
 	state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
 	req.AddCookie(stateCookie(t, cookies))
@@ -753,7 +764,7 @@ func TestOAuthCallbackRedirectSetsNoStore(t *testing.T) {
 }
 
 func TestOAuthCallbackFailureHasNoCacheHeaders(t *testing.T) {
-	store, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-nostore-fail", Email: "nostore-fail@example.com"})
+	store, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-nostore-fail", Email: "nostore-fail@example.com"})
 	existing := db.User{ID: uuid.New(), Email: "nostore-fail@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := store.Users().Create(context.Background(), &existing); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -797,7 +808,7 @@ func (s *stubCallbackOAuthService) LinkedAccountToken(context.Context, uuid.UUID
 }
 
 func TestOAuthRateLimited(t *testing.T) {
-	rlInfo := &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-rl", Email: "rl@example.com", EmailVerified: true}
+	rlInfo := &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-rl", Email: "rl@example.com", EmailVerified: true}
 
 	t.Run("initiate throttled per IP", func(t *testing.T) {
 		_, h := oauthTestEnv(t, rlInfo, WithOAuthIPLimiters(ratelimit.NewLimiter(time.Minute, 1)))
@@ -849,7 +860,11 @@ func TestOAuthRateLimited(t *testing.T) {
 				return nil, "", "", &oauth.RateLimitError{RetryAfter: 42, Err: autherr.ErrOAuthRateLimitExceeded}
 			},
 		}
-		h, err := New(config.DefaultConfig(), nil, WithOAuthService(mockSvc, map[string]oauth.Provider{"x": &stubOAuthProvider{id: "x"}}))
+		reg := oauth.NewRegistry()
+		if err := reg.Register(&stubOAuthProvider{id: "x"}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		h, err := New(config.DefaultConfig(), nil, WithOAuthRegistry(mockSvc, reg))
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)
 		}
@@ -913,7 +928,7 @@ func TestOAuthTransportSelection(t *testing.T) {
 
 	t.Run("post form_post bearer query mints bearer session", func(t *testing.T) {
 		store, h := oauthTestEnv(t,
-			&oauth.UserInfo{ProviderID: "apple", ProviderUserID: "sub-post-bearer", Email: "post-bearer@example.com", EmailVerified: true})
+			&oauth.OAuthUser{ProviderID: "apple", ProviderUserID: "sub-post-bearer", Email: "post-bearer@example.com", EmailVerified: true})
 		state, cookies, _ := driveInitiate(t, h, "/api/auth/oauth/apple")
 		req := httptest.NewRequest(http.MethodPost, "https://example.com/api/auth/oauth/apple/callback?type=bearer",
 			strings.NewReader(url.Values{"code": {"c"}, "state": {state}}.Encode()))
@@ -978,7 +993,7 @@ func TestSafeOAuthRedirect(t *testing.T) {
 }
 
 func TestOAuthCallbackFormPostOversize(t *testing.T) {
-	_, h := oauthTestEnv(t, &oauth.UserInfo{ProviderID: "google", ProviderUserID: "sub-oversize", Email: "oversize@example.com", EmailVerified: true})
+	_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-oversize", Email: "oversize@example.com", EmailVerified: true})
 	state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 	oversized := "code=c&state=" + state + "&pad=" + strings.Repeat("a", 1<<20)
 	req := httptest.NewRequest(http.MethodPost, "/auth/oauth/google/callback", strings.NewReader(oversized))

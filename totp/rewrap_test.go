@@ -30,24 +30,24 @@ func rotatedKeyring(t *testing.T) string {
 	return testKeyringSpec("k2", 0x42) + "," + legacyKeyID + ":" + base64.StdEncoding.EncodeToString(raw)
 }
 
-func seedSecret(t *testing.T, store db.Store, email string, blob []byte, enabled bool) *db.TotpSecret {
+func seedSecret(t *testing.T, store db.Store, email string, blob []byte, enabled bool) *db.TOTPSecret {
 	t.Helper()
 
 	user := createTestUser(t, store, email, true)
 	return seedSecretFor(t, store, user.ID, blob, enabled)
 }
 
-func seedSecretFor(t *testing.T, store db.Store, userID uuid.UUID, blob []byte, enabled bool) *db.TotpSecret {
+func seedSecretFor(t *testing.T, store db.Store, userID uuid.UUID, blob []byte, enabled bool) *db.TOTPSecret {
 	t.Helper()
 
-	record := &db.TotpSecret{
+	record := &db.TOTPSecret{
 		ID:              uuid.New(),
 		UserID:          userID,
 		EncryptedSecret: blob,
 		BackupCodes:     []byte("[]"),
 		Enabled:         enabled,
 	}
-	if err := store.Totp().CreateSecret(context.Background(), record); err != nil {
+	if err := store.TOTP().CreateSecret(context.Background(), record); err != nil {
 		t.Fatalf("seed secret for %s: %v", userID, err)
 	}
 	return record
@@ -56,7 +56,7 @@ func seedSecretFor(t *testing.T, store db.Store, userID uuid.UUID, blob []byte, 
 func storedBlob(t *testing.T, store db.Store, userID uuid.UUID) []byte {
 	t.Helper()
 
-	record, err := store.Totp().GetSecretByUserID(context.Background(), userID)
+	record, err := store.TOTP().GetSecretByUserID(context.Background(), userID)
 	if err != nil {
 		t.Fatalf("load secret for %s: %v", userID, err)
 	}
@@ -66,7 +66,7 @@ func storedBlob(t *testing.T, store db.Store, userID uuid.UUID) []byte {
 func storedHint(t *testing.T, store db.Store, secretID uuid.UUID) string {
 	t.Helper()
 
-	rows, err := store.Totp().ListSecretsForRewrap(context.Background(), uuid.Nil, 1000)
+	rows, err := store.TOTP().ListSecretsForRewrap(context.Background(), uuid.Nil, 1000)
 	if err != nil {
 		t.Fatalf("read secret_kid: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
 	pendingRow := seedSecret(t, store, "rewrap-pending@example.com", readLegacyFixture(t, "legacy_secret_brace.hex"), false)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
-	rewritten, err := RewrapSecrets(context.Background(), store, cfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
-	for _, row := range []*db.TotpSecret{enabledRow, pendingRow} {
+	for _, row := range []*db.TOTPSecret{enabledRow, pendingRow} {
 		blob := storedBlob(t, store, row.UserID)
 		kid, ok := crypt.EnvelopeKeyID(blob)
 		if !ok || kid != legacyKeyID {
@@ -130,12 +130,12 @@ func TestRewrapSecrets_IsIdempotent(t *testing.T) {
 	row := seedSecret(t, store, "rewrap-idempotent@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
-	if _, err := RewrapSecrets(context.Background(), store, cfg, nil); err != nil {
+	if _, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil); err != nil {
 		t.Fatalf("first RewrapSecrets: %v", err)
 	}
 	afterFirst := storedBlob(t, store, row.UserID)
 
-	rewritten, err := RewrapSecrets(context.Background(), store, cfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err != nil {
 		t.Fatalf("second RewrapSecrets: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 		t.Fatalf("retired kid does not open a stored envelope: %v", err)
 	}
 
-	rewritten, err := RewrapSecrets(context.Background(), store, rotatedCfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), rotatedCfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestRewrapSecrets_SkipsRowsAlreadyOnActiveKid(t *testing.T) {
 	}
 	row := seedSecretFor(t, store, user.ID, sealed, true)
 
-	rewritten, err := RewrapSecrets(context.Background(), store, cfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestRewrapSecrets_CorruptRowClaimingActiveKidAborts(t *testing.T) {
 		t.Fatal("corrupt row still opens")
 	}
 
-	rewritten, err := RewrapSecrets(context.Background(), store, cfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err == nil {
 		t.Fatal("RewrapSecrets skipped a corrupt row claiming the active kid")
 	}
@@ -321,7 +321,7 @@ func TestRewrapSecrets_UnopenableRowAbortsAndPreservesBytes(t *testing.T) {
 		t.Fatalf("NewCrypto: %v", err)
 	}
 
-	_, err = RewrapSecrets(context.Background(), store, cfg, nil)
+	_, err = RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err == nil {
 		t.Fatal("RewrapSecrets succeeded despite an unopenable row")
 	}
@@ -348,7 +348,7 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 	base := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
-	rows := []*db.TotpSecret{
+	rows := []*db.TOTPSecret{
 		seedSecret(t, base, "rewrap-cancel-1@example.com", legacyBlob, true),
 		seedSecret(t, base, "rewrap-cancel-2@example.com", legacyBlob, true),
 		seedSecret(t, base, "rewrap-cancel-3@example.com", legacyBlob, true),
@@ -361,7 +361,7 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	interrupted := &cancelAfterWriteStore{Store: base, cancel: cancel, remaining: 1}
+	interrupted := &cancelAfterWriteStore{inner: base.TOTP(), cancel: cancel, remaining: 1}
 	rewritten, err := rewrapSecrets(ctx, interrupted, crypt, 1, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupted run error = %v, want context.Canceled", err)
@@ -375,7 +375,7 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 		migratedAfterInterrupt[row.UserID] = storedBlob(t, base, row.UserID)
 	}
 
-	rewritten, err = RewrapSecrets(context.Background(), base, cfg, nil)
+	rewritten, err = RewrapSecrets(context.Background(), base.TOTP(), cfg, nil)
 	if err != nil {
 		t.Fatalf("resumed RewrapSecrets: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestRewrapSecrets_CASMissSkips(t *testing.T) {
 	row := seedSecret(t, base, "rewrap-cas@example.com", legacyBlob, true)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
-	rewritten, err := RewrapSecrets(context.Background(), &casMissStore{Store: base}, cfg, nil)
+	rewritten, err := RewrapSecrets(context.Background(), &casMissStore{inner: base.TOTP()}, cfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestRewrapSecrets_NoRows(t *testing.T) {
 
 	store := setupTestStore(t)
 
-	rewritten, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
+	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestRewrapSecrets_RequiresConfiguredKeys(t *testing.T) {
 
 	store := setupTestStore(t)
 
-	if _, err := RewrapSecrets(context.Background(), store, config.TOTPConfig{}, nil); !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
+	if _, err := RewrapSecrets(context.Background(), store.TOTP(), config.TOTPConfig{}, nil); !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
 		t.Fatalf("RewrapSecrets without a key error = %v, want ErrTOTPEncryptionKeyInvalid", err)
 	}
 }
@@ -449,7 +449,7 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
 	const rows = 4
-	seeded := make([]*db.TotpSecret, 0, rows)
+	seeded := make([]*db.TOTPSecret, 0, rows)
 	for i := 0; i < rows; i++ {
 		seeded = append(seeded, seedSecret(t, store, "rewrap-batch-"+uuid.New().String()+"@example.com", legacyBlob, i%2 == 0))
 	}
@@ -459,7 +459,7 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
-	rewritten, err := rewrapSecrets(context.Background(), store, crypt, rows, nil)
+	rewritten, err := rewrapSecrets(context.Background(), store.TOTP(), crypt, rows, nil)
 	if err != nil {
 		t.Fatalf("rewrapSecrets: %v", err)
 	}
@@ -476,54 +476,65 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 func TestRewrapSecrets_NilStoreReturnsError(t *testing.T) {
 	t.Parallel()
 
-	rewritten, err := RewrapSecrets(context.Background(), nil, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
-	var appErr *autherr.Error
-	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-		t.Fatalf("err = %v, want CodeDatabaseError", err)
-	}
-	if rewritten != 0 {
-		t.Fatalf("rewritten = %d, want 0", rewritten)
-	}
+	t.Run("nil", func(t *testing.T) {
+		t.Parallel()
+		rewritten, err := RewrapSecrets(context.Background(), nil, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		}
+		if rewritten != 0 {
+			t.Fatalf("rewritten = %d, want 0", rewritten)
+		}
+	})
+
+	t.Run("typed_nil", func(t *testing.T) {
+		t.Parallel()
+		var typedNil *casMissStore
+		rewritten, err := RewrapSecrets(context.Background(), typedNil, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		}
+		if rewritten != 0 {
+			t.Fatalf("rewritten = %d, want 0", rewritten)
+		}
+	})
 }
 
 // cancelAfterWriteStore cancels the sweep context after a successful CAS write,
 // which is how the resume test interrupts a run between two committed rows.
 type cancelAfterWriteStore struct {
-	db.Store
+	inner     RewrapStore
 	cancel    context.CancelFunc
 	remaining int32
 }
 
-func (s *cancelAfterWriteStore) Totp() db.TotpStore {
-	return &cancelAfterWriteTotp{TotpStore: s.Store.Totp(), parent: s}
+var _ RewrapStore = (*cancelAfterWriteStore)(nil)
+
+func (s *cancelAfterWriteStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error) {
+	return s.inner.ListSecretsForRewrap(ctx, afterID, limit)
 }
 
-type cancelAfterWriteTotp struct {
-	db.TotpStore
-	parent *cancelAfterWriteStore
-}
-
-func (t *cancelAfterWriteTotp) UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error) {
-	wrote, err := t.TotpStore.UpdateSecretForRewrap(ctx, id, expectedCiphertext, newCiphertext, newKid)
-	if wrote && atomic.AddInt32(&t.parent.remaining, -1) == 0 {
-		t.parent.cancel()
+func (s *cancelAfterWriteStore) UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error) {
+	wrote, err := s.inner.UpdateSecretForRewrap(ctx, id, expectedCiphertext, newCiphertext, newKid)
+	if wrote && atomic.AddInt32(&s.remaining, -1) == 0 {
+		s.cancel()
 	}
 	return wrote, err
 }
 
 // casMissStore simulates a concurrent writer claiming every row first.
 type casMissStore struct {
-	db.Store
+	inner RewrapStore
 }
 
-func (s *casMissStore) Totp() db.TotpStore {
-	return casMissTotp{TotpStore: s.Store.Totp()}
+var _ RewrapStore = (*casMissStore)(nil)
+
+func (s *casMissStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error) {
+	return s.inner.ListSecretsForRewrap(ctx, afterID, limit)
 }
 
-type casMissTotp struct {
-	db.TotpStore
-}
-
-func (casMissTotp) UpdateSecretForRewrap(context.Context, uuid.UUID, []byte, []byte, string) (bool, error) {
+func (s *casMissStore) UpdateSecretForRewrap(context.Context, uuid.UUID, []byte, []byte, string) (bool, error) {
 	return false, nil
 }

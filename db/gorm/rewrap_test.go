@@ -30,17 +30,17 @@ func TestTotpRewrapSQL_ProjectionAndCAS(t *testing.T) {
 		t.Fatalf("Users.Create: %v", err)
 	}
 	v1 := []byte("cipher-v1")
-	sec := &db.TotpSecret{
+	sec := &db.TOTPSecret{
 		UserID:          u.ID,
 		EncryptedSecret: v1,
 		BackupCodes:     []byte("[]"),
 		Enabled:         true,
 	}
-	if err := store.Totp().CreateSecret(ctx, sec); err != nil {
+	if err := store.TOTP().CreateSecret(ctx, sec); err != nil {
 		t.Fatalf("CreateSecret: %v", err)
 	}
 
-	rows, err := store.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	rows, err := store.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil {
 		t.Fatalf("ListSecretsForRewrap: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestTotpRewrapSQL_ProjectionAndCAS(t *testing.T) {
 
 	// CAS update succeeds when expectedCiphertext matches.
 	v2 := []byte("cipher-v2")
-	updated, err := store.Totp().UpdateSecretForRewrap(ctx, sec.ID, v1, v2, "k2")
+	updated, err := store.TOTP().UpdateSecretForRewrap(ctx, sec.ID, v1, v2, "k2")
 	if err != nil {
 		t.Fatalf("UpdateSecretForRewrap: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestTotpRewrapSQL_ProjectionAndCAS(t *testing.T) {
 		t.Fatal("expected CAS update to succeed")
 	}
 
-	rows, err = store.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	rows, err = store.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil {
 		t.Fatalf("ListSecretsForRewrap after update: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestTotpRewrapSQL_ProjectionAndCAS(t *testing.T) {
 	}
 
 	// CAS must reject stale expectedCiphertext.
-	updated, err = store.Totp().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("stale"), "k3")
+	updated, err = store.TOTP().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("stale"), "k3")
 	if err != nil {
 		t.Fatalf("UpdateSecretForRewrap stale: %v", err)
 	}
@@ -122,9 +122,9 @@ func TestStoreNilModelGuards(t *testing.T) {
 		{"Users.Update", store.Users().Update(ctx, nil)},
 		{"Sessions.Create", store.Sessions().Create(ctx, nil)},
 		{"OAuthAccounts.Create", store.OAuthAccounts().Create(ctx, nil)},
-		{"Totp.CreateSecret", store.Totp().CreateSecret(ctx, nil)},
-		{"Totp.RecordUsedCode", store.Totp().RecordUsedCode(ctx, nil)},
-		{"Totp.CreateTwoFactorToken", store.Totp().CreateTwoFactorToken(ctx, nil)},
+		{"Totp.CreateSecret", store.TOTP().CreateSecret(ctx, nil)},
+		{"Totp.RecordUsedCode", store.TOTP().RecordUsedCode(ctx, nil)},
+		{"Totp.CreateTwoFactorToken", store.TOTP().CreateTwoFactorToken(ctx, nil)},
 	}
 	for _, tc := range checks {
 		if tc.err == nil {
@@ -168,35 +168,38 @@ func TestAutoMigrate_DefaultModels(t *testing.T) {
 	if !database.Migrator().HasTable(&db.ClaimedEmail{}) || !database.Migrator().HasTable(&db.User{}) {
 		t.Fatal("expected AutoMigrate to create default tables")
 	}
-	if !database.Migrator().HasColumn(&db.TotpSecret{}, "secret_kid") {
+	if !database.Migrator().HasColumn(&db.TOTPSecret{}, "secret_kid") {
 		t.Fatal("expected AutoMigrate to add totp_secrets.secret_kid")
 	}
 
 	ctx := context.Background()
-	store := New(database)
+	store, err := New(database)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	u := &db.User{Email: "am@example.com", PasswordHash: "h", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := store.Users().Create(ctx, u); err != nil {
 		t.Fatalf("Users.Create after AutoMigrate: %v", err)
 	}
 
 	v1 := []byte("cipher-v1")
-	sec := &db.TotpSecret{
+	sec := &db.TOTPSecret{
 		UserID:          u.ID,
 		EncryptedSecret: v1,
 		BackupCodes:     []byte("[]"),
 		Enabled:         true,
 	}
-	if err := store.Totp().CreateSecret(ctx, sec); err != nil {
+	if err := store.TOTP().CreateSecret(ctx, sec); err != nil {
 		t.Fatalf("CreateSecret after AutoMigrate: %v", err)
 	}
-	rows, err := store.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	rows, err := store.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil {
 		t.Fatalf("ListSecretsForRewrap after AutoMigrate: %v", err)
 	}
 	if len(rows) != 1 || rows[0].SecretKid != "" {
 		t.Fatalf("unexpected rewrap rows: %+v", rows)
 	}
-	updated, err := store.Totp().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("cipher-v2"), "k2")
+	updated, err := store.TOTP().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("cipher-v2"), "k2")
 	if err != nil || !updated {
 		t.Fatalf("UpdateSecretForRewrap after AutoMigrate: updated=%v err=%v", updated, err)
 	}
@@ -211,7 +214,7 @@ func TestIndexedByteColumns_DialectTypes(t *testing.T) {
 	}{
 		{"VerificationToken.TokenHash", &db.VerificationToken{}, "TokenHash"},
 		{"PasswordResetToken.TokenHash", &db.PasswordResetToken{}, "TokenHash"},
-		{"TotpUsedCode.CodeHash", &db.TotpUsedCode{}, "CodeHash"},
+		{"TOTPUsedCode.CodeHash", &db.TOTPUsedCode{}, "CodeHash"},
 		{"TwoFactorToken.TokenHash", &db.TwoFactorToken{}, "TokenHash"},
 	}
 

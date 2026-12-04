@@ -95,7 +95,7 @@ func (p *AppleProvider) clientSecret() (string, error) {
 }
 
 // ExchangeCode trades the authorization code plus PKCE verifier for tokens.
-func (p *AppleProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*TokenResponse, error) {
+func (p *AppleProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*OAuthToken, error) {
 	secret, err := p.clientSecret()
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func (p *AppleProvider) ExchangeCode(ctx context.Context, code, codeVerifier str
 }
 
 // FetchUserInfo verifies the id_token signature and claims, then normalizes them.
-func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
+func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.IDToken == "" {
 		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned empty id token", nil)
 	}
@@ -119,7 +119,7 @@ func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse
 	if err != nil {
 		return nil, err
 	}
-	return &UserInfo{
+	return &OAuthUser{
 		ProviderID:     "apple",
 		ProviderUserID: claims.sub,
 		Email:          claims.email,

@@ -54,7 +54,7 @@ func (p *GoogleProvider) AuthCodeURL(state, codeChallenge string, opts ...AuthCo
 }
 
 // ExchangeCode trades the authorization code plus PKCE verifier for tokens.
-func (p *GoogleProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*TokenResponse, error) {
+func (p *GoogleProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*OAuthToken, error) {
 	form := url.Values{}
 	form.Set("code", code)
 	form.Set("client_id", p.cfg.ClientID)
@@ -66,7 +66,7 @@ func (p *GoogleProvider) ExchangeCode(ctx context.Context, code, codeVerifier st
 }
 
 // FetchUserInfo normalizes the Google userinfo response; sub is mandatory.
-func (p *GoogleProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
+func (p *GoogleProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.AccessToken == "" {
 		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", nil)
 	}
@@ -82,7 +82,7 @@ func (p *GoogleProvider) FetchUserInfo(ctx context.Context, tokens *TokenRespons
 	verified, _ := raw["email_verified"].(bool)
 	name, _ := raw["name"].(string)
 	picture, _ := raw["picture"].(string)
-	return &UserInfo{
+	return &OAuthUser{
 		ProviderID:     "google",
 		ProviderUserID: sub,
 		Email:          email,

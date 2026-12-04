@@ -7,7 +7,6 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 // TestService_Signup_DBErrors covers the DB-error and transaction-failure branches
@@ -16,7 +15,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 	t.Run("initial lookup DB error returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -39,7 +38,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 	t.Run("transaction failure with no concurrent user returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}

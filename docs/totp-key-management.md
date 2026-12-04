@@ -42,13 +42,13 @@ a different kid and list it in `Keyring` instead. A `Keyring` that defines
 
 An unusable key surface fails fast at construction on both paths:
 
-- Through `Config.Validate` — called directly, or by `goauth.New`/`NewWithStore`,
-  which validate before the TOTP service is constructed — an unusable composed
+- Through `Config.Validate` (or `Config.ValidateForExternalStore`, called by
+  `goauth.NewWithStore` before the TOTP service is constructed) — an unusable composed
   ring (one that does not parse, or that collides with the reserved `legacy` kid)
   returns `ErrTOTPKeyringInvalid` (or `ErrTOTPEncryptionKeyInvalid` for an
   invalid hex key) before any service exists.
-- `totp.NewServiceWithStore` — or its `NewTotpServiceWithStore` alias — called
-  directly with a `db.Store` and `config.TOTPConfig` validates both `store` and
+- `totp.NewServiceWithStore` — called
+  directly with a `db.Store` and `config.TOTPConfig` — validates both `store` and
   the crypto configuration synchronously and returns `(Service, error)`. A `nil`
   store returns `CodeDatabaseError`, and an empty or unusable `TOTPConfig` key
   surface returns a `CodeInvalidConfig` error wrapping the underlying crypto
@@ -115,7 +115,7 @@ never consulted on the read path: `''` means unknown, which covers every row
 written before the column existed and every row an enrolment writes. The sweep
 writes the kid it sealed under in the same statement as the ciphertext, and it
 decides whether a row still needs rewriting from the kid inside the envelope, not
-from this column. It is deliberately not part of `db.TotpSecret`, so a
+from this column. It is deliberately not part of `db.TOTPSecret`, so a
 down-migrated database (column dropped) keeps serving every read and write; only
 the sweep selects the column and fails loudly without it. `000013` contains no
 key material, no ciphertext and no data `UPDATE`.

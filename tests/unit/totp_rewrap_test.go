@@ -38,7 +38,10 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
 
-	store := gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
 	k1 := testRewrapKeyBase64(0x11)
 	k2 := testRewrapKeyBase64(0x22)
 
@@ -55,18 +58,18 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	sec := &db.TotpSecret{
+	sec := &db.TOTPSecret{
 		UserID:          u.ID,
 		EncryptedSecret: blobV1,
 		BackupCodes:     []byte("[]"),
 		Enabled:         true,
 	}
-	if err := store.Totp().CreateSecret(ctx, sec); err != nil {
+	if err := store.TOTP().CreateSecret(ctx, sec); err != nil {
 		t.Fatalf("CreateSecret: %v", err)
 	}
 
 	newCfg := config.TOTPConfig{Keyring: "k2:" + k2 + ",k1:" + k1}
-	rewritten, err := totp.RewrapSecrets(ctx, store, newCfg, nil)
+	rewritten, err := totp.RewrapSecrets(ctx, store.TOTP(), newCfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
 	}
@@ -74,7 +77,7 @@ func TestTotpRewrapSecrets_EndToEndGORM(t *testing.T) {
 		t.Fatalf("rewritten = %d, want 1", rewritten)
 	}
 
-	rows, err := store.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	rows, err := store.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil {
 		t.Fatalf("ListSecretsForRewrap: %v", err)
 	}

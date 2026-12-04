@@ -38,8 +38,32 @@ type MongoStore struct {
 	claimedEmails      *claimedEmailStore
 }
 
+var (
+	_ db.Store                   = (*MongoStore)(nil)
+	_ db.UserStore               = (*userStore)(nil)
+	_ db.SessionStore            = (*sessionStore)(nil)
+	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
+	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
+	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
+	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
+	_ db.TOTPStore               = (*totpStore)(nil)
+	_ db.TOTPSecretStore         = (*totpStore)(nil)
+	_ db.TOTPBackupCodeStore     = (*totpStore)(nil)
+	_ db.TOTPRewrapStore         = (*totpStore)(nil)
+	_ db.TOTPReplayStore         = (*totpStore)(nil)
+	_ db.TOTPChallengeStore      = (*totpStore)(nil)
+	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+)
+
 // New creates a new MongoStore instance wrapping a MongoDB client and database.
-func New(client *mongo.Client, database *mongo.Database, allowNonTransactional bool) *MongoStore {
+func New(client *mongo.Client, database *mongo.Database, allowNonTransactional bool) (*MongoStore, error) {
+	if client == nil {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo client cannot be nil", autherr.ErrInvalidConfig)
+	}
+	if database == nil {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo database cannot be nil", autherr.ErrInvalidConfig)
+	}
 	store := &MongoStore{
 		client:                client,
 		database:              database,
@@ -52,7 +76,7 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
-	return store
+	return store, nil
 }
 
 func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
@@ -94,8 +118,8 @@ func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s
 // OAuthAccounts returns the OAuth account store.
 func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
 
-// Totp returns the TOTP store.
-func (s *MongoStore) Totp() db.TotpStore { return s.totp }
+// TOTP returns the TOTP store.
+func (s *MongoStore) TOTP() db.TOTPStore { return s.totp }
 
 // ClaimedEmails returns the claimed email store.
 func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
@@ -261,7 +285,7 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		return nil, err
 	}
 
-	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo), nil
+	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
 }
 
 // ==========================================
@@ -967,7 +991,7 @@ func (s *oauthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid
 }
 
 // ==========================================
-// TotpStore implementation
+// TOTPStore implementation
 // ==========================================
 
 type totpStore struct {
@@ -986,7 +1010,7 @@ func (s *totpStore) twoFactorTokens() *mongo.Collection {
 	return s.store.database.Collection("two_factor_tokens")
 }
 
-func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) error {
 	doc := totpSecretDocFromDomain(secret)
 	_, err := s.secrets().InsertOne(s.store.resolveCtx(ctx), doc)
 	if err != nil {
@@ -995,8 +1019,8 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) err
 	return nil
 }
 
-func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
-	var doc TotpSecretDoc
+func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -1007,8 +1031,8 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 	return doc.toDomain(), nil
 }
 
-func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
-	var doc TotpSecretDoc
+func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -1028,7 +1052,7 @@ type totpRewrapDoc struct {
 	SecretKid       string `bson:"secret_kid"`
 }
 
-func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -1055,7 +1079,7 @@ func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 		return nil, NormalizeMongoError(err)
 	}
 
-	secrets := make([]db.TotpSecretRewrap, 0, len(docs))
+	secrets := make([]db.TOTPSecretRewrap, 0, len(docs))
 	for _, doc := range docs {
 		id, err := uuid.Parse(doc.ID)
 		if err != nil {
@@ -1065,7 +1089,7 @@ func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 		if err != nil {
 			return nil, autherr.New(autherr.CodeDatabaseError, "totp secret has a malformed user id", err)
 		}
-		secrets = append(secrets, db.TotpSecretRewrap{
+		secrets = append(secrets, db.TOTPSecretRewrap{
 			ID:              id,
 			UserID:          userID,
 			EncryptedSecret: doc.EncryptedSecret,
@@ -1116,46 +1140,6 @@ func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backup
 	return nil
 }
 
-func (s *totpStore) UpdateBackupCodes(ctx context.Context, userID uuid.UUID, backupCodes []string) error {
-	rawJSON, err := json.Marshal(backupCodes)
-	if err != nil {
-		return err
-	}
-	filter := bson.M{
-		"user_id": userID.String(),
-		"enabled": true,
-	}
-	update := bson.M{
-		"$set": bson.M{
-			"backup_codes": rawJSON,
-			"updated_at":   time.Now().UTC(),
-		},
-	}
-	_, err = s.secrets().UpdateOne(s.store.resolveCtx(ctx), filter, update)
-	return err
-}
-
-func (s *totpStore) UpdateBackupCodesJSON(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	filter := bson.M{
-		"_id":     secretID.String(),
-		"enabled": true,
-	}
-	update := bson.M{
-		"$set": bson.M{
-			"backup_codes": backupCodesJSON,
-			"updated_at":   time.Now().UTC(),
-		},
-	}
-	res, err := s.secrets().UpdateOne(s.store.resolveCtx(ctx), filter, update)
-	if err != nil {
-		return err
-	}
-	if res.MatchedCount == 0 {
-		return autherr.ErrTOTPNotEnrolled
-	}
-	return nil
-}
-
 func (s *totpStore) UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error) {
 	expectedJSON, err := json.Marshal(expectedCodes)
 	if err != nil {
@@ -1199,7 +1183,7 @@ func (s *totpStore) DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUI
 	return err
 }
 
-func (s *totpStore) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
+func (s *totpStore) IsTOTPEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
 	count, err := s.secrets().CountDocuments(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true})
 	if err != nil {
 		return false, err
@@ -1220,7 +1204,7 @@ func (s *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash 
 	return count > 0, nil
 }
 
-func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TOTPUsedCode) error {
 	doc := totpUsedCodeDocFromDomain(usedCode)
 	_, err := s.usedCodes().InsertOne(s.store.resolveCtx(ctx), doc)
 	if err != nil {

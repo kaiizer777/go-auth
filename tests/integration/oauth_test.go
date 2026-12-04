@@ -93,31 +93,36 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
-	store := gormstore.New(database)
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	for _, m := range mocks {
 		t.Cleanup(m.Close)
 	}
-	providers := map[string]oauth.Provider{}
-	for id, m := range mocks {
-		providers[id] = m
+	reg := oauth.NewRegistry()
+	for _, m := range mocks {
+		if err := reg.Register(m); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
 	}
 	sessionSvc, err := session.NewServiceWithStore(store, &cfg)
 	if err != nil {
 		t.Fatalf("session.NewServiceWithStore: %v", err)
 	}
-	oauthSvc, err := oauth.NewServiceWithStore(store, sessionSvc, providers, &cfg)
+	oauthSvc, err := oauth.NewServiceWithRegistry(store, sessionSvc, reg, &cfg)
 	if err != nil {
-		t.Fatalf("oauth.NewServiceWithStore: %v", err)
+		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 	}
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
-		handler.WithOAuthService(oauthSvc, providers),
+		handler.WithSessionHandler(handler.NewSessionHandler(sessionSvc, &cfg)),
+		handler.WithOAuthRegistry(oauthSvc, reg),
 	)
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)

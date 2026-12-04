@@ -43,7 +43,7 @@ func TestNewService(t *testing.T) {
 	t.Run("invalid config", func(t *testing.T) {
 		cfg := testConfig()
 		cfg.BaseURL = ""
-		_, err := NewWithStore(cfg, store, email.Hooks{})
+		_, err := NewWithStore(cfg, store, nil)
 		if err == nil {
 			t.Fatal("expected error with missing BaseURL, got nil")
 		}
@@ -51,7 +51,7 @@ func TestNewService(t *testing.T) {
 
 	t.Run("nil store", func(t *testing.T) {
 		cfg := testConfig()
-		_, err := NewWithStore(cfg, nil, email.Hooks{})
+		_, err := NewWithStore(cfg, nil, nil)
 		if err == nil {
 			t.Fatal("expected error with nil store, got nil")
 		}
@@ -61,9 +61,37 @@ func TestNewService(t *testing.T) {
 		}
 	})
 
+	t.Run("typed nil store", func(t *testing.T) {
+		cfg := testConfig()
+		var typedNil *faultStore
+		_, err := NewWithStore(cfg, typedNil, nil)
+		if err == nil {
+			t.Fatal("expected error with typed nil store, got nil")
+		}
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+			t.Fatalf("expected CodeDatabaseError, got %v", err)
+		}
+	})
+
+	t.Run("typed nil dispatcher", func(t *testing.T) {
+		cfg := testConfig()
+		var typedNilDispatcher *fakeEmailDispatcher
+		svc, err := NewWithStore(cfg, store, typedNilDispatcher)
+		if err != nil {
+			t.Fatalf("unexpected error creating service with typed nil dispatcher: %v", err)
+		}
+		if _, _, serr := svc.Signup(context.Background(), db.SignupRequest{
+			Email:    "typed-nil-disp@example.com",
+			Password: "SecureAlpha#2026!",
+		}); serr != nil {
+			t.Fatalf("signup with typed nil dispatcher failed: %v", serr)
+		}
+	})
+
 	t.Run("valid initialization", func(t *testing.T) {
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, email.Hooks{})
+		svc, err := NewWithStore(cfg, store, nil)
 		if err != nil {
 			t.Fatalf("unexpected error creating service: %v", err)
 		}
@@ -83,14 +111,13 @@ func TestService_Signup(t *testing.T) {
 	}
 	hookCh := make(chan hookData, 10)
 
-	hooks := email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -239,7 +266,7 @@ func TestService_Signup(t *testing.T) {
 func TestService_Login(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -297,7 +324,7 @@ func TestService_Login(t *testing.T) {
 	t.Run("unverified email blocked when requireEmailVerification is true", func(t *testing.T) {
 		cfgRequired := cfg
 		cfgRequired.RequireEmailVerification = true
-		svcRequired, err := NewWithStore(cfgRequired, store, email.Hooks{})
+		svcRequired, err := NewWithStore(cfgRequired, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
@@ -339,7 +366,7 @@ func TestService_Login(t *testing.T) {
 func TestService_Logout_Invalidation(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -408,7 +435,7 @@ func TestService_Logout_Invalidation(t *testing.T) {
 func TestService_VerifyEmail(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -623,14 +650,13 @@ func TestService_PasswordReset(t *testing.T) {
 	}
 	hookCh := make(chan hookData, 10)
 
-	hooks := email.Hooks{
-		SendPasswordResetEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, payload email.PasswordResetEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -909,7 +935,7 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
 
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -990,7 +1016,7 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("unexpected init error: %v", err)
 	}
@@ -1038,7 +1064,7 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 	cfg := testConfig()
 
 	// Initialized with completely nil hooks
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1067,7 +1093,7 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 func TestService_Logout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1076,290 +1102,6 @@ func TestService_Logout(t *testing.T) {
 	if err := svc.Logout(ctx, "session-12345"); err != nil {
 		t.Fatalf("logout returned non-nil err: %v", err)
 	}
-}
-
-func TestDispatchVerificationEmail_SaturatedSemaphoreRetries(t *testing.T) {
-	cfg := testConfig()
-	called := make(chan string, 1)
-	svc := &authService{
-		cfg: cfg,
-		hooks: email.Hooks{
-			SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-				called <- recipient
-				return nil
-			},
-		},
-		emailSem: make(chan struct{}, 1),
-	}
-	svc.emailSem <- struct{}{}
-
-	svc.dispatchVerificationEmail(context.Background(), "retry@example.com", "tok")
-
-	time.AfterFunc(100*time.Millisecond, func() { <-svc.emailSem })
-
-	select {
-	case got := <-called:
-		if got != "retry@example.com" {
-			t.Fatalf("hook got recipient %q, want retry@example.com", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("hook not called after semaphore capacity returned")
-	}
-}
-
-func TestTryAcquireEmailSlot(t *testing.T) {
-	t.Run("nil semaphore returns false", func(t *testing.T) {
-		svc := &authService{}
-		if svc.tryAcquireEmailSlot("user@example.com") {
-			t.Fatal("expected false for nil semaphore, got true")
-		}
-	})
-
-	t.Run("available slot acquires and returns true", func(t *testing.T) {
-		svc := &authService{
-			emailSem: make(chan struct{}, 1),
-		}
-		if !svc.tryAcquireEmailSlot("user@example.com") {
-			t.Fatal("expected true when slot is available, got false")
-		}
-		if len(svc.emailSem) != 1 {
-			t.Fatalf("expected 1 item in emailSem, got %d", len(svc.emailSem))
-		}
-	})
-
-	t.Run("saturated semaphore returns false", func(t *testing.T) {
-		svc := &authService{
-			emailSem: make(chan struct{}, 1),
-		}
-		svc.emailSem <- struct{}{}
-		if svc.tryAcquireEmailSlot("user@example.com") {
-			t.Fatal("expected false when semaphore is saturated, got true")
-		}
-	})
-}
-
-func TestEmailHookTimeout(t *testing.T) {
-	t.Run("default timeout when unset or zero", func(t *testing.T) {
-		svc := &authService{
-			cfg: config.Config{},
-		}
-		if got := svc.emailHookTimeout(); got != 10*time.Second {
-			t.Fatalf("expected 10s default timeout, got %v", got)
-		}
-	})
-
-	t.Run("default timeout when negative", func(t *testing.T) {
-		svc := &authService{
-			cfg: config.Config{
-				EmailDispatchTimeout: -5 * time.Second,
-			},
-		}
-		if got := svc.emailHookTimeout(); got != 10*time.Second {
-			t.Fatalf("expected 10s default timeout for negative value, got %v", got)
-		}
-	})
-
-	t.Run("custom positive timeout", func(t *testing.T) {
-		svc := &authService{
-			cfg: config.Config{
-				EmailDispatchTimeout: 3 * time.Second,
-			},
-		}
-		if got := svc.emailHookTimeout(); got != 3*time.Second {
-			t.Fatalf("expected 3s timeout, got %v", got)
-		}
-	})
-}
-
-func TestDispatchEmailAsync_ExecutionBranches(t *testing.T) {
-	t.Run("nil emailSem directly spawns goroutine and executes hook", func(t *testing.T) {
-		done := make(chan struct{})
-		svc := &authService{
-			cfg:      config.Config{EmailDispatchTimeout: time.Second},
-			emailSem: nil,
-		}
-		svc.dispatchEmailAsync(context.Background(), "nilsem@example.com", "tok1", "test", func(ctx context.Context, recipient, token string) error {
-			if recipient != "nilsem@example.com" || token != "tok1" {
-				t.Errorf("unexpected args: recipient=%s, token=%s", recipient, token)
-			}
-			close(done)
-			return nil
-		})
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("hook was not executed when emailSem is nil")
-		}
-	})
-
-	t.Run("context detachment preserves hook execution with canceled parent ctx", func(t *testing.T) {
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		done := make(chan struct{})
-		svc := &authService{
-			cfg:      config.Config{EmailDispatchTimeout: time.Second},
-			emailSem: make(chan struct{}, 1),
-		}
-
-		svc.dispatchEmailAsync(canceledCtx, "detached@example.com", "tok2", "test", func(ctx context.Context, recipient, token string) error {
-			if err := ctx.Err(); err != nil {
-				t.Errorf("expected detached context without cancel error, got: %v", err)
-			}
-			close(done)
-			return nil
-		})
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("hook was not executed")
-		}
-	})
-
-	t.Run("nil parent context executes cleanly", func(t *testing.T) {
-		done := make(chan struct{})
-		svc := &authService{
-			cfg:      config.Config{EmailDispatchTimeout: time.Second},
-			emailSem: make(chan struct{}, 1),
-		}
-
-		var nilCtx context.Context
-		//nolint:staticcheck // SA1012 intentionally testing nil context fallback
-		svc.dispatchEmailAsync(nilCtx, "nilctx@example.com", "tok3", "test", func(ctx context.Context, recipient, token string) error {
-			if ctx == nil {
-				t.Error("expected non-nil timeout context in hook")
-			}
-			close(done)
-			return nil
-		})
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("hook was not executed")
-		}
-	})
-
-	t.Run("hook error is logged and semaphore is released", func(t *testing.T) {
-		done := make(chan struct{})
-		sem := make(chan struct{}, 1)
-		svc := &authService{
-			cfg:      config.Config{EmailDispatchTimeout: time.Second},
-			emailSem: sem,
-		}
-
-		svc.dispatchEmailAsync(context.Background(), "err@example.com", "tok4", "test", func(ctx context.Context, recipient, token string) error {
-			defer close(done)
-			return fmt.Errorf("simulated delivery failure")
-		})
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("hook was not executed")
-		}
-
-		select {
-		case sem <- struct{}{}:
-			<-sem
-		case <-time.After(1 * time.Second):
-			t.Fatal("semaphore slot was not released after hook error")
-		}
-	})
-
-	t.Run("hook panic is recovered and semaphore is released", func(t *testing.T) {
-		done := make(chan struct{})
-		sem := make(chan struct{}, 1)
-		svc := &authService{
-			cfg:      config.Config{EmailDispatchTimeout: time.Second},
-			emailSem: sem,
-		}
-
-		svc.dispatchEmailAsync(context.Background(), "panic@example.com", "tok5", "test", func(ctx context.Context, recipient, token string) error {
-			defer close(done)
-			panic("simulated fatal hook crash")
-		})
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("hook was not executed")
-		}
-
-		select {
-		case sem <- struct{}{}:
-			<-sem
-		case <-time.After(1 * time.Second):
-			t.Fatal("semaphore slot was not released after hook panic")
-		}
-	})
-}
-
-func TestDispatchEmailAsync_SaturationAndOverflow(t *testing.T) {
-	t.Run("pending queue overflow drops request without executing hook", func(t *testing.T) {
-		emailSem := make(chan struct{}, 1)
-		emailSem <- struct{}{}
-
-		emailPendingSem := make(chan struct{}, 1)
-		emailPendingSem <- struct{}{}
-
-		hookCalled := make(chan struct{}, 1)
-		svc := &authService{
-			cfg:             config.Config{EmailDispatchTimeout: 50 * time.Millisecond},
-			emailSem:        emailSem,
-			emailPendingSem: emailPendingSem,
-		}
-
-		svc.dispatchEmailAsync(context.Background(), "overflow@example.com", "tok", "verification", func(ctx context.Context, recipient, token string) error {
-			hookCalled <- struct{}{}
-			return nil
-		})
-
-		select {
-		case <-hookCalled:
-			t.Fatal("hook should not have been called on overflow drop")
-		case <-time.After(150 * time.Millisecond):
-		}
-
-		<-emailSem
-		<-emailPendingSem
-	})
-
-	t.Run("wait timeout gives up and releases pending slot when emailSem never frees", func(t *testing.T) {
-		emailSem := make(chan struct{}, 1)
-		emailSem <- struct{}{}
-
-		emailPendingSem := make(chan struct{}, 1)
-
-		hookCalled := make(chan struct{}, 1)
-		svc := &authService{
-			cfg:             config.Config{EmailDispatchTimeout: 50 * time.Millisecond},
-			emailSem:        emailSem,
-			emailPendingSem: emailPendingSem,
-		}
-
-		svc.dispatchEmailAsync(context.Background(), "timeout@example.com", "tok", "password reset", func(ctx context.Context, recipient, token string) error {
-			hookCalled <- struct{}{}
-			return nil
-		})
-
-		select {
-		case <-hookCalled:
-			t.Fatal("hook should not have been called after wait timeout")
-		case <-time.After(150 * time.Millisecond):
-		}
-
-		select {
-		case emailPendingSem <- struct{}{}:
-			<-emailPendingSem
-		case <-time.After(500 * time.Millisecond):
-			t.Fatal("emailPendingSem was not released after wait timeout give-up")
-		}
-
-		<-emailSem
-	})
 }
 
 func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
@@ -1372,14 +1114,13 @@ func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
 	}
 	hookCh := make(chan hookData, 10)
 
-	hooks := email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1525,14 +1266,13 @@ func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing
 		token     string
 	}
 	hookCh := make(chan hookData, 10)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	authSvc, err := NewWithStore(cfg, store, hooks)
+	authSvc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1623,7 +1363,7 @@ func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
 	store, faults := newFaultStore()
 	cfg := testConfig()
 
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1660,14 +1400,13 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.
 		token     string
 	}
 	hookCh := make(chan hookData, 10)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	authSvc, err := NewWithStore(cfg, store, hooks)
+	authSvc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1812,14 +1551,13 @@ func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentR
 		token     string
 	}
 	hookCh := make(chan hookData, 10)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(ctx context.Context, recipient, token string) error {
-			hookCh <- hookData{recipient: recipient, token: token}
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
 
-	authSvc, err := NewWithStore(cfg, store, hooks)
+	authSvc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1901,13 +1639,12 @@ func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
 	dispatched := make(chan string, 4)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(_ context.Context, recipient, _ string) error {
-			dispatched <- recipient
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			dispatched <- payload.To
 		},
 	}
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -1952,13 +1689,12 @@ func TestService_VerifyEmail_FailsWhenAddressClaimedByAnotherAccount(t *testing.
 	cfg := testConfig()
 	store := setupTestStore(t)
 	tokens := make(chan string, 1)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
-			tokens <- token
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			tokens <- payload.Token
 		},
 	}
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2011,13 +1747,12 @@ func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
 	tokens := make(chan string, 1)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
-			tokens <- token
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			tokens <- payload.Token
 		},
 	}
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2052,7 +1787,7 @@ func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
 func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2088,7 +1823,7 @@ func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
 func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2147,13 +1882,12 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 	cfg := testConfig()
 	store := setupTestStore(t)
 	tokens := make(chan string, 1)
-	hooks := email.Hooks{
-		SendVerificationEmail: func(_ context.Context, _ string, token string) error {
-			tokens <- token
-			return nil
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			tokens <- payload.Token
 		},
 	}
-	svc, err := NewWithStore(cfg, store, hooks)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2196,7 +1930,7 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 func TestService_ResetPassword_UnclaimableStoredAddressIsClientError(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2243,7 +1977,7 @@ func authOverlongFoldedAddress() string {
 func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, email.Hooks{})
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -2285,139 +2019,6 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 	}
 }
 
-func TestService_DispatchEmailAsync_SaturationOverflowAndPendingRelease(t *testing.T) {
-	store := setupTestStore(t)
-	cfg := testConfig()
-	cfg.EmailDispatchTimeout = 200 * time.Millisecond
-
-	authSvc, err := NewWithStore(cfg, store, email.Hooks{})
-	if err != nil {
-		t.Fatalf("failed to create service: %v", err)
-	}
-	svc := authSvc.(*authService)
-
-	// Scale down semaphores for fast, deterministic saturation testing:
-	// 2 active slots, 2 pending slots (overflow threshold = 4).
-	svc.emailSem = make(chan struct{}, 2)
-	svc.emailPendingSem = make(chan struct{}, 2)
-
-	activeBlockCh := make(chan struct{})
-	var activeStarted sync.WaitGroup
-	activeStarted.Add(2)
-
-	sendActive := func(ctx context.Context, recipient, token string) error {
-		activeStarted.Done()
-		<-activeBlockCh
-		return nil
-	}
-
-	// 1. Dispatch 2 requests: saturate active slots.
-	ctx := context.Background()
-	svc.dispatchEmailAsync(ctx, "active1@example.com", "tok1", "test", sendActive)
-	svc.dispatchEmailAsync(ctx, "active2@example.com", "tok2", "test", sendActive)
-	activeStarted.Wait()
-
-	if len(svc.emailSem) != 2 {
-		t.Fatalf("expected 2 active slots held, got %d", len(svc.emailSem))
-	}
-
-	// 2. Dispatch 2 requests: saturate pending waiter slots.
-	sendPending := func(ctx context.Context, recipient, token string) error {
-		return nil
-	}
-	svc.dispatchEmailAsync(ctx, "pending1@example.com", "tok3", "test", sendPending)
-	svc.dispatchEmailAsync(ctx, "pending2@example.com", "tok4", "test", sendPending)
-
-	// Verify pending slots are acquired
-	var pendingHeld bool
-	for start := time.Now(); time.Since(start) < 2*time.Second; {
-		if len(svc.emailPendingSem) == 2 {
-			pendingHeld = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !pendingHeld {
-		t.Fatalf("expected 2 pending slots held, got %d", len(svc.emailPendingSem))
-	}
-
-	// 3. Dispatch 5th request: exceeds active (2) + pending (2). Must drop immediately without blocking.
-	droppedExecuted := false
-	sendDropped := func(ctx context.Context, recipient, token string) error {
-		droppedExecuted = true
-		return nil
-	}
-	svc.dispatchEmailAsync(ctx, "overflow@example.com", "tok5", "test", sendDropped)
-
-	if droppedExecuted {
-		t.Fatal("overflow dispatch should have been dropped immediately, but executed")
-	}
-
-	// 4. Release active slots and assert pending tasks acquire slots and complete, freeing both semaphores.
-	close(activeBlockCh)
-
-	var semDrained bool
-	for start := time.Now(); time.Since(start) < 2*time.Second; {
-		if len(svc.emailSem) == 0 && len(svc.emailPendingSem) == 0 {
-			semDrained = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !semDrained {
-		t.Fatalf("expected semaphores to drain to 0, got emailSem=%d, emailPendingSem=%d",
-			len(svc.emailSem), len(svc.emailPendingSem))
-	}
-}
-
-func TestService_DispatchEmailAsync_PendingTimeoutSlotRelease(t *testing.T) {
-	store := setupTestStore(t)
-	cfg := testConfig()
-	cfg.EmailDispatchTimeout = 50 * time.Millisecond
-
-	authSvc, err := NewWithStore(cfg, store, email.Hooks{})
-	if err != nil {
-		t.Fatalf("failed to create service: %v", err)
-	}
-	svc := authSvc.(*authService)
-
-	// 1 active slot, 1 pending slot
-	svc.emailSem = make(chan struct{}, 1)
-	svc.emailPendingSem = make(chan struct{}, 1)
-
-	activeHoldCh := make(chan struct{})
-	defer close(activeHoldCh)
-
-	activeStarted := make(chan struct{})
-	sendActive := func(ctx context.Context, recipient, token string) error {
-		close(activeStarted)
-		<-activeHoldCh
-		return nil
-	}
-
-	ctx := context.Background()
-	svc.dispatchEmailAsync(ctx, "active@example.com", "tok1", "test", sendActive)
-	<-activeStarted
-
-	// Park 1 waiter in pending slot while active slot is held indefinitely
-	svc.dispatchEmailAsync(ctx, "pending@example.com", "tok2", "test", func(ctx context.Context, recipient, token string) error {
-		return nil
-	})
-
-	// Waiter should timeout and release pending slot
-	var pendingReleased bool
-	for start := time.Now(); time.Since(start) < 2*time.Second; {
-		if len(svc.emailPendingSem) == 0 {
-			pendingReleased = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !pendingReleased {
-		t.Fatalf("expected pending slot to be released upon timeout, got emailPendingSem=%d", len(svc.emailPendingSem))
-	}
-}
-
 // loginBenchSink defeats dead-code elimination in login benchmarks.
 var loginBenchSink *db.User
 
@@ -2426,7 +2027,7 @@ var loginBenchSink *db.User
 func BenchmarkLoginMissingUser(b *testing.B) {
 	b.ReportAllocs()
 	store := setupTestStore(b)
-	svc, err := NewWithStore(testConfig(), store, email.Hooks{})
+	svc, err := NewWithStore(testConfig(), store, nil)
 	if err != nil {
 		b.Fatalf("failed to create service: %v", err)
 	}
@@ -2441,7 +2042,7 @@ func BenchmarkLoginMissingUser(b *testing.B) {
 func BenchmarkLoginExistingUser(b *testing.B) {
 	b.ReportAllocs()
 	store := setupTestStore(b)
-	svc, err := NewWithStore(testConfig(), store, email.Hooks{})
+	svc, err := NewWithStore(testConfig(), store, nil)
 	if err != nil {
 		b.Fatalf("failed to create service: %v", err)
 	}
@@ -2454,5 +2055,56 @@ func BenchmarkLoginExistingUser(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		u, _ := svc.Login(ctx, req)
 		loginBenchSink = u
+	}
+}
+
+func TestService_DispatchEmails_DetachesCanceledAndNilContext(t *testing.T) {
+	store := setupTestStore(t)
+	verifErrCh := make(chan error, 2)
+	resetErrCh := make(chan error, 2)
+
+	dispatcher := email.NewAsyncDispatcher(email.DispatcherConfig{
+		DisableAsyncEmailDispatch: true,
+		SendVerificationEmail: func(ctx context.Context, p email.VerificationEmailPayload) error {
+			verifErrCh <- ctx.Err()
+			return nil
+		},
+		SendPasswordResetEmail: func(ctx context.Context, p email.PasswordResetEmailPayload) error {
+			resetErrCh <- ctx.Err()
+			return nil
+		},
+	}, nil)
+
+	svc, err := NewWithStore(testConfig(), store, dispatcher)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	as := svc.(*authService)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"})
+	as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}) //nolint:staticcheck // intentionally testing nil context guard
+	as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"})
+	as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}) //nolint:staticcheck // intentionally testing nil context guard
+
+	for i := 0; i < 2; i++ {
+		select {
+		case gotErr := <-verifErrCh:
+			if gotErr != nil {
+				t.Fatalf("expected detached verification ctx, got Err=%v", gotErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for verification email dispatch")
+		}
+		select {
+		case gotErr := <-resetErrCh:
+			if gotErr != nil {
+				t.Fatalf("expected detached reset ctx, got Err=%v", gotErr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for password reset email dispatch")
+		}
 	}
 }

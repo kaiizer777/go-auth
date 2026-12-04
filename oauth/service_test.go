@@ -21,7 +21,6 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
-	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -30,14 +29,14 @@ import (
 type stubProvider struct {
 	mu         sync.Mutex
 	id         string
-	info       *UserInfo
+	info       *OAuthUser
 	infoErr    error
 	exchErr    error
 	gotVerifer string
 	calls      int
 	exchanges  int
-	token      *TokenResponse
-	infoFunc   func() *UserInfo
+	token      *OAuthToken
+	infoFunc   func() *OAuthUser
 }
 
 func (f *stubProvider) ID() string { return f.id }
@@ -50,7 +49,7 @@ func (f *stubProvider) AuthCodeURL(state, codeChallenge string, _ ...AuthCodeOpt
 	return f.AuthURL(state, codeChallenge)
 }
 
-func (f *stubProvider) ExchangeCode(_ context.Context, code, codeVerifier string) (*TokenResponse, error) {
+func (f *stubProvider) ExchangeCode(_ context.Context, code, codeVerifier string) (*OAuthToken, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.exchErr != nil {
@@ -64,10 +63,10 @@ func (f *stubProvider) ExchangeCode(_ context.Context, code, codeVerifier string
 	if f.token != nil {
 		return f.token, nil
 	}
-	return &TokenResponse{AccessToken: "stub-access"}, nil
+	return &OAuthToken{AccessToken: "stub-access"}, nil
 }
 
-func (f *stubProvider) FetchUserInfo(_ context.Context, _ *TokenResponse) (*UserInfo, error) {
+func (f *stubProvider) FetchUserInfo(_ context.Context, _ *OAuthToken) (*OAuthUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -107,13 +106,17 @@ func mustNewSessionService(t *testing.T, store db.Store, cfg *config.Config) ses
 	return svc
 }
 
-func mustNewServiceWithStore(t *testing.T, store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) Service {
+func mustNewServiceWithProviders(t *testing.T, store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) Service {
 	t.Helper()
-	svc, err := NewServiceWithStore(store, sessionSvc, providers, cfg)
-	if err != nil {
-		t.Fatalf("NewServiceWithStore: %v", err)
+	reg := NewRegistry()
+	for _, p := range providers {
+		if p != nil {
+			if err := reg.Register(p); err != nil {
+				t.Fatalf("reg.Register: %v", err)
+			}
+		}
 	}
-	return svc
+	return mustNewServiceWithRegistry(t, store, sessionSvc, reg, cfg)
 }
 
 func mustNewServiceWithRegistry(t *testing.T, store db.Store, sessionSvc session.Service, registry Registry, cfg *config.Config) Service {
@@ -125,12 +128,12 @@ func mustNewServiceWithRegistry(t *testing.T, store db.Store, sessionSvc session
 	return svc
 }
 
-func setupServiceTest(t *testing.T, info *UserInfo) (*memstore.Store, *config.Config, *stubProvider, Service) {
+func setupServiceTest(t *testing.T, info *OAuthUser) (*memstore.Store, *config.Config, *stubProvider, Service) {
 	t.Helper()
 	store := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: info}
-	svc := mustNewServiceWithStore(t, store, mustNewSessionService(t, store, cfg),
+	svc := mustNewServiceWithProviders(t, store, mustNewSessionService(t, store, cfg),
 		map[string]Provider{"google": stub}, cfg)
 	return store, cfg, stub, svc
 }
@@ -229,8 +232,8 @@ func writeFixture(t *testing.T, w http.ResponseWriter, format string, args ...an
 	}
 }
 
-func verifiedInfo() *UserInfo {
-	return &UserInfo{ProviderID: "google", ProviderUserID: "sub-123", Email: "jane@example.com", EmailVerified: true}
+func verifiedInfo() *OAuthUser {
+	return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-123", Email: "jane@example.com", EmailVerified: true}
 }
 
 // logSink is a mutex-guarded slog writer so captured audit output stays race-clean.
@@ -391,7 +394,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 	t.Run("unverified email cannot merge into an existing account", func(t *testing.T) {
 		t.Parallel()
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-9", Email: "victim@example.com"})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-9", Email: "victim@example.com"})
 		owner := db.User{ID: uuid.New(), Email: "victim@example.com", PasswordHash: "hash", EmailVerified: true}
 		if err := database.Users().Create(context.Background(), &owner); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -406,7 +409,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 	t.Run("existing link succeeds with email omitted", func(t *testing.T) {
 		sink := captureLogs(t)
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-123", Email: "", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-123", Email: "", EmailVerified: true})
 		owner := seedLinkedIdentity(t, database, "google", "sub-123")
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
@@ -428,7 +431,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("existing link succeeds with email unverified", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-123", Email: "victim@example.com"})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-123", Email: "victim@example.com"})
 		owner := seedLinkedIdentity(t, database, "google", "sub-123")
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
@@ -444,7 +447,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("existing link succeeds with empty email", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-123", Email: "   ", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-123", Email: "   ", EmailVerified: true})
 		owner := seedLinkedIdentity(t, database, "google", "sub-123")
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
@@ -460,7 +463,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("unverified email registers a fresh unverified account", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-9", Email: "victim@example.com"})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-9", Email: "victim@example.com"})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		sess, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -497,7 +500,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("padded email rejected as provider error", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-pad", Email: " jane@example.com", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-pad", Email: " jane@example.com", EmailVerified: true})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -507,7 +510,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("display name email rejected as provider error", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-name", Email: "Jane<jane@example.com>", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-name", Email: "Jane<jane@example.com>", EmailVerified: true})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -519,7 +522,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		t.Parallel()
 		const quoted = `"jane"@example.com`
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-quoted", Email: quoted, EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-quoted", Email: quoted, EmailVerified: true})
 		existing := db.User{ID: uuid.New(), Email: quoted, PasswordHash: "hash", EmailVerified: true}
 		if err := database.Users().Create(context.Background(), &existing); err != nil {
 			t.Fatalf("seed user: %v", err)
@@ -538,7 +541,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("oversized email rejected as provider error", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "sub-long",
+			&OAuthUser{ProviderID: "google", ProviderUserID: "sub-long",
 				Email: strings.Repeat("a", 246) + "@example.com", EmailVerified: true})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
@@ -549,7 +552,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("blank provider user id rejected as provider error", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: "", Email: "jane@example.com", EmailVerified: true})
+			&OAuthUser{ProviderID: "google", ProviderUserID: "", Email: "jane@example.com", EmailVerified: true})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -559,7 +562,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 	t.Run("oversized provider user id rejected as provider error", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t,
-			&UserInfo{ProviderID: "google", ProviderUserID: strings.Repeat("s", 256),
+			&OAuthUser{ProviderID: "google", ProviderUserID: strings.Repeat("s", 256),
 				Email: "jane@example.com", EmailVerified: true})
 		state, cookie := mustInitiate(t, svc, cfg, "google")
 		rec, req := callbackRequest(state, cookie)
@@ -568,11 +571,11 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 		requireIdentityRows(t, database, 0, 0, 0)
 	})
 
-	microsoftCallback := func(t *testing.T, info *UserInfo) (*memstore.Store, error) {
+	microsoftCallback := func(t *testing.T, info *OAuthUser) (*memstore.Store, error) {
 		t.Helper()
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
+		svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"microsoft": &stubProvider{id: "microsoft", info: info}}, cfg)
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -582,7 +585,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 	}
 
 	t.Run("microsoft identity without tenant rejected as provider error", func(t *testing.T) {
-		database, err := microsoftCallback(t, &UserInfo{
+		database, err := microsoftCallback(t, &OAuthUser{
 			ProviderID: "microsoft", ProviderUserID: "sub-no-tenant",
 			Email: "jane@example.com", EmailVerified: true,
 		})
@@ -591,7 +594,7 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 	})
 
 	t.Run("oversized microsoft tenant rejected as provider error", func(t *testing.T) {
-		database, err := microsoftCallback(t, &UserInfo{
+		database, err := microsoftCallback(t, &OAuthUser{
 			ProviderID: "microsoft", ProviderTenantID: strings.Repeat("t", providerTenantMaxLen+1),
 			ProviderUserID: "sub-long-tenant", Email: "jane@example.com", EmailVerified: true,
 		})
@@ -607,14 +610,14 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 // password reset) spends it.
 func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	const addr = "victim@example.com"
-	unverified := func() *UserInfo {
-		return &UserInfo{ProviderID: "google", ProviderUserID: "sub-unverified-bind", Email: addr}
+	unverified := func() *OAuthUser {
+		return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-unverified-bind", Email: addr}
 	}
 	// passwordSignup runs the real recovery signup, which binds the caller's
 	// password to the pending row and drops its sessions.
 	passwordSignup := func(t *testing.T, store *memstore.Store, cfg *config.Config) {
 		t.Helper()
-		authSvc, err := auth.NewWithStore(*cfg, store, email.Hooks{})
+		authSvc, err := auth.NewWithStore(*cfg, store, nil)
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
@@ -771,7 +774,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	})
 
 	t.Run("unattested email cannot take over pending unclaimed account", func(t *testing.T) {
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID:     "google",
 			ProviderUserID: "attacker-sub-456",
 			Email:          addr,
@@ -796,8 +799,8 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 // live merge gate: no merge may attempt to store an identity the schema cannot
 // hold, and an unverified claim may not pass it at all.
 func TestMergeGateRejectsUnstorableIdentity(t *testing.T) {
-	oversized := func(email string) *UserInfo {
-		return &UserInfo{ProviderID: "google", ProviderUserID: strings.Repeat("s", providerFieldMaxLen+1),
+	oversized := func(email string) *OAuthUser {
+		return &OAuthUser{ProviderID: "google", ProviderUserID: strings.Repeat("s", providerFieldMaxLen+1),
 			Email: email, EmailVerified: true}
 	}
 
@@ -955,7 +958,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 	// Provider emails in this block all differ from the active user's address:
 	// a shared address would let email matching hide a broken owner lookup.
 	t.Run("vanished owner fails closed instead of linking by provider email", func(t *testing.T) {
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-orphan",
 			Email: "provider-owner@personal.example", EmailVerified: true,
 		})
@@ -992,7 +995,7 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 
 	t.Run("non-uuid active user id fails closed", func(t *testing.T) {
 		database, _, _, rawSvc := setupServiceTest(t, nil)
-		info := &UserInfo{ProviderID: "google", ProviderUserID: "sub-bad-id",
+		info := &OAuthUser{ProviderID: "google", ProviderUserID: "sub-bad-id",
 			Email: "provider-owner@personal.example", EmailVerified: true}
 		_, _, _, err := rawSvc.(*service).linkOrCreate(context.Background(), "google", info, "not-a-uuid", nil)
 		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
@@ -1006,7 +1009,8 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 			Store: base,
 			users: &failingGetByIDUserStore{UserStore: base.Users(), err: errors.New("dial tcp: connection refused")},
 		}
-		svc := mustNewServiceWithStore(t, broken, nil, nil, serviceTestConfig()).(*service)
+		cfg := serviceTestConfig()
+		svc := mustNewServiceWithProviders(t, broken, mustNewSessionService(t, serviceTestStore(t), cfg), nil, cfg).(*service)
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
 		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
@@ -1014,16 +1018,17 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 	t.Run("nil user from store fails closed", func(t *testing.T) {
 		_, _, _, rawSvc := setupServiceTest(t, nil)
 		base := rawSvc.(*service).store
-		svc := mustNewServiceWithStore(t, &wrappedTxStore{
+		cfg := serviceTestConfig()
+		svc := mustNewServiceWithProviders(t, &wrappedTxStore{
 			Store: base,
 			users: nilUserStore{UserStore: base.Users()},
-		}, nil, nil, serviceTestConfig()).(*service)
+		}, mustNewSessionService(t, serviceTestStore(t), cfg), nil, cfg).(*service)
 		_, _, _, err := svc.linkOrCreate(context.Background(), "google", verifiedInfo(), uuid.New().String(), nil)
 		requireCode(t, err, autherr.CodeOAuthAccountNotLinked, http.StatusNotFound)
 	})
 
 	t.Run("provider email differing from the active user links to the active user", func(t *testing.T) {
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-active",
 			Email: "provider-owner@personal.example", EmailVerified: true,
 		})
@@ -1062,8 +1067,8 @@ func TestHandleCallbackActiveSessionLinking(t *testing.T) {
 // user has proved the address locally with an email verification or a password
 // reset. A password is caller-set and therefore never proof.
 func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
-	linkInfo := func() *UserInfo {
-		return &UserInfo{ProviderID: "google", ProviderUserID: "sub-link-gate",
+	linkInfo := func() *OAuthUser {
+		return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-link-gate",
 			Email: "provider-owner@personal.example", EmailVerified: true}
 	}
 	linkAttempt := func(t *testing.T, svc Service, cfg *config.Config, rawSession string) (*session.Session, error) {
@@ -1165,15 +1170,15 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		const addr = "victim@example.test"
-		google := &stubProvider{id: "google", info: &UserInfo{
+		google := &stubProvider{id: "google", info: &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-victim-unverified", Email: addr,
 		}}
-		github := &stubProvider{id: "github", info: &UserInfo{
+		github := &stubProvider{id: "github", info: &OAuthUser{
 			ProviderID: "github", ProviderUserID: "sub-attacker-verified",
 			Email: "attacker@example.test", EmailVerified: true,
 		}}
 		sessSvc := mustNewSessionService(t, database, cfg)
-		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
+		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"google": google, "github": github}, cfg)
 
 		attacker, err := loginViaGoogle(t, svc, cfg)
 		if err != nil {
@@ -1219,7 +1224,7 @@ func TestInitiateFlowSkipsNonceForNonOIDC(t *testing.T) {
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 	stub := &stubProvider{id: "google", info: verifiedInfo()}
-	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := mustInitiate(t, svc, cfg, "google")
 	rec := httptest.NewRecorder()
@@ -1236,26 +1241,95 @@ func TestInitiateFlowSkipsNonceForNonOIDC(t *testing.T) {
 
 // failingGetByIDStore swaps the user store so GetByID can fail like a dead DB link.
 type failingGetByIDStore struct {
-	db.Store
+	Store db.Store
 	users db.UserStore
 }
 
-func (f *failingGetByIDStore) Users() db.UserStore { return f.users }
+var _ db.Store = (*failingGetByIDStore)(nil)
+
+func (f *failingGetByIDStore) Users() db.UserStore       { return f.users }
+func (f *failingGetByIDStore) Sessions() db.SessionStore { return f.Store.Sessions() }
+func (f *failingGetByIDStore) VerificationTokens() db.VerificationTokenStore {
+	return f.Store.VerificationTokens()
+}
+func (f *failingGetByIDStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return f.Store.PasswordResetTokens()
+}
+func (f *failingGetByIDStore) OAuthAccounts() db.OAuthAccountStore { return f.Store.OAuthAccounts() }
+func (f *failingGetByIDStore) TOTP() db.TOTPStore                  { return f.Store.TOTP() }
+func (f *failingGetByIDStore) ClaimedEmails() db.ClaimedEmailStore { return f.Store.ClaimedEmails() }
+func (f *failingGetByIDStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
+	return f.Store.Transaction(ctx, fn)
+}
+func (f *failingGetByIDStore) Ping(ctx context.Context) error { return f.Store.Ping(ctx) }
+func (f *failingGetByIDStore) Close() error                   { return f.Store.Close() }
 
 type failingGetByIDUserStore struct {
-	db.UserStore
-	err error
+	UserStore db.UserStore
+	err       error
 }
 
+var _ db.UserStore = (*failingGetByIDUserStore)(nil)
+
+func (f *failingGetByIDUserStore) Create(ctx context.Context, u *db.User) error {
+	return f.UserStore.Create(ctx, u)
+}
 func (f *failingGetByIDUserStore) GetByID(context.Context, uuid.UUID) (*db.User, error) {
 	return nil, f.err
+}
+func (f *failingGetByIDUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return f.UserStore.GetByIDForUpdate(ctx, id)
+}
+func (f *failingGetByIDUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return f.UserStore.GetByEmail(ctx, email)
+}
+func (f *failingGetByIDUserStore) Update(ctx context.Context, u *db.User) error {
+	return f.UserStore.Update(ctx, u)
+}
+func (f *failingGetByIDUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return f.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (f *failingGetByIDUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return f.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (f *failingGetByIDUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return f.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (f *failingGetByIDUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return f.UserStore.Delete(ctx, id)
 }
 
 // nilUserStore returns (nil, nil) for GetByID: Store is a pluggable interface,
 // so a third-party implementation may violate the miss contract.
-type nilUserStore struct{ db.UserStore }
+type nilUserStore struct{ UserStore db.UserStore }
 
+var _ db.UserStore = nilUserStore{}
+
+func (n nilUserStore) Create(ctx context.Context, u *db.User) error {
+	return n.UserStore.Create(ctx, u)
+}
 func (nilUserStore) GetByID(context.Context, uuid.UUID) (*db.User, error) { return nil, nil }
+func (n nilUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return n.UserStore.GetByIDForUpdate(ctx, id)
+}
+func (n nilUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return n.UserStore.GetByEmail(ctx, email)
+}
+func (n nilUserStore) Update(ctx context.Context, u *db.User) error {
+	return n.UserStore.Update(ctx, u)
+}
+func (n nilUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return n.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (n nilUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return n.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (n nilUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return n.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (n nilUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return n.UserStore.Delete(ctx, id)
+}
 
 // linkGate is the state shared by every gated store view: the service reads
 // through the root store and through the transaction it opens, and both must
@@ -1270,27 +1344,42 @@ type linkGate struct {
 // gatedStore rebinds the gate to whichever store view is current, so the
 // transaction-scoped insert is the one that observes the unique violation.
 type gatedStore struct {
-	db.Store
-	gate *linkGate
+	Store db.Store
+	gate  *linkGate
 }
 
+var _ db.Store = (*gatedStore)(nil)
+
+func (s *gatedStore) Users() db.UserStore       { return s.Store.Users() }
+func (s *gatedStore) Sessions() db.SessionStore { return s.Store.Sessions() }
+func (s *gatedStore) VerificationTokens() db.VerificationTokenStore {
+	return s.Store.VerificationTokens()
+}
+func (s *gatedStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.Store.PasswordResetTokens()
+}
 func (s *gatedStore) OAuthAccounts() db.OAuthAccountStore {
 	return &gatedMissLinkStore{OAuthAccountStore: s.Store.OAuthAccounts(), gate: s.gate}
 }
-
+func (s *gatedStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
+func (s *gatedStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *gatedStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&gatedStore{Store: tx, gate: s.gate})
 	})
 }
+func (s *gatedStore) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *gatedStore) Close() error                   { return s.Store.Close() }
 
 // gatedMissLinkStore reports a miss for its first `remaining` GetByProvider
 // probes, holding each caller until release closes. Both concurrent callbacks
 // therefore clear the already-linked branch before either can insert.
 type gatedMissLinkStore struct {
-	db.OAuthAccountStore
-	gate *linkGate
+	OAuthAccountStore db.OAuthAccountStore
+	gate              *linkGate
 }
+
+var _ db.OAuthAccountStore = (*gatedMissLinkStore)(nil)
 
 func (g *gatedMissLinkStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if g.gate.remaining.Add(-1) < 0 {
@@ -1300,7 +1389,6 @@ func (g *gatedMissLinkStore) GetByProvider(ctx context.Context, providerID, prov
 	<-g.gate.release
 	return nil, autherr.ErrNotFound
 }
-
 func (g *gatedMissLinkStore) Create(ctx context.Context, a *db.OAuthAccount) error {
 	err := g.OAuthAccountStore.Create(ctx, a)
 	if isUniqueViolation(err) {
@@ -1308,14 +1396,52 @@ func (g *gatedMissLinkStore) Create(ctx context.Context, a *db.OAuthAccount) err
 	}
 	return err
 }
+func (g *gatedMissLinkStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return g.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (g *gatedMissLinkStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return g.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (g *gatedMissLinkStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return g.OAuthAccountStore.Delete(ctx, id)
+}
+func (g *gatedMissLinkStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return g.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (g *gatedMissLinkStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return g.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (g *gatedMissLinkStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return g.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (g *gatedMissLinkStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return g.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (g *gatedMissLinkStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return g.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (g *gatedMissLinkStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return g.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (g *gatedMissLinkStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return g.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (g *gatedMissLinkStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return g.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
+}
 
 // hideFirstLinkStore hides an existing link from the first GetByProvider probe,
 // so the callback skips the already-linked branch and loses the insert race.
 type hideFirstLinkStore struct {
-	db.OAuthAccountStore
-	hidden bool
+	OAuthAccountStore db.OAuthAccountStore
+	hidden            bool
 }
 
+var _ db.OAuthAccountStore = (*hideFirstLinkStore)(nil)
+
+func (h *hideFirstLinkStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return h.OAuthAccountStore.Create(ctx, a)
+}
 func (h *hideFirstLinkStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if h.hidden {
 		h.hidden = false
@@ -1323,38 +1449,110 @@ func (h *hideFirstLinkStore) GetByProvider(ctx context.Context, providerID, prov
 	}
 	return h.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 }
+func (h *hideFirstLinkStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return h.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (h *hideFirstLinkStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return h.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (h *hideFirstLinkStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return h.OAuthAccountStore.Delete(ctx, id)
+}
+func (h *hideFirstLinkStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return h.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (h *hideFirstLinkStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return h.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (h *hideFirstLinkStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return h.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (h *hideFirstLinkStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return h.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (h *hideFirstLinkStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return h.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (h *hideFirstLinkStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return h.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (h *hideFirstLinkStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return h.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (h *hideFirstLinkStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return h.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
+}
 
 // hidesEmailUserStore reports one miss for a single address, standing in for the
 // read a signup invalidates when it commits between the link's probe and its
 // write. Every other lookup, and every later probe, is served normally.
 type hidesEmailUserStore struct {
-	db.UserStore
-	email  string
-	hidden *atomic.Bool
+	UserStore db.UserStore
+	email     string
+	hidden    *atomic.Bool
 }
 
+var _ db.UserStore = (*hidesEmailUserStore)(nil)
+
+func (h *hidesEmailUserStore) Create(ctx context.Context, u *db.User) error {
+	return h.UserStore.Create(ctx, u)
+}
+func (h *hidesEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return h.UserStore.GetByID(ctx, id)
+}
+func (h *hidesEmailUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return h.UserStore.GetByIDForUpdate(ctx, id)
+}
 func (h *hidesEmailUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	if db.NormalizeEmail(email) == h.email && h.hidden.CompareAndSwap(true, false) {
 		return nil, autherr.ErrNotFound
 	}
 	return h.UserStore.GetByEmail(ctx, email)
 }
+func (h *hidesEmailUserStore) Update(ctx context.Context, u *db.User) error {
+	return h.UserStore.Update(ctx, u)
+}
+func (h *hidesEmailUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return h.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (h *hidesEmailUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return h.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (h *hidesEmailUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return h.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (h *hidesEmailUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return h.UserStore.Delete(ctx, id)
+}
 
 type hidesEmailStore struct {
-	db.Store
+	Store  db.Store
 	email  string
 	hidden *atomic.Bool
 }
 
+var _ db.Store = (*hidesEmailStore)(nil)
+
 func (s *hidesEmailStore) Users() db.UserStore {
 	return &hidesEmailUserStore{UserStore: s.Store.Users(), email: s.email, hidden: s.hidden}
 }
-
+func (s *hidesEmailStore) Sessions() db.SessionStore { return s.Store.Sessions() }
+func (s *hidesEmailStore) VerificationTokens() db.VerificationTokenStore {
+	return s.Store.VerificationTokens()
+}
+func (s *hidesEmailStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.Store.PasswordResetTokens()
+}
+func (s *hidesEmailStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
+func (s *hidesEmailStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
+func (s *hidesEmailStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *hidesEmailStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&hidesEmailStore{Store: tx, email: s.email, hidden: s.hidden})
 	})
 }
+func (s *hidesEmailStore) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *hidesEmailStore) Close() error                   { return s.Store.Close() }
 
 // TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight is #94: a password
 // signup for the provider's address commits after the link's owner probe but
@@ -1362,7 +1560,7 @@ func (s *hidesEmailStore) Transaction(ctx context.Context, fn func(db.Store) err
 // read cannot be; without it both tables end up owning the address.
 func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 	const addr = "midflight@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-midflight",
 		Email: addr, EmailVerified: true,
 	})
@@ -1391,7 +1589,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 
 	hidden := &atomic.Bool{}
 	hidden.Store(true)
-	svc := mustNewServiceWithStore(t, &hidesEmailStore{Store: base, email: db.NormalizeEmail(addr), hidden: hidden},
+	svc := mustNewServiceWithProviders(t, &hidesEmailStore{Store: base, email: db.NormalizeEmail(addr), hidden: hidden},
 		sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
@@ -1420,7 +1618,7 @@ func TestHandleCallbackLinkLosesToSignupThatCommittedMidFlight(t *testing.T) {
 // on and must not become a 500.
 func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 	const addr = "held-by-link@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-held-by-link",
 		Email: addr, EmailVerified: true,
 	})
@@ -1442,7 +1640,7 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	svc := mustNewServiceWithStore(t, base, sessSvc, map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithProviders(t, base, sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
 	rec, req := callbackRequestWithSession(state, cookie, cfg, rawSession)
@@ -1459,49 +1657,124 @@ func TestHandleCallbackLinkRefusesEmailClaimedByAnotherLink(t *testing.T) {
 // lockOrderStore records the order of the owner lock and the link delete inside
 // invalidateLink, which must match attachLink's owner-then-link lock order.
 type lockOrderStore struct {
-	db.Store
+	Store db.Store
 	calls *[]string
 }
+
+var _ db.Store = (*lockOrderStore)(nil)
 
 type lockOrderUserStore struct {
-	db.UserStore
-	calls *[]string
+	UserStore db.UserStore
+	calls     *[]string
 }
 
+var _ db.UserStore = (*lockOrderUserStore)(nil)
+
+func (s *lockOrderUserStore) Create(ctx context.Context, u *db.User) error {
+	return s.UserStore.Create(ctx, u)
+}
+func (s *lockOrderUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByID(ctx, id)
+}
 func (s *lockOrderUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.calls = append(*s.calls, "lock")
 	return s.UserStore.GetByIDForUpdate(ctx, id)
 }
-
-type lockOrderLinkStore struct {
-	db.OAuthAccountStore
-	calls *[]string
+func (s *lockOrderUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return s.UserStore.GetByEmail(ctx, email)
+}
+func (s *lockOrderUserStore) Update(ctx context.Context, u *db.User) error {
+	return s.UserStore.Update(ctx, u)
+}
+func (s *lockOrderUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return s.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (s *lockOrderUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return s.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (s *lockOrderUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return s.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (s *lockOrderUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.UserStore.Delete(ctx, id)
 }
 
+type lockOrderLinkStore struct {
+	OAuthAccountStore db.OAuthAccountStore
+	calls             *[]string
+}
+
+var _ db.OAuthAccountStore = (*lockOrderLinkStore)(nil)
+
+func (s *lockOrderLinkStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
+func (s *lockOrderLinkStore) GetByProvider(ctx context.Context, p, t, u string) (*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByProvider(ctx, p, t, u)
+}
+func (s *lockOrderLinkStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (s *lockOrderLinkStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
 func (s *lockOrderLinkStore) Delete(ctx context.Context, id uuid.UUID) error {
 	*s.calls = append(*s.calls, "delete")
 	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *lockOrderLinkStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *lockOrderLinkStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (s *lockOrderLinkStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (s *lockOrderLinkStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (s *lockOrderLinkStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (s *lockOrderLinkStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (s *lockOrderLinkStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *lockOrderLinkStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
 }
 
 func (s *lockOrderStore) Users() db.UserStore {
 	return &lockOrderUserStore{UserStore: s.Store.Users(), calls: s.calls}
 }
-
+func (s *lockOrderStore) Sessions() db.SessionStore { return s.Store.Sessions() }
+func (s *lockOrderStore) VerificationTokens() db.VerificationTokenStore {
+	return s.Store.VerificationTokens()
+}
+func (s *lockOrderStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.Store.PasswordResetTokens()
+}
 func (s *lockOrderStore) OAuthAccounts() db.OAuthAccountStore {
 	return &lockOrderLinkStore{OAuthAccountStore: s.Store.OAuthAccounts(), calls: s.calls}
 }
-
+func (s *lockOrderStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
+func (s *lockOrderStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *lockOrderStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&lockOrderStore{Store: tx, calls: s.calls})
 	})
 }
+func (s *lockOrderStore) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *lockOrderStore) Close() error                   { return s.Store.Close() }
 
 // TestInvalidateLinkLocksTheOwnerBeforeDeleting pins the lock order that avoids a
 // deadlock with a concurrent attachLink: the owner row is locked before the link
 // row is deleted, never after.
 func TestInvalidateLinkLocksTheOwnerBeforeDeleting(t *testing.T) {
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-lock-order", Email: "", EmailVerified: true,
 	})
 	ctx := context.Background()
@@ -1518,7 +1791,7 @@ func TestInvalidateLinkLocksTheOwnerBeforeDeleting(t *testing.T) {
 	}
 
 	calls := make([]string, 0, 4)
-	svc := mustNewServiceWithStore(t, &lockOrderStore{Store: base, calls: &calls},
+	svc := mustNewServiceWithProviders(t, &lockOrderStore{Store: base, calls: &calls},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	svc.(*service).invalidateLink(ctx, link)
@@ -1532,7 +1805,7 @@ func TestInvalidateLinkLocksTheOwnerBeforeDeleting(t *testing.T) {
 // account is missing the row the table exists to hold.
 func TestRegistrationClaimsTheAddress(t *testing.T) {
 	const addr = "register-claim@example.test"
-	database, cfg, _, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-register-claim",
 		Email: addr, EmailVerified: true,
 	})
@@ -1560,7 +1833,7 @@ func TestRegistrationClaimsTheAddress(t *testing.T) {
 // transaction must leave no user or link behind.
 func TestRegistrationRefusesAddressClaimedByAnotherLink(t *testing.T) {
 	const addr = "register-held@example.test"
-	database, cfg, _, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-register-held",
 		Email: addr, EmailVerified: true,
 	})
@@ -1599,14 +1872,18 @@ func TestRegistrationRefusesAddressClaimedByAnotherLink(t *testing.T) {
 // create race while the address has no users row: the window linkRacedUser runs in
 // when the winner is a link-only claim rather than an account.
 type createRejectsUserStore struct {
-	db.Store
+	Store db.Store
 	email string
 }
 
+var _ db.Store = (*createRejectsUserStore)(nil)
+
 type createRejectsUser struct {
-	db.UserStore
-	email string
+	UserStore db.UserStore
+	email     string
 }
+
+var _ db.UserStore = (*createRejectsUser)(nil)
 
 func (s *createRejectsUser) Create(ctx context.Context, user *db.User) error {
 	if db.NormalizeEmail(user.Email) == s.email {
@@ -1614,23 +1891,58 @@ func (s *createRejectsUser) Create(ctx context.Context, user *db.User) error {
 	}
 	return s.UserStore.Create(ctx, user)
 }
+func (s *createRejectsUser) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByID(ctx, id)
+}
+func (s *createRejectsUser) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByIDForUpdate(ctx, id)
+}
+func (s *createRejectsUser) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return s.UserStore.GetByEmail(ctx, email)
+}
+func (s *createRejectsUser) Update(ctx context.Context, user *db.User) error {
+	return s.UserStore.Update(ctx, user)
+}
+func (s *createRejectsUser) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return s.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (s *createRejectsUser) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return s.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (s *createRejectsUser) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return s.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (s *createRejectsUser) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.UserStore.Delete(ctx, id)
+}
 
 func (s *createRejectsUserStore) Users() db.UserStore {
 	return &createRejectsUser{UserStore: s.Store.Users(), email: s.email}
 }
-
+func (s *createRejectsUserStore) Sessions() db.SessionStore { return s.Store.Sessions() }
+func (s *createRejectsUserStore) VerificationTokens() db.VerificationTokenStore {
+	return s.Store.VerificationTokens()
+}
+func (s *createRejectsUserStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.Store.PasswordResetTokens()
+}
+func (s *createRejectsUserStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
+func (s *createRejectsUserStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
+func (s *createRejectsUserStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *createRejectsUserStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&createRejectsUserStore{Store: tx, email: s.email})
 	})
 }
+func (s *createRejectsUserStore) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *createRejectsUserStore) Close() error                   { return s.Store.Close() }
 
 // TestRegistrationRaceRejectsLinkOnlyClaim pins linkRacedUser: losing the user
 // insert to a race whose address is held by another account's link must return the
 // documented 409, not a 500.
 func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	const addr = "race-link-claim@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-race-link",
 		Email: addr, EmailVerified: true,
 	})
@@ -1644,7 +1956,7 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, holder.ID, true); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := mustNewServiceWithStore(t,
+	svc := mustNewServiceWithProviders(t,
 		&createRejectsUserStore{Store: base, email: db.NormalizeEmail(addr)},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
@@ -1663,7 +1975,7 @@ func TestRegistrationRaceRejectsLinkOnlyClaim(t *testing.T) {
 // still looks unverified. The address stays blocked and no credential is touched.
 func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	const addr = "proved@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-proved",
 		Email: addr, EmailVerified: true,
 	})
@@ -1677,7 +1989,7 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, true); err != nil {
 		t.Fatalf("seed verified claim: %v", err)
 	}
-	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithProviders(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1701,7 +2013,7 @@ func TestTakeoverRefusedWhenClaimAlreadyVerified(t *testing.T) {
 // provider's attestation: without it the squatted account keeps its credentials.
 func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	const addr = "unattested@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-unattested",
 		Email: addr, EmailVerified: false,
 	})
@@ -1715,7 +2027,7 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithProviders(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	sess, err := loginViaGoogle(t, svc, cfg)
 	if sess != nil {
@@ -1739,7 +2051,7 @@ func TestTakeoverRefusedForUnverifiedProviderEmail(t *testing.T) {
 // promoted when the provider did not attest the mailbox.
 func TestTakeoverRefusedWithoutProviderAttestation(t *testing.T) {
 	const addr = "direct-unattested@example.test"
-	database, cfg, _, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-direct", Email: addr, EmailVerified: false,
 	})
 	ctx := context.Background()
@@ -1763,7 +2075,7 @@ func TestTakeoverRefusedWithoutProviderAttestation(t *testing.T) {
 		t.Fatalf("load owner: %v", err)
 	}
 	terr := svc.takeoverUnverifiedAccount(ctx, base, owner,
-		&UserInfo{ProviderID: "google", Email: addr, EmailVerified: false})
+		&OAuthUser{ProviderID: "google", Email: addr, EmailVerified: false})
 	if !errors.Is(terr, autherr.ErrOAuthAccountLinkConflict) {
 		t.Fatalf("takeover = %v; want ErrOAuthAccountLinkConflict", terr)
 	}
@@ -1789,7 +2101,7 @@ func TestTakeoverRefusedWithoutProviderAttestation(t *testing.T) {
 // account stays proved.
 func TestTakeoverIsRetryable(t *testing.T) {
 	const addr = "retry@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-retry",
 		Email: addr, EmailVerified: true,
 	})
@@ -1803,7 +2115,7 @@ func TestTakeoverIsRetryable(t *testing.T) {
 	if err := base.ClaimedEmails().Claim(ctx, addr, squatter.ID, false); err != nil {
 		t.Fatalf("seed claim: %v", err)
 	}
-	svc := mustNewServiceWithStore(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
+	svc := mustNewServiceWithProviders(t, base, mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	for i := 0; i < 2; i++ {
 		sess, err := loginViaGoogle(t, svc, cfg)
@@ -1829,7 +2141,7 @@ func TestTakeoverIsRetryable(t *testing.T) {
 // links no longer hold it, so a released address becomes claimable again.
 func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 	const addr = "released@example.test"
-	database, _, _, rawSvc := setupServiceTest(t, &UserInfo{
+	database, _, _, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-released", Email: "", EmailVerified: true,
 	})
 	ctx := context.Background()
@@ -1885,7 +2197,7 @@ func TestLinkDeletionReleasesClaimOnlyWhenItWasTheLastHolder(t *testing.T) {
 }
 
 func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-conflict",
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
@@ -1909,7 +2221,7 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 	}
 
 	base := rawSvc.(*service).store
-	svc := mustNewServiceWithStore(t, &wrappedTxStore{
+	svc := mustNewServiceWithProviders(t, &wrappedTxStore{
 		Store: base,
 		oauth: &hideFirstLinkStore{OAuthAccountStore: base.OAuthAccounts(), hidden: true},
 	}, sessSvc, map[string]Provider{"google": stub}, cfg)
@@ -1932,7 +2244,7 @@ func TestHandleCallbackLinkConflictForeignOwner(t *testing.T) {
 }
 
 func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-same-owner",
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
@@ -1953,7 +2265,7 @@ func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	gate.remaining.Store(2)
-	svc := mustNewServiceWithStore(t, &gatedStore{Store: base, gate: gate},
+	svc := mustNewServiceWithProviders(t, &gatedStore{Store: base, gate: gate},
 		sessSvc, map[string]Provider{"google": stub}, cfg)
 
 	states := make([]string, 2)
@@ -2007,30 +2319,69 @@ func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
 // the snapshot to the tx store, so only GetByID is overridden and every other
 // user read, GetByIDForUpdate included, stays on the transaction's connection.
 type staleOwnerStore struct {
-	db.Store
+	Store db.Store
 	stale *db.User
 }
+
+var _ db.Store = (*staleOwnerStore)(nil)
 
 func (s *staleOwnerStore) Users() db.UserStore {
 	return &staleOwnerUserStore{UserStore: s.Store.Users(), stale: s.stale}
 }
-
+func (s *staleOwnerStore) Sessions() db.SessionStore { return s.Store.Sessions() }
+func (s *staleOwnerStore) VerificationTokens() db.VerificationTokenStore {
+	return s.Store.VerificationTokens()
+}
+func (s *staleOwnerStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.Store.PasswordResetTokens()
+}
+func (s *staleOwnerStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
+func (s *staleOwnerStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
+func (s *staleOwnerStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *staleOwnerStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &staleOwnerUserStore{UserStore: tx.Users(), stale: s.stale}})
 	})
 }
+func (s *staleOwnerStore) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *staleOwnerStore) Close() error                   { return s.Store.Close() }
 
 type staleOwnerUserStore struct {
-	db.UserStore
-	stale *db.User
+	UserStore db.UserStore
+	stale     *db.User
 }
 
+var _ db.UserStore = (*staleOwnerUserStore)(nil)
+
+func (s *staleOwnerUserStore) Create(ctx context.Context, u *db.User) error {
+	return s.UserStore.Create(ctx, u)
+}
 func (s *staleOwnerUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	if s.stale != nil && s.stale.ID == id {
 		return s.stale, nil
 	}
 	return s.UserStore.GetByID(ctx, id)
+}
+func (s *staleOwnerUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByIDForUpdate(ctx, id)
+}
+func (s *staleOwnerUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return s.UserStore.GetByEmail(ctx, email)
+}
+func (s *staleOwnerUserStore) Update(ctx context.Context, u *db.User) error {
+	return s.UserStore.Update(ctx, u)
+}
+func (s *staleOwnerUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return s.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (s *staleOwnerUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return s.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (s *staleOwnerUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return s.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (s *staleOwnerUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.UserStore.Delete(ctx, id)
 }
 
 // TestExplicitLinkGateReadsLockedOwnerState pins that the claim decision is made
@@ -2038,7 +2389,7 @@ func (s *staleOwnerUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Us
 // between the callback's owner load and the insert must be observed, so the
 // link cannot be committed onto an account that is no longer claimed.
 func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-locked-gate",
 		Email: "provider-owner@personal.example", EmailVerified: true,
 	})
@@ -2060,7 +2411,7 @@ func TestExplicitLinkGateReadsLockedOwnerState(t *testing.T) {
 	}
 
 	base := rawSvc.(*service).store
-	svc := mustNewServiceWithStore(t, &staleOwnerStore{Store: base, stale: &stale},
+	svc := mustNewServiceWithProviders(t, &staleOwnerStore{Store: base, stale: &stale},
 		mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
 	state, cookie := initiateLinked(t, svc, cfg, "google", rawSession)
@@ -2105,14 +2456,14 @@ func TestLinkOrCreateConcurrent(t *testing.T) {
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
 		stub := &stubProvider{id: "google", info: verifiedInfo()}
-		svc, ok := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
+		svc, ok := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"google": stub}, cfg).(*service)
 		if !ok {
 			t.Fatal("NewServiceWithStore did not return *service")
 		}
 		return database, svc
 	}
-	race := func(t *testing.T, svc *service, info *UserInfo) []db.User {
+	race := func(t *testing.T, svc *service, info *OAuthUser) []db.User {
 		t.Helper()
 		type outcome struct {
 			user db.User
@@ -2172,9 +2523,9 @@ func TestLinkOrCreateConcurrent(t *testing.T) {
 func TestHandleCallbackConcurrentSameIdentityConverges(t *testing.T) {
 	database, cfg, stub, svc := setupServiceTest(t, verifiedInfo())
 	var n int64
-	stub.infoFunc = func() *UserInfo {
+	stub.infoFunc = func() *OAuthUser {
 		i := atomic.AddInt64(&n, 1)
-		return &UserInfo{ProviderID: "google", ProviderUserID: "sub-race",
+		return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-race",
 			Email: fmt.Sprintf("race-%d@example.com", i), EmailVerified: true}
 	}
 	const workers = 8
@@ -2320,7 +2671,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 		}
 
 		// Raced user tries to create user and link
-		info := &UserInfo{
+		info := &OAuthUser{
 			ProviderUserID: "raced-subject-123",
 			Email:          "raced@example.com",
 			EmailVerified:  true,
@@ -2363,7 +2714,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			t.Fatalf("seed unverified: %v", err)
 		}
 
-		info := &UserInfo{
+		info := &OAuthUser{
 			ProviderUserID: "raced-subject-unverified",
 			Email:          "unverified@example.com",
 			EmailVerified:  true,
@@ -2388,7 +2739,7 @@ func TestService_CreateUserEmailRaceRecovery(t *testing.T) {
 			t.Fatalf("seed winner: %v", err)
 		}
 
-		info := &UserInfo{
+		info := &OAuthUser{
 			ProviderUserID: "raced-unverified-subject",
 			Email:          "raced-unverified@example.com",
 			EmailVerified:  false,
@@ -2407,12 +2758,12 @@ func TestService_SubjectCaseSensitivity(t *testing.T) {
 	_, _, _, svc := setupServiceTest(t, nil)
 	ctx := context.Background()
 
-	upperInfo := &UserInfo{
+	upperInfo := &OAuthUser{
 		ProviderUserID: "Subject_CASE_123",
 		Email:          "upper@example.com",
 		EmailVerified:  true,
 	}
-	lowerInfo := &UserInfo{
+	lowerInfo := &OAuthUser{
 		ProviderUserID: "subject_case_123",
 		Email:          "lower@example.com",
 		EmailVerified:  true,
@@ -2445,11 +2796,24 @@ func TestService_SubjectCaseSensitivity(t *testing.T) {
 }
 
 type retryProxyStore struct {
-	db.Store
+	Store     db.Store
 	attempt   int
 	onAttempt func(attempt int, base db.Store) db.Store
 }
 
+var _ db.Store = (*retryProxyStore)(nil)
+
+func (r *retryProxyStore) Users() db.UserStore       { return r.Store.Users() }
+func (r *retryProxyStore) Sessions() db.SessionStore { return r.Store.Sessions() }
+func (r *retryProxyStore) VerificationTokens() db.VerificationTokenStore {
+	return r.Store.VerificationTokens()
+}
+func (r *retryProxyStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return r.Store.PasswordResetTokens()
+}
+func (r *retryProxyStore) OAuthAccounts() db.OAuthAccountStore { return r.Store.OAuthAccounts() }
+func (r *retryProxyStore) TOTP() db.TOTPStore                  { return r.Store.TOTP() }
+func (r *retryProxyStore) ClaimedEmails() db.ClaimedEmailStore { return r.Store.ClaimedEmails() }
 func (r *retryProxyStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	var err error
 	for i := 1; i <= 2; i++ {
@@ -2462,12 +2826,16 @@ func (r *retryProxyStore) Transaction(ctx context.Context, fn func(txStore db.St
 	}
 	return err
 }
+func (r *retryProxyStore) Ping(ctx context.Context) error { return r.Store.Ping(ctx) }
+func (r *retryProxyStore) Close() error                   { return r.Store.Close() }
 
 type wrappedTxStore struct {
-	db.Store
+	Store db.Store
 	users db.UserStore
 	oauth db.OAuthAccountStore
 }
+
+var _ db.Store = (*wrappedTxStore)(nil)
 
 func (w *wrappedTxStore) Users() db.UserStore {
 	if w.users != nil {
@@ -2475,18 +2843,33 @@ func (w *wrappedTxStore) Users() db.UserStore {
 	}
 	return w.Store.Users()
 }
-
+func (w *wrappedTxStore) Sessions() db.SessionStore { return w.Store.Sessions() }
+func (w *wrappedTxStore) VerificationTokens() db.VerificationTokenStore {
+	return w.Store.VerificationTokens()
+}
+func (w *wrappedTxStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return w.Store.PasswordResetTokens()
+}
 func (w *wrappedTxStore) OAuthAccounts() db.OAuthAccountStore {
 	if w.oauth != nil {
 		return w.oauth
 	}
 	return w.Store.OAuthAccounts()
 }
+func (w *wrappedTxStore) TOTP() db.TOTPStore                  { return w.Store.TOTP() }
+func (w *wrappedTxStore) ClaimedEmails() db.ClaimedEmailStore { return w.Store.ClaimedEmails() }
+func (w *wrappedTxStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
+	return w.Store.Transaction(ctx, fn)
+}
+func (w *wrappedTxStore) Ping(ctx context.Context) error { return w.Store.Ping(ctx) }
+func (w *wrappedTxStore) Close() error                   { return w.Store.Close() }
 
 type interceptUserStore struct {
-	db.UserStore
+	UserStore  db.UserStore
 	createFunc func(ctx context.Context, u *db.User) error
 }
+
+var _ db.UserStore = (*interceptUserStore)(nil)
 
 func (i *interceptUserStore) Create(ctx context.Context, u *db.User) error {
 	if i.createFunc != nil {
@@ -2494,17 +2877,79 @@ func (i *interceptUserStore) Create(ctx context.Context, u *db.User) error {
 	}
 	return i.UserStore.Create(ctx, u)
 }
+func (i *interceptUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return i.UserStore.GetByID(ctx, id)
+}
+func (i *interceptUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return i.UserStore.GetByIDForUpdate(ctx, id)
+}
+func (i *interceptUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	return i.UserStore.GetByEmail(ctx, email)
+}
+func (i *interceptUserStore) Update(ctx context.Context, u *db.User) error {
+	return i.UserStore.Update(ctx, u)
+}
+func (i *interceptUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return i.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (i *interceptUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return i.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (i *interceptUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return i.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (i *interceptUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return i.UserStore.Delete(ctx, id)
+}
 
 type interceptOAuthStore struct {
-	db.OAuthAccountStore
-	createFunc func(ctx context.Context, a *db.OAuthAccount) error
+	OAuthAccountStore db.OAuthAccountStore
+	createFunc        func(ctx context.Context, a *db.OAuthAccount) error
 }
+
+var _ db.OAuthAccountStore = (*interceptOAuthStore)(nil)
 
 func (i *interceptOAuthStore) Create(ctx context.Context, a *db.OAuthAccount) error {
 	if i.createFunc != nil {
 		return i.createFunc(ctx, a)
 	}
 	return i.OAuthAccountStore.Create(ctx, a)
+}
+func (i *interceptOAuthStore) GetByProvider(ctx context.Context, p, t, u string) (*db.OAuthAccount, error) {
+	return i.OAuthAccountStore.GetByProvider(ctx, p, t, u)
+}
+func (i *interceptOAuthStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return i.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (i *interceptOAuthStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return i.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (i *interceptOAuthStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return i.OAuthAccountStore.Delete(ctx, id)
+}
+func (i *interceptOAuthStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return i.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (i *interceptOAuthStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return i.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (i *interceptOAuthStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return i.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (i *interceptOAuthStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return i.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (i *interceptOAuthStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return i.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (i *interceptOAuthStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return i.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (i *interceptOAuthStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return i.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (i *interceptOAuthStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return i.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
 }
 
 func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
@@ -2545,11 +2990,11 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 		testSvc := &service{
 			store:      proxyStore,
 			sessionSvc: svc.sessionSvc,
-			providers:  svc.providers,
+			registry:   svc.registry,
 			cfg:        svc.cfg,
 		}
 
-		info := &UserInfo{
+		info := &OAuthUser{
 			ProviderUserID: "retry-sub-link-conflict",
 			Email:          "retry-link@example.com",
 			EmailVerified:  true,
@@ -2611,11 +3056,11 @@ func TestService_CreateUserAndLink_RetryIsolation(t *testing.T) {
 		testSvc := &service{
 			store:      proxyStore,
 			sessionSvc: svc.sessionSvc,
-			providers:  svc.providers,
+			registry:   svc.registry,
 			cfg:        svc.cfg,
 		}
 
-		info := &UserInfo{
+		info := &OAuthUser{
 			ProviderUserID: "retry-sub-user-conflict",
 			Email:          "retry-user@example.com",
 			EmailVerified:  true,
@@ -2645,7 +3090,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
 
-	xInfo := &UserInfo{
+	xInfo := &OAuthUser{
 		ProviderID:     "x",
 		ProviderUserID: "x-user-999",
 		Email:          "",
@@ -2655,7 +3100,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 	}
 
 	stub := &stubProvider{id: "x", info: xInfo}
-	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
+	svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg),
 		map[string]Provider{"x": stub}, cfg)
 
 	t.Run("unauthenticated registration with missing email fails closed", func(t *testing.T) {
@@ -2727,8 +3172,8 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		})
 		initRec := httptest.NewRecorder()
 
-		activeStub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-active-user-123", Email: ""}}
-		activeSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
+		activeStub := &stubProvider{id: "x", info: &OAuthUser{ProviderID: "x", ProviderUserID: "x-active-user-123", Email: ""}}
+		activeSvc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"x": activeStub}, cfg)
 
 		authURL, err := activeSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2799,8 +3244,8 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
 		initRec := httptest.NewRecorder()
 
-		stub := &stubProvider{id: "x", info: &UserInfo{ProviderID: "x", ProviderUserID: "x-subseq-user-456", Email: "", EmailVerified: false}}
-		xSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"x": stub}, cfg)
+		stub := &stubProvider{id: "x", info: &OAuthUser{ProviderID: "x", ProviderUserID: "x-subseq-user-456", Email: "", EmailVerified: false}}
+		xSvc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"x": stub}, cfg)
 
 		authURL, err := xSvc.InitiateFlow(initRec, initReq, "x")
 		if err != nil {
@@ -2862,7 +3307,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 		cfg := serviceTestConfig()
 		sessSvc := mustNewSessionService(t, database, cfg)
 		// Mock profile carrying untrusted_tenant claim
-		untrustedInfo := &UserInfo{
+		untrustedInfo := &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-untrusted",
 			ProviderUserID:   "ms-untrusted-sub",
@@ -2877,7 +3322,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -2911,7 +3356,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			t.Fatalf("create link: %v", err)
 		}
 
-		untrustedInfo := &UserInfo{
+		untrustedInfo := &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-untrusted",
 			ProviderUserID:   "ms-untrusted-returning-sub",
@@ -2926,7 +3371,7 @@ func TestHandleCallbackUntrustedTenant(t *testing.T) {
 			id:   "microsoft",
 			info: untrustedInfo,
 		}
-		msSvc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		msSvc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, msSvc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -2960,12 +3405,12 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}
-		untrusted := &stubProvider{id: "microsoft", info: &UserInfo{
+		untrusted := &stubProvider{id: "microsoft", info: &OAuthUser{
 			ProviderID: "microsoft", ProviderTenantID: "tenant-attacker", ProviderUserID: "ms-attacker-sub",
 			Email: "victim@example.com", EmailVerified: true, Name: "Attacker",
 			RawClaims: map[string]any{"untrusted_tenant": true},
 		}}
-		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
+		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft?link=true", nil)
 		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
@@ -3028,7 +3473,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("create legacy link: %v", err)
 		}
 
-		msInfo := &UserInfo{
+		msInfo := &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-migration",
 			ProviderUserID:   "new-pairwise-sub-456",
@@ -3041,7 +3486,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3094,7 +3539,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("create link: %v", err)
 		}
 
-		msInfo := &UserInfo{
+		msInfo := &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-direct",
 			ProviderUserID:   "direct-sub-789",
@@ -3107,7 +3552,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3149,7 +3594,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("create legacy link: %v", err)
 		}
 
-		msInfo := &UserInfo{
+		msInfo := &OAuthUser{
 			ProviderID:       "microsoft",
 			ProviderTenantID: "tenant-attested",
 			ProviderUserID:   "sub-attested-new",
@@ -3162,7 +3607,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			},
 		}
 		mockMS := &stubProvider{id: "microsoft", info: msInfo}
-		svc := mustNewServiceWithStore(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3196,7 +3641,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			t.Fatalf("create user: %v", err)
 		}
 
-		msInfo := &UserInfo{
+		msInfo := &OAuthUser{
 			ProviderID:     "microsoft",
 			ProviderUserID: "new-sub-err",
 			Email:          "ms-err@example.com",
@@ -3219,7 +3664,7 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 			accounts: faultyAccounts,
 		}
 
-		svc := mustNewServiceWithStore(t, faultyStore, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
+		svc := mustNewServiceWithProviders(t, faultyStore, sessSvc, map[string]Provider{"microsoft": mockMS}, cfg)
 
 		state, cookie := mustInitiate(t, svc, cfg, "microsoft")
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
@@ -3241,25 +3686,78 @@ func TestHandleCallback_MicrosoftLegacyOIDFallback(t *testing.T) {
 }
 
 type faultyOAuthAccountStore struct {
-	db.OAuthAccountStore
-	errOnUID string
+	OAuthAccountStore db.OAuthAccountStore
+	errOnUID          string
 }
 
+var _ db.OAuthAccountStore = (*faultyOAuthAccountStore)(nil)
+
+func (s *faultyOAuthAccountStore) Create(ctx context.Context, a *db.OAuthAccount) error {
+	return s.OAuthAccountStore.Create(ctx, a)
+}
 func (s *faultyOAuthAccountStore) GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*db.OAuthAccount, error) {
 	if providerUserID == s.errOnUID {
 		return nil, errors.New("simulated database failure")
 	}
 	return s.OAuthAccountStore.GetByProvider(ctx, providerID, providerTenantID, providerUserID)
 }
+func (s *faultyOAuthAccountStore) GetByUserID(ctx context.Context, userID uuid.UUID) ([]*db.OAuthAccount, error) {
+	return s.OAuthAccountStore.GetByUserID(ctx, userID)
+}
+func (s *faultyOAuthAccountStore) UpdateProviderUserID(ctx context.Context, id uuid.UUID, u string) error {
+	return s.OAuthAccountStore.UpdateProviderUserID(ctx, id, u)
+}
+func (s *faultyOAuthAccountStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.OAuthAccountStore.Delete(ctx, id)
+}
+func (s *faultyOAuthAccountStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.OAuthAccountStore.DeleteByUserID(ctx, userID)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthTokens(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthTokens(ctx, id, rec)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthTokensCAS(ctx context.Context, id uuid.UUID, fp string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensCAS(ctx, id, fp, rec)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthTokensIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthTokensIfUnset(ctx, id, rec)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthAccess(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) error {
+	return s.OAuthAccountStore.SaveOAuthAccess(ctx, id, rec)
+}
+func (s *faultyOAuthAccountStore) ClearOAuthRefresh(ctx context.Context, id uuid.UUID, fp string) (bool, error) {
+	return s.OAuthAccountStore.ClearOAuthRefresh(ctx, id, fp)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthRefreshIfUnset(ctx context.Context, id uuid.UUID, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthRefreshIfUnset(ctx, id, rec)
+}
+func (s *faultyOAuthAccountStore) SaveOAuthAccessCAS(ctx context.Context, id uuid.UUID, ct string, rec db.OAuthTokenRecord) (bool, error) {
+	return s.OAuthAccountStore.SaveOAuthAccessCAS(ctx, id, ct, rec)
+}
 
 type faultyStoreWrapper struct {
-	db.Store
+	Store    db.Store
 	accounts db.OAuthAccountStore
 }
 
-func (w *faultyStoreWrapper) OAuthAccounts() db.OAuthAccountStore {
-	return w.accounts
+var _ db.Store = (*faultyStoreWrapper)(nil)
+
+func (w *faultyStoreWrapper) Users() db.UserStore       { return w.Store.Users() }
+func (w *faultyStoreWrapper) Sessions() db.SessionStore { return w.Store.Sessions() }
+func (w *faultyStoreWrapper) VerificationTokens() db.VerificationTokenStore {
+	return w.Store.VerificationTokens()
 }
+func (w *faultyStoreWrapper) PasswordResetTokens() db.PasswordResetTokenStore {
+	return w.Store.PasswordResetTokens()
+}
+func (w *faultyStoreWrapper) OAuthAccounts() db.OAuthAccountStore { return w.accounts }
+func (w *faultyStoreWrapper) TOTP() db.TOTPStore                  { return w.Store.TOTP() }
+func (w *faultyStoreWrapper) ClaimedEmails() db.ClaimedEmailStore { return w.Store.ClaimedEmails() }
+func (w *faultyStoreWrapper) Transaction(ctx context.Context, fn func(db.Store) error) error {
+	return w.Store.Transaction(ctx, fn)
+}
+func (w *faultyStoreWrapper) Ping(ctx context.Context) error { return w.Store.Ping(ctx) }
+func (w *faultyStoreWrapper) Close() error                   { return w.Store.Close() }
 
 // TestFacebookFirstSignup drives the real Facebook adapter through the linking
 // engine: the Graph email decides whether a first-time signup can complete.
@@ -3313,7 +3811,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 		p.tokenURL = graph.URL + "/oauth/access_token"
 		p.debugURL = graph.URL + "/debug_token"
 		p.userInfoURL = graph.URL + "/me"
-		return database, cfg, mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
+		return database, cfg, mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"facebook": p}, cfg)
 	}
 
@@ -3360,7 +3858,7 @@ func TestFacebookFirstSignup(t *testing.T) {
 func TestProviderLookupCanonicalSlug(t *testing.T) {
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	info := &UserInfo{ProviderID: "custom-idp", ProviderUserID: "custom-sub-1",
+	info := &OAuthUser{ProviderID: "custom-idp", ProviderUserID: "custom-sub-1",
 		Email: "custom@example.com", EmailVerified: true}
 	reg := NewRegistry()
 	if err := reg.Register(&stubProvider{id: "custom-idp", info: info}); err != nil {
@@ -3408,7 +3906,7 @@ func TestProviderLookupCanonicalSlug(t *testing.T) {
 // TestCallbackStateReplayAcrossSessions pins the state-to-session binding: a
 // completed state value can never be replayed against another live session.
 func TestCallbackStateReplayAcrossSessions(t *testing.T) {
-	database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-replay-state",
 		Email: "replay-state@example.com", EmailVerified: true,
 	})
@@ -3443,14 +3941,16 @@ func TestCallbackStateReplayAcrossSessions(t *testing.T) {
 func TestNewService_ConstructorGuards(t *testing.T) {
 	store := serviceTestStore(t)
 	validCfg := serviceTestConfig()
+	sessSvc := mustNewSessionService(t, store, validCfg)
+	reg := NewRegistry()
 	badKEKCfg := serviceTestConfig()
 	badKEKCfg.OAuth.TokenKEK = "k1:invalid-base64"
 
 	t.Run("nil store returns database error", func(t *testing.T) {
-		svc, err := NewServiceWithStore(nil, nil, nil, validCfg)
+		svc, err := NewServiceWithRegistry(nil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("NewServiceWithStore(nil) err = %v, want CodeDatabaseError", err)
+			t.Fatalf("NewServiceWithRegistry(nil store) err = %v, want CodeDatabaseError", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
@@ -3459,36 +3959,85 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 
 	t.Run("typed-nil store returns database error", func(t *testing.T) {
 		var typedNil *memstore.Store
-		svc, err := NewServiceWithStore(typedNil, nil, nil, validCfg)
+		svc, err := NewServiceWithRegistry(typedNil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("NewServiceWithStore(typedNil) err = %v, want CodeDatabaseError", err)
+			t.Fatalf("NewServiceWithRegistry(typedNil store) err = %v, want CodeDatabaseError", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
 		}
-		regSvc, regErr := NewServiceWithRegistry(typedNil, nil, NewRegistry(), validCfg)
-		if !errors.As(regErr, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("NewServiceWithRegistry(typedNil) err = %v, want CodeDatabaseError", regErr)
+	})
+
+	t.Run("nil sessionSvc returns invalid config error", func(t *testing.T) {
+		svc, err := NewServiceWithRegistry(store, nil, reg, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(nil sessionSvc) err = %v, want CodeInvalidConfig", err)
 		}
-		if regSvc != nil {
-			t.Fatalf("expected nil service, got %v", regSvc)
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("typed-nil sessionSvc returns invalid config error", func(t *testing.T) {
+		var typedNil *failGetSessionSvc
+		svc, err := NewServiceWithRegistry(store, typedNil, reg, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(typedNil sessionSvc) err = %v, want CodeInvalidConfig", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("nil registry returns invalid config error", func(t *testing.T) {
+		svc, err := NewServiceWithRegistry(store, sessSvc, nil, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(nil registry) err = %v, want CodeInvalidConfig", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("typed-nil registry returns invalid config error", func(t *testing.T) {
+		var typedNil *ProviderRegistry
+		svc, err := NewServiceWithRegistry(store, sessSvc, typedNil, validCfg)
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(typedNil registry) err = %v, want CodeInvalidConfig", err)
+		}
+		if svc != nil {
+			t.Fatalf("expected nil service, got %v", svc)
+		}
+	})
+
+	t.Run("empty registry constructs service and returns ErrOAuthProviderNotFound on lookup", func(t *testing.T) {
+		svc, err := NewServiceWithRegistry(store, sessSvc, NewRegistry(), validCfg)
+		if err != nil {
+			t.Fatalf("NewServiceWithRegistry(empty registry) err = %v, want nil", err)
+		}
+		if svc == nil {
+			t.Fatal("expected non-nil service")
+		}
+		_, err = svc.(*service).providerFor("google")
+		if !errors.Is(err, autherr.ErrOAuthProviderNotFound) {
+			t.Fatalf("providerFor(google) err = %v, want ErrOAuthProviderNotFound", err)
 		}
 	})
 
 	t.Run("nil cfg defaults and rejects missing TokenKEK", func(t *testing.T) {
-		svc, err := NewServiceWithStore(store, nil, nil, nil)
+		svc, err := NewServiceWithRegistry(store, sessSvc, reg, nil)
 		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || svc != nil {
-			t.Fatalf("NewServiceWithStore(nil cfg) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
+			t.Fatalf("NewServiceWithRegistry(nil cfg) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
 		}
 	})
 
 	t.Run("invalid TokenKEK returns ErrOAuthTokenKEKInvalid", func(t *testing.T) {
-		svc, err := NewServiceWithStore(store, nil, nil, badKEKCfg)
-		if !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) || svc != nil {
-			t.Fatalf("NewServiceWithStore(bad KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", svc, err)
-		}
-		regSvc, regErr := NewServiceWithRegistry(store, nil, NewRegistry(), badKEKCfg)
+		regSvc, regErr := NewServiceWithRegistry(store, sessSvc, reg, badKEKCfg)
 		if !errors.Is(regErr, autherr.ErrOAuthTokenKEKInvalid) || regSvc != nil {
 			t.Fatalf("NewServiceWithRegistry(bad KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", regSvc, regErr)
 		}

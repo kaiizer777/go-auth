@@ -22,7 +22,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 		user := createTestUser(t, store, fmt.Sprintf("matrix_totp_%s@example.com", uuid.New().String()[:8]), "SecurePass#2026!", true)
 
 		// 1. Enrollment
-		enrollRes, err := app.TOTP.Enroll(ctx, user.ID.String())
+		enrollRes, err := app.TOTPService().Enroll(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("TOTP.Enroll failed: %v", err)
 		}
@@ -31,7 +31,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 		}
 
 		// Verify secret stored in unconfirmed state (enabled = false)
-		secretDoc, err := store.Totp().GetSecretByUserID(ctx, user.ID)
+		secretDoc, err := store.TOTP().GetSecretByUserID(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("GetSecretByUserID failed: %v", err)
 		}
@@ -49,7 +49,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 			t.Fatalf("ptotp.GenerateCode failed: %v", err)
 		}
 
-		backupCodes, err := app.TOTP.ConfirmEnrollment(ctx, user.ID.String(), validCode)
+		backupCodes, err := app.TOTPService().ConfirmEnrollment(ctx, user.ID, validCode)
 		if err != nil {
 			t.Fatalf("ConfirmEnrollment failed: %v", err)
 		}
@@ -58,7 +58,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 		}
 
 		// Verify transition to enabled = true
-		secretDoc, err = store.Totp().GetSecretByUserID(ctx, user.ID)
+		secretDoc, err = store.TOTP().GetSecretByUserID(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("GetSecretByUserID failed: %v", err)
 		}
@@ -67,7 +67,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 		}
 
 		// 3. Challenge Token
-		tokenRes, err := app.TOTP.CreateChallengeToken(ctx, user.ID.String())
+		tokenRes, err := app.TOTPService().CreateChallengeToken(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("CreateChallengeToken failed: %v", err)
 		}
@@ -75,7 +75,7 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 			t.Fatal("expected non-empty challenge token")
 		}
 
-		validatedToken, err := app.TOTP.ValidateChallengeToken(ctx, tokenRes)
+		validatedToken, err := app.TOTPService().ValidateChallengeToken(ctx, tokenRes)
 		if err != nil {
 			t.Fatalf("ValidateChallengeToken failed: %v", err)
 		}
@@ -91,26 +91,26 @@ func TestMatrix_TotpSecurity(t *testing.T) {
 		}
 
 		// Initial verification succeeds
-		err = app.TOTP.VerifyCode(ctx, user.ID.String(), codeForAuth, "127.0.0.1")
+		err = app.TOTPService().VerifyCode(ctx, user.ID, codeForAuth, "127.0.0.1")
 		if err != nil {
 			t.Fatalf("VerifyCode failed on first use: %v", err)
 		}
 
 		// Immediate replay of identical code must be rejected with ErrTOTPCodeReplayed
-		replayErr := app.TOTP.VerifyCode(ctx, user.ID.String(), codeForAuth, "127.0.0.1")
+		replayErr := app.TOTPService().VerifyCode(ctx, user.ID, codeForAuth, "127.0.0.1")
 		if !errors.Is(replayErr, autherr.ErrTOTPCodeReplayed) {
 			t.Fatalf("expected ErrTOTPCodeReplayed on replay, got %v", replayErr)
 		}
 
 		// 5. Backup Code Recovery
 		firstBackup := backupCodes[0]
-		err = app.TOTP.VerifyBackupCode(ctx, user.ID.String(), firstBackup, "127.0.0.1")
+		err = app.TOTPService().VerifyBackupCode(ctx, user.ID, firstBackup, "127.0.0.1")
 		if err != nil {
 			t.Fatalf("VerifyBackupCode failed on valid code: %v", err)
 		}
 
 		// Replay of consumed backup code fails
-		replayBackupErr := app.TOTP.VerifyBackupCode(ctx, user.ID.String(), firstBackup, "127.0.0.1")
+		replayBackupErr := app.TOTPService().VerifyBackupCode(ctx, user.ID, firstBackup, "127.0.0.1")
 		if !errors.Is(replayBackupErr, autherr.ErrBackupCodeInvalid) {
 			t.Fatalf("expected ErrBackupCodeInvalid on consumed backup code replay, got %v", replayBackupErr)
 		}

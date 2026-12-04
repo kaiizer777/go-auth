@@ -1,7 +1,8 @@
 // Package oauth implements the OAuth 2.0 / OpenID Connect login flow for the
-// locked Big 3 providers (google, github, apple): authorization URL
-// construction with PKCE (RFC 7636 S256 only), a signed single-use state
-// cookie, code exchange, profile normalization, and account linking.
+// built-in providers (google, github, apple, microsoft, facebook, discord, x)
+// and custom Provider implementations: authorization URL construction with PKCE
+// (RFC 7636 S256 only), a signed single-use state cookie, code exchange,
+// profile normalization, and account linking.
 //
 // State contract: a 32-byte CSPRNG token is signed with HMAC-SHA256 together
 // with the PKCE verifier, provider slug, redirect target, and expiry.
@@ -9,14 +10,17 @@
 // clears the cookie before recording consumption, so a replayed callback never
 // leaves a live cookie behind.
 //
-// Linking policy: a provider identity links to an existing account only when
-// the provider asserts a verified email that matches a verified local account;
-// a verified email with no matching local account creates a verified
-// passwordless user. A verified email matching an unverified local account is
-// refused with a conflict (pre-hijack defense), and an unverified provider email
-// is rejected outright. An identity that is already linked resolves its owner
-// without an email, because providers such as Apple only return one on first
-// consent.
+// Linking policy: a provider identity with a verified email links to an existing
+// verified local account, creates a verified passwordless user when no local
+// account exists, or fails with a conflict if it matches an unverified local
+// account (pre-hijack defense) unless the local account is an unclaimed
+// unverified placeholder for the same address, which is taken over cleanly.
+// An unverified provider email never merges into
+// or resolves an account by email; when a provider permits unverified links
+// (such as Facebook without assert_email_verified), it creates an unverified
+// link (oauth_accounts.verified = false) scoped to that account alone. An
+// already-linked identity resolves its owner without an email, because
+// providers such as Apple only return one on first consent.
 //
 // Link trust: every oauth_accounts row records whether the provider attested the
 // address it carries. An unverified link may sign in the account it was created

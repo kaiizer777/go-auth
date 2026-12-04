@@ -198,7 +198,7 @@ func TestGitHubErrors(t *testing.T) {
 		p := NewGitHubProvider(githubTestConfig())
 		p.userURL = srv.URL
 		p.emailsURL = srv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 
@@ -209,7 +209,7 @@ func TestGitHubErrors(t *testing.T) {
 		p := NewGitHubProvider(githubTestConfig())
 		p.userURL = apiSrv.URL + "/user"
 		p.emailsURL = apiSrv.URL + "/user/emails"
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 
@@ -220,7 +220,7 @@ func TestGitHubErrors(t *testing.T) {
 		p := NewGitHubProvider(githubTestConfig())
 		p.userURL = apiSrv.URL + "/user"
 		p.emailsURL = apiSrv.URL + "/user/emails"
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 }

@@ -149,13 +149,10 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // oauthProviderKnown reports whether the handler may dispatch providerID. The
-// static set is the base; an attached provider map or registry widens it so a
-// dynamically registered provider is not rejected before the service sees it.
+// static set is the base; an attached registry widens it so a dynamically
+// registered provider is not rejected before the service sees it.
 func (h *Handler) oauthProviderKnown(providerID string) bool {
 	if oauth.IsSupportedProvider(providerID) {
-		return true
-	}
-	if _, ok := h.oauthProviders[providerID]; ok {
 		return true
 	}
 	if h.oauthRegistry != nil {

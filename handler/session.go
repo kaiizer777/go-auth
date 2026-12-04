@@ -17,19 +17,17 @@ import (
 // SessionHandler exposes HTTP endpoints for session querying and revocation.
 type SessionHandler struct {
 	sessionSvc session.Service
-	store      db.Store
 	cfg        *config.Config
 }
 
-// NewSessionHandlerWithStore constructs a concrete SessionHandler backed by a db.Store.
-func NewSessionHandlerWithStore(sessionSvc session.Service, store db.Store, cfg *config.Config) *SessionHandler {
+// NewSessionHandler constructs a SessionHandler backed by sessionSvc.
+func NewSessionHandler(sessionSvc session.Service, cfg *config.Config) *SessionHandler {
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg
 	}
 	return &SessionHandler{
 		sessionSvc: sessionSvc,
-		store:      store,
 		cfg:        cfg,
 	}
 }

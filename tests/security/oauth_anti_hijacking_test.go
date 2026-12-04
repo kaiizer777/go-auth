@@ -76,7 +76,11 @@ func setupAntiHijackingDB(t *testing.T) (*gorm.DB, db.Store) {
 	if err := database.Exec(ddl).Error; err != nil {
 		t.Fatalf("schema error: %v", err)
 	}
-	return database, gormstore.New(database)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	return database, store
 }
 
 func TestSecurity_PreHijackingUnverifiedClaimTakeover(t *testing.T) {
@@ -348,7 +352,7 @@ func TestSecurity_UntrustedTenantNotLinkedForActiveSession(t *testing.T) {
 
 	// Verified email, differing from the active user's: only the tenant marker
 	// may reject this flow, and email matching must not bind it either.
-	info := &oauth.UserInfo{
+	info := &oauth.OAuthUser{
 		ProviderID:       "microsoft",
 		ProviderTenantID: oauthmock.MicrosoftTenantID,
 		ProviderUserID:   "ms-untrusted-active-sub",
@@ -407,7 +411,7 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 		t.Fatalf("create link: %v", err)
 	}
 
-	info := &oauth.UserInfo{
+	info := &oauth.OAuthUser{
 		ProviderID:       "microsoft",
 		ProviderTenantID: oauthmock.MicrosoftTenantID,
 		ProviderUserID:   "ms-untrusted-linked-sub",
@@ -445,7 +449,7 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 // untrustedTenantProvider serves a fixed profile carrying the Microsoft
 // adapter's untrusted_tenant marker with a verified email, so the tenant guard
 // is the only gate that can reject the flow.
-type untrustedTenantProvider struct{ info *oauth.UserInfo }
+type untrustedTenantProvider struct{ info *oauth.OAuthUser }
 
 func (p *untrustedTenantProvider) ID() string { return p.info.ProviderID }
 
@@ -457,11 +461,11 @@ func (p *untrustedTenantProvider) AuthCodeURL(state, codeChallenge string, _ ...
 	return p.AuthURL(state, codeChallenge)
 }
 
-func (p *untrustedTenantProvider) ExchangeCode(context.Context, string, string) (*oauth.TokenResponse, error) {
-	return &oauth.TokenResponse{AccessToken: "tenant-access-token"}, nil
+func (p *untrustedTenantProvider) ExchangeCode(context.Context, string, string) (*oauth.OAuthToken, error) {
+	return &oauth.OAuthToken{AccessToken: "tenant-access-token"}, nil
 }
 
-func (p *untrustedTenantProvider) FetchUserInfo(context.Context, *oauth.TokenResponse) (*oauth.UserInfo, error) {
+func (p *untrustedTenantProvider) FetchUserInfo(context.Context, *oauth.OAuthToken) (*oauth.OAuthUser, error) {
 	return p.info, nil
 }
 
@@ -609,7 +613,7 @@ func TestSecurity_AntiEnumerationDummyHashRunsOnce(t *testing.T) {
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore failed: %v", err)
 	}

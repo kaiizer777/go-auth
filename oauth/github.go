@@ -54,7 +54,7 @@ func (p *GitHubProvider) AuthCodeURL(state, codeChallenge string, opts ...AuthCo
 }
 
 // ExchangeCode trades the authorization code plus PKCE verifier for tokens.
-func (p *GitHubProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*TokenResponse, error) {
+func (p *GitHubProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*OAuthToken, error) {
 	form := url.Values{}
 	form.Set("client_id", p.cfg.ClientID)
 	form.Set("client_secret", p.cfg.ClientSecret)
@@ -66,7 +66,7 @@ func (p *GitHubProvider) ExchangeCode(ctx context.Context, code, codeVerifier st
 
 // FetchUserInfo normalizes the GitHub profile, falling back to /user/emails
 // when the public email is hidden. Only a primary AND verified address sets EmailVerified.
-func (p *GitHubProvider) FetchUserInfo(ctx context.Context, tokens *TokenResponse) (*UserInfo, error) {
+func (p *GitHubProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.AccessToken == "" {
 		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth userinfo request failed", nil)
 	}
@@ -91,7 +91,7 @@ func (p *GitHubProvider) FetchUserInfo(ctx context.Context, tokens *TokenRespons
 		return nil, err
 	}
 	email, verified := resolveGitHubEmail(publicEmail, emails)
-	return &UserInfo{
+	return &OAuthUser{
 		ProviderID:     "github",
 		ProviderUserID: strconv.Itoa(int(id)),
 		Email:          email,

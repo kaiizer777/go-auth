@@ -109,7 +109,11 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 		t.Fatal("migration 000009 must persist verified=false for an unverified link")
 	}
 
-	authSvc, err := auth.NewWithStore(cfg, gormstore.New(database), cfg.EmailHooks)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -174,8 +178,11 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 // registers provider before any route is served.
 func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, provider oauth.Provider) (*httptest.Server, *http.Client) {
 	t.Helper()
-	store := gormstore.New(database)
-	authSvc, err := auth.NewWithStore(cfg, store, cfg.EmailHooks)
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
@@ -194,9 +201,8 @@ func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, prov
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)),
+		handler.WithSessionHandler(handler.NewSessionHandler(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, registry),
-		handler.WithOAuthService(oauthSvc, nil),
 	)
 	if err != nil {
 		t.Fatalf("handler.New: %v", err)

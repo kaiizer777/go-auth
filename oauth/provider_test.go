@@ -493,7 +493,7 @@ func TestPostTokenFormKeepsProviderErrorOutOfMessage(t *testing.T) {
 
 	const genericMessage = "oauth token exchange failed"
 
-	exchange := func(t *testing.T, body string) (*TokenResponse, error) {
+	exchange := func(t *testing.T, body string) (*OAuthToken, error) {
 		t.Helper()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, body)

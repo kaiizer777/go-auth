@@ -47,8 +47,8 @@ func isSixDigits(code string) bool {
 	return true
 }
 
-// HandleTotpEnroll initiates TOTP setup for the authenticated user and returns the provisioning URI and QR code.
-func (h *Handler) HandleTotpEnroll(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPEnroll initiates TOTP setup for the authenticated user and returns the provisioning URI and QR code.
+func (h *Handler) HandleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -59,7 +59,7 @@ func (h *Handler) HandleTotpEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.totpSvc.Enroll(r.Context(), userID.String())
+	res, err := h.totpSvc.Enroll(r.Context(), userID)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return
@@ -76,8 +76,8 @@ func (h *Handler) HandleTotpEnroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// HandleTotpConfirm verifies the initial setup code and activates TOTP for the authenticated user.
-func (h *Handler) HandleTotpConfirm(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPConfirm verifies the initial setup code and activates TOTP for the authenticated user.
+func (h *Handler) HandleTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -109,7 +109,7 @@ func (h *Handler) HandleTotpConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupCodes, err := h.totpSvc.ConfirmEnrollment(r.Context(), userID.String(), code)
+	backupCodes, err := h.totpSvc.ConfirmEnrollment(r.Context(), userID, code)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return
@@ -132,8 +132,8 @@ func (h *Handler) HandleTotpConfirm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleTotpVerify validates a challenge token and TOTP code, issuing an authenticated session on success.
-func (h *Handler) HandleTotpVerify(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPVerify validates a challenge token and TOTP code, issuing an authenticated session on success.
+func (h *Handler) HandleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -178,7 +178,7 @@ func (h *Handler) HandleTotpVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the TOTP code (VerifyCode validates user-level rate limit and code)
-	if err := h.totpSvc.VerifyCode(r.Context(), token.UserID.String(), code, ""); err != nil {
+	if err := h.totpSvc.VerifyCode(r.Context(), token.UserID, code, ""); err != nil {
 		if _, attemptErr := h.totpSvc.RecordTokenAttempt(r.Context(), tokenStr); attemptErr != nil {
 			autherr.WriteHTTP(w, attemptErr)
 			return
@@ -201,8 +201,8 @@ func (h *Handler) HandleTotpVerify(w http.ResponseWriter, r *http.Request) {
 	h.issueTotpSession(w, r, user, "totp_verified")
 }
 
-// HandleTotpBackup validates a challenge token and single-use backup code, issuing a session on success.
-func (h *Handler) HandleTotpBackup(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPBackup validates a challenge token and single-use backup code, issuing a session on success.
+func (h *Handler) HandleTOTPBackup(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -247,7 +247,7 @@ func (h *Handler) HandleTotpBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the backup code (VerifyBackupCode validates user-level rate limit and code)
-	if err := h.totpSvc.VerifyBackupCode(r.Context(), token.UserID.String(), backupCode, ""); err != nil {
+	if err := h.totpSvc.VerifyBackupCode(r.Context(), token.UserID, backupCode, ""); err != nil {
 		if _, attemptErr := h.totpSvc.RecordTokenAttempt(r.Context(), tokenStr); attemptErr != nil {
 			autherr.WriteHTTP(w, attemptErr)
 			return
@@ -270,8 +270,8 @@ func (h *Handler) HandleTotpBackup(w http.ResponseWriter, r *http.Request) {
 	h.issueTotpSession(w, r, user, "backup_code_used")
 }
 
-// HandleTotpDisable verifies credentials and disables TOTP for the authenticated user.
-func (h *Handler) HandleTotpDisable(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPDisable verifies credentials and disables TOTP for the authenticated user.
+func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -315,7 +315,7 @@ func (h *Handler) HandleTotpDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.totpSvc.DisableTOTP(r.Context(), userID.String(), password, code); err != nil {
+	if err := h.totpSvc.DisableTOTP(r.Context(), userID, password, code); err != nil {
 		autherr.WriteHTTP(w, err)
 		return
 	}
@@ -336,8 +336,8 @@ func (h *Handler) HandleTotpDisable(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleTotpStatus returns whether TOTP is enabled for the authenticated user.
-func (h *Handler) HandleTotpStatus(w http.ResponseWriter, r *http.Request) {
+// HandleTOTPStatus returns whether TOTP is enabled for the authenticated user.
+func (h *Handler) HandleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
@@ -348,7 +348,7 @@ func (h *Handler) HandleTotpStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	enabled, err := h.totpSvc.Status(r.Context(), userID.String())
+	enabled, err := h.totpSvc.Status(r.Context(), userID)
 	if err != nil {
 		autherr.WriteHTTP(w, err)
 		return

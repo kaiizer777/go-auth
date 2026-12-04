@@ -84,8 +84,8 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&db.VerificationToken{},
 			&db.PasswordResetToken{},
 			&db.OAuthAccount{},
-			&db.TotpSecret{},
-			&db.TotpUsedCode{},
+			&db.TOTPSecret{},
+			&db.TOTPUsedCode{},
 			&db.TwoFactorToken{},
 			&db.ClaimedEmail{},
 		}
@@ -100,7 +100,7 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			return err
 		}
 	}
-	if database.Migrator().HasTable(&db.TotpSecret{}) && !database.Migrator().HasColumn(&db.TotpSecret{}, "secret_kid") {
+	if database.Migrator().HasTable(&db.TOTPSecret{}) && !database.Migrator().HasColumn(&db.TOTPSecret{}, "secret_kid") {
 		if err := database.Exec(
 			"ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''",
 		).Error; err != nil {

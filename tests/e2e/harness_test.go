@@ -178,7 +178,14 @@ func setupE2EServerWithConfig(t *testing.T, mutate func(*config.Config)) (*httpt
 	if err != nil {
 		t.Fatalf("failed to connect database: %v", err)
 	}
-	app, err := goauth.NewWithStore(gormstore.New(database), cfg)
+	store, err := gormstore.New(database)
+	if err != nil {
+		if rawDB, dbErr := database.DB(); dbErr == nil {
+			_ = rawDB.Close()
+		}
+		t.Fatalf("failed to create gorm store: %v", err)
+	}
+	app, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		if rawDB, dbErr := database.DB(); dbErr == nil {
 			_ = rawDB.Close()

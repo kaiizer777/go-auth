@@ -27,6 +27,9 @@ var ErrDispatcherClosed = autherr.New(autherr.CodeInternalError, "email dispatch
 // emailDispatchSemaphoreSize bounds concurrent async dispatch goroutines.
 const emailDispatchSemaphoreSize = 128
 
+// emailDispatchPendingSize bounds queued dispatch waiters when all active slots are occupied.
+const emailDispatchPendingSize = 256
+
 // AsyncDispatcher dispatches email hooks asynchronously with panic recovery and timeout.
 type AsyncDispatcher struct {
 	baseURL           string
@@ -36,9 +39,8 @@ type AsyncDispatcher struct {
 	async             bool
 	logger            *slog.Logger
 	sem               chan struct{}
-	closeChan         chan struct{}
+	pendingSem        chan struct{}
 	shutdownDone      chan struct{}
-	beforeAcquireSem  func()
 	wg                sync.WaitGroup
 	mu                sync.RWMutex
 	closed            bool
@@ -52,7 +54,7 @@ func NewAsyncDispatcher(opts DispatcherConfig, logger *slog.Logger) *AsyncDispat
 		timeout:      10 * time.Second,
 		async:        !opts.DisableAsyncEmailDispatch,
 		sem:          make(chan struct{}, emailDispatchSemaphoreSize),
-		closeChan:    make(chan struct{}),
+		pendingSem:   make(chan struct{}, emailDispatchPendingSize),
 		shutdownDone: make(chan struct{}),
 	}
 	if logger != nil {
@@ -98,12 +100,13 @@ func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload Veri
 		return
 	}
 
+	if d.sendVerification == nil {
+		d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "verification", func(c context.Context) error {
-		if d.sendVerification == nil {
-			d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendVerification(c, payload)
 	})
 }
@@ -123,12 +126,13 @@ func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload Pas
 		return
 	}
 
+	if d.sendPasswordReset == nil {
+		d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
+		return
+	}
+
 	payload.URL = BuildResetURL(d.baseURL, payload.Token)
 	_ = d.dispatch(ctx, "password_reset", func(c context.Context) error {
-		if d.sendPasswordReset == nil {
-			d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
-			return nil
-		}
 		return d.sendPasswordReset(c, payload)
 	})
 }
@@ -138,7 +142,6 @@ func (d *AsyncDispatcher) Shutdown(ctx context.Context) error {
 	d.mu.Lock()
 	if !d.closed {
 		d.closed = true
-		close(d.closeChan)
 		go func() {
 			d.wg.Wait()
 			close(d.shutdownDone)
@@ -167,24 +170,47 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 		d.logger.Error("email dispatch cancelled before acquisition", "op", op, "err", err)
 		return err
 	}
+	d.mu.RLock()
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed {
+		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
+		return ErrDispatcherClosed
+	}
 	if d.async {
-		if d.beforeAcquireSem != nil {
-			d.beforeAcquireSem()
-		}
 		select {
 		case d.sem <- struct{}{}:
-		case <-d.closeChan:
-			d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
-			return ErrDispatcherClosed
-		case <-ctx.Done():
-			d.logger.Error("email dispatch cancelled before acquisition", "op", op, "err", ctx.Err())
-			return ctx.Err()
+			d.mu.RLock()
+			if d.closed {
+				d.mu.RUnlock()
+				<-d.sem
+				d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
+				return ErrDispatcherClosed
+			}
+			d.wg.Add(1)
+			d.mu.RUnlock()
+
+			go func() {
+				defer d.wg.Done()
+				defer func() { <-d.sem }()
+				d.runWithRecovery(ctx, op, run)
+			}()
+			return nil
+		default:
+		}
+
+		// Bound pending dispatch waiters so callers never block and memory stays capped.
+		select {
+		case d.pendingSem <- struct{}{}:
+		default:
+			d.logger.Warn("email dispatch queue overflow, dropping", "op", op, "code", string(autherr.CodeEmailDispatchFailed))
+			return nil
 		}
 
 		d.mu.RLock()
 		if d.closed {
 			d.mu.RUnlock()
-			<-d.sem
+			<-d.pendingSem
 			d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", op)
 			return ErrDispatcherClosed
 		}
@@ -193,13 +219,26 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 
 		go func() {
 			defer d.wg.Done()
-			defer func() { <-d.sem }()
-			defer func() {
-				if r := recover(); r != nil {
-					d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
+			pendingReleased := false
+			releasePending := func() {
+				if !pendingReleased {
+					<-d.pendingSem
+					pendingReleased = true
 				}
-			}()
-			d.execute(ctx, op, run)
+			}
+			defer releasePending()
+
+			waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.dispatchTimeout())
+			defer cancel()
+
+			select {
+			case d.sem <- struct{}{}:
+				releasePending()
+				defer func() { <-d.sem }()
+				d.runWithRecovery(ctx, op, run)
+			case <-waitCtx.Done():
+				d.logger.Warn("email dispatch queue saturated, giving up", "op", op, "code", string(autherr.CodeEmailDispatchTimeout))
+			}
 		}()
 		return nil
 	}
@@ -214,22 +253,28 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 	d.mu.RUnlock()
 
 	defer d.wg.Done()
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
-			}
-		}()
-		d.execute(ctx, op, run)
-	}()
+	d.runWithRecovery(ctx, op, run)
 	return nil
 }
 
-func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(context.Context) error) {
-	timeout := d.timeout
-	if timeout <= 0 {
-		timeout = 10 * time.Second
+func (d *AsyncDispatcher) dispatchTimeout() time.Duration {
+	if d.timeout <= 0 {
+		return 10 * time.Second
 	}
+	return d.timeout
+}
+
+func (d *AsyncDispatcher) runWithRecovery(ctx context.Context, op string, run func(context.Context) error) {
+	defer func() {
+		if r := recover(); r != nil {
+			d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
+		}
+	}()
+	d.execute(ctx, op, run)
+}
+
+func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(context.Context) error) {
+	timeout := d.dispatchTimeout()
 	if ctx == nil {
 		ctx = context.Background()
 	}

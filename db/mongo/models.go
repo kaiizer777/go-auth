@@ -298,8 +298,8 @@ func (d *OAuthAccountDoc) toDomain() *db.OAuthAccount {
 	}
 }
 
-// TotpSecretDoc represents an enrolled TOTP configuration document in the "totp_secrets" collection.
-type TotpSecretDoc struct {
+// TOTPSecretDoc represents an enrolled TOTP configuration document in the "totp_secrets" collection.
+type TOTPSecretDoc struct {
 	ID              string    `bson:"_id"`
 	UserID          string    `bson:"user_id"`
 	EncryptedSecret []byte    `bson:"encrypted_secret"`
@@ -309,7 +309,7 @@ type TotpSecretDoc struct {
 	UpdatedAt       time.Time `bson:"updated_at"`
 }
 
-func totpSecretDocFromDomain(t *db.TotpSecret) *TotpSecretDoc {
+func totpSecretDocFromDomain(t *db.TOTPSecret) *TOTPSecretDoc {
 	if t == nil {
 		return nil
 	}
@@ -332,7 +332,7 @@ func totpSecretDocFromDomain(t *db.TotpSecret) *TotpSecretDoc {
 	if backupCodes == nil {
 		backupCodes = []byte("[]")
 	}
-	return &TotpSecretDoc{
+	return &TOTPSecretDoc{
 		ID:              id.String(),
 		UserID:          t.UserID.String(),
 		EncryptedSecret: t.EncryptedSecret,
@@ -343,13 +343,13 @@ func totpSecretDocFromDomain(t *db.TotpSecret) *TotpSecretDoc {
 	}
 }
 
-func (d *TotpSecretDoc) toDomain() *db.TotpSecret {
+func (d *TOTPSecretDoc) toDomain() *db.TOTPSecret {
 	if d == nil {
 		return nil
 	}
 	id, _ := uuid.Parse(d.ID)
 	userID, _ := uuid.Parse(d.UserID)
-	return &db.TotpSecret{
+	return &db.TOTPSecret{
 		ID:              id,
 		UserID:          userID,
 		EncryptedSecret: d.EncryptedSecret,
@@ -360,15 +360,15 @@ func (d *TotpSecretDoc) toDomain() *db.TotpSecret {
 	}
 }
 
-// TotpUsedCodeDoc tracks consumed TOTP verification codes in the "totp_used_codes" collection.
-type TotpUsedCodeDoc struct {
+// TOTPUsedCodeDoc tracks consumed TOTP verification codes in the "totp_used_codes" collection.
+type TOTPUsedCodeDoc struct {
 	ID       string    `bson:"_id"`
 	UserID   string    `bson:"user_id"`
 	CodeHash []byte    `bson:"code_hash"`
 	UsedAt   time.Time `bson:"used_at"`
 }
 
-func totpUsedCodeDocFromDomain(c *db.TotpUsedCode) *TotpUsedCodeDoc {
+func totpUsedCodeDocFromDomain(c *db.TOTPUsedCode) *TOTPUsedCodeDoc {
 	if c == nil {
 		return nil
 	}
@@ -382,7 +382,7 @@ func totpUsedCodeDocFromDomain(c *db.TotpUsedCode) *TotpUsedCodeDoc {
 		usedAt = time.Now().UTC()
 		c.UsedAt = usedAt
 	}
-	return &TotpUsedCodeDoc{
+	return &TOTPUsedCodeDoc{
 		ID:       id.String(),
 		UserID:   c.UserID.String(),
 		CodeHash: c.CodeHash,
@@ -390,13 +390,13 @@ func totpUsedCodeDocFromDomain(c *db.TotpUsedCode) *TotpUsedCodeDoc {
 	}
 }
 
-func (d *TotpUsedCodeDoc) toDomain() *db.TotpUsedCode {
+func (d *TOTPUsedCodeDoc) toDomain() *db.TOTPUsedCode {
 	if d == nil {
 		return nil
 	}
 	id, _ := uuid.Parse(d.ID)
 	userID, _ := uuid.Parse(d.UserID)
-	return &db.TotpUsedCode{
+	return &db.TOTPUsedCode{
 		ID:       id,
 		UserID:   userID,
 		CodeHash: d.CodeHash,

@@ -10,7 +10,14 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
+
+// RewrapStore defines the storage operations required to rewrap TOTP secrets.
+type RewrapStore interface {
+	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error)
+	UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error)
+}
 
 // rewrapBatchSize is the keyset page size; one statement is issued per row.
 const rewrapBatchSize = 200
@@ -32,8 +39,8 @@ const rewrapBatchSize = 200
 // untouched. Infrastructure failures return an error; a row that no ring key can
 // open aborts the run because that row is a future lockout, and the count of rows
 // already rewritten travels with the error.
-func RewrapSecrets(ctx context.Context, store db.Store, cfg config.TOTPConfig, logger *slog.Logger) (int, error) {
-	if store == nil {
+func RewrapSecrets(ctx context.Context, store RewrapStore, cfg config.TOTPConfig, logger *slog.Logger) (int, error) {
+	if nilcheck.IsNil(store) {
 		return 0, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	crypt, err := NewCrypto(cfg)
@@ -45,7 +52,7 @@ func RewrapSecrets(ctx context.Context, store db.Store, cfg config.TOTPConfig, l
 
 // rewrapSecrets is the sweep with its batch size exposed so tests can drive
 // page boundaries.
-func rewrapSecrets(ctx context.Context, store db.Store, crypt *Crypto, batch int, logger *slog.Logger) (int, error) {
+func rewrapSecrets(ctx context.Context, store RewrapStore, crypt *Crypto, batch int, logger *slog.Logger) (int, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -63,7 +70,7 @@ func rewrapSecrets(ctx context.Context, store db.Store, crypt *Crypto, batch int
 			return rewritten, err
 		}
 
-		page, err := store.Totp().ListSecretsForRewrap(ctx, cursor, batch)
+		page, err := store.ListSecretsForRewrap(ctx, cursor, batch)
 		if err != nil {
 			return rewritten, fmt.Errorf("totp rewrap: list secrets after %s: %w", cursor, err)
 		}
@@ -95,7 +102,7 @@ func rewrapSecrets(ctx context.Context, store db.Store, crypt *Crypto, batch int
 }
 
 type secretSweeper struct {
-	store     db.Store
+	store     RewrapStore
 	crypt     *Crypto
 	activeKid string
 }
@@ -104,7 +111,7 @@ type secretSweeper struct {
 // active kid is opened to prove it is readable and then skipped; a CAS miss
 // means a concurrent writer (an enrolment recreating the pending row) owns it
 // now, so it is skipped rather than retried.
-func (s *secretSweeper) rewrap(ctx context.Context, row db.TotpSecretRewrap) (bool, error) {
+func (s *secretSweeper) rewrap(ctx context.Context, row db.TOTPSecretRewrap) (bool, error) {
 	// Open before consulting the kid: the kid is an unauthenticated claim, so a
 	// corrupt blob that merely names the active kid must abort as unopenable
 	// instead of being skipped as already migrated.
@@ -123,7 +130,7 @@ func (s *secretSweeper) rewrap(ctx context.Context, row db.TotpSecretRewrap) (bo
 		return false, fmt.Errorf("seal secret %s: %w", row.ID, sealErr)
 	}
 
-	wrote, err := s.store.Totp().UpdateSecretForRewrap(ctx, row.ID, row.EncryptedSecret, sealed, s.activeKid)
+	wrote, err := s.store.UpdateSecretForRewrap(ctx, row.ID, row.EncryptedSecret, sealed, s.activeKid)
 	if err != nil {
 		return false, fmt.Errorf("update secret %s: %w", row.ID, err)
 	}

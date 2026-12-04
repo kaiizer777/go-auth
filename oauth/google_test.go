@@ -159,7 +159,7 @@ func TestGoogleErrors(t *testing.T) {
 		defer srv.Close()
 		p := NewGoogleProvider(googleTestConfig())
 		p.userInfoURL = srv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 
@@ -172,14 +172,14 @@ func TestGoogleErrors(t *testing.T) {
 		defer srv.Close()
 		p := NewGoogleProvider(googleTestConfig())
 		p.userInfoURL = srv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 
 	t.Run("empty access token rejected", func(t *testing.T) {
 		t.Parallel()
 		p := NewGoogleProvider(googleTestConfig())
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{})
 		requireProviderError(t, err)
 	})
 
@@ -192,7 +192,7 @@ func TestGoogleErrors(t *testing.T) {
 		defer srv.Close()
 		p := NewGoogleProvider(googleTestConfig())
 		p.userInfoURL = srv.URL
-		info, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		info, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		if err != nil {
 			t.Fatalf("FetchUserInfo = %v", err)
 		}
