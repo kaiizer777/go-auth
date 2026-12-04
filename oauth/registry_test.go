@@ -219,4 +219,19 @@ func TestProviderRegistry(t *testing.T) {
 			t.Fatalf("expected ErrOAuthProviderNotFound for unregistered x, got %v", err)
 		}
 	})
+
+	t.Run("zero-value ProviderRegistry initializes map on Register", func(t *testing.T) {
+		var reg ProviderRegistry
+		p := &dummyProvider{id: "custom"}
+		if err := reg.Register(p); err != nil {
+			t.Fatalf("Register on zero-value ProviderRegistry: %v", err)
+		}
+		got, err := reg.Get("custom")
+		if err != nil || got != p {
+			t.Fatalf("Get(custom) = (%v, %v); want (%v, nil)", got, err, p)
+		}
+		if list := reg.List(); len(list) != 1 || list[0] != "custom" {
+			t.Fatalf("List() = %v; want [custom]", list)
+		}
+	})
 }

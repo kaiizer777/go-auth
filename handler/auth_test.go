@@ -2210,3 +2210,49 @@ func TestAuthHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 		authH.Close()
 	})
 }
+
+func TestAuthHandler_NilServiceFailsClosed(t *testing.T) {
+	var typedNil *mockAuthService
+	cases := []struct {
+		name string
+		h    *AuthHandler
+	}{
+		{name: "untyped nil", h: NewAuthHandler(nil)},
+		{name: "typed nil", h: NewAuthHandler(typedNil)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer tc.h.Close()
+			endpoints := []struct {
+				name string
+				fn   func(http.ResponseWriter, *http.Request)
+			}{
+				{name: "Signup", fn: tc.h.Signup},
+				{name: "Login", fn: tc.h.Login},
+				{name: "VerifyEmail", fn: tc.h.VerifyEmail},
+				{name: "RequestPasswordReset", fn: tc.h.RequestPasswordReset},
+				{name: "ResetPassword", fn: tc.h.ResetPassword},
+			}
+
+			for _, ep := range endpoints {
+				t.Run(ep.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+					req.Header.Set("Content-Type", "application/json")
+					rec := httptest.NewRecorder()
+					ep.fn(rec, req)
+					if rec.Code != http.StatusInternalServerError {
+						t.Fatalf("%s status = %d; want 500", ep.name, rec.Code)
+					}
+					var body map[string]any
+					if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+						t.Fatalf("decode error JSON: %v", err)
+					}
+					if body["code"] != string(autherr.CodeInternalError) {
+						t.Fatalf("%s error code = %v; want %s", ep.name, body["code"], autherr.CodeInternalError)
+					}
+				})
+			}
+		})
+	}
+}

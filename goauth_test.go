@@ -30,7 +30,7 @@ type closeTrackingStore struct {
 
 var _ db.Store = (*closeTrackingStore)(nil)
 
-func (s *closeTrackingStore) Users() db.UserStore     { return s.inner.Users() }
+func (s *closeTrackingStore) Users() db.UserStore       { return s.inner.Users() }
 func (s *closeTrackingStore) Sessions() db.SessionStore { return s.inner.Sessions() }
 func (s *closeTrackingStore) VerificationTokens() db.VerificationTokenStore {
 	return s.inner.VerificationTokens()
@@ -685,6 +685,9 @@ func TestAuth_NilReceiverSafety(t *testing.T) {
 	}
 	rec2 := httptest.NewRecorder()
 	a.CSRF(next).ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/submit", nil))
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("nil Auth CSRF should return 403 Forbidden, got %d", rec2.Code)
+	}
 
 	_, oauthErr := a.OAuthService().InitiateFlow(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), "google")
 	assertInvalidConfigErr(t, oauthErr)
@@ -747,6 +750,7 @@ func (p *customOAuthProvider) FetchUserInfo(ctx context.Context, tokens *oauth.O
 
 func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
 	t.Run("custom provider fails closed without TokenKEK", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
 		cfg := config.DefaultConfig()
 		cfg.BaseURL = "https://auth.example.com"
 		cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
@@ -754,6 +758,18 @@ func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
 		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
 		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
 			t.Fatalf("err = %v; want ErrOAuthTokenKEKMissing", err)
+		}
+	})
+
+	t.Run("custom provider fails closed without StateSecret", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.TokenKEK = testTokenKEK
+
+		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if !errors.Is(err, autherr.ErrOAuthStateSecretRequired) {
+			t.Fatalf("err = %v; want ErrOAuthStateSecretRequired", err)
 		}
 	})
 

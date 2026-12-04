@@ -681,3 +681,72 @@ func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 		ch.Close()
 	})
 }
+
+func TestNewHandler_TypedNilDependenciesAndStorelessTOTP(t *testing.T) {
+	t.Run("typed-nil WithPinger falls back to WithStore", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 0
+		cfg.RateLimitCleanupTick = 0
+		var nilPinger *pingStore
+
+		h, err := New(cfg, nil, WithPinger(nilPinger), WithStore(memstore.New()))
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
+		}
+		defer h.(*closeableHandler).Close()
+
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /health status = %d; want 200", rec.Code)
+		}
+	})
+
+	t.Run("typed-nil WithTOTPService does not mount TOTP routes", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 0
+		cfg.RateLimitCleanupTick = 0
+		var nilTOTP *mockTotpService
+
+		h, err := New(cfg, nil, WithTOTPService(nilTOTP))
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
+		}
+		ch := h.(*closeableHandler)
+		defer ch.Close()
+
+		if ch.h.totpSvc != nil {
+			t.Fatalf("expected nil totpSvc, got %v", ch.h.totpSvc)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("POST /auth/totp/verify status = %d; want 404", rec.Code)
+		}
+	})
+
+	t.Run("storeless WithTOTPService creates totpLimiter", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitOAuthIPMax = 0
+		cfg.TOTP.MaxAttemptsPerWindow = 5
+		cfg.TOTP.AttemptWindow = time.Minute
+		cfg.RateLimitCleanupTick = 0
+
+		h, err := New(cfg, nil, WithTOTPService(&mockTotpService{}))
+		if err != nil {
+			t.Fatalf("handler.New: %v", err)
+		}
+		ch := h.(*closeableHandler)
+		defer ch.Close()
+
+		if ch.h.totpLimiter == nil {
+			t.Fatal("expected non-nil totpLimiter for storeless WithTOTPService")
+		}
+		if len(ch.h.ownedLimiters) != 1 {
+			t.Fatalf("ownedLimiters = %d; want 1", len(ch.h.ownedLimiters))
+		}
+	})
+}
