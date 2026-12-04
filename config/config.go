@@ -545,10 +545,10 @@ func (c *Config) clone() *Config {
 // validate is the mutating body of Validate: it defaults and normalizes c in
 // place and reports the first failing check.
 func (c *Config) validate(requireDB bool) error {
+	if c.DatabaseType == "" {
+		c.DatabaseType = DatabaseTypePostgres
+	}
 	if requireDB {
-		if c.DatabaseType == "" {
-			c.DatabaseType = DatabaseTypePostgres
-		}
 		switch c.DatabaseType {
 		case DatabaseTypePostgres:
 			if c.DatabaseURL == "" {

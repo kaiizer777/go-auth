@@ -2269,4 +2269,34 @@ func TestConfig_ValidateForExternalStore(t *testing.T) {
 	if err := bad.ValidateForExternalStore(); !errors.Is(err, autherr.ErrBaseURLRequired) {
 		t.Fatalf("ValidateForExternalStore() with empty BaseURL = %v; want ErrBaseURLRequired", err)
 	}
+
+	t.Run("zero-value config normalizes DatabaseType", func(t *testing.T) {
+		zero := Config{BaseURL: "https://auth.example.com"}
+		if err := zero.ValidateForExternalStore(); err != nil {
+			t.Fatalf("ValidateForExternalStore() err = %v; want nil", err)
+		}
+		if zero.DatabaseType != DatabaseTypePostgres {
+			t.Fatalf("DatabaseType = %q; want %q", zero.DatabaseType, DatabaseTypePostgres)
+		}
+	})
+
+	t.Run("preserves explicit custom DatabaseType", func(t *testing.T) {
+		custom := Config{BaseURL: "https://auth.example.com", DatabaseType: "custom"}
+		if err := custom.ValidateForExternalStore(); err != nil {
+			t.Fatalf("ValidateForExternalStore() err = %v; want nil", err)
+		}
+		if custom.DatabaseType != "custom" {
+			t.Fatalf("DatabaseType = %q; want %q", custom.DatabaseType, "custom")
+		}
+	})
+
+	t.Run("failed validation does not mutate caller config", func(t *testing.T) {
+		invalid := Config{}
+		if err := invalid.ValidateForExternalStore(); !errors.Is(err, autherr.ErrBaseURLRequired) {
+			t.Fatalf("ValidateForExternalStore() err = %v; want ErrBaseURLRequired", err)
+		}
+		if invalid.DatabaseType != "" {
+			t.Fatalf("DatabaseType = %q; want empty on failed validation", invalid.DatabaseType)
+		}
+	})
 }
