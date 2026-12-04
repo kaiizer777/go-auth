@@ -19,12 +19,19 @@ import (
 
 // Service defines session management operations.
 type Service interface {
+	// CreateSession creates a new session and returns the record and raw session token.
 	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ip, userAgent string) (*Session, string, error)
+	// GetSession validates a raw session token and returns the active session.
 	GetSession(ctx context.Context, rawID string) (*Session, error)
+	// InvalidateSession revokes the session identified by rawID.
 	InvalidateSession(ctx context.Context, rawID string) error
+	// InvalidateAllUserSessions revokes all sessions belonging to userID.
 	InvalidateAllUserSessions(ctx context.Context, userID uuid.UUID) error
+	// RotateSession replaces an active session with a new token and returns the updated record and raw token.
 	RotateSession(ctx context.Context, oldRawID string, ip, userAgent string) (*Session, string, error)
+	// ListSessions returns all active sessions for userID.
 	ListSessions(ctx context.Context, userID uuid.UUID) ([]*Session, error)
+	// PurgeExpired deletes expired and idle sessions and returns the removed count.
 	PurgeExpired(ctx context.Context) (int64, error)
 }
 
@@ -46,7 +53,7 @@ func isNilStore(store db.Store) bool {
 	}
 }
 
-// NewServiceWithStore constructs a concrete session Service backed by a db.Store.
+// NewServiceWithStore constructs a session Service backed by a db.Store.
 func NewServiceWithStore(store db.Store, cfg *config.Config) (Service, error) {
 	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)

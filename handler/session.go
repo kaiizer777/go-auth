@@ -20,7 +20,7 @@ type SessionHandler struct {
 	cfg        *config.Config
 }
 
-// NewSessionHandlerWithStore constructs a concrete SessionHandler.
+// NewSessionHandlerWithStore constructs a SessionHandler backed by sessionSvc.
 func NewSessionHandlerWithStore(sessionSvc session.Service, cfg *config.Config) *SessionHandler {
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()

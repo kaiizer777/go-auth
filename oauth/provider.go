@@ -175,7 +175,7 @@ func IsSupportedProvider(id string) bool {
 	return slices.Contains(supportedProviderIDs[:], id)
 }
 
-// NewProvider instantiates a concrete OAuth provider for the given provider slug.
+// NewProvider instantiates an OAuth Provider for the given provider slug.
 // Supports all 7 canonical providers ("google", "github", "apple", "microsoft", "facebook", "discord", "x").
 // The optional OAuth config carries the typed Microsoft/Facebook overrides
 // (tenant, trusted tenants, JWKS TTL, graph version) that ProviderConfig cannot

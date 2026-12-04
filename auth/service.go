@@ -19,17 +19,25 @@ import (
 
 // Service defines the business operations for core user authentication.
 type Service interface {
+	// Signup registers a new user account and returns the created user and raw verification token.
 	Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error)
+	// Login authenticates a user by email and password.
 	Login(ctx context.Context, req db.LoginRequest) (*db.User, error)
+	// Logout invalidates the session identified by the raw session token.
 	Logout(ctx context.Context, sessionID string) error
+	// VerifyEmail consumes a verification token and marks the user's email verified.
 	VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error)
+	// RequestPasswordReset issues a password reset token for the requested email.
 	RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error)
+	// ResetPassword consumes a reset token, updates the password hash, and revokes active sessions.
 	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error)
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
 type EmailDispatcher interface {
+	// DispatchVerification sends an email verification message asynchronously or synchronously.
 	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload)
+	// DispatchPasswordReset sends a password reset message asynchronously or synchronously.
 	DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload)
 }
 

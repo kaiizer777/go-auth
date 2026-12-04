@@ -22,7 +22,9 @@ import (
 
 // AuthSessionService defines the session operations required by AuthHandler.
 type AuthSessionService interface {
+	// CreateSession creates a new session and returns the model and raw session token.
 	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ipAddress, userAgent string) (*session.Session, string, error)
+	// InvalidateSession revokes the session identified by the raw session token.
 	InvalidateSession(ctx context.Context, sessionID string) error
 }
 

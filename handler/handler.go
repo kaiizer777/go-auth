@@ -22,17 +22,21 @@ import (
 
 // Pinger checks backend storage availability for the /health endpoint.
 type Pinger interface {
+	// Ping checks backend connectivity and returns an error if unavailable.
 	Ping(ctx context.Context) error
 }
 
 // OAuthService handles OAuth flow initiation and callback completion.
 type OAuthService interface {
+	// InitiateFlow starts an OAuth authorization flow and returns the provider redirect URL.
 	InitiateFlow(w http.ResponseWriter, r *http.Request, providerID string) (string, error)
+	// HandleCallback completes an OAuth callback and returns the created session, raw token, and redirect target.
 	HandleCallback(ctx context.Context, w http.ResponseWriter, r *http.Request, providerID, code, state string, sessionType db.SessionType) (*session.Session, string, string, error)
 }
 
 // OAuthRegistry resolves configured OAuth providers by slug.
 type OAuthRegistry interface {
+	// Get returns the configured provider for providerID.
 	Get(providerID string) (oauth.Provider, error)
 }
 

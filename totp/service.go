@@ -33,21 +33,33 @@ type EnrollmentResponse struct {
 // Limiter represents the rate limiter contract consumed by Service.
 // *ratelimit.Limiter implements this interface.
 type Limiter interface {
+	// Allow reports whether a request for key is within the rate limit.
 	Allow(key string) bool
+	// Reset clears the rate-limit state for key.
 	Reset(key string)
 }
 
 // Service defines the core business logic operations for TOTP two-factor authentication.
 type Service interface {
+	// Enroll generates a pending TOTP secret, otpauth URI, and QR code for userID.
 	Enroll(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error)
+	// ConfirmEnrollment verifies the setup code, enables TOTP, and returns plaintext backup codes.
 	ConfirmEnrollment(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
+	// CreateChallengeToken issues a short-lived two-factor challenge token for userID.
 	CreateChallengeToken(ctx context.Context, userID uuid.UUID) (string, error)
+	// ValidateChallengeToken checks a raw challenge token without consuming it.
 	ValidateChallengeToken(ctx context.Context, rawToken string) (*db.TwoFactorToken, error)
+	// RecordTokenAttempt increments the failed attempt counter for a challenge token.
 	RecordTokenAttempt(ctx context.Context, rawToken string) (int, error)
+	// VerifyCode validates a 6-digit TOTP code for userID with replay and rate-limit enforcement.
 	VerifyCode(ctx context.Context, userID uuid.UUID, code, clientIP string) error
+	// VerifyBackupCode validates and consumes a single-use backup code for userID.
 	VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error
+	// ConsumeChallengeToken validates and atomically consumes a challenge token, returning the user.
 	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error)
+	// DisableTOTP verifies the user's password and TOTP code before removing TOTP enrollment.
 	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
+	// Status reports whether TOTP is enabled for userID.
 	Status(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
@@ -72,7 +84,7 @@ func isNilStore(store any) bool {
 	}
 }
 
-// NewServiceWithStore constructs a concrete Service instance backed by db.Store.
+// NewServiceWithStore constructs a Service instance backed by db.Store.
 func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
 	if isNilStore(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
