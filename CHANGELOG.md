@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and all `*gorm.DB`-accepting service/handler constructors (`auth.New`,
   `session.NewService`, `oauth.NewService`, `totp.NewService`,
   `totp.NewTotpService`, and the `*gorm.DB` parameter on `handler.New`), and
-  updated `handler.NewSessionHandler` from `*gorm.DB` to
+  updated `handler.NewSessionHandler` from `(session.Service, db.Store, *config.Config)` to
   `(session.Service, *config.Config)`. Callers now construct a `db.Store` via
   `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect`, or
   `mongo.Connect` + `mongostore.New`) and pass it to `goauth.NewWithStore` or the
