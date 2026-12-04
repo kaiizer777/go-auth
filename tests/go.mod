@@ -7,7 +7,7 @@ require (
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/kaiizer777/go-auth v0.2.0
+	github.com/kaiizer777/go-auth v0.3.0
 	github.com/kaiizer777/go-auth/db/gorm v0.0.0
 	github.com/kaiizer777/go-auth/db/mongo v0.0.0
 	github.com/pquerna/otp v1.5.0
