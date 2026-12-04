@@ -773,6 +773,19 @@ func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
 		}
 	})
 
+	t.Run("custom provider fails closed with short StateSecret", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.StateSecret = "0123456789012345678901234567890" // 31 bytes (< 32)
+		cfg.OAuth.TokenKEK = testTokenKEK
+
+		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if !errors.Is(err, autherr.ErrOAuthStateSecretTooShort) {
+			t.Fatalf("err = %v; want ErrOAuthStateSecretTooShort", err)
+		}
+	})
+
 	t.Run("custom store without DatabaseURL and custom OAuth provider succeeds", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.BaseURL = "https://auth.example.com"
