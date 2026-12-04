@@ -71,7 +71,7 @@ type Option func(*Handler)
 func WithStore(store db.Store) Option {
 	return func(h *Handler) {
 		h.store = store
-		if h.pinger == nil && !isNilInterface(store) {
+		if isNilInterface(h.pinger) && !isNilInterface(store) {
 			h.pinger = store
 		}
 	}
@@ -173,6 +173,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	if isNilInterface(h.oauthRegistry) {
 		h.oauthRegistry = nil
 	}
+	if isNilInterface(h.totpSvc) {
+		h.totpSvc = nil
+	}
 
 	cleanupTick := rateLimitCleanupTick(&h.cfg)
 
@@ -199,7 +202,7 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	}
 
 	totpConfigured := (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil
-	if h.totpLimiter == nil && totpConfigured && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
+	if h.totpLimiter == nil && (h.totpSvc != nil || totpConfigured) && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
 		window := h.cfg.TOTP.AttemptWindow
 		if window <= 0 {
 			window = 5 * time.Minute

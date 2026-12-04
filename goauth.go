@@ -146,6 +146,9 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
+	if hasCustomOAuth && cfg.OAuth.StateSecret == "" {
+		return nil, autherr.Wrap(autherr.ErrOAuthStateSecretRequired, autherr.CodeInvalidConfig, "goauth: invalid configuration")
+	}
 	if err := requireProviderTokenKEK(&cfg, hasCustomOAuth); err != nil {
 		return nil, err
 	}

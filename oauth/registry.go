@@ -47,6 +47,9 @@ func (r *ProviderRegistry) Register(p Provider) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.providers == nil {
+		r.providers = make(map[string]Provider)
+	}
 	if _, exists := r.providers[id]; exists {
 		return autherr.New(autherr.CodeInvalidConfig, fmt.Sprintf("oauth provider %q already registered", id), nil)
 	}

@@ -161,6 +161,10 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 // Signup handles user registration.
 func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.SignupRequest](w, r)
 	if !ok {
 		return
@@ -218,6 +222,10 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 
 // Login handles user authentication and credential verification.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.LoginRequest](w, r)
 	if !ok {
 		return
@@ -395,6 +403,10 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 // VerifyEmail verifies a user's email with a single-use token.
 func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.VerifyEmailRequest](w, r)
 	if !ok {
 		return
@@ -427,6 +439,10 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 // RequestPasswordReset initiates a password reset flow.
 func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.PasswordResetRequest](w, r)
 	if !ok {
 		return
@@ -474,6 +490,10 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 
 // ResetPassword completes a password reset using a single-use token.
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.PasswordResetConfirmRequest](w, r)
 	if !ok {
 		return
