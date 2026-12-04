@@ -309,7 +309,7 @@ type TotpSecretDoc struct {
 	UpdatedAt       time.Time `bson:"updated_at"`
 }
 
-func totpSecretDocFromDomain(t *db.TotpSecret) *TotpSecretDoc {
+func totpSecretDocFromDomain(t *db.TOTPSecret) *TotpSecretDoc {
 	if t == nil {
 		return nil
 	}
@@ -343,13 +343,13 @@ func totpSecretDocFromDomain(t *db.TotpSecret) *TotpSecretDoc {
 	}
 }
 
-func (d *TotpSecretDoc) toDomain() *db.TotpSecret {
+func (d *TotpSecretDoc) toDomain() *db.TOTPSecret {
 	if d == nil {
 		return nil
 	}
 	id, _ := uuid.Parse(d.ID)
 	userID, _ := uuid.Parse(d.UserID)
-	return &db.TotpSecret{
+	return &db.TOTPSecret{
 		ID:              id,
 		UserID:          userID,
 		EncryptedSecret: d.EncryptedSecret,
@@ -368,7 +368,7 @@ type TotpUsedCodeDoc struct {
 	UsedAt   time.Time `bson:"used_at"`
 }
 
-func totpUsedCodeDocFromDomain(c *db.TotpUsedCode) *TotpUsedCodeDoc {
+func totpUsedCodeDocFromDomain(c *db.TOTPUsedCode) *TotpUsedCodeDoc {
 	if c == nil {
 		return nil
 	}
@@ -390,13 +390,13 @@ func totpUsedCodeDocFromDomain(c *db.TotpUsedCode) *TotpUsedCodeDoc {
 	}
 }
 
-func (d *TotpUsedCodeDoc) toDomain() *db.TotpUsedCode {
+func (d *TotpUsedCodeDoc) toDomain() *db.TOTPUsedCode {
 	if d == nil {
 		return nil
 	}
 	id, _ := uuid.Parse(d.ID)
 	userID, _ := uuid.Parse(d.UserID)
-	return &db.TotpUsedCode{
+	return &db.TOTPUsedCode{
 		ID:       id,
 		UserID:   userID,
 		CodeHash: d.CodeHash,

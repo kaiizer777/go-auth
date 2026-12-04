@@ -60,7 +60,7 @@ func (s *bumpBeforeDeleteStore) Sessions() db.SessionStore                      
 func (s *bumpBeforeDeleteStore) VerificationTokens() db.VerificationTokenStore    { return s.base.VerificationTokens() }
 func (s *bumpBeforeDeleteStore) PasswordResetTokens() db.PasswordResetTokenStore  { return s.base.PasswordResetTokens() }
 func (s *bumpBeforeDeleteStore) OAuthAccounts() db.OAuthAccountStore              { return s.base.OAuthAccounts() }
-func (s *bumpBeforeDeleteStore) Totp() db.TotpStore                                { return s.base.Totp() }
+func (s *bumpBeforeDeleteStore) TOTP() db.TOTPStore                                { return s.base.TOTP() }
 func (s *bumpBeforeDeleteStore) ClaimedEmails() db.ClaimedEmailStore              { return s.base.ClaimedEmails() }
 func (s *bumpBeforeDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.base.Transaction(ctx, fn)
@@ -1414,7 +1414,7 @@ func (s *noopDeleteStore) Sessions() db.SessionStore                       { ret
 func (s *noopDeleteStore) VerificationTokens() db.VerificationTokenStore   { return s.base.VerificationTokens() }
 func (s *noopDeleteStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.base.PasswordResetTokens() }
 func (s *noopDeleteStore) OAuthAccounts() db.OAuthAccountStore             { return s.base.OAuthAccounts() }
-func (s *noopDeleteStore) Totp() db.TotpStore                              { return s.base.Totp() }
+func (s *noopDeleteStore) TOTP() db.TOTPStore                              { return s.base.TOTP() }
 func (s *noopDeleteStore) ClaimedEmails() db.ClaimedEmailStore             { return s.base.ClaimedEmails() }
 func (s *noopDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.base.Transaction(ctx, fn)

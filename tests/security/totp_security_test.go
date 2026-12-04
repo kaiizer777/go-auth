@@ -219,7 +219,7 @@ func fetchTotpCSRFPair(t *testing.T, h http.Handler) (*http.Cookie, string) {
 
 func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID uuid.UUID) (string, []string) {
 	t.Helper()
-	enrollRes, err := app.TotpService().Enroll(context.Background(), userID)
+	enrollRes, err := app.TOTPService().Enroll(context.Background(), userID)
 	if err != nil {
 		t.Fatalf("totp enroll: %v", err)
 	}
@@ -228,7 +228,7 @@ func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID uuid.UUID) (str
 	if err != nil {
 		t.Fatalf("generate code: %v", err)
 	}
-	backupCodes, err := app.TotpService().ConfirmEnrollment(context.Background(), userID, setupCode)
+	backupCodes, err := app.TOTPService().ConfirmEnrollment(context.Background(), userID, setupCode)
 	if err != nil {
 		t.Fatalf("confirm enrollment: %v", err)
 	}
@@ -641,7 +641,7 @@ func TestBackupCodeSingleUse(t *testing.T) {
 	}
 
 	// Verify backup code array decrements to 9
-	var secret db.TotpSecret
+	var secret db.TOTPSecret
 	if err := dbConn.Where("user_id = ?", user.ID).First(&secret).Error; err != nil {
 		t.Fatalf("fetch secret: %v", err)
 	}
@@ -807,7 +807,7 @@ func TestUnenrolledUserVerify(t *testing.T) {
 	}
 
 	// Calling verify directly on service for unenrolled user returns ErrTOTPNotEnrolled
-	err := app.TotpService().VerifyCode(context.Background(), user.ID, "123456", "")
+	err := app.TOTPService().VerifyCode(context.Background(), user.ID, "123456", "")
 	if err == nil || (!errors.Is(err, autherr.ErrTOTPNotEnrolled) && !strings.Contains(err.Error(), "no active totp enrollment")) {
 		t.Fatalf("expected ErrTOTPNotEnrolled, got %v", err)
 	}

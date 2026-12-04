@@ -271,10 +271,10 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handlerOpts = append(handlerOpts, oauthOpt)
 	}
 	if totpSvc != nil {
-		handlerOpts = append(handlerOpts, handler.WithTotpService(totpSvc))
+		handlerOpts = append(handlerOpts, handler.WithTOTPService(totpSvc))
 	}
 	if totpLimiter != nil {
-		handlerOpts = append(handlerOpts, handler.WithTotpLimiter(totpLimiter))
+		handlerOpts = append(handlerOpts, handler.WithTOTPLimiter(totpLimiter))
 	}
 	h, err := handler.New(cfg, authSvc, handlerOpts...)
 	if err != nil {
@@ -421,9 +421,9 @@ func (a *Auth) OAuthService() oauth.Service {
 	return a.oauth
 }
 
-// TotpService returns the configured TOTP two-factor authentication service,
+// TOTPService returns the configured TOTP two-factor authentication service,
 // or an unconfigured implementation that fails closed with a typed autherr error.
-func (a *Auth) TotpService() totp.Service {
+func (a *Auth) TOTPService() totp.Service {
 	if a == nil || isNilInterface(a.totp) {
 		return unconfiguredTOTPService{}
 	}

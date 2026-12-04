@@ -44,8 +44,8 @@ type AuthHandler struct {
 // AuthOption configures optional dependencies for AuthHandler.
 type AuthOption func(*AuthHandler)
 
-// WithAuthTotpService configures the TOTP service for AuthHandler.
-func WithAuthTotpService(svc totp.Service) AuthOption {
+// WithAuthTOTPService configures the TOTP service for AuthHandler.
+func WithAuthTOTPService(svc totp.Service) AuthOption {
 	return func(h *AuthHandler) {
 		h.totpSvc = svc
 	}

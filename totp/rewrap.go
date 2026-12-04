@@ -14,7 +14,7 @@ import (
 
 // RewrapStore defines the storage operations required to rewrap TOTP secrets.
 type RewrapStore interface {
-	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error)
+	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error)
 	UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error)
 }
 
@@ -110,7 +110,7 @@ type secretSweeper struct {
 // active kid is opened to prove it is readable and then skipped; a CAS miss
 // means a concurrent writer (an enrolment recreating the pending row) owns it
 // now, so it is skipped rather than retried.
-func (s *secretSweeper) rewrap(ctx context.Context, row db.TotpSecretRewrap) (bool, error) {
+func (s *secretSweeper) rewrap(ctx context.Context, row db.TOTPSecretRewrap) (bool, error) {
 	// Open before consulting the kid: the kid is an unauthenticated claim, so a
 	// corrupt blob that merely names the active kid must abort as unopenable
 	// instead of being skipped as already migrated.

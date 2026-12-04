@@ -1252,7 +1252,7 @@ func (f *failingGetByIDStore) Sessions() db.SessionStore                       {
 func (f *failingGetByIDStore) VerificationTokens() db.VerificationTokenStore   { return f.Store.VerificationTokens() }
 func (f *failingGetByIDStore) PasswordResetTokens() db.PasswordResetTokenStore { return f.Store.PasswordResetTokens() }
 func (f *failingGetByIDStore) OAuthAccounts() db.OAuthAccountStore             { return f.Store.OAuthAccounts() }
-func (f *failingGetByIDStore) Totp() db.TotpStore                              { return f.Store.Totp() }
+func (f *failingGetByIDStore) TOTP() db.TOTPStore                              { return f.Store.TOTP() }
 func (f *failingGetByIDStore) ClaimedEmails() db.ClaimedEmailStore             { return f.Store.ClaimedEmails() }
 func (f *failingGetByIDStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return f.Store.Transaction(ctx, fn)
@@ -1353,7 +1353,7 @@ func (s *gatedStore) PasswordResetTokens() db.PasswordResetTokenStore { return s
 func (s *gatedStore) OAuthAccounts() db.OAuthAccountStore {
 	return &gatedMissLinkStore{OAuthAccountStore: s.Store.OAuthAccounts(), gate: s.gate}
 }
-func (s *gatedStore) Totp() db.TotpStore                  { return s.Store.Totp() }
+func (s *gatedStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *gatedStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *gatedStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
@@ -1532,7 +1532,7 @@ func (s *hidesEmailStore) Sessions() db.SessionStore                       { ret
 func (s *hidesEmailStore) VerificationTokens() db.VerificationTokenStore   { return s.Store.VerificationTokens() }
 func (s *hidesEmailStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.Store.PasswordResetTokens() }
 func (s *hidesEmailStore) OAuthAccounts() db.OAuthAccountStore             { return s.Store.OAuthAccounts() }
-func (s *hidesEmailStore) Totp() db.TotpStore                              { return s.Store.Totp() }
+func (s *hidesEmailStore) TOTP() db.TOTPStore                              { return s.Store.TOTP() }
 func (s *hidesEmailStore) ClaimedEmails() db.ClaimedEmailStore             { return s.Store.ClaimedEmails() }
 func (s *hidesEmailStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
@@ -1744,7 +1744,7 @@ func (s *lockOrderStore) PasswordResetTokens() db.PasswordResetTokenStore { retu
 func (s *lockOrderStore) OAuthAccounts() db.OAuthAccountStore {
 	return &lockOrderLinkStore{OAuthAccountStore: s.Store.OAuthAccounts(), calls: s.calls}
 }
-func (s *lockOrderStore) Totp() db.TotpStore                  { return s.Store.Totp() }
+func (s *lockOrderStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *lockOrderStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *lockOrderStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
@@ -1907,7 +1907,7 @@ func (s *createRejectsUserStore) Sessions() db.SessionStore                     
 func (s *createRejectsUserStore) VerificationTokens() db.VerificationTokenStore   { return s.Store.VerificationTokens() }
 func (s *createRejectsUserStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.Store.PasswordResetTokens() }
 func (s *createRejectsUserStore) OAuthAccounts() db.OAuthAccountStore             { return s.Store.OAuthAccounts() }
-func (s *createRejectsUserStore) Totp() db.TotpStore                              { return s.Store.Totp() }
+func (s *createRejectsUserStore) TOTP() db.TOTPStore                              { return s.Store.TOTP() }
 func (s *createRejectsUserStore) ClaimedEmails() db.ClaimedEmailStore             { return s.Store.ClaimedEmails() }
 func (s *createRejectsUserStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
@@ -2312,7 +2312,7 @@ func (s *staleOwnerStore) Sessions() db.SessionStore                       { ret
 func (s *staleOwnerStore) VerificationTokens() db.VerificationTokenStore   { return s.Store.VerificationTokens() }
 func (s *staleOwnerStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.Store.PasswordResetTokens() }
 func (s *staleOwnerStore) OAuthAccounts() db.OAuthAccountStore             { return s.Store.OAuthAccounts() }
-func (s *staleOwnerStore) Totp() db.TotpStore                              { return s.Store.Totp() }
+func (s *staleOwnerStore) TOTP() db.TOTPStore                              { return s.Store.TOTP() }
 func (s *staleOwnerStore) ClaimedEmails() db.ClaimedEmailStore             { return s.Store.ClaimedEmails() }
 func (s *staleOwnerStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
@@ -2784,7 +2784,7 @@ func (r *retryProxyStore) Sessions() db.SessionStore                       { ret
 func (r *retryProxyStore) VerificationTokens() db.VerificationTokenStore   { return r.Store.VerificationTokens() }
 func (r *retryProxyStore) PasswordResetTokens() db.PasswordResetTokenStore { return r.Store.PasswordResetTokens() }
 func (r *retryProxyStore) OAuthAccounts() db.OAuthAccountStore             { return r.Store.OAuthAccounts() }
-func (r *retryProxyStore) Totp() db.TotpStore                              { return r.Store.Totp() }
+func (r *retryProxyStore) TOTP() db.TOTPStore                              { return r.Store.TOTP() }
 func (r *retryProxyStore) ClaimedEmails() db.ClaimedEmailStore             { return r.Store.ClaimedEmails() }
 func (r *retryProxyStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	var err error
@@ -2824,7 +2824,7 @@ func (w *wrappedTxStore) OAuthAccounts() db.OAuthAccountStore {
 	}
 	return w.Store.OAuthAccounts()
 }
-func (w *wrappedTxStore) Totp() db.TotpStore                  { return w.Store.Totp() }
+func (w *wrappedTxStore) TOTP() db.TOTPStore                  { return w.Store.TOTP() }
 func (w *wrappedTxStore) ClaimedEmails() db.ClaimedEmailStore { return w.Store.ClaimedEmails() }
 func (w *wrappedTxStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return w.Store.Transaction(ctx, fn)
@@ -3715,7 +3715,7 @@ func (w *faultyStoreWrapper) Sessions() db.SessionStore                       { 
 func (w *faultyStoreWrapper) VerificationTokens() db.VerificationTokenStore   { return w.Store.VerificationTokens() }
 func (w *faultyStoreWrapper) PasswordResetTokens() db.PasswordResetTokenStore { return w.Store.PasswordResetTokens() }
 func (w *faultyStoreWrapper) OAuthAccounts() db.OAuthAccountStore             { return w.accounts }
-func (w *faultyStoreWrapper) Totp() db.TotpStore                              { return w.Store.Totp() }
+func (w *faultyStoreWrapper) TOTP() db.TOTPStore                              { return w.Store.TOTP() }
 func (w *faultyStoreWrapper) ClaimedEmails() db.ClaimedEmailStore             { return w.Store.ClaimedEmails() }
 func (w *faultyStoreWrapper) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return w.Store.Transaction(ctx, fn)

@@ -41,7 +41,7 @@ func (s *closeTrackingStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (s *closeTrackingStore) OAuthAccounts() db.OAuthAccountStore {
 	return s.inner.OAuthAccounts()
 }
-func (s *closeTrackingStore) Totp() db.TotpStore                  { return s.inner.Totp() }
+func (s *closeTrackingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
 func (s *closeTrackingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *closeTrackingStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return s.inner.Transaction(ctx, fn)
@@ -693,22 +693,22 @@ func TestAuth_NilReceiverSafety(t *testing.T) {
 	_, tokErr := a.OAuthService().LinkedAccountToken(context.Background(), uuid.New(), "google")
 	assertInvalidConfigErr(t, tokErr)
 
-	_, enrollErr := a.TotpService().Enroll(context.Background(), uuid.New())
+	_, enrollErr := a.TOTPService().Enroll(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, enrollErr)
-	_, confirmErr := a.TotpService().ConfirmEnrollment(context.Background(), uuid.New(), "123456")
+	_, confirmErr := a.TOTPService().ConfirmEnrollment(context.Background(), uuid.New(), "123456")
 	assertInvalidConfigErr(t, confirmErr)
-	_, chalErr := a.TotpService().CreateChallengeToken(context.Background(), uuid.New())
+	_, chalErr := a.TOTPService().CreateChallengeToken(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, chalErr)
-	_, valErr := a.TotpService().ValidateChallengeToken(context.Background(), "tok")
+	_, valErr := a.TOTPService().ValidateChallengeToken(context.Background(), "tok")
 	assertInvalidConfigErr(t, valErr)
-	_, recErr := a.TotpService().RecordTokenAttempt(context.Background(), "tok")
+	_, recErr := a.TOTPService().RecordTokenAttempt(context.Background(), "tok")
 	assertInvalidConfigErr(t, recErr)
-	assertInvalidConfigErr(t, a.TotpService().VerifyCode(context.Background(), uuid.New(), "123456", "127.0.0.1"))
-	assertInvalidConfigErr(t, a.TotpService().VerifyBackupCode(context.Background(), uuid.New(), "code", "127.0.0.1"))
-	_, consErr := a.TotpService().ConsumeChallengeToken(context.Background(), "tok")
+	assertInvalidConfigErr(t, a.TOTPService().VerifyCode(context.Background(), uuid.New(), "123456", "127.0.0.1"))
+	assertInvalidConfigErr(t, a.TOTPService().VerifyBackupCode(context.Background(), uuid.New(), "code", "127.0.0.1"))
+	_, consErr := a.TOTPService().ConsumeChallengeToken(context.Background(), "tok")
 	assertInvalidConfigErr(t, consErr)
-	assertInvalidConfigErr(t, a.TotpService().DisableTOTP(context.Background(), uuid.New(), "pw", "123456"))
-	_, statusErr := a.TotpService().Status(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, a.TOTPService().DisableTOTP(context.Background(), uuid.New(), "pw", "123456"))
+	_, statusErr := a.TOTPService().Status(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, statusErr)
 }
 
@@ -724,7 +724,7 @@ func TestAuth_UnconfiguredServicesFailClosed(t *testing.T) {
 	_, oauthErr := a.OAuthService().InitiateFlow(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), "google")
 	assertInvalidConfigErr(t, oauthErr)
 
-	_, totpErr := a.TotpService().Status(context.Background(), uuid.New())
+	_, totpErr := a.TOTPService().Status(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, totpErr)
 }
 

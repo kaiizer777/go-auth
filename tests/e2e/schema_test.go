@@ -42,7 +42,7 @@ func TestE2E_SQLiteSchemaMatchesModels(t *testing.T) {
 	expected := make(map[string][]string)
 	for _, model := range []any{
 		&db.User{}, &db.Session{}, &db.VerificationToken{}, &db.PasswordResetToken{},
-		&db.OAuthAccount{}, &db.TotpSecret{}, &db.TotpUsedCode{}, &db.TwoFactorToken{},
+		&db.OAuthAccount{}, &db.TOTPSecret{}, &db.TOTPUsedCode{}, &db.TwoFactorToken{},
 		&db.ClaimedEmail{},
 	} {
 		parsed, err := schema.Parse(model, cache, namer)

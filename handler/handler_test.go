@@ -663,7 +663,7 @@ func TestHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
 		h, err := New(cfg, nil,
 			WithStore(memstore.New()),
 			WithOAuthIPLimiters(injectedOAuth),
-			WithTotpLimiter(injectedTOTP),
+			WithTOTPLimiter(injectedTOTP),
 		)
 		if err != nil {
 			t.Fatalf("handler.New: %v", err)

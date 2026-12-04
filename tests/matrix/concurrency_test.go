@@ -121,7 +121,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 		// 1. Setup verified user and enroll TOTP
 		user := createTestUser(t, store, fmt.Sprintf("concurrency_barrier_%s@example.com", uuid.New().String()[:8]), "Password#2026!", true)
 
-		enrollRes, err := app.TotpService().Enroll(ctx, user.ID)
+		enrollRes, err := app.TOTPService().Enroll(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("TOTP.Enroll failed: %v", err)
 		}
@@ -130,13 +130,13 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 		if err != nil {
 			t.Fatalf("generate confirm code: %v", err)
 		}
-		_, err = app.TotpService().ConfirmEnrollment(ctx, user.ID, confirmCode)
+		_, err = app.TOTPService().ConfirmEnrollment(ctx, user.ID, confirmCode)
 		if err != nil {
 			t.Fatalf("ConfirmEnrollment failed: %v", err)
 		}
 
 		// 2. Issue a single challenge token
-		challengeToken, err := app.TotpService().CreateChallengeToken(ctx, user.ID)
+		challengeToken, err := app.TOTPService().CreateChallengeToken(ctx, user.ID)
 		if err != nil {
 			t.Fatalf("CreateChallengeToken failed: %v", err)
 		}
@@ -246,7 +246,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 
 		// Exactly 1 entry exists in totp_used_codes
 		codeHash := totp.CodeHash(validCode, user.ID.String())
-		hasUsed, err := store.Totp().HasUsedCode(ctx, user.ID, codeHash, time.Now().Add(-5*time.Minute))
+		hasUsed, err := store.TOTP().HasUsedCode(ctx, user.ID, codeHash, time.Now().Add(-5*time.Minute))
 		if err != nil {
 			t.Fatalf("HasUsedCode query failed: %v", err)
 		}
@@ -278,7 +278,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 
 		// Verify challenge token consumed (hard deleted)
 		tokHash := sha256.Sum256([]byte(challengeToken))
-		_, err = store.Totp().GetTwoFactorToken(ctx, tokHash[:])
+		_, err = store.TOTP().GetTwoFactorToken(ctx, tokHash[:])
 		if err == nil {
 			t.Fatal("expected challenge token to be hard-deleted after consumption, but found it")
 		}

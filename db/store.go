@@ -134,37 +134,37 @@ type OAuthAccountStore interface {
 	OAuthTokenGrantStore
 }
 
-// TotpSecretRewrap is one stored TOTP secret as the rewrap sweep needs it: the
+// TOTPSecretRewrap is one stored TOTP secret as the rewrap sweep needs it: the
 // ciphertext plus the recorded key-id hint, which is "" when unknown.
-type TotpSecretRewrap struct {
+type TOTPSecretRewrap struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID
 	EncryptedSecret []byte
 	SecretKid       string
 }
 
-// TotpSecretStore defines storage operations for TOTP secret lifecycle.
-type TotpSecretStore interface {
-	CreateSecret(ctx context.Context, secret *TotpSecret) error
-	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TotpSecret, error)
-	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TotpSecret, error)
+// TOTPSecretStore defines storage operations for TOTP secret lifecycle.
+type TOTPSecretStore interface {
+	CreateSecret(ctx context.Context, secret *TOTPSecret) error
+	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
+	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error
 	DeleteSecret(ctx context.Context, userID uuid.UUID) error
 	DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUID) error
-	IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error)
+	IsTOTPEnabled(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
-// TotpBackupCodeStore defines CAS storage operations for TOTP backup codes.
-type TotpBackupCodeStore interface {
+// TOTPBackupCodeStore defines CAS storage operations for TOTP backup codes.
+type TOTPBackupCodeStore interface {
 	UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error)
 }
 
-// TotpRewrapStore defines storage operations for TOTP secret key-rotation rewrap sweeps.
-type TotpRewrapStore interface {
+// TOTPRewrapStore defines storage operations for TOTP secret key-rotation rewrap sweeps.
+type TOTPRewrapStore interface {
 	// ListSecretsForRewrap returns up to limit secrets ordered by id, starting
 	// after afterID; uuid.Nil starts at the first row and limit <= 0 selects
 	// nothing. Both enabled and pending rows are returned.
-	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]TotpSecretRewrap, error)
+	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]TOTPSecretRewrap, error)
 	// UpdateSecretForRewrap replaces one row's ciphertext and key-id hint in a
 	// single statement, but only while the ciphertext still equals
 	// expectedCiphertext. A miss means a concurrent writer owns the row and is
@@ -172,15 +172,15 @@ type TotpRewrapStore interface {
 	UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error)
 }
 
-// TotpReplayStore defines storage operations for TOTP replay protection.
-type TotpReplayStore interface {
+// TOTPReplayStore defines storage operations for TOTP replay protection.
+type TOTPReplayStore interface {
 	HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error)
-	RecordUsedCode(ctx context.Context, usedCode *TotpUsedCode) error
+	RecordUsedCode(ctx context.Context, usedCode *TOTPUsedCode) error
 	PruneUsedCodes(ctx context.Context, userID uuid.UUID, before time.Time) error
 }
 
-// TotpChallengeStore defines storage operations for two-factor challenge tokens.
-type TotpChallengeStore interface {
+// TOTPChallengeStore defines storage operations for two-factor challenge tokens.
+type TOTPChallengeStore interface {
 	CreateTwoFactorToken(ctx context.Context, token *TwoFactorToken) error
 	GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*TwoFactorToken, error)
 	IncrementTwoFactorAttempts(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error)
@@ -189,13 +189,13 @@ type TotpChallengeStore interface {
 	DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error
 }
 
-// TotpStore defines storage operations for RFC 6238 TOTP two-factor authentication.
-type TotpStore interface {
-	TotpSecretStore
-	TotpBackupCodeStore
-	TotpRewrapStore
-	TotpReplayStore
-	TotpChallengeStore
+// TOTPStore defines storage operations for RFC 6238 TOTP two-factor authentication.
+type TOTPStore interface {
+	TOTPSecretStore
+	TOTPBackupCodeStore
+	TOTPRewrapStore
+	TOTPReplayStore
+	TOTPChallengeStore
 }
 
 // ClaimedEmailStore serialises ownership of a normalised address across the
@@ -227,7 +227,7 @@ type Store interface {
 	VerificationTokens() VerificationTokenStore
 	PasswordResetTokens() PasswordResetTokenStore
 	OAuthAccounts() OAuthAccountStore
-	Totp() TotpStore
+	TOTP() TOTPStore
 	ClaimedEmails() ClaimedEmailStore
 
 	Transaction(ctx context.Context, fn func(txStore Store) error) error

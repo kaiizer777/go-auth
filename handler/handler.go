@@ -130,15 +130,15 @@ func WithOAuthIPLimiters(oauthIP *ratelimit.Limiter) Option {
 	}
 }
 
-// WithTotpService attaches a TOTP two-factor authentication service to the Handler.
-func WithTotpService(svc totp.Service) Option {
+// WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
+func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
 		h.totpSvc = svc
 	}
 }
 
-// WithTotpLimiter attaches a custom in-memory rate limiter for TOTP verification.
-func WithTotpLimiter(limiter *ratelimit.Limiter) Option {
+// WithTOTPLimiter attaches a custom in-memory rate limiter for TOTP verification.
+func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
 	return func(h *Handler) {
 		h.totpLimiter = limiter
 	}
@@ -322,7 +322,7 @@ func (h *Handler) registerRoutes() {
 	if h.authSvc != nil {
 		authH := NewAuthHandler(h.authSvc,
 			WithAuthSessionService(h.sessionSvc),
-			WithAuthTotpService(h.totpSvc),
+			WithAuthTOTPService(h.totpSvc),
 			WithAuthConfig(&h.cfg),
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
@@ -419,27 +419,27 @@ func (h *Handler) registerRoutes() {
 		}
 
 		// Authenticated endpoints
-		h.mux.Handle("POST /auth/totp/enroll", authedWrap(h.HandleTotpEnroll))
-		h.mux.Handle("POST /auth/totp/confirm", authedWrap(h.HandleTotpConfirm))
-		h.mux.Handle("POST /auth/totp/disable", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("DELETE /auth/totp", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("GET /auth/totp/status", authedWrap(h.HandleTotpStatus))
+		h.mux.Handle("POST /auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
+		h.mux.Handle("POST /auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
+		h.mux.Handle("POST /auth/totp/disable", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("DELETE /auth/totp", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("GET /auth/totp/status", authedWrap(h.HandleTOTPStatus))
 
 		// Pre-auth challenge endpoints
-		h.mux.Handle("POST /auth/totp/verify", preAuthWrap(h.HandleTotpVerify))
-		h.mux.Handle("POST /auth/totp/backup", preAuthWrap(h.HandleTotpBackup))
-		h.mux.Handle("POST /auth/totp/backup-code", preAuthWrap(h.HandleTotpBackup))
+		h.mux.Handle("POST /auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
+		h.mux.Handle("POST /auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
+		h.mux.Handle("POST /auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
 
 		// Aliases
-		h.mux.Handle("POST /api/auth/totp/enroll", authedWrap(h.HandleTotpEnroll))
-		h.mux.Handle("POST /api/auth/totp/confirm", authedWrap(h.HandleTotpConfirm))
-		h.mux.Handle("POST /api/auth/totp/disable", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("DELETE /api/auth/totp", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("GET /api/auth/totp/status", authedWrap(h.HandleTotpStatus))
+		h.mux.Handle("POST /api/auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
+		h.mux.Handle("POST /api/auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
+		h.mux.Handle("POST /api/auth/totp/disable", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("DELETE /api/auth/totp", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("GET /api/auth/totp/status", authedWrap(h.HandleTOTPStatus))
 
-		h.mux.Handle("POST /api/auth/totp/verify", preAuthWrap(h.HandleTotpVerify))
-		h.mux.Handle("POST /api/auth/totp/backup", preAuthWrap(h.HandleTotpBackup))
-		h.mux.Handle("POST /api/auth/totp/backup-code", preAuthWrap(h.HandleTotpBackup))
+		h.mux.Handle("POST /api/auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
+		h.mux.Handle("POST /api/auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
+		h.mux.Handle("POST /api/auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
 	}
 }
 

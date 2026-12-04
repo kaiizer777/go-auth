@@ -196,17 +196,17 @@ func TestDeepCopyAndTotpRewrap(t *testing.T) {
 	ctx := context.Background()
 	s := New()
 
-	sec := &db.TotpSecret{
+	sec := &db.TOTPSecret{
 		UserID:          uuid.New(),
 		EncryptedSecret: []byte("cipher-v1"),
 		Enabled:         true,
 	}
-	if err := s.Totp().CreateSecret(ctx, sec); err != nil {
+	if err := s.TOTP().CreateSecret(ctx, sec); err != nil {
 		t.Fatalf("CreateSecret failed: %v", err)
 	}
 	// Mutating caller's slice must not affect stored secret.
 	sec.EncryptedSecret[0] = 'X'
-	got, err := s.Totp().GetSecretByUserID(ctx, sec.UserID)
+	got, err := s.TOTP().GetSecretByUserID(ctx, sec.UserID)
 	if err != nil {
 		t.Fatalf("GetSecretByUserID failed: %v", err)
 	}
@@ -214,29 +214,29 @@ func TestDeepCopyAndTotpRewrap(t *testing.T) {
 		t.Fatalf("expected deep-copied secret, got %q", got.EncryptedSecret)
 	}
 
-	empty, err := s.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 0)
+	empty, err := s.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 0)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("expected empty slice for limit <= 0, got %v, err=%v", empty, err)
 	}
-	list, err := s.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	list, err := s.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("expected 1 secret, got %d, err=%v", len(list), err)
 	}
-	ok, err := s.Totp().UpdateSecretForRewrap(ctx, sec.ID, []byte("cipher-v1"), []byte("cipher-v2"), "kid-2")
+	ok, err := s.TOTP().UpdateSecretForRewrap(ctx, sec.ID, []byte("cipher-v1"), []byte("cipher-v2"), "kid-2")
 	if err != nil || !ok {
 		t.Fatalf("UpdateSecretForRewrap failed: ok=%v err=%v", ok, err)
 	}
-	list, err = s.Totp().ListSecretsForRewrap(ctx, uuid.Nil, 10)
+	list, err = s.TOTP().ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil || len(list) != 1 || list[0].SecretKid != "kid-2" || string(list[0].EncryptedSecret) != "cipher-v2" {
 		t.Fatalf("unexpected rewrap row: %+v, err=%v", list, err)
 	}
 
 	// Duplicate used code rejected.
-	uc := &db.TotpUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}
-	if err := s.Totp().RecordUsedCode(ctx, uc); err != nil {
+	uc := &db.TOTPUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}
+	if err := s.TOTP().RecordUsedCode(ctx, uc); err != nil {
 		t.Fatalf("RecordUsedCode failed: %v", err)
 	}
-	if err := s.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}); !errors.Is(err, autherr.ErrDuplicateKey) {
+	if err := s.TOTP().RecordUsedCode(ctx, &db.TOTPUsedCode{UserID: sec.UserID, CodeHash: []byte("code1"), UsedAt: time.Now().UTC()}); !errors.Is(err, autherr.ErrDuplicateKey) {
 		t.Fatalf("expected ErrDuplicateKey, got %v", err)
 	}
 
@@ -282,7 +282,7 @@ func TestContextCancellationAndNilContext(t *testing.T) {
 	if err := s.OAuthAccounts().Create(canceled, &db.OAuthAccount{UserID: uuid.New(), ProviderID: "g", ProviderUserID: "1"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("OAuthAccounts.Create: got %v, want context.Canceled", err)
 	}
-	if err := s.Totp().CreateSecret(canceled, &db.TotpSecret{UserID: uuid.New()}); !errors.Is(err, context.Canceled) {
+	if err := s.TOTP().CreateSecret(canceled, &db.TOTPSecret{UserID: uuid.New()}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Totp.CreateSecret: got %v, want context.Canceled", err)
 	}
 	if err := s.ClaimedEmails().Claim(canceled, "c@example.com", uuid.New(), true); !errors.Is(err, context.Canceled) {
@@ -320,13 +320,13 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 		if err := s.OAuthAccounts().Create(ctx, &db.OAuthAccount{UserID: u.ID, ProviderID: "google", ProviderUserID: u.ID.String()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Totp().CreateSecret(ctx, &db.TotpSecret{UserID: u.ID, EncryptedSecret: []byte("sec")}); err != nil {
+		if err := s.TOTP().CreateSecret(ctx, &db.TOTPSecret{UserID: u.ID, EncryptedSecret: []byte("sec")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: u.ID, CodeHash: []byte("code"), UsedAt: time.Now().UTC()}); err != nil {
+		if err := s.TOTP().RecordUsedCode(ctx, &db.TOTPUsedCode{UserID: u.ID, CodeHash: []byte("code"), UsedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Totp().CreateTwoFactorToken(ctx, &db.TwoFactorToken{UserID: u.ID, TokenHash: []byte("2fa-" + u.ID.String())}); err != nil {
+		if err := s.TOTP().CreateTwoFactorToken(ctx, &db.TwoFactorToken{UserID: u.ID, TokenHash: []byte("2fa-" + u.ID.String())}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -343,13 +343,13 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 		t.Fatalf("unexpected verification token counts: target=%d other=%d",
 			s.CountVerificationTokensByUserID(target.ID), s.CountVerificationTokensByUserID(other.ID))
 	}
-	if _, err := s.Totp().GetSecretByUserID(ctx, target.ID); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := s.TOTP().GetSecretByUserID(ctx, target.ID); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected target TOTP secret deleted, got %v", err)
 	}
-	if ok, err := s.Totp().HasUsedCode(ctx, target.ID, []byte("code"), time.Time{}); err != nil || ok {
+	if ok, err := s.TOTP().HasUsedCode(ctx, target.ID, []byte("code"), time.Time{}); err != nil || ok {
 		t.Fatalf("expected target used code deleted, got ok=%v err=%v", ok, err)
 	}
-	if _, err := s.Totp().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := s.TOTP().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected target 2FA token deleted, got %v", err)
 	}
 }

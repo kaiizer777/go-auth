@@ -104,7 +104,7 @@ func TestHandleTotpConfirm_RateLimiting(t *testing.T) {
 		req = req.WithContext(ctx)
 
 		rec := httptest.NewRecorder()
-		h.HandleTotpConfirm(rec, req)
+		h.HandleTOTPConfirm(rec, req)
 		return rec
 	}
 
@@ -155,7 +155,7 @@ func TestHandleTotpConfirm_RateLimitResetOnSuccess(t *testing.T) {
 		req = req.WithContext(ctx)
 
 		rec := httptest.NewRecorder()
-		h.HandleTotpConfirm(rec, req)
+		h.HandleTOTPConfirm(rec, req)
 		return rec
 	}
 
@@ -205,7 +205,7 @@ func TestHandleTotpDisable_RateLimiting_IPAndUser(t *testing.T) {
 		req = req.WithContext(ctx)
 
 		rec := httptest.NewRecorder()
-		h.HandleTotpDisable(rec, req)
+		h.HandleTOTPDisable(rec, req)
 		return rec
 	}
 
@@ -259,7 +259,7 @@ func TestHandleTotpDisable_RateLimitResetOnSuccess(t *testing.T) {
 		req = req.WithContext(ctx)
 
 		rec := httptest.NewRecorder()
-		h.HandleTotpDisable(rec, req)
+		h.HandleTOTPDisable(rec, req)
 		return rec
 	}
 
@@ -306,7 +306,7 @@ func TestHandleTotpDisable_PreservesPasswordWhitespace(t *testing.T) {
 	req = req.WithContext(ctx)
 
 	rec := httptest.NewRecorder()
-	h.HandleTotpDisable(rec, req)
+	h.HandleTOTPDisable(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -334,7 +334,7 @@ func TestHandleTotp_CacheControlHeaders(t *testing.T) {
 	reqEnroll := httptest.NewRequest(http.MethodPost, "/auth/totp/enroll", nil)
 	reqEnroll = reqEnroll.WithContext(context.WithValue(reqEnroll.Context(), contextKeyUserID, userID))
 	recEnroll := httptest.NewRecorder()
-	h.HandleTotpEnroll(recEnroll, reqEnroll)
+	h.HandleTOTPEnroll(recEnroll, reqEnroll)
 
 	if recEnroll.Code != http.StatusOK {
 		t.Fatalf("enroll expected 200, got %d", recEnroll.Code)
@@ -352,7 +352,7 @@ func TestHandleTotp_CacheControlHeaders(t *testing.T) {
 	reqConfirm.Header.Set("Content-Type", "application/json")
 	reqConfirm = reqConfirm.WithContext(context.WithValue(reqConfirm.Context(), contextKeyUserID, userID))
 	recConfirm := httptest.NewRecorder()
-	h.HandleTotpConfirm(recConfirm, reqConfirm)
+	h.HandleTOTPConfirm(recConfirm, reqConfirm)
 
 	if recConfirm.Code != http.StatusOK {
 		t.Fatalf("confirm expected 200, got %d", recConfirm.Code)
