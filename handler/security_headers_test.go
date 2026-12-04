@@ -11,11 +11,7 @@ import (
 
 func testSecurityApp(t *testing.T, cfg config.Config) http.Handler {
 	t.Helper()
-	h, err := New(cfg, nil)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
-	return h
+	return New(cfg, nil)
 }
 
 func TestSecurityHeaders_StandardResponse(t *testing.T) {

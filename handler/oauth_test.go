@@ -93,10 +93,7 @@ func oauthTestEnv(t *testing.T, info *oauth.OAuthUser, opts ...Option) (*memstor
 		WithOAuthRegistry(oauthSvc, reg),
 	}
 	args = append(args, opts...)
-	h, err := New(cfg, nil, args...)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
+	h := New(cfg, nil, args...)
 	return store, h
 }
 
@@ -218,10 +215,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 		}
-		h, err := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
+		h := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		driveInitiate(t, h, "/auth/oauth/custom-map")
 	})
 
@@ -241,10 +235,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 		}
-		h, err := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
+		h := New(cfg, nil, WithStore(store), WithOAuthRegistry(oauthSvc, reg))
 		driveInitiate(t, h, "/auth/oauth/custom-idp")
 	})
 
@@ -254,10 +245,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		if err := reg.Register(&stubOAuthProvider{id: "google"}); err != nil {
 			t.Fatalf("reg.Register: %v", err)
 		}
-		h, err := New(cfg, nil, WithOAuthRegistry(nil, reg))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
+		h := New(cfg, nil, WithOAuthRegistry(nil, reg))
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -864,10 +852,7 @@ func TestOAuthRateLimited(t *testing.T) {
 		if err := reg.Register(&stubOAuthProvider{id: "x"}); err != nil {
 			t.Fatalf("reg.Register: %v", err)
 		}
-		h, err := New(config.DefaultConfig(), nil, WithOAuthRegistry(mockSvc, reg))
-		if err != nil {
-			t.Fatalf("handler.New: %v", err)
-		}
+		h := New(config.DefaultConfig(), nil, WithOAuthRegistry(mockSvc, reg))
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/x/callback?code=c&state=s", nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
