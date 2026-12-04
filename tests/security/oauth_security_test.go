@@ -121,15 +121,12 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	if err != nil {
 		t.Fatalf("oauth.NewServiceWithRegistry: %v", err)
 	}
-	h, err := handler.New(cfg, authSvc,
+	h := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
 		handler.WithSessionHandler(handler.NewSessionHandler(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
 	)
-	if err != nil {
-		t.Fatalf("handler.New: %v", err)
-	}
 	return h, database, cfg
 }
 
