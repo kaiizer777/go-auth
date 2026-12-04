@@ -81,12 +81,7 @@ func run(args []string, now time.Time) error {
 		return fmt.Errorf("write %s: %w", changelogPath, err)
 	}
 
-	var cleanupErrs []error
-	for _, path := range sources {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			cleanupErrs = append(cleanupErrs, fmt.Errorf("delete %s: %w", path, err))
-		}
-	}
+	cleanupErr := removeEntries(filepath.Join(root, ".changeset"), sources)
 
 	rel, err := filepath.Rel(root, changelogPath)
 	if err != nil {
@@ -95,8 +90,8 @@ func run(args []string, now time.Time) error {
 	fmt.Printf("Added %s section to %s from %d changeset entr%s.\n",
 		version, rel, len(sources), plural(len(sources)))
 
-	if len(cleanupErrs) > 0 {
-		return fmt.Errorf("changelog updated but changeset cleanup failed: %w", errors.Join(cleanupErrs...))
+	if cleanupErr != nil {
+		return fmt.Errorf("changelog updated but changeset cleanup failed: %w", cleanupErr)
 	}
 	return nil
 }
@@ -141,14 +136,29 @@ func findUp(dir string) (string, bool) {
 }
 
 // collectEntries returns non-empty changeset files per bucket plus the paths to
-// delete once the changelog has been written.
-func collectEntries(root string) (map[string][]string, []string, error) {
-	entries := make(map[string][]string, len(buckets))
-	var sources []string
+// delete once the changelog has been written. Entries are read through an
+// os.Root so a symlink cannot pull content from outside .changeset.
+func collectEntries(root string) (entries map[string][]string, sources []string, err error) {
+	changesetDir := filepath.Join(root, ".changeset")
+	changesetRoot, err := os.OpenRoot(changesetDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("open %s: %w", changesetDir, err)
+	}
+	defer func() {
+		if closeErr := changesetRoot.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", changesetDir, closeErr))
+		}
+	}()
+
+	changesetFS := changesetRoot.FS()
+	entries = make(map[string][]string, len(buckets))
 
 	for _, b := range buckets {
-		dir := filepath.Join(root, ".changeset", b.dir)
-		names, err := os.ReadDir(dir)
+		dir := filepath.Join(changesetDir, b.dir)
+		names, err := fs.ReadDir(changesetFS, b.dir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -161,8 +171,9 @@ func collectEntries(root string) (map[string][]string, []string, error) {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") || entry.Name() == "README.md" {
 				continue
 			}
+			rel := b.dir + "/" + entry.Name()
 			path := filepath.Join(dir, entry.Name())
-			raw, err := fs.ReadFile(os.DirFS(dir), entry.Name())
+			raw, err := fs.ReadFile(changesetFS, rel)
 			if err != nil {
 				return nil, nil, fmt.Errorf("read %s: %w", path, err)
 			}
@@ -174,11 +185,37 @@ func collectEntries(root string) (map[string][]string, []string, error) {
 				continue
 			}
 			entries[b.dir] = append(entries[b.dir], text)
-			sources = append(sources, path)
+			sources = append(sources, rel)
 		}
 	}
 
 	return entries, sources, nil
+}
+
+// removeEntries deletes consumed entries through an os.Root so cleanup cannot
+// follow a symlinked bucket or entry outside .changeset.
+func removeEntries(changesetDir string, sources []string) (err error) {
+	if len(sources) == 0 {
+		return nil
+	}
+
+	changesetRoot, err := os.OpenRoot(changesetDir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", changesetDir, err)
+	}
+	defer func() {
+		if closeErr := changesetRoot.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", changesetDir, closeErr))
+		}
+	}()
+
+	var removeErrs []error
+	for _, rel := range sources {
+		if err := changesetRoot.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			removeErrs = append(removeErrs, fmt.Errorf("delete %s: %w", filepath.Join(changesetDir, rel), err))
+		}
+	}
+	return errors.Join(removeErrs...)
 }
 
 func buildSection(version, date string, entries map[string][]string) string {
