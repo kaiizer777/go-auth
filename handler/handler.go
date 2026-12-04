@@ -199,7 +199,7 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	}
 
 	if h.sessHandler == nil && h.sessionSvc != nil {
-		h.sessHandler = NewSessionHandlerWithStore(h.sessionSvc, &cfg)
+		h.sessHandler = NewSessionHandler(h.sessionSvc, &cfg)
 	}
 
 	totpConfigured := (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil

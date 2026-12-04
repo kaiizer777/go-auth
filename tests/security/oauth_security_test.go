@@ -124,7 +124,7 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, &cfg)),
+		handler.WithSessionHandler(handler.NewSessionHandler(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, reg),
 	)
 	if err != nil {

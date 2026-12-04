@@ -198,7 +198,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	signupIPLimiter.StartCleanup(cleanupTick, limiterDone)
 	oauthIPLimiter.StartCleanup(cleanupTick, limiterDone)
 
-	sessHandler := handler.NewSessionHandlerWithStore(sessionSvc, &cfg)
+	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
 
 	providers, err := newOAuthProviders(cfg.OAuth)
 	if err != nil {

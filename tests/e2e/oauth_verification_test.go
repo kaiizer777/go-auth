@@ -201,7 +201,7 @@ func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, prov
 	h, err := handler.New(cfg, authSvc,
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
-		handler.WithSessionHandler(handler.NewSessionHandlerWithStore(sessionSvc, &cfg)),
+		handler.WithSessionHandler(handler.NewSessionHandler(sessionSvc, &cfg)),
 		handler.WithOAuthRegistry(oauthSvc, registry),
 	)
 	if err != nil {
