@@ -287,10 +287,6 @@ func TestRequireAuth_ContextKeys(t *testing.T) {
 	if !ok || rID != rawID {
 		t.Errorf("RawSessionIDFromContext = (%q, %v), want (%q, true)", rID, ok, rawID)
 	}
-	rID2, ok := RawIDFromContext(ctx)
-	if !ok || rID2 != rawID {
-		t.Errorf("RawIDFromContext = (%q, %v), want (%q, true)", rID2, ok, rawID)
-	}
 
 	// Test empty context
 	emptyCtx := context.Background()
@@ -585,8 +581,8 @@ func TestRecovery_RePanicsErrAbortHandler(t *testing.T) {
 	}
 }
 
-func TestRecover_DefaultLogger(t *testing.T) {
-	mw := Recover()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestRecovery_DefaultLogger(t *testing.T) {
+	mw := Recovery(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("testing default recover")
 	}))
 
@@ -596,7 +592,7 @@ func TestRecover_DefaultLogger(t *testing.T) {
 	mw.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 from default Recover(), got %d", rec.Code)
+		t.Fatalf("expected 500 from Recovery(nil), got %d", rec.Code)
 	}
 }
 
@@ -966,4 +962,61 @@ func TestRequireAuth_DatabaseError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on db error, got %d", rec.Code)
 	}
+}
+
+type stubSessionGetter struct {
+	fn func(ctx context.Context, rawID string) (*session.Session, error)
+}
+
+var _ SessionGetter = (*stubSessionGetter)(nil)
+
+func (s *stubSessionGetter) GetSession(ctx context.Context, rawID string) (*session.Session, error) {
+	return s.fn(ctx, rawID)
+}
+
+func TestRequireAuth_NarrowSessionGetter_AndTypedNil(t *testing.T) {
+	t.Run("accepts 1-method SessionGetter", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		userID := uuid.New()
+		getter := &stubSessionGetter{
+			fn: func(ctx context.Context, rawID string) (*session.Session, error) {
+				return &session.Session{UserID: userID, Type: db.SessionTypeCookie}, nil
+			},
+		}
+		var gotUserID uuid.UUID
+		mw := RequireAuth(getter, &cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			u, ok := UserIDFromContext(r.Context())
+			if !ok {
+				t.Fatal("expected user ID in context")
+			}
+			gotUserID = u
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: validTestToken})
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK || gotUserID != userID {
+			t.Fatalf("status=%d user=%v; want 200 %v", rec.Code, gotUserID, userID)
+		}
+	})
+
+	t.Run("typed-nil SessionGetter fails closed without panic", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		var typedNil *stubSessionGetter
+		mw := RequireAuth(typedNil, &cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("next handler should not be called")
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: validTestToken})
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d; want 500", rec.Code)
+		}
+	})
 }

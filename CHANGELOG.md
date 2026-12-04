@@ -5,9 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0]
 
 ### Breaking Changes
+
+- Removed deprecated `UPPER_SNAKE_CASE` error code constants, `CodeTotp*` /
+  `ErrTotp*` casing aliases, and duplicate `ErrTOTPBackupCodeInvalid` from
+  `autherr`. Use canonical `CodeTOTP*`, `ErrTOTP*`, and `ErrBackupCodeInvalid`.
+- Unified exported `Totp` identifiers to `TOTP` across `db`, `handler`, and
+  `goauth` (`TOTPSecret`, `TOTPUsedCode`, `TOTPSecretRewrap`, `TOTPStore`,
+  `TOTPSecretStore`, `TOTPBackupCodeStore`, `TOTPRewrapStore`,
+  `TOTPReplayStore`, `TOTPChallengeStore`, `IsTOTPEnabled`, `Store.TOTP()`,
+  `HandleTOTPEnroll`, `HandleTOTPConfirm`, `HandleTOTPVerify`,
+  `HandleTOTPBackup`, `HandleTOTPDisable`, `HandleTOTPStatus`,
+  `WithTOTPService`, `WithTOTPLimiter`, `WithAuthTOTPService`, and
+  `Auth.TOTPService()`).
+- Removed duplicate `handler.Recover` and `handler.RawIDFromContext` (use
+  `handler.Recovery(nil)` and `handler.RawSessionIDFromContext`).
+- Removed `totp.FastTestHashParams`, `totp.SetBackupHashParamsForTesting`,
+  `totp.GenerateSecret`, and `totp.CodeHashString` from the `totp` public API
+  (use `totp.GenerateKey` and `totp.CodeHash`).
 
 - Extracted database adapters into standalone Go submodules
   (`github.com/kaiizer777/go-auth/db/gorm` and
@@ -17,8 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed `goauth.New`, `goauth.NewWithDB`, `db.Connect`, `db.MigrationsFS`,
   and all `*gorm.DB`-accepting service/handler constructors (`auth.New`,
   `session.NewService`, `oauth.NewService`, `totp.NewService`,
-  `totp.NewTotpService`, `handler.NewSessionHandler`, and the `*gorm.DB`
-  parameter on `handler.New`). Callers now construct a `db.Store` via
+  `totp.NewTotpService`, and the `*gorm.DB` parameter on `handler.New`), and
+  updated `handler.NewSessionHandler` from `(session.Service, db.Store, *config.Config)` to
+  `(session.Service, *config.Config)`. Callers now construct a `db.Store` via
   `gormstore.Connect` + `gormstore.New` (or `mongostore.Connect`, or
   `mongo.Connect` + `mongostore.New`) and pass it to `goauth.NewWithStore` or the
   corresponding `*WithStore` constructors.
@@ -45,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config validation and at provider construction: `NewFacebookProviderChecked`
   returns the error, `NewProvider` propagates it, and `NewFacebookProvider`
   panics on an invalid version.
-- `db.TotpStore` gained `ListSecretsForRewrap(ctx, afterID, limit)` and
+- `db.TOTPStore` gained `ListSecretsForRewrap(ctx, afterID, limit)` and
   `UpdateSecretForRewrap(ctx, id, expectedCiphertext, newCiphertext, newKid)` for
   the TOTP rewrap sweep. External or custom store implementations must provide
   both.

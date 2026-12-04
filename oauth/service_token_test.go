@@ -25,17 +25,20 @@ import (
 func TestInitiateFlowRequiresTokenSealer(t *testing.T) {
 	cfg := serviceTestConfig()
 	cfg.OAuth.TokenKEK = ""
-	if svc, err := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, cfg); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || svc != nil {
-		t.Fatalf("NewServiceWithStore(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
+	reg := NewRegistry()
+	_ = reg.Register(&stubProvider{id: "google"})
+	sessSvc := mustNewSessionService(t, serviceTestStore(t), cfg)
+	if svc, err := NewServiceWithRegistry(serviceTestStore(t), sessSvc, reg, cfg); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || svc != nil {
+		t.Fatalf("NewServiceWithRegistry(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", svc, err)
 	}
 
 	badKEK := serviceTestConfig()
 	badKEK.OAuth.TokenKEK = "k1:not-valid-base64"
-	if svc, err := NewServiceWithStore(serviceTestStore(t), nil, map[string]Provider{"google": &stubProvider{id: "google"}}, badKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) || svc != nil {
-		t.Fatalf("NewServiceWithStore(invalid KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", svc, err)
+	if svc, err := NewServiceWithRegistry(serviceTestStore(t), sessSvc, reg, badKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKInvalid) || svc != nil {
+		t.Fatalf("NewServiceWithRegistry(invalid KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKInvalid)", svc, err)
 	}
 
-	bare := &service{store: serviceTestStore(t), providers: map[string]Provider{"google": &stubProvider{id: "google"}}, cfg: cfg}
+	bare := &service{store: serviceTestStore(t), registry: reg, cfg: cfg}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
 	if _, err := bare.InitiateFlow(rec, req, "google"); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
@@ -57,11 +60,13 @@ func TestHandleCallbackRequiresTokenSealer(t *testing.T) {
 	noKEK := serviceTestConfig()
 	noKEK.OAuth.TokenKEK = ""
 	sessSvc := mustNewSessionService(t, database, noKEK)
-	if constructed, err := NewServiceWithStore(database, sessSvc, map[string]Provider{"google": stub}, noKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || constructed != nil {
-		t.Fatalf("NewServiceWithStore(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", constructed, err)
+	reg := NewRegistry()
+	_ = reg.Register(stub)
+	if constructed, err := NewServiceWithRegistry(database, sessSvc, reg, noKEK); !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) || constructed != nil {
+		t.Fatalf("NewServiceWithRegistry(empty KEK) = (%v, %v); want (nil, ErrOAuthTokenKEKMissing)", constructed, err)
 	}
 
-	bare := &service{store: database, sessionSvc: sessSvc, providers: map[string]Provider{"google": stub}, cfg: noKEK}
+	bare := &service{store: database, sessionSvc: sessSvc, registry: reg, cfg: noKEK}
 
 	rec, req := callbackRequest(state, cookie)
 	_, _, _, err := bare.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
@@ -196,7 +201,7 @@ func TestTokenPersistence(t *testing.T) {
 	})
 
 	t.Run("explicit attach stores the sealed grant", func(t *testing.T) {
-		database, cfg, stub, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, stub, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-attach",
 			Email: "provider-owner@personal.example", EmailVerified: true,
 		})
@@ -450,7 +455,7 @@ func TestTokenPersistence(t *testing.T) {
 			t.Fatalf("seed winner link: %v", err)
 		}
 
-		info := &UserInfo{ProviderID: "google", ProviderUserID: "sub-raced-grant", Email: addr}
+		info := &OAuthUser{ProviderID: "google", ProviderUserID: "sub-raced-grant", Email: addr}
 		got, _, created, err := svc.createUserAndLink(context.Background(), "google", info, tokenTestGrant())
 		if err != nil {
 			t.Fatalf("createUserAndLink = %v; want convergence", err)
@@ -482,7 +487,7 @@ func TestTokenPersistence(t *testing.T) {
 			t.Fatalf("seed winner link: %v", err)
 		}
 
-		info := &UserInfo{ProviderID: "google", ProviderUserID: "sub-raced-stored", Email: addr}
+		info := &OAuthUser{ProviderID: "google", ProviderUserID: "sub-raced-stored", Email: addr}
 		if _, _, _, err := svc.createUserAndLink(context.Background(), "google", info, tokenTestGrant()); err != nil {
 			t.Fatalf("createUserAndLink = %v; want convergence", err)
 		}
@@ -491,7 +496,7 @@ func TestTokenPersistence(t *testing.T) {
 	})
 
 	t.Run("merge path stores the sealed grant", func(t *testing.T) {
-		database, cfg, stub, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, stub, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-merge",
 			Email: "merged@example.com", EmailVerified: true,
 		})
@@ -585,7 +590,8 @@ func TestTokenPersistence(t *testing.T) {
 				}
 			},
 		}
-		svc := mustNewServiceWithStore(t, proxy, nil, nil, serviceTestConfig()).(*service)
+		cfg := serviceTestConfig()
+		svc := mustNewServiceWithProviders(t, proxy, mustNewSessionService(t, serviceTestStore(t), cfg), nil, cfg).(*service)
 
 		_, _, _, err := svc.createUserAndLink(context.Background(), "google", verifiedInfo(), tokenTestGrant())
 		if err != nil {

@@ -21,19 +21,23 @@ type Registry interface {
 	List() []string
 }
 
-type providerRegistry struct {
+// ProviderRegistry is a thread-safe Registry implementation backed by an in-memory map.
+type ProviderRegistry struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
 }
 
+var _ Registry = (*ProviderRegistry)(nil)
+
 // NewRegistry initializes an empty thread-safe provider registry.
-func NewRegistry() Registry {
-	return &providerRegistry{
+func NewRegistry() *ProviderRegistry {
+	return &ProviderRegistry{
 		providers: make(map[string]Provider),
 	}
 }
 
-func (r *providerRegistry) Register(p Provider) error {
+// Register associates a provider with the registry using its canonical ID.
+func (r *ProviderRegistry) Register(p Provider) error {
 	if p == nil {
 		return autherr.New(autherr.CodeInvalidConfig, "cannot register nil oauth provider", nil)
 	}
@@ -43,6 +47,9 @@ func (r *providerRegistry) Register(p Provider) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.providers == nil {
+		r.providers = make(map[string]Provider)
+	}
 	if _, exists := r.providers[id]; exists {
 		return autherr.New(autherr.CodeInvalidConfig, fmt.Sprintf("oauth provider %q already registered", id), nil)
 	}
@@ -50,7 +57,8 @@ func (r *providerRegistry) Register(p Provider) error {
 	return nil
 }
 
-func (r *providerRegistry) Get(providerID string) (Provider, error) {
+// Get retrieves a registered provider by canonical slug.
+func (r *ProviderRegistry) Get(providerID string) (Provider, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	p, ok := r.providers[CanonicalProviderSlug(providerID)]
@@ -60,7 +68,8 @@ func (r *providerRegistry) Get(providerID string) (Provider, error) {
 	return p, nil
 }
 
-func (r *providerRegistry) List() []string {
+// List returns a sorted slice of all registered provider IDs.
+func (r *ProviderRegistry) List() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	keys := make([]string, 0, len(r.providers))

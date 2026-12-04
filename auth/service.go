@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"reflect"
 	"sync"
 	"time"
 
@@ -15,21 +14,30 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
 // Service defines the business operations for core user authentication.
 type Service interface {
+	// Signup registers a new user account and returns the created user and raw verification token.
 	Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error)
+	// Login authenticates a user by email and password.
 	Login(ctx context.Context, req db.LoginRequest) (*db.User, error)
+	// Logout invalidates the session identified by the raw session token.
 	Logout(ctx context.Context, sessionID string) error
+	// VerifyEmail consumes a verification token and marks the user's email verified.
 	VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error)
+	// RequestPasswordReset issues a password reset token for the requested email.
 	RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error)
+	// ResetPassword consumes a reset token, updates the password hash, and revokes active sessions.
 	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error)
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
 type EmailDispatcher interface {
+	// DispatchVerification sends an email verification message asynchronously or synchronously.
 	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload)
+	// DispatchPasswordReset sends a password reset message asynchronously or synchronously.
 	DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload)
 }
 
@@ -43,25 +51,12 @@ type authService struct {
 	onPreRecoveryLock func()
 }
 
-func isNilValue(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 // NewWithStore constructs a new auth Service using an abstract db.Store.
 func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher) (Service, error) {
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
-	if isNilValue(store) {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
@@ -596,7 +591,7 @@ func purgeUnverifiedLinks(ctx context.Context, store db.Store, userID uuid.UUID)
 }
 
 func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) {
-	if isNilValue(s.emailDispatcher) {
+	if nilcheck.IsNil(s.emailDispatcher) {
 		return
 	}
 	if ctx == nil {
@@ -606,7 +601,7 @@ func (s *authService) dispatchVerificationEmail(ctx context.Context, payload ema
 }
 
 func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) {
-	if isNilValue(s.emailDispatcher) {
+	if nilcheck.IsNil(s.emailDispatcher) {
 		return
 	}
 	if ctx == nil {

@@ -23,10 +23,6 @@ import (
 	"github.com/kaiizer777/go-auth/totp"
 )
 
-func init() {
-	totp.SetBackupHashParamsForTesting(totp.FastTestHashParams())
-}
-
 func setupTotpIntegrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	name := fmt.Sprintf("file:totp_e2e_%d_%s?mode=memory&cache=shared", time.Now().UnixNano(), uuid.New().String())
@@ -239,7 +235,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	}
 
 	var secretCount int64
-	database.Model(&db.TotpSecret{}).Where("user_id = ?", user.ID).Count(&secretCount)
+	database.Model(&db.TOTPSecret{}).Where("user_id = ?", user.ID).Count(&secretCount)
 	if secretCount != 0 {
 		t.Fatalf("expected 0 totp secrets remaining, got %d", secretCount)
 	}

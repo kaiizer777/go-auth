@@ -20,8 +20,8 @@ func TestModelPrimaryKeyTags(t *testing.T) {
 		{name: "User", model: User{}, expectedTag: "primaryKey;type:varchar(36)"},
 		{name: "Session", model: Session{}, expectedTag: "primaryKey;type:varchar(36)"},
 		{name: "OAuthAccount", model: OAuthAccount{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TotpSecret", model: TotpSecret{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TotpUsedCode", model: TotpUsedCode{}, expectedTag: "primaryKey;type:varchar(36)"},
+		{name: "TOTPSecret", model: TOTPSecret{}, expectedTag: "primaryKey;type:varchar(36)"},
+		{name: "TOTPUsedCode", model: TOTPUsedCode{}, expectedTag: "primaryKey;type:varchar(36)"},
 		{name: "TwoFactorToken", model: TwoFactorToken{}, expectedTag: "primaryKey;type:varchar(36)"},
 	}
 
@@ -335,11 +335,11 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	t.Parallel()
 
 	// 1. TableName tests
-	if (TotpSecret{}).TableName() != "totp_secrets" {
-		t.Errorf("TotpSecret.TableName() = %q; want \"totp_secrets\"", (TotpSecret{}).TableName())
+	if (TOTPSecret{}).TableName() != "totp_secrets" {
+		t.Errorf("TOTPSecret.TableName() = %q; want \"totp_secrets\"", (TOTPSecret{}).TableName())
 	}
-	if (TotpUsedCode{}).TableName() != "totp_used_codes" {
-		t.Errorf("TotpUsedCode.TableName() = %q; want \"totp_used_codes\"", (TotpUsedCode{}).TableName())
+	if (TOTPUsedCode{}).TableName() != "totp_used_codes" {
+		t.Errorf("TOTPUsedCode.TableName() = %q; want \"totp_used_codes\"", (TOTPUsedCode{}).TableName())
 	}
 	if (TwoFactorToken{}).TableName() != "two_factor_tokens" {
 		t.Errorf("TwoFactorToken.TableName() = %q; want \"two_factor_tokens\"", (TwoFactorToken{}).TableName())
@@ -351,19 +351,19 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	}
 
 	// 3. JSON tags check: sensitive fields omitted
-	secretField, ok := reflect.TypeOf(TotpSecret{}).FieldByName("EncryptedSecret")
+	secretField, ok := reflect.TypeOf(TOTPSecret{}).FieldByName("EncryptedSecret")
 	if !ok || secretField.Tag.Get("json") != "-" {
-		t.Errorf("TotpSecret EncryptedSecret json tag = %q; want \"-\"", secretField.Tag.Get("json"))
+		t.Errorf("TOTPSecret EncryptedSecret json tag = %q; want \"-\"", secretField.Tag.Get("json"))
 	}
 
-	backupCodesField, ok := reflect.TypeOf(TotpSecret{}).FieldByName("BackupCodes")
+	backupCodesField, ok := reflect.TypeOf(TOTPSecret{}).FieldByName("BackupCodes")
 	if !ok || backupCodesField.Tag.Get("json") != "-" {
-		t.Errorf("TotpSecret BackupCodes json tag = %q; want \"-\"", backupCodesField.Tag.Get("json"))
+		t.Errorf("TOTPSecret BackupCodes json tag = %q; want \"-\"", backupCodesField.Tag.Get("json"))
 	}
 
-	codeHashField, ok := reflect.TypeOf(TotpUsedCode{}).FieldByName("CodeHash")
+	codeHashField, ok := reflect.TypeOf(TOTPUsedCode{}).FieldByName("CodeHash")
 	if !ok || codeHashField.Tag.Get("json") != "-" {
-		t.Errorf("TotpUsedCode CodeHash json tag = %q; want \"-\"", codeHashField.Tag.Get("json"))
+		t.Errorf("TOTPUsedCode CodeHash json tag = %q; want \"-\"", codeHashField.Tag.Get("json"))
 	}
 
 	tokenHashField, ok := reflect.TypeOf(TwoFactorToken{}).FieldByName("TokenHash")
@@ -372,7 +372,7 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	}
 
 	// Verify json.Marshal does not leak EncryptedSecret or BackupCodes
-	tsMarshal := TotpSecret{
+	tsMarshal := TOTPSecret{
 		ID:              uuid.New(),
 		UserID:          uuid.New(),
 		EncryptedSecret: []byte("super-secret-totp-blob"),
@@ -384,14 +384,14 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 		t.Fatalf("json.Marshal(tsMarshal) failed: %v", err)
 	}
 	if strings.Contains(string(tsData), "EncryptedSecret") || strings.Contains(string(tsData), "super-secret-totp-blob") {
-		t.Errorf("TotpSecret JSON marshaling leaked EncryptedSecret: %s", string(tsData))
+		t.Errorf("TOTPSecret JSON marshaling leaked EncryptedSecret: %s", string(tsData))
 	}
 	if strings.Contains(string(tsData), "BackupCodes") || strings.Contains(string(tsData), "argon2id-phc-hash") {
-		t.Errorf("TotpSecret JSON marshaling leaked BackupCodes: %s", string(tsData))
+		t.Errorf("TOTPSecret JSON marshaling leaked BackupCodes: %s", string(tsData))
 	}
 
 	// 4. slog.LogValuer masking tests
-	ts := TotpSecret{
+	ts := TOTPSecret{
 		ID:              uuid.New(),
 		UserID:          uuid.New(),
 		EncryptedSecret: []byte("super-secret-totp-blob"),
@@ -400,14 +400,14 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	}
 	for _, a := range ts.LogValue().Group() {
 		if a.Key == "encrypted_secret" && a.Value.String() != "[REDACTED]" {
-			t.Errorf("TotpSecret EncryptedSecret not redacted: %s", a.Value.String())
+			t.Errorf("TOTPSecret EncryptedSecret not redacted: %s", a.Value.String())
 		}
 		if a.Key == "backup_codes" && a.Value.String() != "[REDACTED]" {
-			t.Errorf("TotpSecret BackupCodes not redacted: %s", a.Value.String())
+			t.Errorf("TOTPSecret BackupCodes not redacted: %s", a.Value.String())
 		}
 	}
 
-	tuc := TotpUsedCode{
+	tuc := TOTPUsedCode{
 		ID:       uuid.New(),
 		UserID:   uuid.New(),
 		CodeHash: []byte("sha256-code-hash"),
@@ -415,7 +415,7 @@ func TestTOTPModels_TableNameAndMasking(t *testing.T) {
 	}
 	for _, a := range tuc.LogValue().Group() {
 		if a.Key == "code_hash" && a.Value.String() != "[REDACTED]" {
-			t.Errorf("TotpUsedCode CodeHash not redacted: %s", a.Value.String())
+			t.Errorf("TOTPUsedCode CodeHash not redacted: %s", a.Value.String())
 		}
 	}
 

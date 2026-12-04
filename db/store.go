@@ -9,38 +9,63 @@ import (
 
 // UserStore defines storage operations for user account persistence and lifecycle.
 type UserStore interface {
+	// Create persists a new user record.
 	Create(ctx context.Context, user *User) error
+	// GetByID returns the user with the given ID.
 	GetByID(ctx context.Context, id uuid.UUID) (*User, error)
+	// GetByIDForUpdate returns the user locked for update within a transaction.
 	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*User, error)
+	// GetByEmail returns the user matching the normalized email address.
 	GetByEmail(ctx context.Context, email string) (*User, error)
+	// Update persists changes to an existing user record.
 	Update(ctx context.Context, user *User) error
+	// UpdatePassword updates a user's password hash.
 	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error
+	// IncrementCredentialVersion atomically bumps and returns the user's credential version.
 	IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error)
+	// SetEmailVerified updates a user's email verification status.
 	SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error
+	// Delete removes a user record by ID.
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 // SessionStore defines storage operations for authenticated session persistence.
 type SessionStore interface {
+	// Create persists a new session record.
 	Create(ctx context.Context, session *Session) error
+	// GetByID returns the session with the given ID.
 	GetByID(ctx context.Context, id uuid.UUID) (*Session, error)
+	// GetByIDHash returns the session matching the SHA-256 hex token hash.
 	GetByIDHash(ctx context.Context, idHash string) (*Session, error)
+	// ListByUserID returns all sessions belonging to userID.
 	ListByUserID(ctx context.Context, userID uuid.UUID) ([]*Session, error)
+	// UpdateLastActive updates the session's last-active timestamp.
 	UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error
+	// Delete removes a session by ID.
 	Delete(ctx context.Context, id uuid.UUID) error
+	// DeleteByIDHash removes a session by token hash and returns the affected row count.
 	DeleteByIDHash(ctx context.Context, idHash string) (int64, error)
+	// DeleteIfStale removes a session by ID only if its lastActive matches.
 	DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error)
+	// DeleteIfStaleByIDHash removes a session by token hash only if its lastActive matches.
 	DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error)
+	// DeleteByUserID removes all sessions belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteExpired removes expired or idle sessions and returns the affected row count.
 	DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error)
+	// DeleteExpiredByUserID removes expired or idle sessions for userID.
 	DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error
 }
 
 // VerificationTokenStore defines storage operations for email verification tokens.
 type VerificationTokenStore interface {
+	// Create persists a new email verification token.
 	Create(ctx context.Context, token *VerificationToken) error
+	// GetByTokenHash returns the verification token matching tokenHash.
 	GetByTokenHash(ctx context.Context, tokenHash []byte) (*VerificationToken, error)
+	// Delete removes a verification token by hash and returns the affected row count.
 	Delete(ctx context.Context, tokenHash []byte) (int64, error)
+	// DeleteByUserID removes all verification tokens belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
 }
 
@@ -48,10 +73,15 @@ type VerificationTokenStore interface {
 // Token creation and invalidation are serialized per-user inside transactional boundaries
 // to guarantee atomic replacement of active reset tokens.
 type PasswordResetTokenStore interface {
+	// Create persists a new password reset token.
 	Create(ctx context.Context, token *PasswordResetToken) error
+	// GetByTokenHash returns the password reset token matching tokenHash.
 	GetByTokenHash(ctx context.Context, tokenHash []byte) (*PasswordResetToken, error)
+	// Delete removes a password reset token by hash and returns the affected row count.
 	Delete(ctx context.Context, tokenHash []byte) (int64, error)
+	// DeleteByUserID removes all password reset tokens belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// ConsumeToken atomically marks a valid, unexpired reset token as consumed.
 	ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error)
 }
 
@@ -72,14 +102,19 @@ type OAuthTokenRecord struct {
 // Identities are keyed by (provider, tenant, provider user id): a pairwise
 // subject is only unique within the tenant that issued it.
 type OAuthLinkStore interface {
+	// Create persists a new OAuth account link.
 	Create(ctx context.Context, account *OAuthAccount) error
+	// GetByProvider returns the link matching (providerID, providerTenantID, providerUserID).
 	GetByProvider(ctx context.Context, providerID, providerTenantID, providerUserID string) (*OAuthAccount, error)
 	// GetByUserID returns every link the user holds, most recently updated
 	// first. A user may hold more than one link for one provider, so callers
 	// that resolve a single row take the first match for that provider.
 	GetByUserID(ctx context.Context, userID uuid.UUID) ([]*OAuthAccount, error)
+	// UpdateProviderUserID updates the external subject identifier on an existing link.
 	UpdateProviderUserID(ctx context.Context, id uuid.UUID, providerUserID string) error
+	// Delete removes an OAuth account link by ID.
 	Delete(ctx context.Context, id uuid.UUID) error
+	// DeleteByUserID removes all OAuth account links belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
 }
 
@@ -134,37 +169,45 @@ type OAuthAccountStore interface {
 	OAuthTokenGrantStore
 }
 
-// TotpSecretRewrap is one stored TOTP secret as the rewrap sweep needs it: the
+// TOTPSecretRewrap is one stored TOTP secret as the rewrap sweep needs it: the
 // ciphertext plus the recorded key-id hint, which is "" when unknown.
-type TotpSecretRewrap struct {
+type TOTPSecretRewrap struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID
 	EncryptedSecret []byte
 	SecretKid       string
 }
 
-// TotpSecretStore defines storage operations for TOTP secret lifecycle.
-type TotpSecretStore interface {
-	CreateSecret(ctx context.Context, secret *TotpSecret) error
-	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TotpSecret, error)
-	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TotpSecret, error)
+// TOTPSecretStore defines storage operations for TOTP secret lifecycle.
+type TOTPSecretStore interface {
+	// CreateSecret persists a new TOTP secret record for a user.
+	CreateSecret(ctx context.Context, secret *TOTPSecret) error
+	// GetSecretByUserID returns the user's TOTP secret record.
+	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
+	// GetSecretByUserIDForUpdate returns the user's enabled TOTP secret for update workflows.
+	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
+	// EnableSecret activates a pending TOTP secret and stores its hashed backup codes.
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error
+	// DeleteSecret removes the user's TOTP secret record.
 	DeleteSecret(ctx context.Context, userID uuid.UUID) error
+	// DeleteUnconfirmedSecret removes any unconfirmed TOTP enrollment for userID.
 	DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUID) error
-	IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error)
+	// IsTOTPEnabled reports whether userID has an active TOTP enrollment.
+	IsTOTPEnabled(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
-// TotpBackupCodeStore defines CAS storage operations for TOTP backup codes.
-type TotpBackupCodeStore interface {
+// TOTPBackupCodeStore defines CAS storage operations for TOTP backup codes.
+type TOTPBackupCodeStore interface {
+	// UpdateBackupCodesCAS atomically replaces expectedCodes with newCodes for userID.
 	UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, expectedCodes []string, newCodes []string) (bool, error)
 }
 
-// TotpRewrapStore defines storage operations for TOTP secret key-rotation rewrap sweeps.
-type TotpRewrapStore interface {
+// TOTPRewrapStore defines storage operations for TOTP secret key-rotation rewrap sweeps.
+type TOTPRewrapStore interface {
 	// ListSecretsForRewrap returns up to limit secrets ordered by id, starting
 	// after afterID; uuid.Nil starts at the first row and limit <= 0 selects
 	// nothing. Both enabled and pending rows are returned.
-	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]TotpSecretRewrap, error)
+	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]TOTPSecretRewrap, error)
 	// UpdateSecretForRewrap replaces one row's ciphertext and key-id hint in a
 	// single statement, but only while the ciphertext still equals
 	// expectedCiphertext. A miss means a concurrent writer owns the row and is
@@ -172,30 +215,39 @@ type TotpRewrapStore interface {
 	UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error)
 }
 
-// TotpReplayStore defines storage operations for TOTP replay protection.
-type TotpReplayStore interface {
+// TOTPReplayStore defines storage operations for TOTP replay protection.
+type TOTPReplayStore interface {
+	// HasUsedCode reports whether codeHash was already recorded for userID since the given time.
 	HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error)
-	RecordUsedCode(ctx context.Context, usedCode *TotpUsedCode) error
+	// RecordUsedCode records a consumed TOTP code hash for replay protection.
+	RecordUsedCode(ctx context.Context, usedCode *TOTPUsedCode) error
+	// PruneUsedCodes removes used code records for userID older than before.
 	PruneUsedCodes(ctx context.Context, userID uuid.UUID, before time.Time) error
 }
 
-// TotpChallengeStore defines storage operations for two-factor challenge tokens.
-type TotpChallengeStore interface {
+// TOTPChallengeStore defines storage operations for two-factor challenge tokens.
+type TOTPChallengeStore interface {
+	// CreateTwoFactorToken persists a new two-factor challenge token.
 	CreateTwoFactorToken(ctx context.Context, token *TwoFactorToken) error
+	// GetTwoFactorToken returns the challenge token matching tokenHash.
 	GetTwoFactorToken(ctx context.Context, tokenHash []byte) (*TwoFactorToken, error)
+	// IncrementTwoFactorAttempts atomically increments failed attempts up to maxAttempts.
 	IncrementTwoFactorAttempts(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (int, error)
+	// ConsumeTwoFactorToken atomically consumes a valid challenge token.
 	ConsumeTwoFactorToken(ctx context.Context, tokenHash []byte, maxAttempts int, now time.Time) (bool, error)
+	// DeleteTwoFactorToken removes a challenge token by ID and returns the affected row count.
 	DeleteTwoFactorToken(ctx context.Context, id uuid.UUID) (int64, error)
+	// DeleteTwoFactorTokensByUserID removes all challenge tokens belonging to userID.
 	DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error
 }
 
-// TotpStore defines storage operations for RFC 6238 TOTP two-factor authentication.
-type TotpStore interface {
-	TotpSecretStore
-	TotpBackupCodeStore
-	TotpRewrapStore
-	TotpReplayStore
-	TotpChallengeStore
+// TOTPStore defines storage operations for RFC 6238 TOTP two-factor authentication.
+type TOTPStore interface {
+	TOTPSecretStore
+	TOTPBackupCodeStore
+	TOTPRewrapStore
+	TOTPReplayStore
+	TOTPChallengeStore
 }
 
 // ClaimedEmailStore serialises ownership of a normalised address across the
@@ -222,15 +274,25 @@ type ClaimedEmailStore interface {
 
 // Store is the composite storage abstraction interface.
 type Store interface {
+	// Users returns the user account store.
 	Users() UserStore
+	// Sessions returns the session store.
 	Sessions() SessionStore
+	// VerificationTokens returns the email verification token store.
 	VerificationTokens() VerificationTokenStore
+	// PasswordResetTokens returns the password reset token store.
 	PasswordResetTokens() PasswordResetTokenStore
+	// OAuthAccounts returns the OAuth account and token grant store.
 	OAuthAccounts() OAuthAccountStore
-	Totp() TotpStore
+	// TOTP returns the TOTP secret, backup code, replay, and challenge store.
+	TOTP() TOTPStore
+	// ClaimedEmails returns the normalized email ownership claim store.
 	ClaimedEmails() ClaimedEmailStore
 
+	// Transaction executes fn inside a database transaction using a scoped Store.
 	Transaction(ctx context.Context, fn func(txStore Store) error) error
+	// Ping verifies backend storage connectivity.
 	Ping(ctx context.Context) error
+	// Close releases underlying storage resources.
 	Close() error
 }

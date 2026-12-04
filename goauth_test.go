@@ -20,16 +20,36 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/oauth"
 )
 
 type closeTrackingStore struct {
-	db.Store
+	inner  db.Store
 	closed atomic.Bool
 }
 
+var _ db.Store = (*closeTrackingStore)(nil)
+
+func (s *closeTrackingStore) Users() db.UserStore       { return s.inner.Users() }
+func (s *closeTrackingStore) Sessions() db.SessionStore { return s.inner.Sessions() }
+func (s *closeTrackingStore) VerificationTokens() db.VerificationTokenStore {
+	return s.inner.VerificationTokens()
+}
+func (s *closeTrackingStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.inner.PasswordResetTokens()
+}
+func (s *closeTrackingStore) OAuthAccounts() db.OAuthAccountStore {
+	return s.inner.OAuthAccounts()
+}
+func (s *closeTrackingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
+func (s *closeTrackingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
+func (s *closeTrackingStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+	return s.inner.Transaction(ctx, fn)
+}
+func (s *closeTrackingStore) Ping(ctx context.Context) error { return s.inner.Ping(ctx) }
 func (s *closeTrackingStore) Close() error {
 	s.closed.Store(true)
-	return s.Store.Close()
+	return s.inner.Close()
 }
 
 func TestNewWithStore_InvalidConfig(t *testing.T) {
@@ -78,7 +98,7 @@ func TestAuth_Close_NilStore(t *testing.T) {
 }
 
 func TestAuth_Close_WithStore(t *testing.T) {
-	tracker := &closeTrackingStore{Store: memstore.New()}
+	tracker := &closeTrackingStore{inner: memstore.New()}
 	auth := &Auth{
 		store: tracker,
 	}
@@ -96,8 +116,29 @@ func TestAuth_Close_WithStore(t *testing.T) {
 	}
 }
 
+type closeTrackingHandler struct {
+	http.Handler
+	closed atomic.Bool
+}
+
+func (h *closeTrackingHandler) Close() {
+	h.closed.Store(true)
+}
+
+func TestAuth_Close_ClosesHandler(t *testing.T) {
+	ch := &closeTrackingHandler{Handler: http.NewServeMux()}
+	auth := &Auth{Handler: ch}
+
+	if err := auth.Close(); err != nil {
+		t.Fatalf("auth.Close() failed: %v", err)
+	}
+	if !ch.closed.Load() {
+		t.Fatal("expected Auth.Close() to call Handler.Close()")
+	}
+}
+
 func TestAuth_Close_ConcurrentIdempotent(t *testing.T) {
-	tracker := &closeTrackingStore{Store: memstore.New()}
+	tracker := &closeTrackingStore{inner: memstore.New()}
 	auth := &Auth{
 		store:       tracker,
 		limiterDone: make(chan struct{}),
@@ -596,6 +637,172 @@ func TestNewWithStore_RejectsInvalidTOTPConfig(t *testing.T) {
 		_, err := NewWithStore(memstore.New(), cfg)
 		if !errors.Is(err, autherr.ErrTOTPKeyringInvalid) {
 			t.Fatalf("NewWithStore err = %v; want ErrTOTPKeyringInvalid", err)
+		}
+	})
+}
+
+func assertInvalidConfigErr(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected non-nil error")
+	}
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) {
+		t.Fatalf("expected *autherr.Error, got %T (%v)", err, err)
+	}
+	if appErr.Code() != autherr.CodeInvalidConfig {
+		t.Fatalf("error code = %q; want %q", appErr.Code(), autherr.CodeInvalidConfig)
+	}
+}
+
+func TestAuth_NilReceiverSafety(t *testing.T) {
+	var a *Auth
+
+	if a.Store() != nil {
+		t.Fatal("expected nil Store()")
+	}
+	if a.SessionService() != nil {
+		t.Fatal("expected nil SessionService()")
+	}
+	if a.EmailDispatcher() != nil {
+		t.Fatal("expected nil EmailDispatcher()")
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close() err = %v; want nil", err)
+	}
+	purged, err := a.PurgeExpiredSessions(context.Background())
+	if err != nil || purged != 0 {
+		t.Fatalf("PurgeExpiredSessions = (%d, %v); want (0, nil)", purged, err)
+	}
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	rec := httptest.NewRecorder()
+	a.RequireAuth(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/protected", nil))
+	if rec.Code == http.StatusOK {
+		t.Fatalf("nil Auth RequireAuth should reject unauthenticated request, got 200")
+	}
+	rec2 := httptest.NewRecorder()
+	a.CSRF(next).ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/submit", nil))
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("nil Auth CSRF should return 403 Forbidden, got %d", rec2.Code)
+	}
+
+	_, oauthErr := a.OAuthService().InitiateFlow(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), "google")
+	assertInvalidConfigErr(t, oauthErr)
+	_, _, _, cbErr := a.OAuthService().HandleCallback(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), "google", "c", "s", db.SessionTypeCookie)
+	assertInvalidConfigErr(t, cbErr)
+	_, tokErr := a.OAuthService().LinkedAccountToken(context.Background(), uuid.New(), "google")
+	assertInvalidConfigErr(t, tokErr)
+
+	_, enrollErr := a.TOTPService().Enroll(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, enrollErr)
+	_, confirmErr := a.TOTPService().ConfirmEnrollment(context.Background(), uuid.New(), "123456")
+	assertInvalidConfigErr(t, confirmErr)
+	_, chalErr := a.TOTPService().CreateChallengeToken(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, chalErr)
+	_, valErr := a.TOTPService().ValidateChallengeToken(context.Background(), "tok")
+	assertInvalidConfigErr(t, valErr)
+	_, recErr := a.TOTPService().RecordTokenAttempt(context.Background(), "tok")
+	assertInvalidConfigErr(t, recErr)
+	assertInvalidConfigErr(t, a.TOTPService().VerifyCode(context.Background(), uuid.New(), "123456", "127.0.0.1"))
+	assertInvalidConfigErr(t, a.TOTPService().VerifyBackupCode(context.Background(), uuid.New(), "code", "127.0.0.1"))
+	_, consErr := a.TOTPService().ConsumeChallengeToken(context.Background(), "tok")
+	assertInvalidConfigErr(t, consErr)
+	assertInvalidConfigErr(t, a.TOTPService().DisableTOTP(context.Background(), uuid.New(), "pw", "123456"))
+	_, statusErr := a.TOTPService().Status(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, statusErr)
+}
+
+func TestAuth_UnconfiguredServicesFailClosed(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://auth.example.com"
+	a, err := NewWithStore(memstore.New(), cfg)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	_, oauthErr := a.OAuthService().InitiateFlow(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), "google")
+	assertInvalidConfigErr(t, oauthErr)
+
+	_, totpErr := a.TOTPService().Status(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, totpErr)
+}
+
+type customOAuthProvider struct {
+	id string
+}
+
+var _ oauth.Provider = (*customOAuthProvider)(nil)
+
+func (p *customOAuthProvider) ID() string { return p.id }
+func (p *customOAuthProvider) AuthURL(state, codeChallenge string) string {
+	return "https://idp.example.com/authorize?state=" + state + "&challenge=" + codeChallenge
+}
+func (p *customOAuthProvider) ExchangeCode(ctx context.Context, code, codeVerifier string) (*oauth.OAuthToken, error) {
+	return &oauth.OAuthToken{AccessToken: "tok"}, nil
+}
+func (p *customOAuthProvider) FetchUserInfo(ctx context.Context, tokens *oauth.OAuthToken) (*oauth.OAuthUser, error) {
+	return &oauth.OAuthUser{ProviderID: p.id, ProviderUserID: "u1", Email: "u1@example.com", EmailVerified: true}, nil
+}
+
+func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
+	t.Run("custom provider fails closed without TokenKEK", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
+
+		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if !errors.Is(err, autherr.ErrOAuthTokenKEKMissing) {
+			t.Fatalf("err = %v; want ErrOAuthTokenKEKMissing", err)
+		}
+	})
+
+	t.Run("custom provider fails closed without StateSecret", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.TokenKEK = testTokenKEK
+
+		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if !errors.Is(err, autherr.ErrOAuthStateSecretRequired) {
+			t.Fatalf("err = %v; want ErrOAuthStateSecretRequired", err)
+		}
+	})
+
+	t.Run("custom provider fails closed with short StateSecret", func(t *testing.T) {
+		t.Setenv(tokenKEKEnvVar, "")
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.StateSecret = "0123456789012345678901234567890" // 31 bytes (< 32)
+		cfg.OAuth.TokenKEK = testTokenKEK
+
+		_, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if !errors.Is(err, autherr.ErrOAuthStateSecretTooShort) {
+			t.Fatalf("err = %v; want ErrOAuthStateSecretTooShort", err)
+		}
+	})
+
+	t.Run("custom store without DatabaseURL and custom OAuth provider succeeds", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
+		cfg.OAuth.TokenKEK = testTokenKEK
+
+		a, err := NewWithStore(memstore.New(), cfg, WithOAuthProvider(&customOAuthProvider{id: "custom-idp"}))
+		if err != nil {
+			t.Fatalf("NewWithStore: %v", err)
+		}
+		defer func() { _ = a.Close() }()
+
+		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/custom-idp", nil)
+		rec := httptest.NewRecorder()
+		a.Handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("GET /auth/oauth/custom-idp status = %d; want 302", rec.Code)
 		}
 	})
 }

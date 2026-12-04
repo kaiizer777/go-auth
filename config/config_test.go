@@ -2250,3 +2250,23 @@ func TestConfigValidate_SplitCredentialsBoot(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_ValidateForExternalStore(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.BaseURL = "https://auth.example.com"
+	cfg.DatabaseURL = ""
+
+	if err := cfg.Validate(); !errors.Is(err, autherr.ErrDatabaseURLRequired) {
+		t.Fatalf("Validate() err = %v; want ErrDatabaseURLRequired", err)
+	}
+	if err := cfg.ValidateForExternalStore(); err != nil {
+		t.Fatalf("ValidateForExternalStore() err = %v; want nil", err)
+	}
+
+	bad := DefaultConfig()
+	bad.DatabaseURL = ""
+	bad.BaseURL = ""
+	if err := bad.ValidateForExternalStore(); !errors.Is(err, autherr.ErrBaseURLRequired) {
+		t.Fatalf("ValidateForExternalStore() with empty BaseURL = %v; want ErrBaseURLRequired", err)
+	}
+}

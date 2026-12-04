@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
@@ -33,21 +33,33 @@ type EnrollmentResponse struct {
 // Limiter represents the rate limiter contract consumed by Service.
 // *ratelimit.Limiter implements this interface.
 type Limiter interface {
+	// Allow reports whether a request for key is within the rate limit.
 	Allow(key string) bool
+	// Reset clears the rate-limit state for key.
 	Reset(key string)
 }
 
 // Service defines the core business logic operations for TOTP two-factor authentication.
 type Service interface {
+	// Enroll generates a pending TOTP secret, otpauth URI, and QR code for userID.
 	Enroll(ctx context.Context, userID uuid.UUID) (*EnrollmentResponse, error)
+	// ConfirmEnrollment verifies the setup code, enables TOTP, and returns plaintext backup codes.
 	ConfirmEnrollment(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
+	// CreateChallengeToken issues a short-lived two-factor challenge token for userID.
 	CreateChallengeToken(ctx context.Context, userID uuid.UUID) (string, error)
+	// ValidateChallengeToken checks a raw challenge token without consuming it.
 	ValidateChallengeToken(ctx context.Context, rawToken string) (*db.TwoFactorToken, error)
+	// RecordTokenAttempt increments the failed attempt counter for a challenge token.
 	RecordTokenAttempt(ctx context.Context, rawToken string) (int, error)
+	// VerifyCode validates a 6-digit TOTP code for userID with replay and rate-limit enforcement.
 	VerifyCode(ctx context.Context, userID uuid.UUID, code, clientIP string) error
+	// VerifyBackupCode validates and consumes a single-use backup code for userID.
 	VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error
+	// ConsumeChallengeToken validates and atomically consumes a challenge token, returning the user.
 	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error)
+	// DisableTOTP verifies either the user's password or TOTP code before removing TOTP enrollment.
 	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
+	// Status reports whether TOTP is enabled for userID.
 	Status(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
@@ -59,25 +71,12 @@ type totpService struct {
 	logger  *slog.Logger
 }
 
-func isNilStore(v any) bool {
-	if v == nil {
-		return true
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
-// NewServiceWithStore constructs a concrete Service instance backed by db.Store.
+// NewServiceWithStore constructs a Service instance backed by db.Store.
 func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
-	if isNilStore(store) {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
-	if isNilStore(limiter) {
+	if nilcheck.IsNil(limiter) {
 		limiter = nil
 	}
 	if logger == nil {
@@ -128,13 +127,13 @@ func (s *totpService) Enroll(ctx context.Context, userID uuid.UUID) (*Enrollment
 		return nil, autherr.ErrEmailNotVerified
 	}
 
-	existing, err := s.store.Totp().GetSecretByUserID(ctx, userID)
+	existing, err := s.store.TOTP().GetSecretByUserID(ctx, userID)
 	if err == nil {
 		if existing.Enabled {
 			return nil, autherr.ErrTOTPAlreadyEnabled
 		}
 		// Clear pending unconfirmed secret to allow idempotency/retry
-		if err := s.store.Totp().DeleteUnconfirmedSecret(ctx, userID); err != nil {
+		if err := s.store.TOTP().DeleteUnconfirmedSecret(ctx, userID); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, autherr.ErrNotFound) {
@@ -156,14 +155,14 @@ func (s *totpService) Enroll(ctx context.Context, userID uuid.UUID) (*Enrollment
 		return nil, err
 	}
 
-	secretRecord := db.TotpSecret{
+	secretRecord := db.TOTPSecret{
 		ID:              uuid.New(),
 		UserID:          userID,
 		EncryptedSecret: encSecret,
 		BackupCodes:     []byte("[]"),
 		Enabled:         false,
 	}
-	if err := s.store.Totp().CreateSecret(ctx, &secretRecord); err != nil {
+	if err := s.store.TOTP().CreateSecret(ctx, &secretRecord); err != nil {
 		return nil, err
 	}
 
@@ -186,7 +185,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 		return nil, autherr.ErrUserNotFound
 	}
 
-	pending, err := s.store.Totp().GetSecretByUserID(ctx, userID)
+	pending, err := s.store.TOTP().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return nil, autherr.ErrTOTPNotEnrolled
@@ -210,7 +209,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 
 	codeHash := CodeHash(trimmedCode, userID.String())
 	cutoff := time.Now().Add(-90 * time.Second)
-	used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
+	used, err := s.store.TOTP().HasUsedCode(ctx, userID, codeHash, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -229,25 +228,25 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 	}
 
 	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
-	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 		return nil, err
 	}
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		usedRecord := db.TotpUsedCode{
+		usedRecord := db.TOTPUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
 			CodeHash: codeHash,
 			UsedAt:   time.Now(),
 		}
-		if err := txStore.Totp().RecordUsedCode(ctx, &usedRecord); err != nil {
+		if err := txStore.TOTP().RecordUsedCode(ctx, &usedRecord); err != nil {
 			if isTOTPReplayError(err) {
 				return autherr.ErrTOTPCodeReplayed
 			}
 			return err
 		}
 
-		return txStore.Totp().EnableSecret(ctx, pending.ID, hashedCodesJSON)
+		return txStore.TOTP().EnableSecret(ctx, pending.ID, hashedCodesJSON)
 	})
 	if err != nil {
 		return nil, err
@@ -297,7 +296,7 @@ func (s *totpService) CreateChallengeToken(ctx context.Context, userID uuid.UUID
 		ExpiresAt: expiresAt,
 		Attempts:  0,
 	}
-	if err := s.store.Totp().CreateTwoFactorToken(ctx, &tokenRecord); err != nil {
+	if err := s.store.TOTP().CreateTwoFactorToken(ctx, &tokenRecord); err != nil {
 		return "", err
 	}
 
@@ -313,7 +312,7 @@ func (s *totpService) ValidateChallengeToken(ctx context.Context, rawToken strin
 
 	tokenHash := sha256.Sum256([]byte(rawToken))
 
-	token, err := s.store.Totp().GetTwoFactorToken(ctx, tokenHash[:])
+	token, err := s.store.TOTP().GetTwoFactorToken(ctx, tokenHash[:])
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return nil, autherr.ErrTwoFactorTokenInvalid
@@ -322,7 +321,7 @@ func (s *totpService) ValidateChallengeToken(ctx context.Context, rawToken strin
 	}
 
 	if time.Now().After(token.ExpiresAt) {
-		_, _ = s.store.Totp().DeleteTwoFactorToken(ctx, token.ID)
+		_, _ = s.store.TOTP().DeleteTwoFactorToken(ctx, token.ID)
 		return nil, autherr.ErrTwoFactorTokenExpired
 	}
 
@@ -331,7 +330,7 @@ func (s *totpService) ValidateChallengeToken(ctx context.Context, rawToken strin
 		maxAttempts = 5
 	}
 	if token.Attempts >= maxAttempts {
-		_, _ = s.store.Totp().DeleteTwoFactorToken(ctx, token.ID)
+		_, _ = s.store.TOTP().DeleteTwoFactorToken(ctx, token.ID)
 		return nil, autherr.ErrTwoFactorMaxAttemptsExceeded
 	}
 
@@ -351,7 +350,7 @@ func (s *totpService) RecordTokenAttempt(ctx context.Context, rawToken string) (
 		maxAttempts = 5
 	}
 
-	return s.store.Totp().IncrementTwoFactorAttempts(ctx, tokenHash[:], maxAttempts, time.Now().UTC())
+	return s.store.TOTP().IncrementTwoFactorAttempts(ctx, tokenHash[:], maxAttempts, time.Now().UTC())
 }
 
 // VerifyCode verifies a TOTP code against the user's active secret.
@@ -371,7 +370,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 		return autherr.ErrUserNotFound
 	}
 
-	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, userID)
+	secretRecord, err := s.store.TOTP().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return autherr.ErrTOTPNotEnrolled
@@ -386,7 +385,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 	codeHash := CodeHash(trimmedCode, userID.String())
 
 	cutoff := time.Now().Add(-90 * time.Second)
-	used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
+	used, err := s.store.TOTP().HasUsedCode(ctx, userID, codeHash, cutoff)
 	if err != nil {
 		return err
 	}
@@ -405,18 +404,18 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 	}
 
 	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
-	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 		return err
 	}
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		usedRecord := db.TotpUsedCode{
+		usedRecord := db.TOTPUsedCode{
 			ID:       uuid.New(),
 			UserID:   userID,
 			CodeHash: codeHash,
 			UsedAt:   time.Now(),
 		}
-		if err := txStore.Totp().RecordUsedCode(ctx, &usedRecord); err != nil {
+		if err := txStore.TOTP().RecordUsedCode(ctx, &usedRecord); err != nil {
 			if isTOTPReplayError(err) {
 				return autherr.ErrTOTPCodeReplayed
 			}
@@ -451,7 +450,7 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 
 	tokenHash := sha256.Sum256([]byte(rawToken))
 
-	token, err := s.store.Totp().GetTwoFactorToken(ctx, tokenHash[:])
+	token, err := s.store.TOTP().GetTwoFactorToken(ctx, tokenHash[:])
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return nil, autherr.ErrTwoFactorTokenInvalid
@@ -466,15 +465,15 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 
 	now := time.Now().UTC()
 	if now.After(token.ExpiresAt) {
-		_, _ = s.store.Totp().DeleteTwoFactorToken(ctx, token.ID)
+		_, _ = s.store.TOTP().DeleteTwoFactorToken(ctx, token.ID)
 		return nil, autherr.ErrTwoFactorTokenExpired
 	}
 	if token.Attempts >= maxAttempts {
-		_, _ = s.store.Totp().DeleteTwoFactorToken(ctx, token.ID)
+		_, _ = s.store.TOTP().DeleteTwoFactorToken(ctx, token.ID)
 		return nil, autherr.ErrTwoFactorMaxAttemptsExceeded
 	}
 
-	consumed, err := s.store.Totp().ConsumeTwoFactorToken(ctx, tokenHash[:], maxAttempts, now)
+	consumed, err := s.store.TOTP().ConsumeTwoFactorToken(ctx, tokenHash[:], maxAttempts, now)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +515,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 	}
 
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		secretRecord, err := txStore.Totp().GetSecretByUserIDForUpdate(ctx, userID)
+		secretRecord, err := txStore.TOTP().GetSecretByUserIDForUpdate(ctx, userID)
 		if err != nil {
 			if errors.Is(err, autherr.ErrNotFound) {
 				return autherr.ErrTOTPNotEnrolled
@@ -542,7 +541,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 			return err
 		}
 
-		ok, err := txStore.Totp().UpdateBackupCodesCAS(ctx, userID, currentCodes, updatedCodes)
+		ok, err := txStore.TOTP().UpdateBackupCodesCAS(ctx, userID, currentCodes, updatedCodes)
 		if err != nil {
 			return err
 		}
@@ -584,7 +583,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 		return err
 	}
 
-	secretRecord, err := s.store.Totp().GetSecretByUserID(ctx, userID)
+	secretRecord, err := s.store.TOTP().GetSecretByUserID(ctx, userID)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
 			return autherr.ErrTOTPNotEnrolled
@@ -617,7 +616,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 			if err == nil && valid {
 				codeHash = CodeHash(trimmedCode, userID.String())
 				cutoff := time.Now().Add(-90 * time.Second)
-				used, err := s.store.Totp().HasUsedCode(ctx, userID, codeHash, cutoff)
+				used, err := s.store.TOTP().HasUsedCode(ctx, userID, codeHash, cutoff)
 				if err != nil {
 					return err
 				}
@@ -636,29 +635,29 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 
 	cutoff := time.Now().Add(-90 * time.Second)
 	// Prune expired replay records outside the transaction to avoid InnoDB gap-lock deadlocks with RecordUsedCode.
-	if err := s.store.Totp().PruneUsedCodes(ctx, userID, cutoff); err != nil {
+	if err := s.store.TOTP().PruneUsedCodes(ctx, userID, cutoff); err != nil {
 		return err
 	}
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		if err := txStore.Totp().DeleteSecret(ctx, userID); err != nil {
+		if err := txStore.TOTP().DeleteSecret(ctx, userID); err != nil {
 			return err
 		}
 		if codeUsed {
-			usedRecord := db.TotpUsedCode{
+			usedRecord := db.TOTPUsedCode{
 				ID:       uuid.New(),
 				UserID:   userID,
 				CodeHash: codeHash,
 				UsedAt:   time.Now(),
 			}
-			if err := txStore.Totp().RecordUsedCode(ctx, &usedRecord); err != nil {
+			if err := txStore.TOTP().RecordUsedCode(ctx, &usedRecord); err != nil {
 				if isTOTPReplayError(err) {
 					return autherr.ErrTOTPCodeReplayed
 				}
 				return err
 			}
 		}
-		return txStore.Totp().DeleteTwoFactorTokensByUserID(ctx, userID)
+		return txStore.TOTP().DeleteTwoFactorTokensByUserID(ctx, userID)
 	})
 	if err != nil {
 		return err
@@ -675,7 +674,7 @@ func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error
 		return false, autherr.ErrUserNotFound
 	}
 
-	return s.store.Totp().IsTotpEnabled(ctx, userID)
+	return s.store.TOTP().IsTOTPEnabled(ctx, userID)
 }
 
 func isTOTPReplayError(err error) bool {

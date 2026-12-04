@@ -12,7 +12,7 @@ import (
 var codeRegex = regexp.MustCompile("^[A-Z0-9]{8}$")
 
 func init() {
-	SetBackupHashParamsForTesting(FastTestHashParams())
+	setBackupHashParamsForTesting(fastTestHashParams())
 }
 
 func TestGenerateBackupCodes(t *testing.T) {
@@ -332,7 +332,7 @@ func TestSetBackupHashParamsForTesting(t *testing.T) {
 		SaltLength:  16,
 		KeyLength:   32,
 	}
-	cleanup := SetBackupHashParamsForTesting(custom)
+	cleanup := setBackupHashParamsForTesting(custom)
 	defer cleanup()
 
 	params := getBackupHashParams()

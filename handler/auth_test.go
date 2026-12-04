@@ -1079,8 +1079,13 @@ func TestLogoutInvokesService(t *testing.T) {
 }
 
 type mockFailingSessionService struct {
-	session.Service
 	invalidateErr error
+}
+
+var _ AuthSessionService = (*mockFailingSessionService)(nil)
+
+func (m *mockFailingSessionService) CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ipAddress, userAgent string) (*session.Session, string, error) {
+	return nil, "", nil
 }
 
 func (m *mockFailingSessionService) InvalidateSession(ctx context.Context, rawID string) error {
@@ -2159,4 +2164,95 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 			t.Fatalf("expected 401 Unauthorized, got %d", rec.Code)
 		}
 	})
+}
+
+func TestAuthHandler_LimiterLifecycle_OwnedVsInjected(t *testing.T) {
+	t.Run("nil auth handler close is safe", func(t *testing.T) {
+		var h *AuthHandler
+		h.Close()
+	})
+
+	t.Run("self-created IP limiters are owned and closed idempotently", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitLoginIPMax = 5
+		cfg.RateLimitSignupIPMax = 5
+		cfg.RateLimitResetIPMax = 5
+		cfg.RateLimitCleanupTick = 0
+
+		authH := NewAuthHandler(&mockAuthService{}, WithAuthConfig(&cfg))
+		if len(authH.ownedLimiters) != 3 {
+			t.Fatalf("ownedLimiters = %d; want 3", len(authH.ownedLimiters))
+		}
+		authH.Close()
+		authH.Close()
+	})
+
+	t.Run("caller-injected limiters are not owned or closed by AuthHandler", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.RateLimitLoginIPMax = 5
+		cfg.RateLimitSignupIPMax = 5
+		cfg.RateLimitResetIPMax = 5
+
+		loginIP := ratelimit.NewLimiter(time.Minute, 5)
+		defer loginIP.Close()
+		signupIP := ratelimit.NewLimiter(time.Minute, 5)
+		defer signupIP.Close()
+		resetIP := ratelimit.NewLimiter(time.Minute, 5)
+		defer resetIP.Close()
+
+		authH := NewAuthHandler(&mockAuthService{},
+			WithAuthConfig(&cfg),
+			WithAuthIPLimiters(loginIP, signupIP, resetIP),
+		)
+		if len(authH.ownedLimiters) != 0 {
+			t.Fatalf("ownedLimiters = %d; want 0", len(authH.ownedLimiters))
+		}
+		authH.Close()
+	})
+}
+
+func TestAuthHandler_NilServiceFailsClosed(t *testing.T) {
+	var typedNil *mockAuthService
+	cases := []struct {
+		name string
+		h    *AuthHandler
+	}{
+		{name: "untyped nil", h: NewAuthHandler(nil)},
+		{name: "typed nil", h: NewAuthHandler(typedNil)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer tc.h.Close()
+			endpoints := []struct {
+				name string
+				fn   func(http.ResponseWriter, *http.Request)
+			}{
+				{name: "Signup", fn: tc.h.Signup},
+				{name: "Login", fn: tc.h.Login},
+				{name: "VerifyEmail", fn: tc.h.VerifyEmail},
+				{name: "RequestPasswordReset", fn: tc.h.RequestPasswordReset},
+				{name: "ResetPassword", fn: tc.h.ResetPassword},
+			}
+
+			for _, ep := range endpoints {
+				t.Run(ep.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+					req.Header.Set("Content-Type", "application/json")
+					rec := httptest.NewRecorder()
+					ep.fn(rec, req)
+					if rec.Code != http.StatusInternalServerError {
+						t.Fatalf("%s status = %d; want 500", ep.name, rec.Code)
+					}
+					var body map[string]any
+					if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+						t.Fatalf("decode error JSON: %v", err)
+					}
+					if body["code"] != string(autherr.CodeInternalError) {
+						t.Fatalf("%s error code = %v; want %s", ep.name, body["code"], autherr.CodeInternalError)
+					}
+				})
+			}
+		})
+	}
 }

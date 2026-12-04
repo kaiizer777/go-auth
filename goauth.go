@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -41,11 +43,8 @@ type Auth struct {
 	// Session is the session management service.
 	Session session.Service
 
-	// OAuth is the external identity provider and social login service.
-	OAuth oauth.Service
-
-	// TOTP is the RFC 6238 TOTP two-factor authentication service.
-	TOTP totp.Service
+	oauth oauth.Service
+	totp  totp.Service
 
 	// SessionHandler is the HTTP handler for session management.
 	SessionHandler *handler.SessionHandler
@@ -56,10 +55,37 @@ type Auth struct {
 	resetIPLimiter  *ratelimit.Limiter
 	signupLimiter   *ratelimit.Limiter
 	signupIPLimiter *ratelimit.Limiter
+	oauthIPLimiter  *ratelimit.Limiter
 	totpLimiter     *ratelimit.Limiter
 	limiterDone     chan struct{}
 	closeErr        error
 	closeOnce       sync.Once
+}
+
+// Option configures optional dependencies for NewWithStore.
+type Option func(*options)
+
+type options struct {
+	oauthProviders []oauth.Provider
+	oauthRegistry  oauth.Registry
+}
+
+// WithOAuthProvider registers a custom OAuth provider on the Auth instance's registry.
+func WithOAuthProvider(p oauth.Provider) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(p) {
+			o.oauthProviders = append(o.oauthProviders, p)
+		}
+	}
+}
+
+// WithOAuthRegistry supplies an OAuth provider registry for NewWithStore.
+func WithOAuthRegistry(r oauth.Registry) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(r) {
+			o.oauthRegistry = r
+		}
+	}
 }
 
 // tokenKEKEnvVar is the only place the token keyring environment variable is read.
@@ -78,9 +104,12 @@ func resolveTokenKEK(cfg *config.Config) {
 // requireProviderTokenKEK fails closed when a provider is configured without a
 // keyring. cfg must have passed Validate so Providers carries the resolved
 // enable flags; there is no default, generated, or plaintext fallback.
-func requireProviderTokenKEK(cfg *config.Config) error {
+func requireProviderTokenKEK(cfg *config.Config, hasCustomOAuth bool) error {
 	if cfg.OAuth.TokenKEK != "" {
 		return nil
+	}
+	if hasCustomOAuth {
+		return autherr.Wrap(autherr.ErrOAuthTokenKEKMissing, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
 	for _, provider := range cfg.OAuth.Providers {
 		if provider.Enabled {
@@ -91,15 +120,26 @@ func requireProviderTokenKEK(cfg *config.Config) error {
 }
 
 // NewWithStore initializes Auth using an existing db.Store.
-func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
+func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, error) {
+	var o options
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	hasCustomOAuth := o.oauthRegistry != nil || len(o.oauthProviders) > 0
+
 	resolveTokenKEK(&cfg)
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
-	if err := requireProviderTokenKEK(&cfg); err != nil {
+	if hasCustomOAuth && cfg.OAuth.StateSecret == "" {
+		return nil, autherr.Wrap(autherr.ErrOAuthStateSecretRequired, autherr.CodeInvalidConfig, "goauth: invalid configuration")
+	}
+	if err := requireProviderTokenKEK(&cfg, hasCustomOAuth); err != nil {
 		return nil, err
 	}
-	if store == nil {
+	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
@@ -158,15 +198,24 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	signupIPLimiter.StartCleanup(cleanupTick, limiterDone)
 	oauthIPLimiter.StartCleanup(cleanupTick, limiterDone)
 
-	sessHandler := handler.NewSessionHandlerWithStore(sessionSvc, store, &cfg)
+	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
 
 	providers, err := newOAuthProviders(cfg.OAuth)
 	if err != nil {
 		close(limiterDone)
 		return nil, err
 	}
-	registry := oauth.NewRegistry()
+	registry := o.oauthRegistry
+	if registry == nil {
+		registry = oauth.NewRegistry()
+	}
 	for _, p := range providers {
+		if err := registry.Register(p); err != nil {
+			close(limiterDone)
+			return nil, err
+		}
+	}
+	for _, p := range o.oauthProviders {
 		if err := registry.Register(p); err != nil {
 			close(limiterDone)
 			return nil, err
@@ -174,7 +223,7 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 	}
 	var oauthSvc oauth.Service
 	var oauthOpt handler.Option
-	if len(providers) > 0 {
+	if len(providers) > 0 || hasCustomOAuth {
 		oauthSvc, err = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
 		if err != nil {
 			close(limiterDone)
@@ -215,10 +264,10 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		handlerOpts = append(handlerOpts, oauthOpt)
 	}
 	if totpSvc != nil {
-		handlerOpts = append(handlerOpts, handler.WithTotpService(totpSvc))
+		handlerOpts = append(handlerOpts, handler.WithTOTPService(totpSvc))
 	}
 	if totpLimiter != nil {
-		handlerOpts = append(handlerOpts, handler.WithTotpLimiter(totpLimiter))
+		handlerOpts = append(handlerOpts, handler.WithTOTPLimiter(totpLimiter))
 	}
 	h, err := handler.New(cfg, authSvc, handlerOpts...)
 	if err != nil {
@@ -233,8 +282,8 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		Handler:         h,
 		Auth:            authSvc,
 		Session:         sessionSvc,
-		OAuth:           oauthSvc,
-		TOTP:            totpSvc,
+		oauth:           oauthSvc,
+		totp:            totpSvc,
 		SessionHandler:  sessHandler,
 		loginLimiter:    loginLimiter,
 		loginIPLimiter:  loginIPLimiter,
@@ -242,6 +291,7 @@ func NewWithStore(store db.Store, cfg config.Config) (*Auth, error) {
 		resetIPLimiter:  resetIPLimiter,
 		signupLimiter:   signupLimiter,
 		signupIPLimiter: signupIPLimiter,
+		oauthIPLimiter:  oauthIPLimiter,
 		totpLimiter:     totpLimiter,
 		limiterDone:     limiterDone,
 	}
@@ -276,6 +326,9 @@ func (a *Auth) Close() error {
 		if a.limiterDone != nil {
 			close(a.limiterDone)
 		}
+		if c, ok := a.Handler.(interface{ Close() }); ok {
+			c.Close()
+		}
 		if a.loginLimiter != nil {
 			a.loginLimiter.Close()
 		}
@@ -293,6 +346,9 @@ func (a *Auth) Close() error {
 		}
 		if a.signupIPLimiter != nil {
 			a.signupIPLimiter.Close()
+		}
+		if a.oauthIPLimiter != nil {
+			a.oauthIPLimiter.Close()
 		}
 		if a.totpLimiter != nil {
 			a.totpLimiter.Close()
@@ -327,43 +383,49 @@ func (a *Auth) Store() db.Store {
 
 // RequireAuth returns middleware that validates session credentials from cookies or Bearer headers.
 func (a *Auth) RequireAuth(next http.Handler) http.Handler {
+	if a == nil {
+		return handler.RequireAuth(nil, nil)(next)
+	}
 	return handler.RequireAuth(a.Session, &a.cfg)(next)
 }
 
 // CSRF returns middleware that enforces Double Submit Cookie CSRF protection.
 func (a *Auth) CSRF(next http.Handler) http.Handler {
+	if a == nil {
+		return csrf.Middleware(nil)(next)
+	}
 	return csrf.Middleware(&a.cfg)(next)
 }
 
 // SessionService returns the configured session service.
 func (a *Auth) SessionService() session.Service {
+	if a == nil {
+		return nil
+	}
 	return a.Session
 }
 
-// OAuthService returns the configured OAuth service.
+// OAuthService returns the configured OAuth service, or an unconfigured
+// implementation that fails closed with a typed autherr error.
 func (a *Auth) OAuthService() oauth.Service {
-	return a.OAuth
+	if a == nil || nilcheck.IsNil(a.oauth) {
+		return unconfiguredOAuthService{}
+	}
+	return a.oauth
 }
 
-// Totp returns the configured TOTP two-factor authentication service.
-func (a *Auth) Totp() totp.Service {
-	if a == nil {
-		return nil
+// TOTPService returns the configured TOTP two-factor authentication service,
+// or an unconfigured implementation that fails closed with a typed autherr error.
+func (a *Auth) TOTPService() totp.Service {
+	if a == nil || nilcheck.IsNil(a.totp) {
+		return unconfiguredTOTPService{}
 	}
-	return a.TOTP
-}
-
-// TotpService returns the configured TOTP two-factor authentication service.
-func (a *Auth) TotpService() totp.Service {
-	if a == nil {
-		return nil
-	}
-	return a.TOTP
+	return a.totp
 }
 
 // PurgeExpiredSessions deletes all sessions past their absolute expiration or idle timeout across all users.
 func (a *Auth) PurgeExpiredSessions(ctx context.Context) (int64, error) {
-	if a == nil || a.Session == nil {
+	if a == nil || nilcheck.IsNil(a.Session) {
 		return 0, nil
 	}
 	return a.Session.PurgeExpired(ctx)
@@ -375,4 +437,69 @@ func (a *Auth) EmailDispatcher() email.Dispatcher {
 		return nil
 	}
 	return a.emailDispatcher
+}
+
+var (
+	errOAuthNotConfigured = autherr.New(autherr.CodeInvalidConfig, "oauth is not configured", nil)
+	errTOTPNotConfigured  = autherr.New(autherr.CodeInvalidConfig, "totp is not configured", nil)
+)
+
+type unconfiguredOAuthService struct{}
+
+var _ oauth.Service = unconfiguredOAuthService{}
+
+func (unconfiguredOAuthService) InitiateFlow(http.ResponseWriter, *http.Request, string) (string, error) {
+	return "", errOAuthNotConfigured
+}
+
+func (unconfiguredOAuthService) HandleCallback(context.Context, http.ResponseWriter, *http.Request, string, string, string, db.SessionType) (*session.Session, string, string, error) {
+	return nil, "", "", errOAuthNotConfigured
+}
+
+func (unconfiguredOAuthService) LinkedAccountToken(context.Context, uuid.UUID, string) (*oauth.OAuthToken, error) {
+	return nil, errOAuthNotConfigured
+}
+
+type unconfiguredTOTPService struct{}
+
+var _ totp.Service = unconfiguredTOTPService{}
+
+func (unconfiguredTOTPService) Enroll(context.Context, uuid.UUID) (*totp.EnrollmentResponse, error) {
+	return nil, errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) ConfirmEnrollment(context.Context, uuid.UUID, string) ([]string, error) {
+	return nil, errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) CreateChallengeToken(context.Context, uuid.UUID) (string, error) {
+	return "", errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) ValidateChallengeToken(context.Context, string) (*db.TwoFactorToken, error) {
+	return nil, errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) RecordTokenAttempt(context.Context, string) (int, error) {
+	return 0, errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) VerifyCode(context.Context, uuid.UUID, string, string) error {
+	return errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) VerifyBackupCode(context.Context, uuid.UUID, string, string) error {
+	return errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) ConsumeChallengeToken(context.Context, string) (*db.User, error) {
+	return nil, errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) DisableTOTP(context.Context, uuid.UUID, string, string) error {
+	return errTOTPNotConfigured
+}
+
+func (unconfiguredTOTPService) Status(context.Context, uuid.UUID) (bool, error) {
+	return false, errTOTPNotConfigured
 }

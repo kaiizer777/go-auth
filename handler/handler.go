@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -13,22 +14,43 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
 )
 
+// Pinger checks backend storage availability for the /health endpoint.
+type Pinger interface {
+	// Ping checks backend connectivity and returns an error if unavailable.
+	Ping(ctx context.Context) error
+}
+
+// OAuthService handles OAuth flow initiation and callback completion.
+type OAuthService interface {
+	// InitiateFlow starts an OAuth authorization flow and returns the provider redirect URL.
+	InitiateFlow(w http.ResponseWriter, r *http.Request, providerID string) (string, error)
+	// HandleCallback completes an OAuth callback and returns the created session, raw token, and redirect target.
+	HandleCallback(ctx context.Context, w http.ResponseWriter, r *http.Request, providerID, code, state string, sessionType db.SessionType) (*session.Session, string, string, error)
+}
+
+// OAuthRegistry resolves configured OAuth providers by slug.
+type OAuthRegistry interface {
+	// Get returns the configured provider for providerID.
+	Get(providerID string) (oauth.Provider, error)
+}
+
 // Handler maintains the HTTP router, storage connection, and configuration.
 type Handler struct {
 	mux             *http.ServeMux
 	store           db.Store
+	pinger          Pinger
 	cfg             config.Config
 	authSvc         auth.Service
 	sessionSvc      session.Service
-	oauthSvc        oauth.Service
-	oauthProviders  map[string]oauth.Provider
-	oauthRegistry   oauth.Registry
+	oauthSvc        OAuthService
+	oauthRegistry   OAuthRegistry
 	sessHandler     *SessionHandler
 	loginLimiter    *ratelimit.Limiter
 	signupLimiter   *ratelimit.Limiter
@@ -39,6 +61,8 @@ type Handler struct {
 	oauthIPLimiter  *ratelimit.Limiter
 	totpSvc         totp.Service
 	totpLimiter     *ratelimit.Limiter
+	authHandler     *AuthHandler
+	ownedLimiters   []*ratelimit.Limiter
 }
 
 // Option configures optional dependencies for Handler.
@@ -48,6 +72,16 @@ type Option func(*Handler)
 func WithStore(store db.Store) Option {
 	return func(h *Handler) {
 		h.store = store
+		if nilcheck.IsNil(h.pinger) && !nilcheck.IsNil(store) {
+			h.pinger = store
+		}
+	}
+}
+
+// WithPinger attaches a health-check Pinger to the Handler.
+func WithPinger(pinger Pinger) Option {
+	return func(h *Handler) {
+		h.pinger = pinger
 	}
 }
 
@@ -65,19 +99,9 @@ func WithSessionHandler(sh *SessionHandler) Option {
 	}
 }
 
-// WithOAuthService attaches the OAuth linking service. providers widens the
-// handler's provider gate: a slug reachable only through that map is no longer
-// rejected as unknown before the service sees it.
-func WithOAuthService(svc oauth.Service, providers map[string]oauth.Provider) Option {
-	return func(h *Handler) {
-		h.oauthSvc = svc
-		h.oauthProviders = providers
-	}
-}
-
 // WithOAuthRegistry attaches the OAuth linking service and the registry that
 // resolves dynamic providers, so the handler's gate accepts them.
-func WithOAuthRegistry(svc oauth.Service, registry oauth.Registry) Option {
+func WithOAuthRegistry(svc OAuthService, registry OAuthRegistry) Option {
 	return func(h *Handler) {
 		h.oauthSvc = svc
 		h.oauthRegistry = registry
@@ -111,15 +135,15 @@ func WithOAuthIPLimiters(oauthIP *ratelimit.Limiter) Option {
 	}
 }
 
-// WithTotpService attaches a TOTP two-factor authentication service to the Handler.
-func WithTotpService(svc totp.Service) Option {
+// WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
+func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
 		h.totpSvc = svc
 	}
 }
 
-// WithTotpLimiter attaches a custom in-memory rate limiter for TOTP verification.
-func WithTotpLimiter(limiter *ratelimit.Limiter) Option {
+// WithTOTPLimiter attaches a custom in-memory rate limiter for TOTP verification.
+func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
 	return func(h *Handler) {
 		h.totpLimiter = limiter
 	}
@@ -135,44 +159,86 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler,
 	for _, opt := range opts {
 		opt(h)
 	}
+	if nilcheck.IsNil(h.store) {
+		h.store = nil
+	}
+	if nilcheck.IsNil(h.pinger) {
+		h.pinger = nil
+	}
+	if nilcheck.IsNil(h.sessionSvc) {
+		h.sessionSvc = nil
+	}
+	if nilcheck.IsNil(h.oauthSvc) {
+		h.oauthSvc = nil
+	}
+	if nilcheck.IsNil(h.oauthRegistry) {
+		h.oauthRegistry = nil
+	}
+	if nilcheck.IsNil(h.totpSvc) {
+		h.totpSvc = nil
+	}
+
+	cleanupTick := rateLimitCleanupTick(&h.cfg)
 
 	// OAuth limiter default mirrors the login IP tier. Zero Max disables
 	// throttling, matching the login/signup/reset behavior. Mounted routes
 	// stay outside csrf.Middleware: throttling applies as its own wrapper.
 	if h.oauthIPLimiter == nil && h.cfg.RateLimitOAuthIPMax > 0 {
 		h.oauthIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitOAuthWindow, h.cfg.RateLimitOAuthIPMax)
+		h.oauthIPLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.oauthIPLimiter)
 	}
 
 	if h.sessionSvc == nil && h.store != nil {
 		var err error
 		h.sessionSvc, err = session.NewServiceWithStore(h.store, &cfg)
 		if err != nil {
+			h.Close()
 			return nil, err
 		}
 	}
 
-	if h.sessHandler == nil && h.sessionSvc != nil && h.store != nil {
-		h.sessHandler = NewSessionHandlerWithStore(h.sessionSvc, h.store, &cfg)
+	if h.sessHandler == nil && h.sessionSvc != nil {
+		h.sessHandler = NewSessionHandler(h.sessionSvc, &cfg)
 	}
 
-	if h.totpLimiter == nil && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
+	totpConfigured := (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil
+	if h.totpLimiter == nil && (h.totpSvc != nil || totpConfigured) && h.cfg.TOTP.MaxAttemptsPerWindow > 0 {
 		window := h.cfg.TOTP.AttemptWindow
 		if window <= 0 {
 			window = 5 * time.Minute
 		}
 		h.totpLimiter = ratelimit.NewLimiter(window, h.cfg.TOTP.MaxAttemptsPerWindow)
+		h.totpLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.totpLimiter)
 	}
 
-	if h.totpSvc == nil && (cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "") && h.store != nil {
+	if h.totpSvc == nil && totpConfigured {
 		var err error
 		h.totpSvc, err = totp.NewServiceWithStore(h.store, cfg.TOTP, h.totpLimiter, slog.Default())
 		if err != nil {
+			h.Close()
 			return nil, err
 		}
 	}
 
 	h.registerRoutes()
-	return SecurityHeaders(&cfg)(CORS(cfg)(h)), nil
+	return &closeableHandler{
+		Handler: SecurityHeaders(&cfg)(CORS(cfg)(h)),
+		h:       h,
+	}, nil
+}
+
+type closeableHandler struct {
+	http.Handler
+	h *Handler
+}
+
+func (c *closeableHandler) Close() {
+	if c == nil {
+		return
+	}
+	c.h.Close()
 }
 
 // ServeHTTP handles requests, dispatching to the router and translating 404/405 to standardized JSON responses.
@@ -196,6 +262,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(ri.body.Bytes())
 		}
 	}
+}
+
+// Close stops background cleanup goroutines for limiters created by Handler.
+func (h *Handler) Close() {
+	if h == nil {
+		return
+	}
+	for _, l := range h.ownedLimiters {
+		if l != nil {
+			l.Close()
+		}
+	}
+	if h.authHandler != nil {
+		h.authHandler.Close()
+	}
+}
+
+func rateLimitCleanupTick(cfg *config.Config) time.Duration {
+	if cfg != nil && cfg.RateLimitCleanupTick > 0 {
+		return cfg.RateLimitCleanupTick
+	}
+	return config.DefaultConfig().RateLimitCleanupTick
 }
 
 // NotFound writes a standardized 404 NOT_FOUND JSON error response.
@@ -226,11 +314,11 @@ func MethodNotAllowedHandler() http.Handler {
 func (h *Handler) registerRoutes() {
 	// Base routes mounted in Phase 1; additional auth routes mount in subsequent phases.
 	h.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if h.store == nil {
+		if h.pinger == nil {
 			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
-		if err := h.store.Ping(r.Context()); err != nil {
+		if err := h.pinger.Ping(r.Context()); err != nil {
 			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
 			return
 		}
@@ -242,11 +330,12 @@ func (h *Handler) registerRoutes() {
 	if h.authSvc != nil {
 		authH := NewAuthHandler(h.authSvc,
 			WithAuthSessionService(h.sessionSvc),
-			WithAuthTotpService(h.totpSvc),
+			WithAuthTOTPService(h.totpSvc),
 			WithAuthConfig(&h.cfg),
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
 		)
+		h.authHandler = authH
 		// Pre-auth handlers never consume the Authorization header, so the
 		// bearer exemption must not apply here (login CSRF bypass).
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
@@ -311,9 +400,9 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
 	}
 
-	// An attached provider map or registry without a service still mounts the
+	// An attached registry without a service still mounts the
 	// routes so the nil-service 500 reports the wiring bug instead of a 404.
-	if h.oauthSvc != nil || h.oauthProviders != nil || h.oauthRegistry != nil {
+	if h.oauthSvc != nil || h.oauthRegistry != nil {
 		// Mounted RAW outside csrf.Middleware/PreAuthMiddleware: Apple
 		// form_post callbacks carry no CSRF cookie+header, and RFC 6749
 		// state validation in HandleCallback is the CSRF defense.
@@ -338,27 +427,27 @@ func (h *Handler) registerRoutes() {
 		}
 
 		// Authenticated endpoints
-		h.mux.Handle("POST /auth/totp/enroll", authedWrap(h.HandleTotpEnroll))
-		h.mux.Handle("POST /auth/totp/confirm", authedWrap(h.HandleTotpConfirm))
-		h.mux.Handle("POST /auth/totp/disable", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("DELETE /auth/totp", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("GET /auth/totp/status", authedWrap(h.HandleTotpStatus))
+		h.mux.Handle("POST /auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
+		h.mux.Handle("POST /auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
+		h.mux.Handle("POST /auth/totp/disable", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("DELETE /auth/totp", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("GET /auth/totp/status", authedWrap(h.HandleTOTPStatus))
 
 		// Pre-auth challenge endpoints
-		h.mux.Handle("POST /auth/totp/verify", preAuthWrap(h.HandleTotpVerify))
-		h.mux.Handle("POST /auth/totp/backup", preAuthWrap(h.HandleTotpBackup))
-		h.mux.Handle("POST /auth/totp/backup-code", preAuthWrap(h.HandleTotpBackup))
+		h.mux.Handle("POST /auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
+		h.mux.Handle("POST /auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
+		h.mux.Handle("POST /auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
 
 		// Aliases
-		h.mux.Handle("POST /api/auth/totp/enroll", authedWrap(h.HandleTotpEnroll))
-		h.mux.Handle("POST /api/auth/totp/confirm", authedWrap(h.HandleTotpConfirm))
-		h.mux.Handle("POST /api/auth/totp/disable", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("DELETE /api/auth/totp", authedWrap(h.HandleTotpDisable))
-		h.mux.Handle("GET /api/auth/totp/status", authedWrap(h.HandleTotpStatus))
+		h.mux.Handle("POST /api/auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
+		h.mux.Handle("POST /api/auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
+		h.mux.Handle("POST /api/auth/totp/disable", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("DELETE /api/auth/totp", authedWrap(h.HandleTOTPDisable))
+		h.mux.Handle("GET /api/auth/totp/status", authedWrap(h.HandleTOTPStatus))
 
-		h.mux.Handle("POST /api/auth/totp/verify", preAuthWrap(h.HandleTotpVerify))
-		h.mux.Handle("POST /api/auth/totp/backup", preAuthWrap(h.HandleTotpBackup))
-		h.mux.Handle("POST /api/auth/totp/backup-code", preAuthWrap(h.HandleTotpBackup))
+		h.mux.Handle("POST /api/auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
+		h.mux.Handle("POST /api/auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
+		h.mux.Handle("POST /api/auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
 	}
 }
 

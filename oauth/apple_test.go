@@ -212,7 +212,7 @@ func TestAppleEmailVerifiedForms(t *testing.T) {
 			defer jwksSrv.Close()
 			p := NewAppleProvider(appleTestConfig())
 			p.jwksURL = jwksSrv.URL
-			info, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken})
+			info, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken})
 			if err != nil {
 				t.Fatalf("FetchUserInfo = %v", err)
 			}
@@ -231,7 +231,7 @@ func TestAppleUnverifiedSurfacesFalse(t *testing.T) {
 	defer jwksSrv.Close()
 	p := NewAppleProvider(appleTestConfig())
 	p.jwksURL = jwksSrv.URL
-	info, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken})
+	info, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken})
 	if err != nil {
 		t.Fatalf("FetchUserInfo = %v", err)
 	}
@@ -270,7 +270,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: tamper(mk(appleFixtureClaims(true)))})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: tamper(mk(appleFixtureClaims(true)))})
 		requireProviderError(t, err)
 	})
 
@@ -281,7 +281,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: bad})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: bad})
 		requireProviderError(t, err)
 	})
 
@@ -293,7 +293,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: mk(claims)})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: mk(claims)})
 		requireProviderError(t, err)
 	})
 
@@ -305,7 +305,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: mk(claims)})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: mk(claims)})
 		requireProviderError(t, err)
 	})
 
@@ -317,7 +317,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: mk(claims)})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: mk(claims)})
 		requireProviderError(t, err)
 	})
 
@@ -329,7 +329,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		defer jwksSrv.Close()
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: mk(claims)})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: mk(claims)})
 		requireProviderError(t, err)
 	})
 
@@ -345,7 +345,7 @@ func TestAppleIDTokenRejections(t *testing.T) {
 			t.Fatalf("marshal header: %v", err)
 		}
 		unsigned := base64.RawURLEncoding.EncodeToString(header) + "." + parts[1] + "."
-		_, err = p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: unsigned})
+		_, err = p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: unsigned})
 		requireProviderError(t, err)
 	})
 
@@ -356,14 +356,14 @@ func TestAppleIDTokenRejections(t *testing.T) {
 		p := NewAppleProvider(appleTestConfig())
 		p.jwksURL = jwksSrv.URL
 		noKid := mintAppleIDToken(t, Key, "", appleFixtureClaims(true))
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: noKid})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: noKid})
 		requireProviderError(t, err)
 	})
 
 	t.Run("empty id token rejected", func(t *testing.T) {
 		t.Parallel()
 		p := NewAppleProvider(appleTestConfig())
-		_, err := p.FetchUserInfo(context.Background(), &TokenResponse{AccessToken: "at"})
+		_, err := p.FetchUserInfo(context.Background(), &OAuthToken{AccessToken: "at"})
 		requireProviderError(t, err)
 	})
 }
@@ -399,7 +399,7 @@ func TestAppleUnknownKidRefresh(t *testing.T) {
 	p.jwksURL = jwksSrv.URL
 
 	// Prime the cache through the real path: kid-1 validates with one fetch.
-	if _, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: staleToken}); err != nil {
+	if _, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: staleToken}); err != nil {
 		t.Fatalf("prime kid-1 FetchUserInfo = %v", err)
 	}
 	// Rotate upstream pre-TTL-expiry; the cached set is now stale.
@@ -586,7 +586,7 @@ func TestAppleConcurrentJWKSRefreshCoalesced(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken})
+			_, errs[i] = p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken})
 		}(i)
 	}
 	wg.Wait()
@@ -631,7 +631,7 @@ func TestAppleStaleJWKSRefreshSuperseded(t *testing.T) {
 	p.jwksURL = jwksSrv.URL
 
 	tokenA := mintAppleIDToken(t, keyA, "kid-A", appleFixtureClaims(true))
-	if _, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: tokenA}); err != nil {
+	if _, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: tokenA}); err != nil {
 		t.Fatalf("prime kid-A FetchUserInfo = %v", err)
 	}
 
@@ -685,7 +685,7 @@ func TestAppleJoinedCallerMissRefreshes(t *testing.T) {
 	// Empty cache: the first flight serves the pre-rotation set, so the
 	// caller's kid still misses and one bounded re-refresh must recover it.
 	rotatedToken := mintAppleIDToken(t, newKey, "kid-2", appleFixtureClaims(true))
-	info, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: rotatedToken})
+	info, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: rotatedToken})
 	if err != nil {
 		t.Fatalf("FetchUserInfo after rotation = %v", err)
 	}
@@ -773,7 +773,7 @@ func TestAppleParamInvalidJWKSNotCached(t *testing.T) {
 	p.jwksURL = jwksSrv.URL
 	idToken := mintAppleIDToken(t, Key, "kid-1", appleFixtureClaims(true))
 
-	if _, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken}); err == nil {
+	if _, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken}); err == nil {
 		t.Fatal("param-invalid JWKS accepted; want provider error")
 	} else {
 		requireProviderError(t, err)
@@ -789,7 +789,7 @@ func TestAppleParamInvalidJWKSNotCached(t *testing.T) {
 	mu.Lock()
 	publishInvalid = false
 	mu.Unlock()
-	info, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken})
+	info, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken})
 	if err != nil {
 		t.Fatalf("FetchUserInfo after valid JWKS = %v; want success without TTL wait", err)
 	}
@@ -838,7 +838,7 @@ func TestAppleEmptyJWKSNotCached(t *testing.T) {
 	p.jwksURL = jwksSrv.URL
 	idToken := mintAppleIDToken(t, Key, "kid-1", appleFixtureClaims(true))
 
-	if _, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken}); err == nil {
+	if _, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken}); err == nil {
 		t.Fatal("empty JWKS accepted; want provider error")
 	} else {
 		requireProviderError(t, err)
@@ -854,7 +854,7 @@ func TestAppleEmptyJWKSNotCached(t *testing.T) {
 	mu.Lock()
 	publishEmpty = false
 	mu.Unlock()
-	info, err := p.FetchUserInfo(context.Background(), &TokenResponse{IDToken: idToken})
+	info, err := p.FetchUserInfo(context.Background(), &OAuthToken{IDToken: idToken})
 	if err != nil {
 		t.Fatalf("FetchUserInfo after valid JWKS = %v; want success without TTL wait", err)
 	}

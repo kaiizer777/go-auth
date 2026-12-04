@@ -10,11 +10,12 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
 // RewrapStore defines the storage operations required to rewrap TOTP secrets.
 type RewrapStore interface {
-	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error)
+	ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error)
 	UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, expectedCiphertext, newCiphertext []byte, newKid string) (bool, error)
 }
 
@@ -39,7 +40,7 @@ const rewrapBatchSize = 200
 // open aborts the run because that row is a future lockout, and the count of rows
 // already rewritten travels with the error.
 func RewrapSecrets(ctx context.Context, store RewrapStore, cfg config.TOTPConfig, logger *slog.Logger) (int, error) {
-	if isNilStore(store) {
+	if nilcheck.IsNil(store) {
 		return 0, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	crypt, err := NewCrypto(cfg)
@@ -110,7 +111,7 @@ type secretSweeper struct {
 // active kid is opened to prove it is readable and then skipped; a CAS miss
 // means a concurrent writer (an enrolment recreating the pending row) owns it
 // now, so it is skipped rather than retried.
-func (s *secretSweeper) rewrap(ctx context.Context, row db.TotpSecretRewrap) (bool, error) {
+func (s *secretSweeper) rewrap(ctx context.Context, row db.TOTPSecretRewrap) (bool, error) {
 	// Open before consulting the kid: the kid is an unauthenticated claim, so a
 	// corrupt blob that merely names the active kid must abort as unopenable
 	// instead of being skipped as already migrated.

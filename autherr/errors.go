@@ -93,49 +93,6 @@ const (
 	CodeDatabaseUnsupported    Code = "DATABASE_UNSUPPORTED"    // 400
 	CodeTransactionUnsupported Code = "TRANSACTION_UNSUPPORTED" // 501
 	CodeDatabaseAdapterFailed  Code = "DATABASE_ADAPTER_FAILED" // 500
-
-	// Casing aliases for TOTP error codes.
-	CodeTotpNotEnrolled       = CodeTOTPNotEnrolled
-	CodeTotpAlreadyEnabled    = CodeTOTPAlreadyEnabled
-	CodeTotpCodeInvalid       = CodeTOTPCodeInvalid
-	CodeTotpCodeReplayed      = CodeTOTPCodeReplayed
-	CodeTotpBackupCodeInvalid = CodeTOTPBackupCodeInvalid
-	CodeTotpRateLimitExceeded = CodeTOTPRateLimitExceeded
-
-	// Deprecated: Use CodeInvalidConfig instead.
-	INVALID_CONFIG = CodeInvalidConfig //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeDatabaseError instead.
-	DATABASE_ERROR = CodeDatabaseError //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeDatabaseUnavailable instead.
-	DATABASE_UNAVAILABLE = CodeDatabaseUnavailable //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeMigrationFailed instead.
-	MIGRATION_FAILED = CodeMigrationFailed //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeInternalError instead.
-	INTERNAL_ERROR = CodeInternalError //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeNotFound instead.
-	NOT_FOUND = CodeNotFound //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeMethodNotAllowed instead.
-	METHOD_NOT_ALLOWED = CodeMethodNotAllowed //nolint:revive // deprecated public API alias preserved for backward compatibility
-
-	// Deprecated: Use CodeEmailHookNil instead.
-	EMAIL_HOOK_NIL = CodeEmailHookNil //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeEmailDispatchFailed instead.
-	EMAIL_DISPATCH_FAILED = CodeEmailDispatchFailed //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeEmailDispatchTimeout instead.
-	EMAIL_DISPATCH_TIMEOUT = CodeEmailDispatchTimeout //nolint:revive // deprecated public API alias preserved for backward compatibility
-
-	// Deprecated: Use CodeSessionNotFound instead.
-	SESSION_NOT_FOUND = CodeSessionNotFound //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeSessionExpired instead.
-	SESSION_EXPIRED = CodeSessionExpired //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeSessionInvalid instead.
-	SESSION_INVALID = CodeSessionInvalid //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeCSRFTokenMissing instead.
-	CSRF_TOKEN_MISSING = CodeCSRFTokenMissing //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeCSRFTokenInvalid instead.
-	CSRF_TOKEN_INVALID = CodeCSRFTokenInvalid //nolint:revive // deprecated public API alias preserved for backward compatibility
-	// Deprecated: Use CodeRateLimitExceeded instead.
-	RATE_LIMIT_EXCEEDED = CodeRateLimitExceeded //nolint:revive // deprecated public API alias preserved for backward compatibility
 )
 
 // HTTPStatus maps error codes deterministically to HTTP response status codes.
@@ -439,17 +396,10 @@ var (
 	ErrTOTPRateLimitExceeded        = New(CodeTOTPRateLimitExceeded, "totp verification rate limit exceeded", nil)
 
 	// Aliases
-	ErrInvalidCookieName     = ErrSessionCookieNameInvalid
-	ErrInvalidCookiePath     = ErrSessionCookiePathInvalid
-	ErrInvalidCookieDomain   = ErrSessionCookieDomainInvalid
-	ErrInvalidSession        = ErrSessionInvalid
-	ErrTotpNotEnrolled       = ErrTOTPNotEnrolled
-	ErrTotpAlreadyEnabled    = ErrTOTPAlreadyEnabled
-	ErrTotpCodeInvalid       = ErrTOTPCodeInvalid
-	ErrTotpCodeReplayed      = ErrTOTPCodeReplayed
-	ErrTOTPBackupCodeInvalid = ErrBackupCodeInvalid
-	ErrTotpBackupCodeInvalid = ErrBackupCodeInvalid
-	ErrTotpRateLimitExceeded = ErrTOTPRateLimitExceeded
+	ErrInvalidCookieName   = ErrSessionCookieNameInvalid
+	ErrInvalidCookiePath   = ErrSessionCookiePathInvalid
+	ErrInvalidCookieDomain = ErrSessionCookieDomainInvalid
+	ErrInvalidSession      = ErrSessionInvalid
 )
 
 // WriteJSON writes an error response envelope to the response writer with the appropriate HTTP status.

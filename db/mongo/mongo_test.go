@@ -288,10 +288,10 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("TotpSecretDoc", func(t *testing.T) {
+	t.Run("TOTPSecretDoc", func(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()
-		secret := &db.TotpSecret{
+		secret := &db.TOTPSecret{
 			ID:              id,
 			UserID:          userID,
 			EncryptedSecret: []byte("encrypted_secret_data"),
@@ -307,7 +307,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 			t.Fatalf("bson.Marshal failed: %v", err)
 		}
 
-		var unmarshaled TotpSecretDoc
+		var unmarshaled TOTPSecretDoc
 		if err := bson.Unmarshal(data, &unmarshaled); err != nil {
 			t.Fatalf("bson.Unmarshal failed: %v", err)
 		}
@@ -321,10 +321,10 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("TotpUsedCodeDoc", func(t *testing.T) {
+	t.Run("TOTPUsedCodeDoc", func(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()
-		used := &db.TotpUsedCode{
+		used := &db.TOTPUsedCode{
 			ID:       id,
 			UserID:   userID,
 			CodeHash: []byte("used_code_hash_123456"),
@@ -337,7 +337,7 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 			t.Fatalf("bson.Marshal failed: %v", err)
 		}
 
-		var unmarshaled TotpUsedCodeDoc
+		var unmarshaled TOTPUsedCodeDoc
 		if err := bson.Unmarshal(data, &unmarshaled); err != nil {
 			t.Fatalf("bson.Unmarshal failed: %v", err)
 		}
@@ -922,34 +922,34 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("OAuthAccounts.Delete", store.OAuthAccounts().Delete(ctx, acc.ID))
 	assertCanceled("OAuthAccounts.DeleteByUserID", store.OAuthAccounts().DeleteByUserID(ctx, uid))
 
-	sec := &db.TotpSecret{
+	sec := &db.TOTPSecret{
 		ID:              uuid.New(),
 		UserID:          uid,
 		EncryptedSecret: []byte("sec"),
 	}
-	assertCanceled("Totp.CreateSecret", store.Totp().CreateSecret(ctx, sec))
-	_, err = store.Totp().GetSecretByUserID(ctx, uid)
+	assertCanceled("Totp.CreateSecret", store.TOTP().CreateSecret(ctx, sec))
+	_, err = store.TOTP().GetSecretByUserID(ctx, uid)
 	assertCanceled("Totp.GetSecretByUserID", err)
-	_, err = store.Totp().GetSecretByUserIDForUpdate(ctx, uid)
+	_, err = store.TOTP().GetSecretByUserIDForUpdate(ctx, uid)
 	assertCanceled("Totp.GetSecretByUserIDForUpdate", err)
-	assertCanceled("Totp.EnableSecret", store.Totp().EnableSecret(ctx, sec.ID, []byte("[]")))
-	_, err = store.Totp().UpdateBackupCodesCAS(ctx, uid, []string{"1"}, []string{"2"})
+	assertCanceled("Totp.EnableSecret", store.TOTP().EnableSecret(ctx, sec.ID, []byte("[]")))
+	_, err = store.TOTP().UpdateBackupCodesCAS(ctx, uid, []string{"1"}, []string{"2"})
 	assertCanceled("Totp.UpdateBackupCodesCAS", err)
-	assertCanceled("Totp.DeleteSecret", store.Totp().DeleteSecret(ctx, uid))
-	assertCanceled("Totp.DeleteUnconfirmedSecret", store.Totp().DeleteUnconfirmedSecret(ctx, uid))
-	_, err = store.Totp().IsTotpEnabled(ctx, uid)
-	assertCanceled("Totp.IsTotpEnabled", err)
-	_, err = store.Totp().HasUsedCode(ctx, uid, []byte("code"), time.Now().UTC())
+	assertCanceled("Totp.DeleteSecret", store.TOTP().DeleteSecret(ctx, uid))
+	assertCanceled("Totp.DeleteUnconfirmedSecret", store.TOTP().DeleteUnconfirmedSecret(ctx, uid))
+	_, err = store.TOTP().IsTOTPEnabled(ctx, uid)
+	assertCanceled("Totp.IsTOTPEnabled", err)
+	_, err = store.TOTP().HasUsedCode(ctx, uid, []byte("code"), time.Now().UTC())
 	assertCanceled("Totp.HasUsedCode", err)
 
-	usedCode := &db.TotpUsedCode{
+	usedCode := &db.TOTPUsedCode{
 		ID:       uuid.New(),
 		UserID:   uid,
 		CodeHash: []byte("code"),
 		UsedAt:   time.Now().UTC(),
 	}
-	assertCanceled("Totp.RecordUsedCode", store.Totp().RecordUsedCode(ctx, usedCode))
-	assertCanceled("Totp.PruneUsedCodes", store.Totp().PruneUsedCodes(ctx, uid, time.Now().UTC()))
+	assertCanceled("Totp.RecordUsedCode", store.TOTP().RecordUsedCode(ctx, usedCode))
+	assertCanceled("Totp.PruneUsedCodes", store.TOTP().PruneUsedCodes(ctx, uid, time.Now().UTC()))
 
 	tfTok := &db.TwoFactorToken{
 		ID:        uuid.New(),
@@ -957,16 +957,16 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 		TokenHash: []byte("tf"),
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
-	assertCanceled("Totp.CreateTwoFactorToken", store.Totp().CreateTwoFactorToken(ctx, tfTok))
-	_, err = store.Totp().GetTwoFactorToken(ctx, []byte("tf"))
+	assertCanceled("Totp.CreateTwoFactorToken", store.TOTP().CreateTwoFactorToken(ctx, tfTok))
+	_, err = store.TOTP().GetTwoFactorToken(ctx, []byte("tf"))
 	assertCanceled("Totp.GetTwoFactorToken", err)
-	_, err = store.Totp().IncrementTwoFactorAttempts(ctx, []byte("tf"), 5, time.Now().UTC())
+	_, err = store.TOTP().IncrementTwoFactorAttempts(ctx, []byte("tf"), 5, time.Now().UTC())
 	assertCanceled("Totp.IncrementTwoFactorAttempts", err)
-	_, err = store.Totp().ConsumeTwoFactorToken(ctx, []byte("tf"), 5, time.Now().UTC())
+	_, err = store.TOTP().ConsumeTwoFactorToken(ctx, []byte("tf"), 5, time.Now().UTC())
 	assertCanceled("Totp.ConsumeTwoFactorToken", err)
-	_, err = store.Totp().DeleteTwoFactorToken(ctx, tfTok.ID)
+	_, err = store.TOTP().DeleteTwoFactorToken(ctx, tfTok.ID)
 	assertCanceled("Totp.DeleteTwoFactorToken", err)
-	assertCanceled("Totp.DeleteTwoFactorTokensByUserID", store.Totp().DeleteTwoFactorTokensByUserID(ctx, uid))
+	assertCanceled("Totp.DeleteTwoFactorTokensByUserID", store.TOTP().DeleteTwoFactorTokensByUserID(ctx, uid))
 
 	assertCanceled("Ping", store.Ping(ctx))
 	assertCanceled("Transaction", store.Transaction(ctx, func(txStore db.Store) error {

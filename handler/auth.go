@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,20 +9,30 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
 )
 
+// AuthSessionService defines the session operations required by AuthHandler.
+type AuthSessionService interface {
+	// CreateSession creates a new session and returns the model and raw session token.
+	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ipAddress, userAgent string) (*session.Session, string, error)
+	// InvalidateSession revokes the session identified by the raw session token.
+	InvalidateSession(ctx context.Context, sessionID string) error
+}
+
 // AuthHandler handles HTTP requests for user authentication and lifecycle operations.
 type AuthHandler struct {
 	svc             auth.Service
-	sessionSvc      session.Service
+	sessionSvc      AuthSessionService
 	totpSvc         totp.Service
 	cfg             *config.Config
 	loginLimiter    *ratelimit.Limiter
@@ -30,20 +41,21 @@ type AuthHandler struct {
 	signupIPLimiter *ratelimit.Limiter
 	resetLimiter    *ratelimit.Limiter
 	resetIPLimiter  *ratelimit.Limiter
+	ownedLimiters   []*ratelimit.Limiter
 }
 
 // AuthOption configures optional dependencies for AuthHandler.
 type AuthOption func(*AuthHandler)
 
-// WithAuthTotpService configures the TOTP service for AuthHandler.
-func WithAuthTotpService(svc totp.Service) AuthOption {
+// WithAuthTOTPService configures the TOTP service for AuthHandler.
+func WithAuthTOTPService(svc totp.Service) AuthOption {
 	return func(h *AuthHandler) {
 		h.totpSvc = svc
 	}
 }
 
 // WithAuthSessionService configures the session service for AuthHandler.
-func WithAuthSessionService(sessionSvc session.Service) AuthOption {
+func WithAuthSessionService(sessionSvc AuthSessionService) AuthOption {
 	return func(h *AuthHandler) {
 		h.sessionSvc = sessionSvc
 	}
@@ -80,20 +92,48 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	for _, opt := range opts {
 		opt(h)
 	}
+	if nilcheck.IsNil(h.svc) {
+		h.svc = nil
+	}
+	if nilcheck.IsNil(h.sessionSvc) {
+		h.sessionSvc = nil
+	}
+	if nilcheck.IsNil(h.totpSvc) {
+		h.totpSvc = nil
+	}
 	if h.cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		h.cfg = &defaultCfg
 	}
+	cleanupTick := rateLimitCleanupTick(h.cfg)
 	if h.loginIPLimiter == nil && h.cfg.RateLimitLoginIPMax > 0 {
 		h.loginIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitLoginWindow, h.cfg.RateLimitLoginIPMax)
+		h.loginIPLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.loginIPLimiter)
 	}
 	if h.signupIPLimiter == nil && h.cfg.RateLimitSignupIPMax > 0 {
 		h.signupIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitSignupWindow, h.cfg.RateLimitSignupIPMax)
+		h.signupIPLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.signupIPLimiter)
 	}
 	if h.resetIPLimiter == nil && h.cfg.RateLimitResetIPMax > 0 {
 		h.resetIPLimiter = ratelimit.NewLimiter(h.cfg.RateLimitResetWindow, h.cfg.RateLimitResetIPMax)
+		h.resetIPLimiter.StartCleanup(cleanupTick, nil)
+		h.ownedLimiters = append(h.ownedLimiters, h.resetIPLimiter)
 	}
 	return h
+}
+
+// Close stops background cleanup goroutines for limiters created by AuthHandler.
+func (h *AuthHandler) Close() {
+	if h == nil {
+		return
+	}
+	for _, l := range h.ownedLimiters {
+		if l != nil {
+			l.Close()
+		}
+	}
 }
 
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
@@ -122,6 +162,10 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 // Signup handles user registration.
 func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.SignupRequest](w, r)
 	if !ok {
 		return
@@ -179,6 +223,10 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 
 // Login handles user authentication and credential verification.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.LoginRequest](w, r)
 	if !ok {
 		return
@@ -356,6 +404,10 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 // VerifyEmail verifies a user's email with a single-use token.
 func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.VerifyEmailRequest](w, r)
 	if !ok {
 		return
@@ -388,6 +440,10 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 // RequestPasswordReset initiates a password reset flow.
 func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.PasswordResetRequest](w, r)
 	if !ok {
 		return
@@ -435,6 +491,10 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 
 // ResetPassword completes a password reset using a single-use token.
 func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
 	req, ok := decodeJSON[db.PasswordResetConfirmRequest](w, r)
 	if !ok {
 		return

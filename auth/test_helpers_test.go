@@ -89,8 +89,8 @@ func (f *faultStore) OAuthAccounts() db.OAuthAccountStore {
 	return f.store.OAuthAccounts()
 }
 
-func (f *faultStore) Totp() db.TotpStore {
-	return f.store.Totp()
+func (f *faultStore) TOTP() db.TOTPStore {
+	return f.store.TOTP()
 }
 
 func (f *faultStore) ClaimedEmails() db.ClaimedEmailStore {

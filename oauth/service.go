@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -71,11 +71,19 @@ func RetryAfterFromError(err error) (int, bool) {
 	return 0, false
 }
 
+type sessionService interface {
+	GetSession(ctx context.Context, rawID string) (*session.Session, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ip, userAgent string) (*session.Session, string, error)
+}
+
+type oauthAccountCreator interface {
+	Create(ctx context.Context, account *db.OAuthAccount) error
+}
+
 type service struct {
 	store      db.Store
-	sessionSvc session.Service
+	sessionSvc sessionService
 	registry   Registry
-	providers  map[string]Provider
 	cfg        *config.Config
 	sealer     *crypto.TokenSealer
 
@@ -97,21 +105,8 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 	return crypto.NewTokenSealer(ring), nil
 }
 
-func isNilStore(store db.Store) bool {
-	if store == nil {
-		return true
-	}
-	rv := reflect.ValueOf(store)
-	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return rv.IsNil()
-	default:
-		return false
-	}
-}
-
 func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
-	if isNilStore(store) {
+	if nilcheck.IsNil(store) {
 		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 	if cfg == nil {
@@ -131,16 +126,13 @@ func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer}, nil
-}
-
-// NewServiceWithStore wires the OAuth linking engine using an abstract db.Store.
-func NewServiceWithStore(store db.Store, sessionSvc session.Service, providers map[string]Provider, cfg *config.Config) (Service, error) {
-	cfg, sealer, err := initService(store, cfg)
-	if err != nil {
-		return nil, err
+	if nilcheck.IsNil(sessionSvc) {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "session service is required", nil)
 	}
-	return &service{store: store, sessionSvc: sessionSvc, providers: providers, cfg: cfg, sealer: sealer}, nil
+	if nilcheck.IsNil(registry) {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "oauth registry is required", nil)
+	}
+	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer}, nil
 }
 
 // clientIP extracts the remote IP, stripping the port. Direct-connection IP for v1.
@@ -156,9 +148,9 @@ func clientIP(r *http.Request) string {
 }
 
 // CanonicalProviderSlug normalizes a provider slug for gating and dispatch. The
-// registry and the static provider map key on the canonical lowercase ID, so a
-// configured provider may be addressed with any casing. The returned slug is
-// what must reach the store: provider_id is part of the identity key.
+// registry keys on the canonical lowercase ID, so a configured provider may be
+// addressed with any casing. The returned slug is what must reach the store:
+// provider_id is part of the identity key.
 func CanonicalProviderSlug(providerID string) string {
 	return strings.ToLower(strings.TrimSpace(providerID))
 }
@@ -167,11 +159,6 @@ func (s *service) providerFor(providerID string) (Provider, error) {
 	slug := CanonicalProviderSlug(providerID)
 	if s.registry != nil {
 		if p, err := s.registry.Get(slug); err == nil && p != nil {
-			return p, nil
-		}
-	}
-	if s.providers != nil {
-		if p, ok := s.providers[slug]; ok && p != nil {
 			return p, nil
 		}
 	}
@@ -1066,7 +1053,7 @@ const providerTenantMaxLen = 64
 // an address the provider did not verify must never pass it. Order is
 // load-bearing: an unverified identity reports OAUTH_EMAIL_UNVERIFIED before
 // any field-validity rejection.
-func validateProviderIdentity(info *UserInfo, providerID string) error {
+func validateProviderIdentity(info *OAuthUser, providerID string) error {
 	if strings.TrimSpace(info.Email) == "" {
 		return autherr.ErrOAuthEmailRequired
 	}
@@ -1079,7 +1066,7 @@ func validateProviderIdentity(info *UserInfo, providerID string) error {
 // validateProviderIdentityFields rejects identity fields that cannot be stored
 // for a fresh registration, where an address is mandatory but its attestation
 // only decides the link's trust state.
-func validateProviderIdentityFields(info *UserInfo, providerID string) error {
+func validateProviderIdentityFields(info *OAuthUser, providerID string) error {
 	if strings.TrimSpace(info.Email) == "" {
 		return autherr.ErrOAuthEmailRequired
 	}
@@ -1090,7 +1077,7 @@ func validateProviderIdentityFields(info *UserInfo, providerID string) error {
 // an email must be one the provider attested and the columns can hold. A
 // subject-only identity (X, Apple repeat consent) has no address to attest and
 // passes.
-func validateLinkTarget(info *UserInfo, providerID string) error {
+func validateLinkTarget(info *OAuthUser, providerID string) error {
 	if err := validateIdentityFields(info, providerID); err != nil {
 		return err
 	}
@@ -1104,7 +1091,7 @@ func validateLinkTarget(info *UserInfo, providerID string) error {
 // oauth_accounts columns can hold. A tenant-scoped provider must name its
 // tenant: storing an identity without one would key it on the tenant-blind
 // (provider, subject) pair the schema no longer enforces.
-func validateIdentityFields(info *UserInfo, providerID string) error {
+func validateIdentityFields(info *OAuthUser, providerID string) error {
 	if info.ProviderUserID == "" || len(info.ProviderUserID) > providerFieldMaxLen {
 		return errOAuthProviderIdentityInvalid
 	}
@@ -1168,7 +1155,7 @@ func (s *service) findUserByEmail(ctx context.Context, email string) (db.User, e
 // errLinkConflict means a concurrent callback already claimed (providerID,
 // tenant, providerUserID). verified mirrors the callback's provider attestation
 // and is never inferred.
-func (s *service) insertLink(ctx context.Context, accountStore db.OAuthAccountStore, userID uuid.UUID, providerID, providerTenantID, providerUserID, email string, verified bool, tokens *OAuthToken) error {
+func (s *service) insertLink(ctx context.Context, accountStore oauthAccountCreator, userID uuid.UUID, providerID, providerTenantID, providerUserID, email string, verified bool, tokens *OAuthToken) error {
 	row := db.OAuthAccount{
 		ID:               uuid.New(),
 		UserID:           userID,
@@ -1253,7 +1240,7 @@ func applyTokenRecord(row *db.OAuthAccount, rec db.OAuthTokenRecord) {
 // or blocks until the insert commits; it can no longer slip between a stale read
 // and the write. Losing the unique race converges on the winner's row, which
 // reports linked=false.
-func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID string, info *UserInfo, tokens *OAuthToken) (db.User, bool, error) {
+func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID string, info *OAuthUser, tokens *OAuthToken) (db.User, bool, error) {
 	var owner db.User
 	linked := false
 	tookOver := false
@@ -1348,7 +1335,7 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 // The handed-over account keeps its rows: no account is deleted and no data moves.
 // Every credential the squatter held is invalidated in place, so proving the mailbox
 // always wins and never has to share the account.
-func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Store, owner *db.User, info *UserInfo) error {
+func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Store, owner *db.User, info *OAuthUser) error {
 	if info == nil || !info.EmailVerified || strings.TrimSpace(info.Email) == "" {
 		return autherr.ErrOAuthAccountLinkConflict
 	}
@@ -1421,7 +1408,7 @@ func (s *service) linkedUser(ctx context.Context, providerID, providerTenantID, 
 // within the same tenant. When found via fallback, the link is updated to sub so
 // the legacy row is migrated. Both probes carry the tenant: an unqualified
 // fallback would re-open the cross-tenant match this key exists to prevent.
-func (s *service) resolveLinkedUser(ctx context.Context, providerID string, info *UserInfo) (db.User, db.OAuthAccount, bool, error) {
+func (s *service) resolveLinkedUser(ctx context.Context, providerID string, info *OAuthUser) (db.User, db.OAuthAccount, bool, error) {
 	user, link, found, err := s.linkedUser(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
 	if err != nil || found {
 		return user, link, found, err
@@ -1477,7 +1464,7 @@ func (s *service) relinkExisting(ctx context.Context, providerID, providerTenant
 // it mirrors password signup, which refuses an already-registered email instead
 // of taking it over, and no verification-mail or takeover flow exists here, so
 // the address stays blocked until the squatted row is removed out of band.
-func (s *service) linkRacedUser(ctx context.Context, providerID string, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
+func (s *service) linkRacedUser(ctx context.Context, providerID string, info *OAuthUser, tokens *OAuthToken) (db.User, bool, bool, error) {
 	existing, err := s.findUserByEmail(ctx, info.Email)
 	if err != nil {
 		if !errors.Is(err, autherr.ErrNotFound) && !errors.Is(err, autherr.ErrUserNotFound) {
@@ -1510,7 +1497,7 @@ func (s *service) linkRacedUser(ctx context.Context, providerID string, info *Us
 // unclaimed account. The create-race path and the pre-existing-owner path share
 // this rule so the outcome cannot depend on which goroutine observes the winner's
 // commit first.
-func (s *service) mergeOrConverge(ctx context.Context, providerID string, existing db.User, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
+func (s *service) mergeOrConverge(ctx context.Context, providerID string, existing db.User, info *OAuthUser, tokens *OAuthToken) (db.User, bool, bool, error) {
 	if gerr := validateProviderIdentity(info, providerID); gerr != nil {
 		if errors.Is(gerr, autherr.ErrOAuthEmailUnverified) && !isClaimedAccount(existing) {
 			link, found, err := s.findLink(ctx, providerID, info.ProviderTenantID, info.ProviderUserID)
@@ -1623,7 +1610,7 @@ func (s *service) invalidateLink(ctx context.Context, link db.OAuthAccount) {
 // between them (verified user, no link) or a lost link race orphan the loser's
 // user. Session creation stays post-commit: cookie issuance cannot roll back.
 // Unique conflicts roll the transaction back before converging on the winner.
-func (s *service) createUserAndLink(ctx context.Context, providerID string, info *UserInfo, tokens *OAuthToken) (db.User, bool, bool, error) {
+func (s *service) createUserAndLink(ctx context.Context, providerID string, info *OAuthUser, tokens *OAuthToken) (db.User, bool, bool, error) {
 	user := db.User{
 		ID:            uuid.New(),
 		Email:         info.Email,
@@ -1761,7 +1748,7 @@ func (s *service) writeGrant(ctx context.Context, link db.OAuthAccount, rec db.O
 // whether an oauth_accounts row was inserted and whether the user was created.
 // Concurrent duplicate callbacks converge idempotently: a unique-constraint
 // loss re-reads the winner instead of 500ing.
-func (s *service) linkOrCreate(ctx context.Context, providerID string, info *UserInfo, activeUserID string, tokens *OAuthToken) (db.User, bool, bool, error) {
+func (s *service) linkOrCreate(ctx context.Context, providerID string, info *OAuthUser, activeUserID string, tokens *OAuthToken) (db.User, bool, bool, error) {
 	// 1. Returning user check: the provider identity resolves its owner. An
 	// unverified link signs in only the account it was created on, and only
 	// while that owner is unclaimed: once a verification or password reset

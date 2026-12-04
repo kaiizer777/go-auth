@@ -12,6 +12,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -92,11 +93,6 @@ func RawSessionIDFromContext(ctx context.Context) (string, bool) {
 		return v, true
 	}
 	return "", false
-}
-
-// RawIDFromContext returns the raw session token from ctx.
-func RawIDFromContext(ctx context.Context) (string, bool) {
-	return RawSessionIDFromContext(ctx)
 }
 
 type recoveryResponseWriter struct {
@@ -189,13 +185,16 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// Recover returns a default panic recovery middleware using slog.Default().
-func Recover() func(http.Handler) http.Handler {
-	return Recovery(nil)
+// SessionGetter resolves a session by raw token for authentication middleware.
+type SessionGetter interface {
+	GetSession(ctx context.Context, rawID string) (*session.Session, error)
 }
 
 // RequireAuth validates session credentials from cookies or Bearer headers.
-func RequireAuth(sessionSvc session.Service, cfg *config.Config) func(http.Handler) http.Handler {
+func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler) http.Handler {
+	if nilcheck.IsNil(sessionSvc) {
+		sessionSvc = nil
+	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg

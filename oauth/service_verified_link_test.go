@@ -84,7 +84,7 @@ func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Con
 func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	const addr = "squatted@example.test"
 	const squatterPassword = "CorrectHorseBattery9!"
-	database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-squat",
 		Email: addr, EmailVerified: true,
 	})
@@ -213,7 +213,7 @@ func TestLinkEmailOwnershipRejectsForeignAddress(t *testing.T) {
 		{name: "case variant address", providerEmail: "ADDRESS-OWNER@example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+			database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 				ProviderID: "google", ProviderUserID: sub,
 				Email: tc.providerEmail, EmailVerified: true,
 			})
@@ -255,10 +255,10 @@ func TestLinkEmailOwnershipAllowsOwnAddress(t *testing.T) {
 	const addr = "self-owned@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
-		"google": &stubProvider{id: "google", info: &UserInfo{
+	svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
+		"google": &stubProvider{id: "google", info: &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-self-google", Email: addr, EmailVerified: true}},
-		"facebook": &stubProvider{id: "facebook", info: &UserInfo{
+		"facebook": &stubProvider{id: "facebook", info: &OAuthUser{
 			ProviderID: "facebook", ProviderUserID: "sub-self-facebook", Email: addr, EmailVerified: true}},
 	}, cfg)
 
@@ -293,10 +293,10 @@ func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 	const addr = "subject-only-owner@example.test"
 	database := serviceTestStore(t)
 	cfg := serviceTestConfig()
-	svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
-		"apple": &stubProvider{id: "apple", info: &UserInfo{
+	svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg), map[string]Provider{
+		"apple": &stubProvider{id: "apple", info: &OAuthUser{
 			ProviderID: "apple", ProviderUserID: "sub-subject-apple"}},
-		"x": &stubProvider{id: "x", info: &UserInfo{
+		"x": &stubProvider{id: "x", info: &OAuthUser{
 			ProviderID: "x", ProviderUserID: "sub-subject-x"}},
 	}, cfg)
 
@@ -329,7 +329,7 @@ func TestLinkEmailOwnershipAllowsSubjectOnlyIdentity(t *testing.T) {
 // same provider identity attached to the same owner again inserts nothing.
 func TestLinkEmailOwnershipRelinkIsIdempotent(t *testing.T) {
 	const addr = "relinked@example.test"
-	database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+	database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-relink",
 		Email: addr, EmailVerified: true,
 	})
@@ -359,7 +359,7 @@ func TestLinkEmailOwnershipRelinkIsIdempotent(t *testing.T) {
 // login: an unauthenticated callback creates the account and its link.
 func TestLinkEmailOwnershipNewUserCallback(t *testing.T) {
 	const addr = "fresh-user@example.test"
-	database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+	database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 		ProviderID: "google", ProviderUserID: "sub-fresh",
 		Email: addr, EmailVerified: true,
 	})
@@ -380,27 +380,62 @@ func TestLinkEmailOwnershipNewUserCallback(t *testing.T) {
 // service reads the address through the transaction it opens, so the tx view
 // must observe the same fault as the root view.
 type storeEmailFault struct {
-	db.Store
-	err error
+	Store db.Store
+	err   error
 }
+
+var _ db.Store = (*storeEmailFault)(nil)
 
 func (s *storeEmailFault) Users() db.UserStore {
 	return &faultEmailUserStore{UserStore: s.Store.Users(), err: s.err}
 }
-
+func (s *storeEmailFault) Sessions() db.SessionStore                       { return s.Store.Sessions() }
+func (s *storeEmailFault) VerificationTokens() db.VerificationTokenStore   { return s.Store.VerificationTokens() }
+func (s *storeEmailFault) PasswordResetTokens() db.PasswordResetTokenStore { return s.Store.PasswordResetTokens() }
+func (s *storeEmailFault) OAuthAccounts() db.OAuthAccountStore             { return s.Store.OAuthAccounts() }
+func (s *storeEmailFault) TOTP() db.TOTPStore                              { return s.Store.TOTP() }
+func (s *storeEmailFault) ClaimedEmails() db.ClaimedEmailStore             { return s.Store.ClaimedEmails() }
 func (s *storeEmailFault) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &faultEmailUserStore{UserStore: tx.Users(), err: s.err}})
 	})
 }
+func (s *storeEmailFault) Ping(ctx context.Context) error { return s.Store.Ping(ctx) }
+func (s *storeEmailFault) Close() error                   { return s.Store.Close() }
 
 type faultEmailUserStore struct {
-	db.UserStore
-	err error
+	UserStore db.UserStore
+	err       error
 }
 
+var _ db.UserStore = (*faultEmailUserStore)(nil)
+
+func (u *faultEmailUserStore) Create(ctx context.Context, user *db.User) error {
+	return u.UserStore.Create(ctx, user)
+}
+func (u *faultEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.UserStore.GetByID(ctx, id)
+}
+func (u *faultEmailUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.UserStore.GetByIDForUpdate(ctx, id)
+}
 func (u *faultEmailUserStore) GetByEmail(context.Context, string) (*db.User, error) {
 	return nil, u.err
+}
+func (u *faultEmailUserStore) Update(ctx context.Context, user *db.User) error {
+	return u.UserStore.Update(ctx, user)
+}
+func (u *faultEmailUserStore) UpdatePassword(ctx context.Context, id uuid.UUID, hash string) error {
+	return u.UserStore.UpdatePassword(ctx, id, hash)
+}
+func (u *faultEmailUserStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
+	return u.UserStore.IncrementCredentialVersion(ctx, userID)
+}
+func (u *faultEmailUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return u.UserStore.SetEmailVerified(ctx, id, verified)
+}
+func (u *faultEmailUserStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return u.UserStore.Delete(ctx, id)
 }
 
 // TestLinkEmailOwnershipStoreFaults pins the miss/failure contract of the
@@ -422,14 +457,14 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 		{name: "nil owner without error is a miss", wantLinks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database, cfg, stub, rawSvc := setupServiceTest(t, &UserInfo{
+			database, cfg, stub, rawSvc := setupServiceTest(t, &OAuthUser{
 				ProviderID: "google", ProviderUserID: "sub-store-fault",
 				Email: addr, EmailVerified: true,
 			})
 			signupPasswordVerified(t, database, cfg, addr, "StoreFault#2026!")
 			_, rawSession := signIn(t, database, cfg, addr)
 			base := rawSvc.(*service).store
-			svc := mustNewServiceWithStore(t,
+			svc := mustNewServiceWithProviders(t,
 				&storeEmailFault{Store: base, err: tc.storeErr},
 				mustNewSessionService(t, database, cfg), map[string]Provider{"google": stub}, cfg)
 
@@ -451,8 +486,8 @@ func TestLinkEmailOwnershipStoreFaults(t *testing.T) {
 
 func TestUnverifiedLinkAuthenticatesItsOwner(t *testing.T) {
 	const addr = "unverified-owner@example.test"
-	unverified := func(sub string) *UserInfo {
-		return &UserInfo{ProviderID: "google", ProviderUserID: sub, Email: addr}
+	unverified := func(sub string) *OAuthUser {
+		return &OAuthUser{ProviderID: "google", ProviderUserID: sub, Email: addr}
 	}
 
 	t.Run("repeat login reuses the unverified link", func(t *testing.T) {
@@ -481,7 +516,7 @@ func TestUnverifiedLinkAuthenticatesItsOwner(t *testing.T) {
 	t.Run("link resolves the owner ahead of the email path", func(t *testing.T) {
 		// The owner's address and the provider's address differ, and no user
 		// holds the provider address: only the link can resolve this callback.
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-owner-mismatch",
 			Email: "provider-side@example.test",
 		})
@@ -512,8 +547,8 @@ func TestUnverifiedLinkAuthenticatesItsOwner(t *testing.T) {
 // is spent and can never grant access to the account afterwards.
 func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 	const addr = "victim@example.test"
-	unverified := func() *UserInfo {
-		return &UserInfo{ProviderID: "google", ProviderUserID: "sub-takeover", Email: addr}
+	unverified := func() *OAuthUser {
+		return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-takeover", Email: addr}
 	}
 	requireLinkGone := func(t *testing.T, store *memstore.Store) {
 		t.Helper()
@@ -649,7 +684,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 func TestUnverifiedLinkScope(t *testing.T) {
 	t.Run("link email never merges into another account", func(t *testing.T) {
 		const victim = "scoped-victim@example.test"
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-scoped", Email: victim,
 		})
 		// A verified local account owns the address; an unrelated unclaimed
@@ -688,9 +723,9 @@ func TestUnverifiedLinkScope(t *testing.T) {
 		const addr = "cross-provider@example.test"
 		database := serviceTestStore(t)
 		cfg := serviceTestConfig()
-		google := &stubProvider{id: "google", info: &UserInfo{ProviderID: "google", ProviderUserID: "shared-sub", Email: addr}}
-		facebook := &stubProvider{id: "facebook", info: &UserInfo{ProviderID: "facebook", ProviderUserID: "shared-sub", Email: addr}}
-		svc := mustNewServiceWithStore(t, database, mustNewSessionService(t, database, cfg),
+		google := &stubProvider{id: "google", info: &OAuthUser{ProviderID: "google", ProviderUserID: "shared-sub", Email: addr}}
+		facebook := &stubProvider{id: "facebook", info: &OAuthUser{ProviderID: "facebook", ProviderUserID: "shared-sub", Email: addr}}
+		svc := mustNewServiceWithProviders(t, database, mustNewSessionService(t, database, cfg),
 			map[string]Provider{"google": google, "facebook": facebook}, cfg)
 
 		owner := db.User{ID: uuid.New(), Email: addr, PasswordHash: "hash", EmailVerified: true}
@@ -714,7 +749,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 	})
 
 	t.Run("link intent rejects an unverified provider email", func(t *testing.T) {
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-link-intent", Email: "attacker@example.test",
 		})
 		owner := db.User{ID: uuid.New(), Email: "signed-in@example.test", PasswordHash: "hash", EmailVerified: true}
@@ -737,7 +772,7 @@ func TestUnverifiedLinkScope(t *testing.T) {
 	})
 
 	t.Run("link intent rejects an unstorable provider email", func(t *testing.T) {
-		database, cfg, _, svc := setupServiceTest(t, &UserInfo{
+		database, cfg, _, svc := setupServiceTest(t, &OAuthUser{
 			ProviderID: "google", ProviderUserID: "sub-link-invalid", Email: "not-an-address",
 			EmailVerified: true,
 		})

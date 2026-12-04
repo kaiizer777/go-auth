@@ -42,8 +42,8 @@ func setupTestDB(t *testing.T) (*gormdriver.DB, db.Store) {
 		&db.VerificationToken{},
 		&db.PasswordResetToken{},
 		&db.OAuthAccount{},
-		&db.TotpSecret{},
-		&db.TotpUsedCode{},
+		&db.TOTPSecret{},
+		&db.TOTPUsedCode{},
 		&db.TwoFactorToken{},
 		&db.ClaimedEmail{},
 	)
@@ -51,7 +51,7 @@ func setupTestDB(t *testing.T) (*gormdriver.DB, db.Store) {
 		t.Fatalf("failed to auto-migrate models: %v", err)
 	}
 
-	// secret_kid is deliberately not on db.TotpSecret, so AutoMigrate cannot
+	// secret_kid is deliberately not on db.TOTPSecret, so AutoMigrate cannot
 	// create it; add what migration 000013 adds.
 	if err := database.Exec("ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''").Error; err != nil {
 		t.Fatalf("failed to add totp_secrets.secret_kid: %v", err)
@@ -87,8 +87,8 @@ func TestStore_ConstructorsAndAccessors(t *testing.T) {
 	if store.OAuthAccounts() == nil {
 		t.Fatal("OAuthAccounts() is nil")
 	}
-	if store.Totp() == nil {
-		t.Fatal("Totp() is nil")
+	if store.TOTP() == nil {
+		t.Fatal("TOTP() is nil")
 	}
 
 	var s db.Store = store
@@ -1433,10 +1433,10 @@ func TestOAuthAccountStore_TenantScopedKey(t *testing.T) {
 func TestTotpStore_AllMethods(t *testing.T) {
 	_, store := setupTestDB(t)
 	ctx := context.Background()
-	totp := store.Totp()
+	totp := store.TOTP()
 
 	userID := uuid.New()
-	secret := &db.TotpSecret{
+	secret := &db.TOTPSecret{
 		UserID:          userID,
 		EncryptedSecret: []byte("enc_secret_blob"),
 		BackupCodes:     []byte(`["code1","code2"]`),
@@ -1460,10 +1460,10 @@ func TestTotpStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected ErrRecordNotFound, got %v", err)
 	}
 
-	// 3. IsTotpEnabled (currently false)
-	enabled, err := totp.IsTotpEnabled(ctx, userID)
+	// 3. IsTOTPEnabled (currently false)
+	enabled, err := totp.IsTOTPEnabled(ctx, userID)
 	if err != nil || enabled {
-		t.Fatalf("expected IsTotpEnabled false, got %v, err=%v", enabled, err)
+		t.Fatalf("expected IsTOTPEnabled false, got %v, err=%v", enabled, err)
 	}
 
 	// 4. EnableSecret
@@ -1477,10 +1477,10 @@ func TestTotpStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected ErrTOTPAlreadyEnabled, got %v", err)
 	}
 
-	// 5. IsTotpEnabled (now true)
-	enabledAfter, err := totp.IsTotpEnabled(ctx, userID)
+	// 5. IsTOTPEnabled (now true)
+	enabledAfter, err := totp.IsTOTPEnabled(ctx, userID)
 	if err != nil || !enabledAfter {
-		t.Fatalf("expected IsTotpEnabled true, got %v, err=%v", enabledAfter, err)
+		t.Fatalf("expected IsTOTPEnabled true, got %v, err=%v", enabledAfter, err)
 	}
 
 	// 6. GetSecretByUserIDForUpdate
@@ -1509,7 +1509,7 @@ func TestTotpStore_AllMethods(t *testing.T) {
 
 	// Test DeleteUnconfirmedSecret with unconfirmed secret
 	unconfirmedUID := uuid.New()
-	_ = totp.CreateSecret(ctx, &db.TotpSecret{
+	_ = totp.CreateSecret(ctx, &db.TOTPSecret{
 		UserID:  unconfirmedUID,
 		Enabled: false,
 	})
@@ -1528,7 +1528,7 @@ func TestTotpStore_AllMethods(t *testing.T) {
 	// 11. UsedCodes: RecordUsedCode, HasUsedCode, PruneUsedCodes
 	usedNow := time.Now().UTC()
 	codeHash := []byte("used_code_hash_1")
-	usedCode := &db.TotpUsedCode{
+	usedCode := &db.TOTPUsedCode{
 		UserID:   userID,
 		CodeHash: codeHash,
 		UsedAt:   usedNow,
@@ -1734,10 +1734,10 @@ func TestStore_ContextCanceledErrors(t *testing.T) {
 	if err := store.OAuthAccounts().Create(ctx, &db.OAuthAccount{ProviderID: "gh"}); err == nil {
 		t.Fatal("expected error on Create oauth with canceled ctx")
 	}
-	if err := store.Totp().CreateSecret(ctx, &db.TotpSecret{UserID: uid}); err == nil {
+	if err := store.TOTP().CreateSecret(ctx, &db.TOTPSecret{UserID: uid}); err == nil {
 		t.Fatal("expected error on CreateSecret with canceled ctx")
 	}
-	if err := store.Totp().RecordUsedCode(ctx, &db.TotpUsedCode{UserID: uid}); err == nil {
+	if err := store.TOTP().RecordUsedCode(ctx, &db.TOTPUsedCode{UserID: uid}); err == nil {
 		t.Fatal("expected error on RecordUsedCode with canceled ctx")
 	}
 }
@@ -1748,7 +1748,7 @@ func TestStore_ContextCanceledErrors(t *testing.T) {
 func TestTotpStore_RewrapPair(t *testing.T) {
 	database, store := setupTestDB(t)
 	ctx := context.Background()
-	totpStore := store.Totp()
+	totpStore := store.TOTP()
 
 	rows, err := totpStore.ListSecretsForRewrap(ctx, uuid.Nil, 10)
 	if err != nil {
@@ -1761,7 +1761,7 @@ func TestTotpStore_RewrapPair(t *testing.T) {
 	blobs := make(map[uuid.UUID][]byte)
 	ids := make([]uuid.UUID, 0, 3)
 	for i := 0; i < 3; i++ {
-		secret := &db.TotpSecret{
+		secret := &db.TOTPSecret{
 			UserID:          uuid.New(),
 			EncryptedSecret: []byte(fmt.Sprintf("blob-%d", i)),
 			BackupCodes:     []byte("[]"),
@@ -1774,7 +1774,7 @@ func TestTotpStore_RewrapPair(t *testing.T) {
 		blobs[secret.ID] = secret.EncryptedSecret
 	}
 
-	var paged []db.TotpSecretRewrap
+	var paged []db.TOTPSecretRewrap
 	cursor := uuid.Nil
 	for {
 		page, err := totpStore.ListSecretsForRewrap(ctx, cursor, 2)
@@ -2055,7 +2055,7 @@ func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore {
 	return s.inner.PasswordResetTokens()
 }
 func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore { return s.inner.OAuthAccounts() }
-func (s *lockingStore) Totp() db.TotpStore                  { return s.inner.Totp() }
+func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
 func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
 func (s *lockingStore) Close() error                        { return s.inner.Close() }

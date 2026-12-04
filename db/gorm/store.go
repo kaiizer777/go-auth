@@ -31,11 +31,11 @@ func assignUUID(v any) {
 		if m != nil && m.ID == uuid.Nil {
 			m.ID = uuid.New()
 		}
-	case *db.TotpSecret:
+	case *db.TOTPSecret:
 		if m != nil && m.ID == uuid.Nil {
 			m.ID = uuid.New()
 		}
-	case *db.TotpUsedCode:
+	case *db.TOTPUsedCode:
 		if m != nil && m.ID == uuid.Nil {
 			m.ID = uuid.New()
 		}
@@ -553,7 +553,7 @@ type totpStore struct {
 	db *gorm.DB
 }
 
-func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) error {
+func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) error {
 	if secret == nil {
 		return errors.New("gormstore: totp secret is nil")
 	}
@@ -567,16 +567,16 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TotpSecret) err
 	return nil
 }
 
-func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
-	var sec db.TotpSecret
+func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	var sec db.TOTPSecret
 	if err := s.db.WithContext(ctx).Where("user_id = ?", userID).First(&sec).Error; err != nil {
 		return nil, normalizeNotFound(err)
 	}
 	return &sec, nil
 }
 
-func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TotpSecret, error) {
-	var sec db.TotpSecret
+func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	var sec db.TOTPSecret
 	if err := lockForUpdate(s.db.WithContext(ctx)).Where("user_id = ? AND enabled = true", userID).First(&sec).Error; err != nil {
 		return nil, normalizeNotFound(err)
 	}
@@ -584,7 +584,7 @@ func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 }
 
 // totpRewrapRow is the explicit projection the sweep reads. secret_kid is not on
-// db.TotpSecret on purpose: a modelled field would join every SELECT and every
+// db.TOTPSecret on purpose: a modelled field would join every SELECT and every
 // INSERT, and a down-migrated database would then break all TOTP traffic.
 type totpRewrapRow struct {
 	ID              uuid.UUID `gorm:"column:id"`
@@ -593,7 +593,7 @@ type totpRewrapRow struct {
 	SecretKid       string    `gorm:"column:secret_kid"`
 }
 
-func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TotpSecretRewrap, error) {
+func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID, limit int) ([]db.TOTPSecretRewrap, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -610,9 +610,9 @@ func (s *totpStore) ListSecretsForRewrap(ctx context.Context, afterID uuid.UUID,
 		return nil, NormalizeMySQLError(err)
 	}
 
-	secrets := make([]db.TotpSecretRewrap, 0, len(rows))
+	secrets := make([]db.TOTPSecretRewrap, 0, len(rows))
 	for _, row := range rows {
-		secrets = append(secrets, db.TotpSecretRewrap{
+		secrets = append(secrets, db.TOTPSecretRewrap{
 			ID:              row.ID,
 			UserID:          row.UserID,
 			EncryptedSecret: row.EncryptedSecret,
@@ -634,7 +634,7 @@ func (s *totpStore) UpdateSecretForRewrap(ctx context.Context, id uuid.UUID, exp
 }
 
 func (s *totpStore) EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {
-	res := s.db.WithContext(ctx).Model(&db.TotpSecret{}).Where("id = ? AND enabled = false", secretID).Updates(map[string]any{
+	res := s.db.WithContext(ctx).Model(&db.TOTPSecret{}).Where("id = ? AND enabled = false", secretID).Updates(map[string]any{
 		"enabled":      true,
 		"backup_codes": backupCodesJSON,
 		"updated_at":   time.Now().UTC(),
@@ -685,16 +685,16 @@ func (s *totpStore) UpdateBackupCodesCAS(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *totpStore) DeleteSecret(ctx context.Context, userID uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&db.TotpSecret{}).Error
+	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&db.TOTPSecret{}).Error
 }
 
 func (s *totpStore) DeleteUnconfirmedSecret(ctx context.Context, userID uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("user_id = ? AND enabled = false", userID).Delete(&db.TotpSecret{}).Error
+	return s.db.WithContext(ctx).Where("user_id = ? AND enabled = false", userID).Delete(&db.TOTPSecret{}).Error
 }
 
-func (s *totpStore) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
+func (s *totpStore) IsTOTPEnabled(ctx context.Context, userID uuid.UUID) (bool, error) {
 	var count int64
-	if err := s.db.WithContext(ctx).Model(&db.TotpSecret{}).Where("user_id = ? AND enabled = true", userID).Count(&count).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&db.TOTPSecret{}).Where("user_id = ? AND enabled = true", userID).Count(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil
@@ -702,13 +702,13 @@ func (s *totpStore) IsTotpEnabled(ctx context.Context, userID uuid.UUID) (bool, 
 
 func (s *totpStore) HasUsedCode(ctx context.Context, userID uuid.UUID, codeHash []byte, since time.Time) (bool, error) {
 	var count int64
-	if err := s.db.WithContext(ctx).Model(&db.TotpUsedCode{}).Where("user_id = ? AND code_hash = ? AND used_at > ?", userID, codeHash, since).Count(&count).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&db.TOTPUsedCode{}).Where("user_id = ? AND code_hash = ? AND used_at > ?", userID, codeHash, since).Count(&count).Error; err != nil {
 		return false, err
 	}
 	return count > 0, nil
 }
 
-func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCode) error {
+func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TOTPUsedCode) error {
 	if usedCode == nil {
 		return errors.New("gormstore: totp used code is nil")
 	}
@@ -723,7 +723,7 @@ func (s *totpStore) RecordUsedCode(ctx context.Context, usedCode *db.TotpUsedCod
 }
 
 func (s *totpStore) PruneUsedCodes(ctx context.Context, userID uuid.UUID, before time.Time) error {
-	return s.db.WithContext(ctx).Where("user_id = ? AND used_at < ?", userID, before).Delete(&db.TotpUsedCode{}).Error
+	return s.db.WithContext(ctx).Where("user_id = ? AND used_at < ?", userID, before).Delete(&db.TOTPUsedCode{}).Error
 }
 
 func (s *totpStore) CreateTwoFactorToken(ctx context.Context, token *db.TwoFactorToken) error {
@@ -860,12 +860,12 @@ var (
 	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
 	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
 	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
-	_ db.TotpStore               = (*totpStore)(nil)
-	_ db.TotpSecretStore         = (*totpStore)(nil)
-	_ db.TotpBackupCodeStore     = (*totpStore)(nil)
-	_ db.TotpRewrapStore         = (*totpStore)(nil)
-	_ db.TotpReplayStore         = (*totpStore)(nil)
-	_ db.TotpChallengeStore      = (*totpStore)(nil)
+	_ db.TOTPStore               = (*totpStore)(nil)
+	_ db.TOTPSecretStore         = (*totpStore)(nil)
+	_ db.TOTPBackupCodeStore     = (*totpStore)(nil)
+	_ db.TOTPRewrapStore         = (*totpStore)(nil)
+	_ db.TOTPReplayStore         = (*totpStore)(nil)
+	_ db.TOTPChallengeStore      = (*totpStore)(nil)
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
 )
 
@@ -902,8 +902,8 @@ func (s *GormStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.
 // OAuthAccounts returns the GORM-backed OAuth account store.
 func (s *GormStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
 
-// Totp returns the GORM-backed TOTP store.
-func (s *GormStore) Totp() db.TotpStore { return s.totp }
+// TOTP returns the GORM-backed TOTP store.
+func (s *GormStore) TOTP() db.TOTPStore { return s.totp }
 
 // ClaimedEmails returns the GORM-backed claimed email store.
 func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
