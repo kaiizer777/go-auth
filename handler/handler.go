@@ -150,6 +150,9 @@ func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
 }
 
 // New initializes the handler scaffold, registers routes, and applies CORS middleware.
+// Direct callers should close the returned http.Handler via interface{ Close() }
+// when finished to stop owned rate-limiter cleanup goroutines, unless all
+// limiters are injected via options.
 func New(cfg config.Config, authSvc auth.Service, opts ...Option) (http.Handler, error) {
 	h := &Handler{
 		mux:     http.NewServeMux(),

@@ -86,7 +86,9 @@ func WithAuthIPLimiters(loginIP, signupIP, resetIP *ratelimit.Limiter) AuthOptio
 	}
 }
 
-// NewAuthHandler constructs a new AuthHandler.
+// NewAuthHandler constructs a new AuthHandler. Callers must call Close() when
+// finished to stop owned rate-limiter cleanup goroutines when IP limiters are
+// omitted.
 func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	h := &AuthHandler{svc: svc}
 	for _, opt := range opts {

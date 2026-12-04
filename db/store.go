@@ -284,7 +284,7 @@ type Store interface {
 	PasswordResetTokens() PasswordResetTokenStore
 	// OAuthAccounts returns the OAuth account and token grant store.
 	OAuthAccounts() OAuthAccountStore
-	// TOTP returns the TOTP secret, backup code, replay, and challenge store.
+	// TOTP returns the TOTP secret, backup code, replay, challenge, and rewrap store.
 	TOTP() TOTPStore
 	// ClaimedEmails returns the normalized email ownership claim store.
 	ClaimedEmails() ClaimedEmailStore
