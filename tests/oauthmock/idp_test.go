@@ -216,9 +216,9 @@ func TestFacebookIDPRequiresAppSecretProof(t *testing.T) {
 	}
 }
 
-func TestXIdPRequiresBasicAuthAndNoBodyClientID(t *testing.T) {
+func TestXIDPRequiresBasicAuthAndNoBodyClientID(t *testing.T) {
 	t.Parallel()
-	idp := NewXIdP()
+	idp := NewXIDP()
 	t.Cleanup(idp.Close)
 
 	tokenURL := idp.Server.URL + "/2/oauth2/token"
@@ -256,13 +256,13 @@ func TestXIdPRequiresBasicAuthAndNoBodyClientID(t *testing.T) {
 }
 
 // xBasicAuth is the RFC 6749 §2.3.1 credential pair the X token endpoint wants.
-func xBasicAuth(idp *XIdP) map[string]string {
+func xBasicAuth(idp *XIDP) map[string]string {
 	return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString(
 		[]byte(url.QueryEscape(idp.ClientID)+":"+url.QueryEscape(idp.ClientSecret)))}
 }
 
 // xExchangeCode redeems one authorize code for the requested scope.
-func xExchangeCode(t *testing.T, idp *XIdP, scope string) (int, map[string]any) {
+func xExchangeCode(t *testing.T, idp *XIDP, scope string) (int, map[string]any) {
 	t.Helper()
 	code := idpAuthorizeScope(t, idp.Server.URL+"/i/oauth2/authorize", idp.ClientID, scope)
 	return idpPostFormJSON(t, idp.Server.URL+"/2/oauth2/token", url.Values{
@@ -273,9 +273,9 @@ func xExchangeCode(t *testing.T, idp *XIdP, scope string) (int, map[string]any) 
 	}, xBasicAuth(idp))
 }
 
-func TestXIdPRefreshTokenRequiresOfflineAccess(t *testing.T) {
+func TestXIDPRefreshTokenRequiresOfflineAccess(t *testing.T) {
 	t.Parallel()
-	idp := NewXIdP()
+	idp := NewXIDP()
 	t.Cleanup(idp.Close)
 
 	if status, body := xExchangeCode(t, idp, "users.read"); status != http.StatusOK || body["refresh_token"] != nil {
@@ -286,9 +286,9 @@ func TestXIdPRefreshTokenRequiresOfflineAccess(t *testing.T) {
 	}
 }
 
-func TestXIdPRefreshGrantRotatesAndRejectsReplay(t *testing.T) {
+func TestXIDPRefreshGrantRotatesAndRejectsReplay(t *testing.T) {
 	t.Parallel()
-	idp := NewXIdP()
+	idp := NewXIDP()
 	t.Cleanup(idp.Close)
 
 	_, pair := xExchangeCode(t, idp, "users.read offline.access")
@@ -337,12 +337,12 @@ func TestXIdPRefreshGrantRotatesAndRejectsReplay(t *testing.T) {
 	}
 }
 
-// TestXIdPMeRequiresBearer pins the pre-grant failure mode: me() compares the
+// TestXIDPMeRequiresBearer pins the pre-grant failure mode: me() compares the
 // presented bearer against its own empty access token, so without this guard an
 // unauthenticated request matched.
-func TestXIdPMeRequiresBearer(t *testing.T) {
+func TestXIDPMeRequiresBearer(t *testing.T) {
 	t.Parallel()
-	idp := NewXIdP()
+	idp := NewXIDP()
 	t.Cleanup(idp.Close)
 
 	if status := xMeStatus(t, idp, ""); status != http.StatusUnauthorized {
@@ -354,7 +354,7 @@ func TestXIdPMeRequiresBearer(t *testing.T) {
 }
 
 // xMeStatus calls the X IdP profile endpoint with one bearer token.
-func xMeStatus(t *testing.T, idp *XIdP, accessToken string) int {
+func xMeStatus(t *testing.T, idp *XIDP, accessToken string) int {
 	t.Helper()
 
 	req, err := http.NewRequest(http.MethodGet, idp.Server.URL+"/2/users/me", nil)

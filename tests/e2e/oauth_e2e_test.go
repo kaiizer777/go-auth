@@ -673,7 +673,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 	t.Run("journey 3: x missing email fail closed and returning user login", func(t *testing.T) {
 		h, dbConn, pReg, cfg := setupOAuthE2EStack(t)
 
-		idp := oauthmock.NewXIdP(cfg.BaseURL + "/auth/oauth/x/callback")
+		idp := oauthmock.NewXIDP(cfg.BaseURL + "/auth/oauth/x/callback")
 		defer idp.Close()
 		idp.UserID = "x-user-snowflake-333"
 

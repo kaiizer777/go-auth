@@ -460,9 +460,9 @@ func (i *DiscordIDP) me(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// XIdP emulates the X authorize, token, and /2/users/me surface. The profile
+// XIDP emulates the X authorize, token, and /2/users/me surface. The profile
 // carries no email, matching the API without the email scope.
-type XIdP struct {
+type XIDP struct {
 	Server *httptest.Server
 
 	ClientID     string
@@ -482,11 +482,11 @@ type XIdP struct {
 	codes        *authorizeCodes
 }
 
-// NewXIdP starts an X-shaped IdP.
+// NewXIDP starts an X-shaped IdP.
 // redirectURI is the callback the provider has on file; it defaults to
 // DefaultRedirectURI when omitted.
-func NewXIdP(redirectURI ...string) *XIdP {
-	idp := &XIdP{
+func NewXIDP(redirectURI ...string) *XIDP {
+	idp := &XIDP{
 		ClientID:     "x-idp-client-id",
 		ClientSecret: "x-idp-client-secret",
 		UserID:       "x-idp-user-1",
@@ -511,10 +511,10 @@ func NewXIdP(redirectURI ...string) *XIdP {
 }
 
 // Close shuts the IdP down.
-func (i *XIdP) Close() { i.Server.Close() }
+func (i *XIDP) Close() { i.Server.Close() }
 
 // accessToken returns the one token /2/users/me currently accepts.
-func (i *XIdP) accessToken() string {
+func (i *XIDP) accessToken() string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.access
@@ -524,7 +524,7 @@ func (i *XIdP) accessToken() string {
 // previous one, so a stale token is rejected by me() the way a real provider
 // rejects it. A constant token would let a refresh that re-persisted the old
 // value pass unnoticed.
-func (i *XIdP) mintAccessToken() string {
+func (i *XIDP) mintAccessToken() string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.accessIssued++
@@ -532,7 +532,7 @@ func (i *XIdP) mintAccessToken() string {
 	return i.access
 }
 
-func (i *XIdP) token(w http.ResponseWriter, r *http.Request) {
+func (i *XIDP) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -557,7 +557,7 @@ func (i *XIdP) token(w http.ResponseWriter, r *http.Request) {
 
 // exchangeCode issues the code's token pair. A refresh token is issued only for
 // a granted offline.access scope, the way X withholds it for online-only access.
-func (i *XIdP) exchangeCode(w http.ResponseWriter, r *http.Request) {
+func (i *XIDP) exchangeCode(w http.ResponseWriter, r *http.Request) {
 	ac, ok := i.codes.complete(r.PostForm)
 	if !ok {
 		writeOAuthError(w, "invalid_grant")
@@ -578,7 +578,7 @@ func (i *XIdP) exchangeCode(w http.ResponseWriter, r *http.Request) {
 
 // refreshGrant redeems the current refresh token and rotates it. Replaying any
 // other value is invalid_grant, matching X's single-use rotation.
-func (i *XIdP) refreshGrant(w http.ResponseWriter, r *http.Request) {
+func (i *XIDP) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	i.RefreshCalls.Add(1)
 
 	presented := r.PostForm.Get("refresh_token")
@@ -600,7 +600,7 @@ func (i *XIdP) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (i *XIdP) me(w http.ResponseWriter, r *http.Request) {
+func (i *XIDP) me(w http.ResponseWriter, r *http.Request) {
 	token := bearerToken(r)
 	// Before the first grant accessToken() is "", so an equality check alone
 	// would authenticate a request that presents no bearer at all.
