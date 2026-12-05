@@ -431,6 +431,125 @@ func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 	}
 }
 
+func TestEmailLinkLanding_VerificationShell(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	for _, path := range []string{"/auth/verify/email?token=leaked", "/auth/verify/email?token=other"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("%s: Content-Type = %q", path, got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, got)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `data-flow="verify"`) {
+			t.Errorf("%s: shell missing verify flow marker", path)
+		}
+		if !strings.Contains(body, `src="/auth/email-link.js"`) {
+			t.Errorf("%s: shell missing same-origin script", path)
+		}
+		if strings.Contains(body, "token") {
+			t.Errorf("%s: shell must never contain a token", path)
+		}
+		if strings.Contains(body, "<script>") || strings.Contains(body, "style=") {
+			t.Errorf("%s: shell must not use inline script or style", path)
+		}
+		if body != emailVerifyShell {
+			t.Errorf("%s: shell must be the static constant", path)
+		}
+	}
+}
+
+func TestEmailLinkLanding_ResetShell(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/password/reset", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `data-flow="reset"`) {
+		t.Error("shell missing reset flow marker")
+	}
+	if !strings.Contains(body, `name="new_password"`) {
+		t.Error("shell must collect the new password")
+	}
+	if strings.Contains(body, "token") {
+		t.Error("shell must never contain a token")
+	}
+	if body != emailResetShell {
+		t.Error("shell must be the static constant")
+	}
+}
+
+func TestEmailLinkScript(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/email-link.js", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/javascript; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"/auth/csrf"`,
+		`"/auth/verify"`,
+		`"/auth/password/reset"`,
+		`window.location.hash`,
+		`replaceState`,
+		`addEventListener("click"`,
+		`addEventListener("submit"`,
+		`"` + cfg.CSRFHeaderName + `"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("script missing %q", want)
+		}
+	}
+	if strings.Contains(body, "__CSRF_HEADER__") {
+		t.Error("CSRF header placeholder was not substituted")
+	}
+	if strings.Contains(body, "token=") {
+		t.Error("script must never hardcode a token")
+	}
+}
+
+func TestEmailLinkLanding_NilAuthService(t *testing.T) {
+	h := New(config.DefaultConfig(), nil)
+
+	for _, path := range []string{"/auth/verify/email", "/auth/password/reset", "/auth/email-link.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404 without an auth service, got %d", path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/json" {
+			t.Errorf("%s: Content-Type = %q", path, got)
+		}
+	}
+}
+
 type mockFlusherRecorder struct {
 	*httptest.ResponseRecorder
 	flushed bool

@@ -281,6 +281,13 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /auth/password/reset-request", wrap(authH.RequestPasswordReset))
 		h.mux.Handle("POST /auth/password/reset", wrap(authH.ResetPassword))
 
+		// Email links target these GET routes. The token rides in the URL
+		// fragment, which is never sent to the server, so the shells stay
+		// token-free and side-effect free until the page posts above.
+		h.mux.HandleFunc("GET /auth/verify/email", h.ServeEmailVerificationLanding)
+		h.mux.HandleFunc("GET /auth/password/reset", h.ServePasswordResetLanding)
+		h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
+
 		// Aliases:
 		h.mux.Handle("POST /api/auth/signup", wrap(authH.Signup))
 		h.mux.Handle("POST /api/auth/login", wrap(authH.Login))
