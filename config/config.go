@@ -386,7 +386,7 @@ type Config struct {
 	SessionCookieName     string        // cookie name; default "sid"
 	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
 	SessionCookiePath     string        // cookie Path attribute; default "/"
-	SessionCookieSecure   bool          // must be true in prod; default true
+	SessionCookieSecure   bool          // Default: true. false omits Secure from session and CSRF cookies; plain-HTTP local development only.
 	SessionCookieSameSite http.SameSite // default http.SameSiteLaxMode
 
 	// CSRF
