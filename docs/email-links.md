@@ -30,12 +30,15 @@ When the handler is constructed with an auth service, it mounts:
 
 There are no `/api/auth/...` aliases for these routes, and no new POST routes.
 The shells are identical for every token value, contain no token, and return
-`Cache-Control: no-store`. `HEAD` is served by the same `GET` patterns.
+`Cache-Control: no-store`; the script asset is also `no-store` because its body
+depends on the configured CSRF header name. `HEAD` is served by the same `GET`
+patterns.
 
 ## Exchange flow
 
-1. The page reads `#token=...` with `URLSearchParams` and immediately removes the
-   fragment with `history.replaceState`.
+1. The page reads `#token=...` with `URLSearchParams` and immediately replaces
+   the history entry with the pathname alone via `history.replaceState`, dropping
+   both the fragment and any query string.
 2. On a user gesture (button click for verification, form submit for reset), the
    script fetches `GET /auth/csrf` for a CSRF cookie/token pair.
 3. It posts JSON to the existing `POST /auth/verify` or
@@ -55,7 +58,7 @@ POST keeps its existing rate limiting.
 
 | Channel | Status | Mitigation |
 | --- | --- | --- |
-| Browser history | Until the script replaces the fragment | `history.replaceState` runs before any network call; token TTL is 15–60 minutes (default 30) |
+| Browser history | Until the script replaces the fragment | `history.replaceState` scrubs to the pathname before any network call; token TTL is 15–60 minutes (default 30) |
 | Email message / mailbox provider | Present | Out of the library's control; short TTL and single use limit replay |
 | Consumer-injected same-origin script | Until the fragment is replaced | Default CSP `default-src 'self'` blocks third-party scripts; any same-origin script the consumer injects runs with page privileges |
 | Access logs, proxy/CDN logs, `Referer` | Eliminated | Fragments are client-only; `Referrer-Policy` remains `strict-origin-when-cross-origin` |

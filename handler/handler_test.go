@@ -516,12 +516,16 @@ func TestEmailLinkScript(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "text/javascript; charset=utf-8" {
 		t.Errorf("Content-Type = %q", got)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 	body := rec.Body.String()
 	for _, want := range []string{
 		`"/auth/csrf"`,
 		`"/auth/verify"`,
 		`"/auth/password/reset"`,
 		`window.location.hash`,
+		`window.location.pathname`,
 		`replaceState`,
 		`addEventListener("click"`,
 		`addEventListener("submit"`,
@@ -530,6 +534,9 @@ func TestEmailLinkScript(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("script missing %q", want)
 		}
+	}
+	if strings.Contains(body, "window.location.search") {
+		t.Error("stripFragment must drop the query string from history")
 	}
 	if strings.Contains(body, "__CSRF_HEADER__") {
 		t.Error("CSRF header placeholder was not substituted")

@@ -588,7 +588,7 @@ const emailLinkScript = `(function () {
 
   function stripFragment() {
     if (window.history && window.history.replaceState) {
-      window.history.replaceState(null, document.title, window.location.pathname + window.location.search);
+      window.history.replaceState(null, document.title, window.location.pathname);
     }
   }
 
@@ -627,6 +627,14 @@ const emailLinkScript = `(function () {
   stripFragment();
 
   if (!token) {
+    var invalidForm = document.getElementById("reset-form");
+    var invalidButton = document.getElementById("action");
+    if (invalidForm) {
+      invalidForm.hidden = true;
+    }
+    if (invalidButton) {
+      invalidButton.disabled = true;
+    }
     setStatus("This link is invalid or has expired.");
     return;
   }
@@ -666,7 +674,6 @@ const emailLinkScript = `(function () {
       setStatus("Your email has been verified.");
     }).catch(function () {
       setStatus("This link is invalid or has expired.");
-    }).then(function () {
       button.disabled = false;
     });
   });
@@ -705,6 +712,7 @@ func (h *Handler) ServeEmailLinkScript(w http.ResponseWriter, r *http.Request) {
 	}
 	script := strings.ReplaceAll(emailLinkScript, "__CSRF_HEADER__", string(header))
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, script)
 }
