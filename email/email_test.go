@@ -18,7 +18,7 @@ func captureLogger(buf *bytes.Buffer) *slog.Logger {
 
 func TestBuildVerificationURL(t *testing.T) {
 	got := BuildVerificationURL("https://example.com", "tok123")
-	want := "https://example.com/auth/verify/email?token=tok123"
+	want := "https://example.com/auth/verify/email#token=tok123"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -26,7 +26,7 @@ func TestBuildVerificationURL(t *testing.T) {
 
 func TestBuildVerificationURL_EscapesToken(t *testing.T) {
 	got := BuildVerificationURL("https://example.com", "a b&c=d")
-	want := "https://example.com/auth/verify/email?token=a+b%26c%3Dd"
+	want := "https://example.com/auth/verify/email#token=a+b%26c%3Dd"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -34,7 +34,7 @@ func TestBuildVerificationURL_EscapesToken(t *testing.T) {
 
 func TestBuildResetURL(t *testing.T) {
 	got := BuildResetURL("https://example.com", "tok123")
-	want := "https://example.com/auth/password/reset?token=tok123"
+	want := "https://example.com/auth/password/reset#token=tok123"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -42,9 +42,38 @@ func TestBuildResetURL(t *testing.T) {
 
 func TestBuildResetURL_EscapesToken(t *testing.T) {
 	got := BuildResetURL("https://example.com", "a b&c=d")
-	want := "https://example.com/auth/password/reset?token=a+b%26c%3Dd"
+	want := "https://example.com/auth/password/reset#token=a+b%26c%3Dd"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildURLs_TokenOnlyInFragment(t *testing.T) {
+	token := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for name, build := range map[string]func() string{
+		"verification": func() string { return BuildVerificationURL("https://example.com", token) },
+		"reset":        func() string { return BuildResetURL("https://example.com", token) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := build()
+			parsed, err := url.Parse(raw)
+			if err != nil {
+				t.Fatalf("parse %q: %v", raw, err)
+			}
+			if parsed.RawQuery != "" {
+				t.Errorf("query must be empty, got %q", parsed.RawQuery)
+			}
+			if strings.Contains(parsed.EscapedPath(), token) {
+				t.Error("token must not appear in the path")
+			}
+			if !strings.HasPrefix(parsed.Fragment, "token=") {
+				t.Errorf("fragment = %q, want token= prefix", parsed.Fragment)
+			}
+			// The fragment is client-only: the request line carries no token.
+			if got, want := parsed.RequestURI(), parsed.Path; got != want {
+				t.Errorf("RequestURI = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -300,7 +329,7 @@ func TestDispatch_VerificationBaseURLUsed(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("hook not called")
 	}
-	want := "https://example.com/auth/verify/email?token=tok+123"
+	want := "https://example.com/auth/verify/email#token=tok+123"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -326,7 +355,7 @@ func TestDispatch_PasswordResetBaseURLUsed(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("hook not called")
 	}
-	want := "https://example.com/auth/password/reset?token=tok+123"
+	want := "https://example.com/auth/password/reset#token=tok+123"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -344,7 +373,7 @@ func TestDispatch_PasswordResetTypedErrorNoSecret(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      time.Second,
 	}, logger)
-	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: secret, URL: "https://example.com/auth/password/reset?token=" + secret})
+	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: secret, URL: "https://example.com/auth/password/reset#token=" + secret})
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
 		t.Fatalf("expected EMAIL_DISPATCH_FAILED in log, got: %s", buf.String())
@@ -501,34 +530,37 @@ func TestBuildURL_AdversarialEscaping(t *testing.T) {
 
 	for _, tt := range payloads {
 		t.Run(tt.name, func(t *testing.T) {
-			verifyURL := BuildVerificationURL(baseURL, tt.payload)
-			parsedVerify, err := url.Parse(verifyURL)
-			if err != nil {
-				t.Fatalf("failed to parse verification URL %q: %v", verifyURL, err)
+			builders := []struct {
+				name  string
+				build func() string
+			}{
+				{"BuildVerificationURL", func() string { return BuildVerificationURL(baseURL, tt.payload) }},
+				{"BuildResetURL", func() string { return BuildResetURL(baseURL, tt.payload) }},
 			}
-
-			// Ensure parameter injection did not succeed: 'token' query param must match payload exactly
-			queryVerify := parsedVerify.Query()
-			if gotToken := queryVerify.Get("token"); gotToken != tt.payload {
-				t.Errorf("BuildVerificationURL: token query = %q, want %q", gotToken, tt.payload)
-			}
-			// Ensure no extra query parameters were injected (e.g. from &admin=true)
-			if len(queryVerify) != 1 {
-				t.Errorf("BuildVerificationURL: expected exactly 1 query parameter, got %d: %v", len(queryVerify), queryVerify)
-			}
-
-			resetURL := BuildResetURL(baseURL, tt.payload)
-			parsedReset, err := url.Parse(resetURL)
-			if err != nil {
-				t.Fatalf("failed to parse reset URL %q: %v", resetURL, err)
-			}
-
-			queryReset := parsedReset.Query()
-			if gotToken := queryReset.Get("token"); gotToken != tt.payload {
-				t.Errorf("BuildResetURL: token query = %q, want %q", gotToken, tt.payload)
-			}
-			if len(queryReset) != 1 {
-				t.Errorf("BuildResetURL: expected exactly 1 query parameter, got %d: %v", len(queryReset), queryReset)
+			for _, builder := range builders {
+				raw := builder.build()
+				parsed, err := url.Parse(raw)
+				if err != nil {
+					t.Fatalf("%s: failed to parse %q: %v", builder.name, raw, err)
+				}
+				// Injection must not reach the query string, which is sent to the server.
+				if parsed.RawQuery != "" {
+					t.Errorf("%s: query must be empty, got %q", builder.name, parsed.RawQuery)
+				}
+				fragmentIndex := strings.Index(raw, "#")
+				if fragmentIndex < 0 {
+					t.Fatalf("%s: %q has no fragment", builder.name, raw)
+				}
+				fragment, err := url.ParseQuery(raw[fragmentIndex+1:])
+				if err != nil {
+					t.Fatalf("%s: failed to parse fragment of %q: %v", builder.name, raw, err)
+				}
+				if gotToken := fragment.Get("token"); gotToken != tt.payload {
+					t.Errorf("%s: token fragment = %q, want %q", builder.name, gotToken, tt.payload)
+				}
+				if len(fragment) != 1 {
+					t.Errorf("%s: expected exactly 1 fragment parameter, got %d: %v", builder.name, len(fragment), fragment)
+				}
 			}
 		})
 	}

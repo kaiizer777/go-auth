@@ -31,13 +31,15 @@ type SendVerificationEmailFunc func(ctx context.Context, payload VerificationEma
 type SendPasswordResetEmailFunc func(ctx context.Context, payload PasswordResetEmailPayload) error
 
 // BuildVerificationURL constructs the verification link URL.
+// The token rides in the fragment: browsers never send it to the server, so it
+// stays out of request lines, access logs, and Referer.
 func BuildVerificationURL(baseURL, token string) string {
-	return baseURL + "/auth/verify/email?token=" + url.QueryEscape(token)
+	return baseURL + "/auth/verify/email#token=" + url.QueryEscape(token)
 }
 
 // BuildResetURL constructs the password reset link URL.
 func BuildResetURL(baseURL, token string) string {
-	return baseURL + "/auth/password/reset?token=" + url.QueryEscape(token)
+	return baseURL + "/auth/password/reset#token=" + url.QueryEscape(token)
 }
 
 // DispatcherConfig holds email dispatcher settings owned by the email package.
