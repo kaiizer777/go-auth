@@ -326,43 +326,169 @@ func TestEmailValidation(t *testing.T) {
 	}
 }
 
-// Test 7: Anti-Enumeration Signup (duplicate signup returns 200 OK with identical generic message, zero new DB rows)
+// Test 7: Anti-Enumeration Signup (existing unverified, existing verified, and
+// never-registered addresses return byte-identical 200s; signup against an
+// existing account mutates nothing and re-sends no mail)
 func TestAntiEnumeration_Signup(t *testing.T) {
-	store, _, h, _ := setupTestEnv(t)
+	store, svc, h, capture := setupTestEnv(t)
+	ctx := context.Background()
 
-	email := "duplicate@example.com"
-	req1 := db.SignupRequest{
-		Email:    email,
-		Password: "originalpassword123",
+	const (
+		unverifiedAddr = "duplicate@example.com"
+		verifiedAddr   = "verified-duplicate@example.com"
+		freshAddr      = "fresh@example.com"
+		originalPass   = "originalpassword123"
+		attemptedPass  = "secondpassword456"
+	)
+
+	signup := func(addr string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: addr, Password: originalPass})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("signup %s: expected 200, got %d (%s)", addr, rec.Code, rec.Body.String())
+		}
+		return rec
+	}
+	loadUser := func(addr string) db.User {
+		t.Helper()
+		user, err := store.Users().GetByEmail(ctx, addr)
+		if err != nil {
+			t.Fatalf("load %s: %v", addr, err)
+		}
+		return *user
 	}
 
-	rec1 := executeRequest(t, h, http.MethodPost, "/auth/signup", req1)
-	if rec1.Code != http.StatusOK {
-		t.Fatalf("first signup: expected 200, got %d", rec1.Code)
-	}
-
-	u1, err := store.Users().GetByEmail(context.Background(), email)
+	// Existing unverified account, with one live session and one unverified link
+	// seeded to prove the no-op touches neither.
+	signup(unverifiedAddr)
+	unverifiedToken := capture.nextVerificationToken(t)
+	unverifiedBefore := loadUser(unverifiedAddr)
+	unverifiedTokenHash, err := crypto.HashToken(unverifiedToken)
 	if err != nil {
-		t.Fatalf("expected 1 user row, got err: %v", err)
+		t.Fatalf("hash verification token: %v", err)
+	}
+	session := db.Session{
+		ID:                uuid.New(),
+		UserID:            unverifiedBefore.ID,
+		IDHash:            "session_hash_signup_parity_4444444444444444444444444444444444444444",
+		SessionType:       db.SessionTypeCookie,
+		LastActiveAt:      time.Now().UTC(),
+		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		CreatedAt:         time.Now().UTC(),
+	}
+	if err := store.Sessions().Create(ctx, &session); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	link := db.OAuthAccount{
+		ID:             uuid.New(),
+		UserID:         unverifiedBefore.ID,
+		ProviderID:     "google",
+		ProviderUserID: "signup-parity-uid",
+		Email:          unverifiedAddr,
+		Verified:       false,
+		CreatedAt:      time.Now().UTC(),
+	}
+	if err := store.OAuthAccounts().Create(ctx, &link); err != nil {
+		t.Fatalf("seed oauth link: %v", err)
 	}
 
-	req2 := db.SignupRequest{
-		Email:    email,
-		Password: "secondpassword456",
+	// Existing verified account.
+	signup(verifiedAddr)
+	verifiedToken := capture.nextVerificationToken(t)
+	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: verifiedToken}); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
+	verifiedBefore := loadUser(verifiedAddr)
+
+	unverifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: unverifiedAddr, Password: attemptedPass})
+	verifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: verifiedAddr, Password: attemptedPass})
+	freshResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: freshAddr, Password: originalPass})
+
+	freshBody := freshResp.Body.String()
+	freshContentType := freshResp.Header().Get("Content-Type")
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"existing unverified": unverifiedResp,
+		"existing verified":   verifiedResp,
+		"never registered":    freshResp,
+	} {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s signup: expected 200, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+		if rec.Body.String() != freshBody {
+			t.Fatalf("%s signup body %q; want %q", name, rec.Body.String(), freshBody)
+		}
+		if rec.Header().Get("Content-Type") != freshContentType {
+			t.Fatalf("%s signup content type %q; want %q", name, rec.Header().Get("Content-Type"), freshContentType)
+		}
 	}
 
-	rec2 := executeRequest(t, h, http.MethodPost, "/auth/signup", req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("second signup: expected 200, got %d", rec2.Code)
+	// Validation precedes any lookup, so a rejected password is indistinguishable too.
+	shortUnverified := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: unverifiedAddr, Password: "short"})
+	shortFresh := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: "short@example.com", Password: "short"})
+	shortBody := shortFresh.Body.String()
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"existing unverified": shortUnverified,
+		"never registered":    shortFresh,
+	} {
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s short password: expected 400, got %d", name, rec.Code)
+		}
+		if rec.Body.String() != shortBody {
+			t.Fatalf("%s short password body %q; want %q", name, rec.Body.String(), shortBody)
+		}
+		if resp := decodeResponseBody[autherr.Response](t, rec); resp.Code != autherr.CodePasswordTooShort {
+			t.Fatalf("%s short password code = %q; want %q", name, resp.Code, autherr.CodePasswordTooShort)
+		}
 	}
 
-	if rec1.Body.String() != rec2.Body.String() {
-		t.Errorf("expected identical responses, got %q vs %q", rec1.Body.String(), rec2.Body.String())
+	// The no-op leaves the unverified account byte-for-byte unchanged.
+	unverifiedAfter := loadUser(unverifiedAddr)
+	if unverifiedAfter.PasswordHash != unverifiedBefore.PasswordHash {
+		t.Fatal("signup rewrote the password hash")
+	}
+	if match, _ := crypto.VerifyPassword(originalPass, unverifiedAfter.PasswordHash); !match {
+		t.Fatal("original password stopped working")
+	}
+	if match, _ := crypto.VerifyPassword(attemptedPass, unverifiedAfter.PasswordHash); match {
+		t.Fatal("attempted password was bound to the account")
+	}
+	if unverifiedAfter.CredentialVersion != unverifiedBefore.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", unverifiedBefore.CredentialVersion, unverifiedAfter.CredentialVersion)
+	}
+	if unverifiedAfter.EmailVerified {
+		t.Fatal("signup marked the address verified")
+	}
+	if got := store.CountVerificationTokensByUserID(unverifiedBefore.ID); got != 1 {
+		t.Fatalf("verification token count = %d; want 1", got)
+	}
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, unverifiedTokenHash[:]); err != nil {
+		t.Fatalf("original verification token no longer present: %v", err)
+	}
+	if got := store.CountUserSessions(unverifiedBefore.ID); got != 1 {
+		t.Fatalf("session count = %d; want 1", got)
+	}
+	if got := len(store.ListOAuthAccounts()); got != 1 {
+		t.Fatalf("oauth link count = %d; want 1", got)
 	}
 
-	u2, err := store.Users().GetByEmail(context.Background(), email)
-	if err != nil || u2.ID != u1.ID {
-		t.Fatalf("expected user to remain unchanged, got u2=%v err=%v", u2, err)
+	verifiedAfter := loadUser(verifiedAddr)
+	if verifiedAfter.PasswordHash != verifiedBefore.PasswordHash {
+		t.Fatal("signup rewrote the verified account's password hash")
+	}
+	if !verifiedAfter.EmailVerified {
+		t.Fatal("signup cleared the verified flag")
+	}
+
+	// Exactly one verification mail: the new address got it, the existing ones did not.
+	select {
+	case <-capture.verificationTokens:
+		select {
+		case tok := <-capture.verificationTokens:
+			t.Fatalf("expected one verification email, got a second with token %q", tok)
+		default:
+		}
+	default:
+		t.Fatal("new-address signup dispatched no verification email")
 	}
 }
 

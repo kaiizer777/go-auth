@@ -199,7 +199,15 @@ func TestService_Signup(t *testing.T) {
 	})
 
 	t.Run("duplicate email silent success anti-enumeration", func(t *testing.T) {
-		user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "SecureAlpha#2026!"})
+		existing, err := store.Users().GetByEmail(ctx, "user@example.com")
+		if err != nil {
+			t.Fatalf("expected user row to exist, got %v", err)
+		}
+		beforeHash := existing.PasswordHash
+		beforeVersion := existing.CredentialVersion
+		beforeTokens := store.CountVerificationTokensByUserID(existing.ID)
+
+		user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "DifferentAlpha#2026!"})
 		if err != nil {
 			t.Fatalf("unexpected error on duplicate signup: %v", err)
 		}
@@ -207,8 +215,18 @@ func TestService_Signup(t *testing.T) {
 			t.Fatalf("expected nil user and empty token for duplicate email, got user=%v, token=%s", user, token)
 		}
 
-		if _, err := store.Users().GetByEmail(ctx, "user@example.com"); err != nil {
+		after, err := store.Users().GetByID(ctx, existing.ID)
+		if err != nil {
 			t.Fatalf("expected user row to exist, got %v", err)
+		}
+		if after.PasswordHash != beforeHash {
+			t.Fatal("duplicate signup must not rewrite the stored password hash")
+		}
+		if after.CredentialVersion != beforeVersion {
+			t.Fatalf("credential version changed from %d to %d", beforeVersion, after.CredentialVersion)
+		}
+		if got := store.CountVerificationTokensByUserID(existing.ID); got != beforeTokens {
+			t.Fatalf("verification token count changed from %d to %d", beforeTokens, got)
 		}
 	})
 
@@ -1104,534 +1122,426 @@ func TestService_Logout(t *testing.T) {
 	}
 }
 
-func TestService_Signup_UnverifiedAccountRecovery(t *testing.T) {
+func TestService_Signup_ExistingUnverifiedIsNoOp(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-
-	type hookData struct {
-		recipient string
-		token     string
-	}
-	hookCh := make(chan hookData, 10)
-
+	hookCh := make(chan string, 10)
 	dispatcher := &fakeEmailDispatcher{
 		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
-			hookCh <- hookData{recipient: payload.To, token: payload.Token}
+			hookCh <- payload.Token
 		},
 	}
-
 	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
-
 	ctx := context.Background()
 
-	initialPass := "InitialPass#12345"
-	user, origToken, err := svc.Signup(ctx, db.SignupRequest{Email: "recover@example.com", Password: initialPass})
+	const emailAddr = "noop-unverified@example.com"
+	originalPass := "OriginalPass#12345"
+	user, originalToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
 	if err != nil {
 		t.Fatalf("initial signup failed: %v", err)
 	}
-	if user == nil || origToken == "" {
+	if user == nil || originalToken == "" {
 		t.Fatal("expected user and token on initial signup")
 	}
-
 	select {
 	case <-hookCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("initial verification email hook not received")
+		t.Fatal("initial verification email not received")
 	}
 
-	dbUserBefore, err := store.Users().GetByID(ctx, user.ID)
+	before, err := store.Users().GetByID(ctx, user.ID)
 	if err != nil {
-		t.Fatalf("failed to query user before recovery: %v", err)
+		t.Fatalf("load user before: %v", err)
 	}
-	oldHash := dbUserBefore.PasswordHash
-	beforeVersion := dbUserBefore.CredentialVersion
-
-	seeded := db.Session{
+	session := db.Session{
 		ID:                uuid.New(),
 		UserID:            user.ID,
-		IDHash:            "session_hash_recovery_11111111111111111111111111111111111111111111111111",
+		IDHash:            "session_hash_noop_1111111111111111111111111111111111111111111111111111",
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      time.Now().UTC(),
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC(),
 	}
-	if err := store.Sessions().Create(ctx, &seeded); err != nil {
-		t.Fatalf("failed to seed session before recovery: %v", err)
+	if err := store.Sessions().Create(ctx, &session); err != nil {
+		t.Fatalf("seed session: %v", err)
 	}
-
-	unverifiedLink := db.OAuthAccount{
+	link := db.OAuthAccount{
 		ID:             uuid.New(),
 		UserID:         user.ID,
 		ProviderID:     "google",
-		ProviderUserID: "unv-rec-uid",
-		Email:          "recover@example.com",
+		ProviderUserID: "noop-unverified-uid",
+		Email:          emailAddr,
 		Verified:       false,
 		CreatedAt:      time.Now().UTC(),
 	}
-	if err := store.OAuthAccounts().Create(ctx, &unverifiedLink); err != nil {
-		t.Fatalf("failed to seed oauth account: %v", err)
+	if err := store.OAuthAccounts().Create(ctx, &link); err != nil {
+		t.Fatalf("seed oauth link: %v", err)
 	}
-
-	newPass := "RecoveredPass#67890"
-	recUser, recToken, err := svc.Signup(ctx, db.SignupRequest{Email: "recover@example.com", Password: newPass})
+	originalTokenHash, err := crypto.HashToken(originalToken)
 	if err != nil {
-		t.Fatalf("unverified recovery signup failed: %v", err)
-	}
-	if recUser != nil || recToken != "" {
-		t.Fatalf("expected nil user and empty token for unverified recovery anti-enumeration, got user=%v token=%s", recUser, recToken)
+		t.Fatalf("hash original token: %v", err)
 	}
 
-	var newHookData hookData
+	attemptedPass := "AttemptedPass#67890"
+	gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
+	if err != nil {
+		t.Fatalf("signup against an existing account returned error: %v", err)
+	}
+	if gotUser != nil || gotToken != "" {
+		t.Fatalf("expected nil user and empty token, got user=%v token=%s", gotUser, gotToken)
+	}
 	select {
-	case newHookData = <-hookCh:
-		if newHookData.recipient != "recover@example.com" {
-			t.Fatalf("expected recipient recover@example.com, got %s", newHookData.recipient)
-		}
-		if newHookData.token == "" || newHookData.token == origToken {
-			t.Fatalf("expected new verification token, got %s", newHookData.token)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("recovery verification email hook not received")
+	case tok := <-hookCh:
+		t.Fatalf("signup re-sent a verification email with token %q", tok)
+	default:
 	}
 
-	oldTokenHash, err := crypto.HashToken(origToken)
+	after, err := store.Users().GetByID(ctx, user.ID)
 	if err != nil {
-		t.Fatalf("failed to hash origToken: %v", err)
+		t.Fatalf("load user after: %v", err)
 	}
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
-		t.Fatalf("expected old verification token to be deleted, err = %v", err)
+	if after.PasswordHash != before.PasswordHash {
+		t.Fatal("signup rewrote the password hash")
 	}
-
-	newTokenHash, err := crypto.HashToken(newHookData.token)
-	if err != nil {
-		t.Fatalf("failed to hash newHookData.token: %v", err)
+	if match, _ := crypto.VerifyPassword(originalPass, after.PasswordHash); !match {
+		t.Fatal("original password stopped working")
 	}
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, newTokenHash[:]); err != nil {
-		t.Fatalf("expected new verification token in DB, err = %v", err)
+	if match, _ := crypto.VerifyPassword(attemptedPass, after.PasswordHash); match {
+		t.Fatal("attempted password was bound to the account")
 	}
-
-	dbUserAfter, err := store.Users().GetByID(ctx, user.ID)
-	if err != nil {
-		t.Fatalf("failed to query user after recovery: %v", err)
+	if after.CredentialVersion != before.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", before.CredentialVersion, after.CredentialVersion)
 	}
-	if dbUserAfter.PasswordHash == oldHash {
-		t.Fatal("expected password hash to be updated in DB after unverified recovery")
+	if after.EmailVerified {
+		t.Fatal("signup marked the address verified")
 	}
-	if dbUserAfter.CredentialVersion != beforeVersion+1 {
-		t.Fatalf("expected credential version %d after recovery bump, got %d", beforeVersion+1, dbUserAfter.CredentialVersion)
+	if got := store.CountVerificationTokensByUserID(user.ID); got != 1 {
+		t.Fatalf("verification token count = %d; want 1", got)
 	}
-
-	sessAfter, err := store.Sessions().ListByUserID(ctx, user.ID)
-	if err != nil {
-		t.Fatalf("failed to list sessions: %v", err)
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, originalTokenHash[:]); err != nil {
+		t.Fatalf("original verification token no longer present: %v", err)
 	}
-	if len(sessAfter) != 0 {
-		t.Fatalf("expected 0 sessions after unverified recovery, got %d", len(sessAfter))
+	if got := store.CountUserSessions(user.ID); got != 1 {
+		t.Fatalf("session count = %d; want 1", got)
 	}
-
-	linksAfter, err := store.OAuthAccounts().GetByUserID(ctx, user.ID)
-	if err != nil {
-		t.Fatalf("failed to list oauth accounts: %v", err)
-	}
-	if len(linksAfter) != 0 {
-		t.Fatalf("expected unverified oauth link to be deleted after recovery signup, count = %d", len(linksAfter))
-	}
-
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: origToken}); err == nil {
-		t.Fatal("expected old token verification to fail, got nil")
-	}
-
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: newHookData.token}); err != nil {
-		t.Fatalf("expected new token verification to succeed, got %v", err)
-	}
-
-	loggedIn, err := svc.Login(ctx, db.LoginRequest{Email: "recover@example.com", Password: newPass})
-	if err != nil {
-		t.Fatalf("expected login with new password to succeed, got %v", err)
-	}
-	if loggedIn == nil {
-		t.Fatal("expected non-nil logged-in user")
+	if got := len(store.ListOAuthAccounts()); got != 1 {
+		t.Fatalf("oauth link count = %d; want 1", got)
 	}
 }
 
-func TestService_Signup_UnverifiedRecovery_ConcurrentVerificationRace(t *testing.T) {
+func TestService_Signup_ExistingVerifiedIsNoOp(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-
-	type hookData struct {
-		recipient string
-		token     string
-	}
-	hookCh := make(chan hookData, 10)
+	hookCh := make(chan string, 10)
 	dispatcher := &fakeEmailDispatcher{
 		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
-			hookCh <- hookData{recipient: payload.To, token: payload.Token}
+			hookCh <- payload.Token
 		},
 	}
-
-	authSvc, err := NewWithStore(cfg, store, dispatcher)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
-	svc := authSvc.(*authService)
-
 	ctx := context.Background()
-	origPass := "OriginalPassword#12345"
-	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: "race@example.com", Password: origPass})
-	if err != nil {
-		t.Fatalf("initial signup failed: %v", err)
+
+	const emailAddr = "noop-verified@example.com"
+	originalPass := "OriginalPass#12345"
+	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	if err != nil || user == nil {
+		t.Fatalf("initial signup failed: user=%v err=%v", user, err)
 	}
-	if user == nil {
-		t.Fatal("expected non-nil user")
+	var token string
+	select {
+	case token = <-hookCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial verification email not received")
+	}
+	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: token}); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
 	}
 
+	before, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user before: %v", err)
+	}
+	if !before.EmailVerified {
+		t.Fatal("verification did not mark the account")
+	}
+	session := db.Session{
+		ID:                uuid.New(),
+		UserID:            user.ID,
+		IDHash:            "session_hash_verified_2222222222222222222222222222222222222222222222222",
+		SessionType:       db.SessionTypeCookie,
+		LastActiveAt:      time.Now().UTC(),
+		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		CreatedAt:         time.Now().UTC(),
+	}
+	if err := store.Sessions().Create(ctx, &session); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	tokensBefore := store.CountVerificationTokensByUserID(user.ID)
+
+	attemptedPass := "AttemptedPass#67890"
+	gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
+	if err != nil {
+		t.Fatalf("signup against a verified account returned error: %v", err)
+	}
+	if gotUser != nil || gotToken != "" {
+		t.Fatalf("expected nil user and empty token, got user=%v token=%s", gotUser, gotToken)
+	}
+	select {
+	case tok := <-hookCh:
+		t.Fatalf("signup re-sent a verification email with token %q", tok)
+	default:
+	}
+
+	after, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user after: %v", err)
+	}
+	if after.PasswordHash != before.PasswordHash {
+		t.Fatal("signup rewrote the password hash")
+	}
+	if match, _ := crypto.VerifyPassword(attemptedPass, after.PasswordHash); match {
+		t.Fatal("attempted password was bound to the account")
+	}
+	if after.CredentialVersion != before.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", before.CredentialVersion, after.CredentialVersion)
+	}
+	if !after.EmailVerified {
+		t.Fatal("signup cleared the verified flag")
+	}
+	if got := store.CountVerificationTokensByUserID(user.ID); got != tokensBefore {
+		t.Fatalf("verification token count changed from %d to %d", tokensBefore, got)
+	}
+	if got := store.CountUserSessions(user.ID); got != 1 {
+		t.Fatalf("session count = %d; want 1", got)
+	}
+}
+
+func TestService_Signup_StaleUnverifiedSnapshotNeverWrites(t *testing.T) {
+	store := setupTestStore(t)
+	cfg := testConfig()
+	hookCh := make(chan string, 10)
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			hookCh <- payload.Token
+		},
+	}
+
+	const emailAddr = "stale-snapshot@example.com"
+	const originalPass = "OriginalPass#12345"
+	const attemptedPass = "AttemptedPass#67890"
+	ctx := context.Background()
+
+	seedSvc, err := NewWithStore(cfg, store, dispatcher)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+	user, originalToken, err := seedSvc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	if err != nil || user == nil || originalToken == "" {
+		t.Fatalf("initial signup failed: user=%v token=%q err=%v", user, originalToken, err)
+	}
 	select {
 	case <-hookCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("initial verification hook not received")
+		t.Fatal("initial verification email not received")
 	}
 
-	recoveryLookupDone := make(chan struct{})
-	svc.onPreRecoveryLock = func() {
-		close(recoveryLookupDone)
+	before, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user before: %v", err)
+	}
+	session := db.Session{
+		ID:                uuid.New(),
+		UserID:            user.ID,
+		IDHash:            "session_hash_stale_333333333333333333333333333333333333333333333333333",
+		SessionType:       db.SessionTypeCookie,
+		LastActiveAt:      time.Now().UTC(),
+		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		CreatedAt:         time.Now().UTC(),
+	}
+	if err := store.Sessions().Create(ctx, &session); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	link := db.OAuthAccount{
+		ID:             uuid.New(),
+		UserID:         user.ID,
+		ProviderID:     "google",
+		ProviderUserID: "stale-snapshot-uid",
+		Email:          emailAddr,
+		Verified:       false,
+		CreatedAt:      time.Now().UTC(),
+	}
+	if err := store.OAuthAccounts().Create(ctx, &link); err != nil {
+		t.Fatalf("seed oauth link: %v", err)
+	}
+	originalTokenHash, err := crypto.HashToken(originalToken)
+	if err != nil {
+		t.Fatalf("hash original token: %v", err)
 	}
 
-	svc.recoveryMu.Lock()
+	stale := newStaleReadStore(store)
+	svc, err := NewWithStore(cfg, stale, dispatcher)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+	stale.users.arm()
 
+	var (
+		signupUser  *db.User
+		signupToken string
+		signupErr   error
+	)
 	signupDone := make(chan struct{})
-	var signupErr error
-	var signupUser *db.User
-	var signupToken string
-
 	go func() {
 		defer close(signupDone)
-		signupUser, signupToken, signupErr = svc.Signup(ctx, db.SignupRequest{
-			Email:    "race@example.com",
-			Password: "AttemptedNewPassword#67890",
-		})
+		signupUser, signupToken, signupErr = svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
 	}()
 
 	select {
-	case <-recoveryLookupDone:
+	case <-stale.users.captured:
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for signup initial unverified lookup")
+		t.Fatal("signup did not read the account snapshot")
 	}
-
 	if err := store.Users().SetEmailVerified(ctx, user.ID, true); err != nil {
-		t.Fatalf("failed to concurrently verify user: %v", err)
+		t.Fatalf("concurrent verification: %v", err)
 	}
-
-	svc.recoveryMu.Unlock()
+	close(stale.users.release)
 
 	select {
 	case <-signupDone:
 	case <-time.After(3 * time.Second):
-		t.Fatal("signup did not complete after releasing recovery lock")
+		t.Fatal("signup did not finish after the snapshot was released")
 	}
 
 	if signupErr != nil {
-		t.Fatalf("expected silent success for duplicate email, got: %v", signupErr)
+		t.Fatalf("signup against an existing account returned error: %v", signupErr)
 	}
 	if signupUser != nil || signupToken != "" {
-		t.Fatalf("expected nil user and empty token, got user=%v, token=%s", signupUser, signupToken)
+		t.Fatalf("expected nil user and empty token, got user=%v token=%s", signupUser, signupToken)
 	}
-
 	select {
-	case h := <-hookCh:
-		t.Fatalf("unexpected verification email sent to %s during race", h.recipient)
+	case tok := <-hookCh:
+		t.Fatalf("signup re-sent a verification email with token %q", tok)
 	default:
 	}
 
-	dbUser, err := store.Users().GetByID(ctx, user.ID)
+	after, err := store.Users().GetByID(ctx, user.ID)
 	if err != nil {
-		t.Fatalf("failed to query user: %v", err)
+		t.Fatalf("load user after: %v", err)
 	}
-	match, err := crypto.VerifyPassword(origPass, dbUser.PasswordHash)
-	if err != nil || !match {
-		t.Fatalf("expected original password to remain valid when recovery was bypassed by concurrent verification: match=%v, err=%v", match, err)
+	if !after.EmailVerified {
+		t.Fatal("concurrent verification was undone")
 	}
-	matchNew, _ := crypto.VerifyPassword("AttemptedNewPassword#67890", dbUser.PasswordHash)
-	if matchNew {
-		t.Fatal("attempted new password should not have been set")
+	if after.PasswordHash != before.PasswordHash {
+		t.Fatal("signup rewrote the password hash from a stale snapshot")
+	}
+	if match, _ := crypto.VerifyPassword(originalPass, after.PasswordHash); !match {
+		t.Fatal("original password stopped working")
+	}
+	if match, _ := crypto.VerifyPassword(attemptedPass, after.PasswordHash); match {
+		t.Fatal("attempted password was bound to the account")
+	}
+	if after.CredentialVersion != before.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", before.CredentialVersion, after.CredentialVersion)
+	}
+	if got := store.CountVerificationTokensByUserID(user.ID); got != 1 {
+		t.Fatalf("verification token count = %d; want 1", got)
+	}
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, originalTokenHash[:]); err != nil {
+		t.Fatalf("original verification token no longer present: %v", err)
+	}
+	if got := store.CountUserSessions(user.ID); got != 1 {
+		t.Fatalf("session count = %d; want 1", got)
+	}
+	if got := len(store.ListOAuthAccounts()); got != 1 {
+		t.Fatalf("oauth link count = %d; want 1", got)
 	}
 }
 
-func TestService_Signup_UnverifiedRecovery_TransactionFailure(t *testing.T) {
-	store, faults := newFaultStore()
-	cfg := testConfig()
-
-	svc, err := NewWithStore(cfg, store, nil)
-	if err != nil {
-		t.Fatalf("failed to create service: %v", err)
-	}
-
-	ctx := context.Background()
-
-	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: "txfail@example.com", Password: "OriginalPassword#12345"})
-	if err != nil {
-		t.Fatalf("initial signup failed: %v", err)
-	}
-	if user == nil {
-		t.Fatal("expected non-nil user")
-	}
-
-	faults.failVerifyCreate = true
-
-	_, _, err = svc.Signup(ctx, db.SignupRequest{Email: "txfail@example.com", Password: "NewPassword#67890"})
-	if err == nil {
-		t.Fatal("expected transaction failure error, got nil")
-	}
-
-	var appErr *autherr.Error
-	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-		t.Fatalf("expected CodeDatabaseError, got: %v", err)
-	}
-}
-
-func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding(t *testing.T) {
+func TestService_Signup_ConcurrentStormOnUnverifiedAccount(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-
-	type hookData struct {
-		recipient string
-		token     string
-	}
-	hookCh := make(chan hookData, 10)
+	hookCh := make(chan string, 4*16)
 	dispatcher := &fakeEmailDispatcher{
 		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
-			hookCh <- hookData{recipient: payload.To, token: payload.Token}
+			hookCh <- payload.Token
 		},
 	}
-
-	authSvc, err := NewWithStore(cfg, store, dispatcher)
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
-	svc := authSvc.(*authService)
 	ctx := context.Background()
 
-	targetEmail := "victim@example.com"
-	attackerPass := "AttackerPass#12345"
-	victimPass := "VictimPass#67890"
-
-	// 1. Attacker registers victim's email with attackerPass.
-	attackerUser, attackerToken, err := svc.Signup(ctx, db.SignupRequest{
-		Email:    targetEmail,
-		Password: attackerPass,
-	})
-	if err != nil {
-		t.Fatalf("attacker signup failed: %v", err)
+	const emailAddr = "storm@example.com"
+	const originalPass = "OriginalPass#12345"
+	user, originalToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	if err != nil || user == nil || originalToken == "" {
+		t.Fatalf("initial signup failed: user=%v token=%q err=%v", user, originalToken, err)
 	}
-	if attackerUser == nil || attackerToken == "" {
-		t.Fatal("expected user and token on initial attacker signup")
-	}
-
-	var attackerHook hookData
-	select {
-	case attackerHook = <-hookCh:
-		if attackerHook.token != attackerToken {
-			t.Fatalf("expected token %s, got %s", attackerToken, attackerHook.token)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("attacker verification email hook not received")
-	}
-
-	// 2. Before verification, victim registers with their own password.
-	recUser, recToken, err := svc.Signup(ctx, db.SignupRequest{
-		Email:    targetEmail,
-		Password: victimPass,
-	})
-	if err != nil {
-		t.Fatalf("victim recovery signup failed: %v", err)
-	}
-	// Anti-enumeration: returns (nil, "", nil) on unverified recovery.
-	if recUser != nil || recToken != "" {
-		t.Fatalf("expected nil user and empty token for anti-enumeration, got user=%v token=%s", recUser, recToken)
-	}
-
-	var victimHook hookData
-	select {
-	case victimHook = <-hookCh:
-		if victimHook.token == "" || victimHook.token == attackerToken {
-			t.Fatalf("expected fresh victim token, got: %s", victimHook.token)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("victim recovery verification email hook not received")
-	}
-
-	// 3. Attacker token must be purged from database; verifying with it must fail.
-	oldTokenHash, err := crypto.HashToken(attackerToken)
-	if err != nil {
-		t.Fatalf("failed to hash attackerToken: %v", err)
-	}
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldTokenHash[:]); !errors.Is(err, autherr.ErrNotFound) {
-		t.Fatalf("expected attacker verification token to be deleted, err = %v", err)
-	}
-
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: attackerToken}); err == nil {
-		t.Fatal("expected attacker token verification to fail, got nil")
-	}
-
-	// 4. Victim token must verify successfully and mark account verified.
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: victimHook.token}); err != nil {
-		t.Fatalf("expected victim token verification to succeed, got %v", err)
-	}
-
-	verifiedUser, err := store.Users().GetByID(ctx, attackerUser.ID)
-	if err != nil {
-		t.Fatalf("failed to load user from db: %v", err)
-	}
-	if !verifiedUser.EmailVerified {
-		t.Fatal("expected user email_verified to be true")
-	}
-
-	// 5. Attacker login with attackerPass MUST fail.
-	_, err = svc.Login(ctx, db.LoginRequest{
-		Email:    targetEmail,
-		Password: attackerPass,
-	})
-	if err == nil {
-		t.Fatal("expected attacker login to fail with invalid credentials, got nil")
-	}
-	var loginErr *autherr.Error
-	if !errors.As(err, &loginErr) || loginErr.Code() != autherr.CodeInvalidCredentials {
-		t.Fatalf("expected CodeInvalidCredentials for attacker login, got: %v", err)
-	}
-
-	// 6. Victim login with victimPass MUST succeed.
-	loggedInUser, err := svc.Login(ctx, db.LoginRequest{
-		Email:    targetEmail,
-		Password: victimPass,
-	})
-	if err != nil {
-		t.Fatalf("expected victim login to succeed, got: %v", err)
-	}
-	if loggedInUser == nil || loggedInUser.ID != attackerUser.ID {
-		t.Fatalf("expected logged in user ID %s, got %v", attackerUser.ID, loggedInUser)
-	}
-
-	// 7. Post-verification: subsequent signups MUST NOT overwrite victim credentials or issue tokens.
-	intruderPass := "IntruderPass#99999"
-	dupUser, dupToken, err := svc.Signup(ctx, db.SignupRequest{
-		Email:    targetEmail,
-		Password: intruderPass,
-	})
-	if err != nil {
-		t.Fatalf("expected silent success on duplicate signup, got: %v", err)
-	}
-	if dupUser != nil || dupToken != "" {
-		t.Fatalf("expected nil user and empty token on verified duplicate signup")
-	}
-
-	select {
-	case h := <-hookCh:
-		t.Fatalf("unexpected verification email sent after verified duplicate signup: %v", h)
-	default:
-	}
-
-	postUser, err := store.Users().GetByID(ctx, attackerUser.ID)
-	if err != nil {
-		t.Fatalf("failed to query user post-verification: %v", err)
-	}
-	victimMatch, err := crypto.VerifyPassword(victimPass, postUser.PasswordHash)
-	if err != nil || !victimMatch {
-		t.Fatalf("expected victim password to remain unchanged post-verification: match=%v err=%v", victimMatch, err)
-	}
-}
-
-func TestService_Signup_UnverifiedRecovery_AttackerCredentialBinding_ConcurrentRace(t *testing.T) {
-	store := setupTestStore(t)
-	cfg := testConfig()
-
-	type hookData struct {
-		recipient string
-		token     string
-	}
-	hookCh := make(chan hookData, 10)
-	dispatcher := &fakeEmailDispatcher{
-		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
-			hookCh <- hookData{recipient: payload.To, token: payload.Token}
-		},
-	}
-
-	authSvc, err := NewWithStore(cfg, store, dispatcher)
-	if err != nil {
-		t.Fatalf("failed to create service: %v", err)
-	}
-	svc := authSvc.(*authService)
-	ctx := context.Background()
-
-	targetEmail := "victim_race@example.com"
-	attackerPass := "AttackerPass#12345"
-	victimPass := "VictimPass#67890"
-
-	user, attackerToken, err := svc.Signup(ctx, db.SignupRequest{
-		Email:    targetEmail,
-		Password: attackerPass,
-	})
-	if err != nil {
-		t.Fatalf("initial attacker signup failed: %v", err)
-	}
-	if user == nil || attackerToken == "" {
-		t.Fatal("expected attacker user and token")
-	}
-
 	select {
 	case <-hookCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("attacker verification email hook not received")
+		t.Fatal("initial verification email not received")
+	}
+	before, err := store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("load user before: %v", err)
+	}
+	originalTokenHash, err := crypto.HashToken(originalToken)
+	if err != nil {
+		t.Fatalf("hash original token: %v", err)
 	}
 
-	// Concurrently attempt multiple victim registrations (recovery)
-	const concurrentAttempts = 5
+	const attempts = 8
 	var wg sync.WaitGroup
-	wg.Add(concurrentAttempts)
-
-	for i := 0; i < concurrentAttempts; i++ {
+	wg.Add(attempts)
+	for i := 0; i < attempts; i++ {
 		go func(idx int) {
 			defer wg.Done()
-			_, _, _ = svc.Signup(ctx, db.SignupRequest{
-				Email:    targetEmail,
-				Password: fmt.Sprintf("%s_%d", victimPass, idx),
+			gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{
+				Email:    emailAddr,
+				Password: fmt.Sprintf("StormPass#%05d", idx),
 			})
+			if err != nil {
+				t.Errorf("attempt %d returned error: %v", idx, err)
+				return
+			}
+			if gotUser != nil || gotToken != "" {
+				t.Errorf("attempt %d returned user=%v token=%q; want a silent no-op", idx, gotUser, gotToken)
+			}
 		}(i)
 	}
-
 	wg.Wait()
 
-	latestUser, err := store.Users().GetByID(ctx, user.ID)
+	after, err := store.Users().GetByID(ctx, user.ID)
 	if err != nil {
-		t.Fatalf("failed to query user: %v", err)
+		t.Fatalf("load user after: %v", err)
 	}
-
-	if latestUser.EmailVerified {
-		t.Fatal("user should still be unverified before token verification")
+	if after.PasswordHash != before.PasswordHash {
+		t.Fatal("concurrent signups rewrote the password hash")
 	}
-
-	// Attacker old token must not remain in database
-	oldHash, _ := crypto.HashToken(attackerToken)
-	if _, err := store.VerificationTokens().GetByTokenHash(ctx, oldHash[:]); !errors.Is(err, autherr.ErrNotFound) {
-		t.Fatalf("attacker old token unexpectedly remained in database: err = %v", err)
+	if after.CredentialVersion != before.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", before.CredentialVersion, after.CredentialVersion)
+	}
+	if after.EmailVerified {
+		t.Fatal("concurrent signups marked the address verified")
 	}
 	if got := store.CountVerificationTokensByUserID(user.ID); got != 1 {
-		t.Fatalf("expected exactly 1 verification token for user, got %d", got)
+		t.Fatalf("verification token count = %d; want 1", got)
 	}
-
-	// Attacker old token verification must fail
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: attackerToken}); err == nil {
-		t.Fatal("expected attacker token verification to fail, got nil")
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, originalTokenHash[:]); err != nil {
+		t.Fatalf("original verification token was rotated away: %v", err)
 	}
-
-	// Attacker login must fail
-	_, err = svc.Login(ctx, db.LoginRequest{
-		Email:    targetEmail,
-		Password: attackerPass,
-	})
-	if err == nil {
-		t.Fatal("expected attacker login to fail")
+	select {
+	case tok := <-hookCh:
+		t.Fatalf("a concurrent signup re-sent a verification email with token %q", tok)
+	default:
 	}
 }
 

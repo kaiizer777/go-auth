@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,102 @@ type faultConfig struct {
 type faultStore struct {
 	store db.Store
 	cfg   *faultConfig
+}
+
+// staleReadStore hands user reads the snapshot captured before a concurrent
+// verification commits, so a signup that acted on that snapshot would perform
+// writes visible to the test. Reads stay stale until the store is discarded.
+type staleReadStore struct {
+	db.Store
+	users *staleReadUserStore
+}
+
+func newStaleReadStore(store db.Store) *staleReadStore {
+	return &staleReadStore{
+		Store: store,
+		users: &staleReadUserStore{
+			UserStore: store.Users(),
+			captured:  make(chan struct{}),
+			release:   make(chan struct{}),
+		},
+	}
+}
+
+func (s *staleReadStore) Users() db.UserStore { return s.users }
+
+func (s *staleReadStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		armed, stale := s.users.snapshot()
+		txUsers := &staleReadUserStore{UserStore: tx.Users()}
+		if armed && stale != nil {
+			txUsers.armed = true
+			txUsers.stale = stale
+		}
+		return fn(&staleReadStore{Store: tx, users: txUsers})
+	})
+}
+
+type staleReadUserStore struct {
+	db.UserStore
+	mu       sync.Mutex
+	armed    bool
+	stale    *db.User
+	captured chan struct{}
+	release  chan struct{}
+}
+
+// arm makes the next email lookup block until release, then keep returning that
+// pre-block row for every subsequent read of the same account.
+func (u *staleReadUserStore) arm() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.armed = true
+}
+
+func (u *staleReadUserStore) snapshot() (bool, *db.User) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.armed, u.stale
+}
+
+func (u *staleReadUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
+	u.mu.Lock()
+	armed, stale := u.armed, u.stale
+	u.mu.Unlock()
+	if !armed {
+		return u.UserStore.GetByEmail(ctx, email)
+	}
+	if stale != nil {
+		snapshot := *stale
+		return &snapshot, nil
+	}
+
+	user, err := u.UserStore.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	u.mu.Lock()
+	u.stale = user
+	u.mu.Unlock()
+	close(u.captured)
+	<-u.release
+	snapshot := *user
+	return &snapshot, nil
+}
+
+func (u *staleReadUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	u.mu.Lock()
+	stale := u.stale
+	u.mu.Unlock()
+	if stale != nil && stale.ID == id {
+		snapshot := *stale
+		return &snapshot, nil
+	}
+	return u.UserStore.GetByID(ctx, id)
+}
+
+func (u *staleReadUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.GetByID(ctx, id)
 }
 
 var (

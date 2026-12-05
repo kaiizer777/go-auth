@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,13 +41,11 @@ type EmailDispatcher interface {
 }
 
 type authService struct {
-	cfg               config.Config
-	store             db.Store
-	emailDispatcher   EmailDispatcher
-	dummyHash         string
-	hashParams        crypto.HashParams
-	recoveryMu        sync.Mutex
-	onPreRecoveryLock func()
+	cfg             config.Config
+	store           db.Store
+	emailDispatcher EmailDispatcher
+	dummyHash       string
+	hashParams      crypto.HashParams
 }
 
 // NewWithStore constructs a new auth Service using an abstract db.Store.
@@ -83,8 +80,10 @@ func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher)
 }
 
 // Signup registers a new user, hashes credentials with Argon2id, creates a verification
-// token, and dispatches a verification email. If the email already exists, it executes
-// anti-enumeration dummy parity operations and returns silent success.
+// token, and dispatches a verification email. Registering an address that already exists
+// is a silent no-op: it performs the same Argon2id work and returns the same generic
+// success without writing a password, bumping the credential version, purging OAuth
+// links, deleting verification tokens or sessions, or re-sending verification mail.
 func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
 	if err := db.ValidateEmail(req.Email); err != nil {
 		return nil, "", err
@@ -95,87 +94,9 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 
 	existing, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err == nil && existing != nil {
-		// Recovery: if the account is still unverified (e.g. a dropped
-		// verification email), bind the new (caller-supplied) password to a
-		// fresh verification token so an attacker-set password on the original
-		// unverified account cannot be activated by verification. Invalidate
-		// any prior verification tokens for this user first.
-		if !existing.EmailVerified {
-			if s.onPreRecoveryLock != nil {
-				s.onPreRecoveryLock()
-			}
-			s.recoveryMu.Lock()
-			defer s.recoveryMu.Unlock()
-
-			// Re-check under the lock to avoid racing recoveries overwriting
-			// each other's password/token state.
-			latest, rerr := s.store.Users().GetByID(ctx, existing.ID)
-			if rerr == nil && latest != nil {
-				existing = latest
-			}
-			if !existing.EmailVerified {
-				passwordHash, herr := crypto.HashPassword(req.Password, s.hashParams)
-				if herr != nil {
-					return nil, "", autherr.Wrap(herr, autherr.CodeInternalError, "failed to hash password")
-				}
-				rawToken, tokenHash, gerr := crypto.GenerateToken()
-				if gerr != nil {
-					return nil, "", autherr.Wrap(gerr, autherr.CodeInternalError, "failed to generate verification token")
-				}
-				now := time.Now().UTC()
-				var updated bool
-				var tokenExpiresAt time.Time
-				if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
-					user, err := txStore.Users().GetByIDForUpdate(ctx, existing.ID)
-					if err != nil {
-						return err
-					}
-					if user.EmailVerified {
-						return nil
-					}
-					if err := txStore.Users().UpdatePassword(ctx, user.ID, passwordHash); err != nil {
-						return err
-					}
-					if _, err := txStore.Users().IncrementCredentialVersion(ctx, user.ID); err != nil {
-						return err
-					}
-					if err := purgeUnverifiedLinks(ctx, txStore, user.ID); err != nil {
-						return err
-					}
-					if err := txStore.VerificationTokens().DeleteByUserID(ctx, user.ID); err != nil {
-						return err
-					}
-					if err := txStore.Sessions().DeleteByUserID(ctx, user.ID); err != nil {
-						return err
-					}
-					tok := db.VerificationToken{
-						TokenHash: tokenHash[:],
-						UserID:    user.ID,
-						ExpiresAt: now.Add(s.cfg.VerificationTokenExpiry),
-						CreatedAt: now,
-					}
-					if err := txStore.VerificationTokens().Create(ctx, &tok); err != nil {
-						return err
-					}
-					tokenExpiresAt = tok.ExpiresAt
-					updated = true
-					return nil
-				}); terr != nil {
-					return nil, "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to update unverified account")
-				}
-				if updated {
-					s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
-						UserID:    existing.ID.String(),
-						To:        existing.Email,
-						Token:     rawToken,
-						ExpiresAt: tokenExpiresAt,
-					})
-				}
-				// Recovery already performed real hashing; return immediately without redundant dummy hash.
-				return nil, "", nil
-			}
-		}
-		// Anti-enumeration parity: perform dummy hashing only for verified accounts where real hashing was skipped.
+		// One discard derivation keeps the response constant-cost on every path.
+		// Nothing else runs: signup never proves or modifies an existing account,
+		// so there is no write, re-read, lock, or mail to perform.
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
 		return nil, "", nil
 	}
