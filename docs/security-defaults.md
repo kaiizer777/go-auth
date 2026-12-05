@@ -1,9 +1,10 @@
 # Security defaults
 
-Three settings choose the restrictive path in `config.DefaultConfig()`. Each one
-can still be relaxed, and each relaxed value logs a warning at validation
-(`Validate` and `ValidateForExternalStore`). This page records what the shipped
-default protects and exactly what an opt-out gives up.
+Three settings choose the restrictive path in `config.DefaultConfig()`. Two of
+them can be relaxed to a weaker but still valid mode; each relaxed value logs a
+warning at validation (`Validate` and `ValidateForExternalStore`). The third is
+validated instead: an enabled Microsoft provider must name its tenant. This page
+records what the shipped default protects and exactly what an opt-out gives up.
 
 ## Email verification
 
