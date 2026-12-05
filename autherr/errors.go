@@ -306,6 +306,7 @@ var (
 	ErrOAuthClientIDRequired           = New(CodeInvalidConfig, "oauth provider client ID is required", nil)
 	ErrOAuthRedirectURLRequired        = New(CodeInvalidConfig, "oauth provider redirect URL is required", nil)
 	ErrOAuthClientSecretRequired       = New(CodeInvalidConfig, "oauth provider client secret is required", nil)
+	ErrOAuthTenantRequired             = New(CodeInvalidConfig, "microsoft tenant must be set explicitly when the provider is enabled", nil)
 	ErrOAuthStateTTLInvalid            = New(CodeInvalidConfig, "oauth state TTL must be positive", nil)
 	ErrOAuthStateCookieNameInvalid     = New(CodeInvalidConfig, "oauth state cookie name is invalid", nil)
 	ErrOAuthStateCookiePathInvalid     = New(CodeInvalidConfig, "oauth state cookie path is invalid", nil)

@@ -2218,6 +2218,7 @@ func TestConfigValidate_SplitCredentialsBoot(t *testing.T) {
 						ClientID:    "ms-map-id",
 						RedirectURL: "https://example.com/callback",
 						Enabled:     true,
+						Tenant:      "common",
 					},
 				}
 				c.OAuth.Microsoft = &MicrosoftConfig{

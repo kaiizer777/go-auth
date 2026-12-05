@@ -18,9 +18,12 @@ const (
 
 // MicrosoftConfig defines configuration for Microsoft Entra ID (Azure AD).
 type MicrosoftConfig struct {
-	ClientID       string        `json:"client_id"`
-	ClientSecret   string        `json:"-"`                         // Redacted in logs
-	Tenant         string        `json:"tenant"`                    // "common", "organizations", "consumers", or specific tenant GUID
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"-"` // Redacted in logs
+	// Tenant scopes the authority: "common", "organizations", "consumers", a
+	// tenant GUID, or a tenant domain. Required when the provider is enabled
+	// (either surface); empty is unset, never "common".
+	Tenant         string        `json:"tenant"`
 	TrustedTenants []string      `json:"trusted_tenants,omitempty"` // Whitelisted tenant GUIDs for multi-tenant linking
 	RedirectURI    string        `json:"redirect_uri"`
 	Scopes         []string      `json:"scopes"`
@@ -335,13 +338,11 @@ func resolveEnabled(hasEntry, mapEnabled, hasTyped bool, typedEnabled *bool) boo
 }
 
 // applyProviderDefaults fills the unset fields of a merged entry; it is the only
-// place provider defaults are applied.
+// place provider defaults are applied. Tenant is deliberately absent: naming the
+// authority is the operator's decision, not a default.
 func applyProviderDefaults(id string, p *ProviderConfig) {
 	switch id {
 	case "microsoft":
-		if p.Tenant == "" {
-			p.Tenant = "common"
-		}
 		if len(p.Scopes) == 0 {
 			p.Scopes = []string{"openid", "profile", "email", "offline_access"}
 		}

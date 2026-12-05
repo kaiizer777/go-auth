@@ -52,11 +52,13 @@ type ProviderConfig struct {
 	PrivateKey string // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
 
 	// Authority settings shared across adapters; currently consumed only by
-	// Microsoft Entra ID. Empty Tenant and non-positive JWKSCacheTTL fall back
-	// to provider defaults ("common" / 24h). Empty TrustedTenants means no
-	// allowlist: every tenant the configured authority admits stays trusted. A
-	// non-empty allowlist marks unlisted tenants untrusted and evicts their
-	// existing links on the next callback.
+	// Microsoft Entra ID. Tenant has no default: an enabled Microsoft provider
+	// must name "common", "organizations", "consumers", a tenant GUID, or a
+	// domain, and validation rejects an empty effective tenant. A non-positive
+	// JWKSCacheTTL falls back to the provider default (24h). Empty
+	// TrustedTenants means no allowlist: every tenant the configured authority
+	// admits stays trusted. A non-empty allowlist marks unlisted tenants
+	// untrusted and evicts their existing links on the next callback.
 	Tenant         string        `json:"tenant,omitempty"`
 	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
 	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
@@ -918,14 +920,12 @@ func (c *Config) validate(requireDB bool) error {
 
 	if c.OAuth.Microsoft != nil {
 		// Merge rule: typed defaults materialise only without a map entry for
-		// this provider. A pre-merge "common"/scope/TTL default reads as an
-		// explicit typed value and would otherwise shadow explicit map config.
+		// this provider. A pre-merge scope/TTL default reads as an explicit
+		// typed value and would otherwise shadow explicit map config. Tenant is
+		// never defaulted: empty means unset on this surface, so the map entry
+		// can still supply it.
 		_, msMapEntry := c.OAuth.Providers["microsoft"]
-		tenant := c.OAuth.Microsoft.Tenant
-		if strings.TrimSpace(tenant) == "" && !msMapEntry {
-			tenant = "common"
-		}
-		normalized, err := normalizeMicrosoftTenant(tenant)
+		normalized, err := normalizeMicrosoftTenant(c.OAuth.Microsoft.Tenant)
 		if err != nil {
 			return err
 		}
@@ -986,6 +986,12 @@ func (c *Config) validate(requireDB bool) error {
 				return err
 			}
 		}
+	}
+	// An empty effective tenant used to default to "common", which admits every
+	// personal and work/school tenant. Checked after the credential loop so a
+	// half-configured provider still reports its missing credential first.
+	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Tenant == "" {
+		return autherr.ErrOAuthTenantRequired
 	}
 
 	if c.TOTP.Issuer == "" {
@@ -1169,7 +1175,9 @@ func isMicrosoftTenantRef(tenant string) bool {
 }
 
 // normalizeMicrosoftTenant lowercases and trims tenant, then rejects anything
-// that is not a named authority, GUID, or domain.
+// that is not a named authority, GUID, or domain. Empty is returned unchanged so
+// a typed-empty section can inherit the map tenant; the enabled-provider tenant
+// requirement is enforced separately, after the merge.
 func normalizeMicrosoftTenant(tenant string) (string, error) {
 	tenant = strings.ToLower(strings.TrimSpace(tenant))
 	switch tenant {
