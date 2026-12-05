@@ -27,11 +27,11 @@ import (
 // testTokenKEK is the fixed valid keyring the OAuth service seals grants with.
 const testTokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 
-// TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup is the only e2e
+// TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset is the only e2e
 // journey that runs against the real embedded migrations (up) instead of a
 // sqlite DDL fixture. It proves 000009 exists and is used: the link insert and
 // the link trust check read oauth_accounts.verified.
-func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
+func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = resolveDatabaseURL()
 	cfg.BaseURL = "http://127.0.0.1:8080"
@@ -123,19 +123,21 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("password signup: %v", err)
 	}
-	// An unverified link must not survive a password claim. Setting a password
-	// on the account atomically purges any unverified OAuth links on that account.
-	var linkCount int64
-	if err := database.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
-		t.Fatalf("expected the unverified link to be purged by password signup, got count=%d err=%v", linkCount, err)
+	// Signup against the existing row is a no-op, so the unverified link is
+	// untouched and still carries verified=false.
+	if err := database.Where("user_id = ? AND provider_id = ?", user.ID, "facebook").First(&link).Error; err != nil {
+		t.Fatalf("unverified link did not survive password signup: %v", err)
+	}
+	if link.Verified {
+		t.Fatal("migration 000009 must persist verified=false")
 	}
 
 	resp := login()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("login after a password-only signup = %d; want 400", resp.StatusCode)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("login after a password-only signup = %d; want 302", resp.StatusCode)
 	}
-	if code := responseErrorCode(t, resp); code != "OAUTH_EMAIL_UNVERIFIED" {
-		t.Fatalf("error code = %q; want OAUTH_EMAIL_UNVERIFIED", code)
+	if findCookie(resp, cfg.SessionCookieName) == nil {
+		t.Fatal("login after a password-only signup set no session cookie")
 	}
 	_ = resp.Body.Close()
 
@@ -151,6 +153,7 @@ func TestOAuthVerification_UnverifiedLinkSeveredByPasswordSignup(t *testing.T) {
 		t.Fatalf("ResetPassword: %v", err)
 	}
 
+	var linkCount int64
 	if err := database.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
 		t.Fatalf("expected link count to remain 0, got count=%d err=%v", linkCount, err)
 	}

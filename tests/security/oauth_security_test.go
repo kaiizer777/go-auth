@@ -26,6 +26,7 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/handler"
@@ -349,6 +350,113 @@ func TestOAuthSecurity_OAuthOnlyLoginDummyHashCost(t *testing.T) {
 		if alloc < floor {
 			t.Fatalf("%s login allocated %d bytes; want >= %d (Argon2id m=%d KiB did not run)", name, alloc, floor, cfg.Argon2.Memory)
 		}
+	}
+}
+
+// TestOAuthSecurity_SignupParity checks that the unauthenticated signup surface
+// cannot distinguish an existing unverified address from a never-registered one:
+// same status and body, one Argon2id derivation each, and no write to the
+// existing row.
+func TestOAuthSecurity_SignupParity(t *testing.T) {
+	h, database, cfg := setupOAuthSecurityApp(t, nil)
+
+	store, err := gormstore.New(database)
+	if err != nil {
+		t.Fatalf("gormstore.New: %v", err)
+	}
+	authSvc, err := auth.NewWithStore(cfg, store, nil)
+	if err != nil {
+		t.Fatalf("auth.NewWithStore: %v", err)
+	}
+
+	ctx := context.Background()
+	const (
+		existingAddr  = "existing-unverified@example.com"
+		freshAddr     = "never-registered@example.com"
+		originalPass  = "OriginalPass123!"
+		attemptedPass = "AttemptedPass123!"
+	)
+	seeded, _, err := authSvc.Signup(ctx, db.SignupRequest{Email: existingAddr, Password: originalPass})
+	if err != nil || seeded == nil {
+		t.Fatalf("seed signup: user=%v err=%v", seeded, err)
+	}
+	if seeded.EmailVerified {
+		t.Fatal("seed signup must leave the row unverified")
+	}
+
+	signup := func(email, password string) (int, string, string, uint64) {
+		csrfRec := httptest.NewRecorder()
+		h.ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
+		var tok struct {
+			CSRFToken string `json:"csrf_token"`
+		}
+		if err := json.Unmarshal(csrfRec.Body.Bytes(), &tok); err != nil {
+			t.Fatalf("csrf token: %v", err)
+		}
+		var jar *http.Cookie
+		for _, c := range csrfRec.Result().Cookies() {
+			if c.Value == tok.CSRFToken {
+				jar = c
+			}
+		}
+		body, _ := json.Marshal(db.SignupRequest{Email: email, Password: password})
+		var (
+			code                  int
+			respBody, contentType string
+		)
+		alloc := allocDelta(func() {
+			out := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.AddCookie(jar)
+			r.Header.Set(cfg.CSRFHeaderName, tok.CSRFToken)
+			h.ServeHTTP(out, r)
+			code, respBody, contentType = out.Code, out.Body.String(), out.Header().Get("Content-Type")
+		})
+		return code, respBody, contentType, alloc
+	}
+
+	existingCode, existingBody, existingCT, existingAlloc := signup(existingAddr, attemptedPass)
+	freshCode, freshBody, freshCT, freshAlloc := signup(freshAddr, attemptedPass)
+
+	if existingCode != http.StatusOK || freshCode != http.StatusOK {
+		t.Fatalf("signup status = existing %d, fresh %d; want 200", existingCode, freshCode)
+	}
+	if existingBody != freshBody {
+		t.Fatalf("signup bodies differ: %q vs %q", existingBody, freshBody)
+	}
+	if existingCT != freshCT {
+		t.Fatalf("signup content types differ: %q vs %q", existingCT, freshCT)
+	}
+	floor := argon2MemoryFloor(cfg.Argon2.Memory)
+	for name, alloc := range map[string]uint64{"existing unverified": existingAlloc, "never registered": freshAlloc} {
+		if alloc < floor {
+			t.Fatalf("%s signup allocated %d bytes; want >= %d (Argon2id m=%d KiB did not run)", name, alloc, floor, cfg.Argon2.Memory)
+		}
+	}
+
+	var after db.User
+	if err := database.Where("id = ?", seeded.ID).First(&after).Error; err != nil {
+		t.Fatalf("reload user: %v", err)
+	}
+	if after.PasswordHash != seeded.PasswordHash {
+		t.Fatal("signup rewrote the password hash")
+	}
+	if match, _ := crypto.VerifyPassword(originalPass, after.PasswordHash); !match {
+		t.Fatal("original password stopped working")
+	}
+	if match, _ := crypto.VerifyPassword(attemptedPass, after.PasswordHash); match {
+		t.Fatal("attempted password was bound to the account")
+	}
+	if after.CredentialVersion != seeded.CredentialVersion {
+		t.Fatalf("credential version changed from %d to %d", seeded.CredentialVersion, after.CredentialVersion)
+	}
+	if after.EmailVerified {
+		t.Fatal("signup marked the address verified")
+	}
+	var tokens int64
+	if err := database.Model(&db.VerificationToken{}).Where("user_id = ?", seeded.ID).Count(&tokens).Error; err != nil || tokens != 1 {
+		t.Fatalf("verification token count = %d, err = %v; want 1", tokens, err)
 	}
 }
 
