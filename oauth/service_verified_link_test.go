@@ -595,6 +595,9 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		}
 	})
 
+	// Preservation guard for the frozen proof path: VerifyEmail still claims the
+	// address and purges the unverified link. The token is seeded because signup
+	// no longer issues one for an existing account.
 	t.Run("verification claims the address and purges the link", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, unverified())
 		if _, err := loginViaGoogle(t, svc, cfg); err != nil {

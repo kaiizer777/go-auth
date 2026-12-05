@@ -1108,6 +1108,8 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		requireIdentityRows(t, database, 1, 0, 1)
 	})
 
+	// Preservation guard: the claim-less row keeps failing the gate even with a
+	// seeded credential, so the gate itself, not signup, is what is under test.
 	t.Run("password alone does not authorize the link", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, linkInfo())
 		owner, rawSession := seedUnclaimed(t, database, cfg)

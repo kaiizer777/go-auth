@@ -1232,6 +1232,8 @@ func TestService_Signup_ExistingUnverifiedIsNoOp(t *testing.T) {
 	}
 }
 
+// Preservation guard: the verified path already returned a silent success before
+// this contract and must keep returning one without touching the account.
 func TestService_Signup_ExistingVerifiedIsNoOp(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
