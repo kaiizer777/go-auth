@@ -87,8 +87,8 @@ double-submit scheme needs the page to echo it.
 ## Operator checklist
 
 - Build configuration from `config.DefaultConfig()`.
-- Keep `RequireEmailVerification` true and mount the route that consumes the
-  verification links so accounts can actually be verified.
+- Keep `RequireEmailVerification` true, and deliver the verification link to
+  users; password login stays blocked until the address is verified.
 - Set a Microsoft tenant explicitly: a GUID or domain for single-tenant apps, or
   `common` / `organizations` together with a populated `TrustedTenants`.
 - Keep `SessionCookieSecure` true everywhere except plain-HTTP localhost.
