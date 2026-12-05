@@ -6,11 +6,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -547,6 +552,146 @@ func TestEmailLinkLanding_NilAuthService(t *testing.T) {
 		if got := rec.Header().Get("Content-Type"); got != "application/json" {
 			t.Errorf("%s: Content-Type = %q", path, got)
 		}
+	}
+}
+
+func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
+	store, _, h, capture := setupTestEnv(t, func(c *config.Config) {
+		c.RequireEmailVerification = true
+	})
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "linkroute@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextVerificationToken(t)
+
+	link := email.BuildVerificationURL("http://localhost:8080", token)
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("parse emitted link %q: %v", link, err)
+	}
+	if parsed.RawQuery != "" {
+		t.Fatalf("emitted link carries a query: %q", parsed.RawQuery)
+	}
+	if strings.Contains(parsed.EscapedPath(), token) {
+		t.Fatal("emitted link carries the token in the path")
+	}
+	if parsed.Fragment != "token="+token {
+		t.Fatalf("fragment = %q, want token fragment", parsed.Fragment)
+	}
+
+	// A mail client sends only the path; the landing must resolve and stay inert.
+	recGet := executeRequest(t, h, http.MethodGet, parsed.RequestURI(), nil)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET emitted link: expected 200, got %d", recGet.Code)
+	}
+	if strings.Contains(recGet.Body.String(), token) {
+		t.Error("landing echoed the token")
+	}
+
+	// The GET must not consume the single-use token.
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	if recVerify.Code != http.StatusOK {
+		t.Fatalf("verify after GET: expected 200, got %d: %s", recVerify.Code, recVerify.Body.String())
+	}
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	if recReplay.Code != http.StatusBadRequest {
+		t.Fatalf("replay: expected 400, got %d", recReplay.Code)
+	}
+	if strings.Contains(recReplay.Body.String(), token) {
+		t.Error("replay response echoed the token")
+	}
+
+	// Expired tokens fail on the POST while the landing stays generic.
+	user, err := store.Users().GetByEmail(context.Background(), "linkroute@example.com")
+	if err != nil {
+		t.Fatalf("query user: %v", err)
+	}
+	expiredRaw, expiredHash, err := crypto.GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	expired := db.VerificationToken{
+		TokenHash: expiredHash[:],
+		UserID:    user.ID,
+		ExpiresAt: time.Now().UTC().Add(-10 * time.Minute),
+		CreatedAt: time.Now().UTC().Add(-20 * time.Minute),
+	}
+	if err := store.VerificationTokens().Create(context.Background(), &expired); err != nil {
+		t.Fatalf("create expired token: %v", err)
+	}
+	expiredLink := email.BuildVerificationURL("http://localhost:8080", expiredRaw)
+	parsedExpired, err := url.Parse(expiredLink)
+	if err != nil {
+		t.Fatalf("parse expired link: %v", err)
+	}
+	if rec := executeRequest(t, h, http.MethodGet, parsedExpired.RequestURI(), nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET expired link: expected 200, got %d", rec.Code)
+	}
+	recExpired := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: expiredRaw})
+	if recExpired.Code != http.StatusBadRequest {
+		t.Fatalf("expired verify: expected 400, got %d", recExpired.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recExpired); errResp.Code != autherr.CodeTokenExpired {
+		t.Errorf("expired verify: code = %s, want %s", errResp.Code, autherr.CodeTokenExpired)
+	}
+}
+
+func TestEmailResetLink_EmittedPathResolves(t *testing.T) {
+	_, _, h, capture := setupTestEnv(t)
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "resetlink@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+		Email: "resetlink@example.com",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("reset request: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextResetToken(t)
+
+	link := email.BuildResetURL("http://localhost:8080", token)
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("parse emitted link %q: %v", link, err)
+	}
+	if parsed.RawQuery != "" {
+		t.Fatalf("emitted link carries a query: %q", parsed.RawQuery)
+	}
+	if parsed.Fragment != "token="+token {
+		t.Fatalf("fragment = %q, want token fragment", parsed.Fragment)
+	}
+
+	recGet := executeRequest(t, h, http.MethodGet, parsed.RequestURI(), nil)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET emitted link: expected 200, got %d", recGet.Code)
+	}
+	if strings.Contains(recGet.Body.String(), token) {
+		t.Error("landing echoed the token")
+	}
+	if !strings.Contains(recGet.Body.String(), `name="new_password"`) {
+		t.Error("reset landing must collect the new password")
+	}
+
+	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "newpassword123",
+	})
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("reset after GET: expected 200, got %d: %s", recReset.Code, recReset.Body.String())
+	}
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "anotherpassword123",
+	})
+	if recReplay.Code != http.StatusBadRequest {
+		t.Fatalf("replay: expected 400, got %d", recReplay.Code)
 	}
 }
 

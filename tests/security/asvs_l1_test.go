@@ -86,6 +86,9 @@ func TestASVS_Headers_AllRoutes(t *testing.T) {
 		code               int
 	}{
 		{"health", http.MethodGet, "/health", http.StatusOK},
+		{"verification link landing", http.MethodGet, "/auth/verify/email", http.StatusOK},
+		{"reset link landing", http.MethodGet, "/auth/password/reset", http.StatusOK},
+		{"email link script", http.MethodGet, "/auth/email-link.js", http.StatusOK},
 		{"not found", http.MethodGet, "/no-such-route", http.StatusNotFound},
 		{"method not allowed", http.MethodGet, "/auth/login", http.StatusMethodNotAllowed},
 		{"token endpoint method guard", http.MethodPost, "/auth/csrf", http.StatusMethodNotAllowed},
@@ -118,6 +121,51 @@ func TestASVS_Headers_AllRoutes(t *testing.T) {
 			t.Fatalf("health: expected 200, got %d", rec.Code)
 		}
 		requireBaselineHeaders(t, rec.Header(), true)
+	})
+}
+
+// V3.5/V14.4: email link landings resolve for GET without a CSRF pair and stay
+// token-free; the exchange POSTs remain on their existing CSRF-protected routes.
+func TestASVS_EmailLinkLanding(t *testing.T) {
+	app, _, cfg := setupSecurityApp(t)
+
+	for _, tc := range []struct {
+		path     string
+		contains string
+	}{
+		{"/auth/verify/email", `data-flow="verify"`},
+		{"/auth/password/reset", `name="new_password"`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, tc.path, "", nil, nil, "", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: expected 200, got %d", tc.path, rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Errorf("body missing %q", tc.contains)
+			}
+			if strings.Contains(rec.Body.String(), "token") {
+				t.Error("landing must never contain a token")
+			}
+			requireBaselineHeaders(t, rec.Header(), false)
+		})
+	}
+
+	t.Run("script asset", func(t *testing.T) {
+		rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, "/auth/email-link.js", "", nil, nil, "", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/javascript; charset=utf-8" {
+			t.Errorf("Content-Type = %q", got)
+		}
+		if strings.Contains(rec.Body.String(), "token=") {
+			t.Error("script must never hardcode a token")
+		}
+		requireBaselineHeaders(t, rec.Header(), false)
 	})
 }
 

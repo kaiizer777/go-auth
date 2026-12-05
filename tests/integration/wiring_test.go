@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,9 +120,36 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 	if vEmail.token == "" {
 		t.Fatal("expected non-empty verification token in email payload")
 	}
-	expectedVerifyURL := fmt.Sprintf("%s/auth/verify/email?token=%s", cfg.BaseURL, vEmail.token)
+	expectedVerifyURL := fmt.Sprintf("%s/auth/verify/email#token=%s", cfg.BaseURL, vEmail.token)
 	if vEmail.url != expectedVerifyURL {
 		t.Fatalf("expected verification URL %s, got %s", expectedVerifyURL, vEmail.url)
+	}
+	parsedVerifyURL, err := url.Parse(vEmail.url)
+	if err != nil {
+		t.Fatalf("parse verification URL: %v", err)
+	}
+	if parsedVerifyURL.RawQuery != "" {
+		t.Fatalf("verification URL must not carry a query, got %q", parsedVerifyURL.RawQuery)
+	}
+	// A mail client requests only the path; the landing must resolve and stay inert.
+	linkReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL+parsedVerifyURL.RequestURI(), nil)
+	if err != nil {
+		t.Fatalf("build verification link request: %v", err)
+	}
+	linkResp, err := http.DefaultClient.Do(linkReq)
+	if err != nil {
+		t.Fatalf("GET verification link: %v", err)
+	}
+	linkBody, err := io.ReadAll(linkResp.Body)
+	_ = linkResp.Body.Close()
+	if err != nil {
+		t.Fatalf("read verification link body: %v", err)
+	}
+	if linkResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on verification link, got %d", linkResp.StatusCode)
+	}
+	if strings.Contains(string(linkBody), vEmail.token) {
+		t.Fatal("verification landing echoed the token")
 	}
 
 	// 2. POST /auth/verify via HTTP using token from dispatched email
@@ -161,6 +191,36 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 	}
 	if prEmail.token == "" {
 		t.Fatal("expected non-empty reset token in email payload")
+	}
+	expectedResetURL := fmt.Sprintf("%s/auth/password/reset#token=%s", cfg.BaseURL, prEmail.token)
+	if prEmail.url != expectedResetURL {
+		t.Fatalf("expected reset URL %s, got %s", expectedResetURL, prEmail.url)
+	}
+	parsedResetURL, err := url.Parse(prEmail.url)
+	if err != nil {
+		t.Fatalf("parse reset URL: %v", err)
+	}
+	if parsedResetURL.RawQuery != "" {
+		t.Fatalf("reset URL must not carry a query, got %q", parsedResetURL.RawQuery)
+	}
+	resetLinkReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL+parsedResetURL.RequestURI(), nil)
+	if err != nil {
+		t.Fatalf("build reset link request: %v", err)
+	}
+	resetLinkResp, err := http.DefaultClient.Do(resetLinkReq)
+	if err != nil {
+		t.Fatalf("GET reset link: %v", err)
+	}
+	resetLinkBody, err := io.ReadAll(resetLinkResp.Body)
+	_ = resetLinkResp.Body.Close()
+	if err != nil {
+		t.Fatalf("read reset link body: %v", err)
+	}
+	if resetLinkResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on reset link, got %d", resetLinkResp.StatusCode)
+	}
+	if strings.Contains(string(resetLinkBody), prEmail.token) {
+		t.Fatal("reset landing echoed the token")
 	}
 
 	// 4. POST /auth/password/reset via HTTP using token from dispatched reset email
