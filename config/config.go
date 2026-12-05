@@ -364,7 +364,11 @@ type Config struct {
 	// PasswordMaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
 	PasswordMaxLength uint
 
-	// RequireEmailVerification blocks login for unverified accounts when true.
+	// RequireEmailVerification blocks password login until the address is
+	// verified. Default: true. Setting it to false is the supported opt-out and
+	// permits password login for unverified accounts; it is honored as given and
+	// only logs a warning at validation. The zero value is false, so a struct
+	// literal that omits the field opts out and warns as well.
 	RequireEmailVerification bool
 	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
 	VerificationTokenExpiry time.Duration
@@ -435,7 +439,7 @@ func DefaultConfig() Config {
 		},
 		PasswordMinLength:        8,
 		PasswordMaxLength:        128,
-		RequireEmailVerification: false,
+		RequireEmailVerification: true,
 		VerificationTokenExpiry:  30 * time.Minute,
 		PasswordResetTokenExpiry: 30 * time.Minute,
 
@@ -1026,6 +1030,9 @@ func (c *Config) validate(requireDB bool) error {
 	}
 	if c.TOTP.AttemptWindow < time.Minute {
 		return autherr.ErrTOTPAttemptWindowInvalid
+	}
+	if !c.RequireEmailVerification {
+		slog.Warn("RequireEmailVerification is false — password login is permitted before the email address is verified")
 	}
 	if !c.SessionCookieSecure {
 		slog.Warn("SessionCookieSecure is false — not safe for production")

@@ -34,6 +34,9 @@ func testConfig() config.Config {
 	}
 	cfg.VerificationTokenExpiry = 30 * time.Minute
 	cfg.PasswordResetTokenExpiry = 30 * time.Minute
+	// These tests exercise unverified password login, so they opt out of the
+	// shipped default explicitly instead of inheriting it.
+	cfg.RequireEmailVerification = false
 	return cfg
 }
 
@@ -329,7 +332,45 @@ func TestService_Login(t *testing.T) {
 		}
 	})
 
-	t.Run("successful login with unverified email allowed when requireEmailVerification is false", func(t *testing.T) {
+	t.Run("shipped default blocks unverified login", func(t *testing.T) {
+		cfgDefault := config.DefaultConfig()
+		if !cfgDefault.RequireEmailVerification {
+			t.Fatal("DefaultConfig() does not require email verification")
+		}
+		cfgDefault.BaseURL = "http://localhost:8080"
+		cfgDefault.Argon2 = cfg.Argon2
+		svcDefault, err := NewWithStore(cfgDefault, store, nil)
+		if err != nil {
+			t.Fatalf("failed to create service: %v", err)
+		}
+
+		const email = "defaultgate@example.com"
+		if _, _, err := svcDefault.Signup(ctx, db.SignupRequest{Email: email, Password: "SecretPassword#2026!"}); err != nil {
+			t.Fatalf("failed to create test user: %v", err)
+		}
+
+		if _, err := svcDefault.Login(ctx, db.LoginRequest{Email: email, Password: "SecretPassword#2026!"}); !errors.Is(err, autherr.ErrEmailNotVerified) {
+			t.Fatalf("Login() err = %v; want %v", err, autherr.ErrEmailNotVerified)
+		}
+
+		created, err := store.Users().GetByEmail(ctx, email)
+		if err != nil {
+			t.Fatalf("failed to find user: %v", err)
+		}
+		if err := store.Users().SetEmailVerified(ctx, created.ID, true); err != nil {
+			t.Fatalf("failed to update user: %v", err)
+		}
+
+		user, err := svcDefault.Login(ctx, db.LoginRequest{Email: email, Password: "SecretPassword#2026!"})
+		if err != nil {
+			t.Fatalf("expected successful login after verification, got %v", err)
+		}
+		if user == nil {
+			t.Fatal("expected user after verification, got nil")
+		}
+	})
+
+	t.Run("unverified email logs in when RequireEmailVerification is false", func(t *testing.T) {
 		user, err := svc.Login(ctx, db.LoginRequest{Email: "login@example.com", Password: "SecretPassword#2026!"})
 		if err != nil {
 			t.Fatalf("unexpected login error: %v", err)

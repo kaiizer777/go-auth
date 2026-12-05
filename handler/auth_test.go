@@ -83,6 +83,9 @@ func testConfig() config.Config {
 	cfg.PasswordMaxLength = 128
 	cfg.VerificationTokenExpiry = 30 * time.Minute
 	cfg.PasswordResetTokenExpiry = 30 * time.Minute
+	// Handler flows sign up and then log in without verifying; opt out of the
+	// shipped default explicitly. Tests that need the gate set it to true.
+	cfg.RequireEmailVerification = false
 	return cfg
 }
 

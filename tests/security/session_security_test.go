@@ -105,6 +105,8 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
 	cfg.SessionCookieSecure = true // secure by default for security testing
+	// Security flows sign up and log in without always verifying.
+	cfg.RequireEmailVerification = false
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
