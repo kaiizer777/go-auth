@@ -94,11 +94,21 @@ func TOTPUserKey(userID string) string {
 	return "totp:user:" + userID
 }
 
+// ProxyHeader selects which proxy header IPResolver trusts.
+type ProxyHeader string
+
+const (
+	ProxyHeaderAuto          ProxyHeader = ""
+	ProxyHeaderXForwardedFor ProxyHeader = "X-Forwarded-For"
+	ProxyHeaderForwarded     ProxyHeader = "Forwarded"
+)
+
 // IPResolver extracts the client IP address from an HTTP request, honoring
 // Forwarded and X-Forwarded-For headers only when the immediate socket peer
 // belongs to the configured trusted-proxy set.
 type IPResolver struct {
 	trusted []netip.Prefix
+	header  ProxyHeader
 }
 
 var defaultIPResolver = &IPResolver{}
@@ -106,8 +116,19 @@ var defaultIPResolver = &IPResolver{}
 // NewIPResolver constructs an IPResolver from a list of trusted proxy IPs or
 // CIDRs. An empty list trusts no proxies and always returns the socket peer.
 func NewIPResolver(trustedProxies []string) (*IPResolver, error) {
+	return NewIPResolverWithHeader(trustedProxies, ProxyHeaderAuto)
+}
+
+// NewIPResolverWithHeader constructs an IPResolver that honors only header
+// when the socket peer is in trustedProxies.
+func NewIPResolverWithHeader(trustedProxies []string, header ProxyHeader) (*IPResolver, error) {
+	switch header {
+	case ProxyHeaderAuto, ProxyHeaderXForwardedFor, ProxyHeaderForwarded:
+	default:
+		return nil, fmt.Errorf("ratelimit: invalid proxy header %q", header)
+	}
 	if len(trustedProxies) == 0 {
-		return &IPResolver{}, nil
+		return &IPResolver{header: header}, nil
 	}
 	prefixes := make([]netip.Prefix, 0, len(trustedProxies))
 	for _, entry := range trustedProxies {
@@ -132,7 +153,7 @@ func NewIPResolver(trustedProxies []string) (*IPResolver, error) {
 		addr = addr.Unmap()
 		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
 	}
-	return &IPResolver{trusted: prefixes}, nil
+	return &IPResolver{trusted: prefixes, header: header}, nil
 }
 
 // Resolve returns the normalized client IP for r, or "" if r is nil.
@@ -148,18 +169,22 @@ func (ipr *IPResolver) Resolve(r *http.Request) string {
 		return peer.String()
 	}
 
-	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-		if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
-			return ipr.leftmostUntrusted(hops).String()
+	if ipr.header != ProxyHeaderForwarded {
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
+				return ipr.leftmostUntrusted(hops).String()
+			}
+			return peer.String()
 		}
-		return peer.String()
 	}
 
-	if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
-		if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
-			return ipr.leftmostUntrusted(hops).String()
+	if ipr.header != ProxyHeaderXForwardedFor {
+		if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
+			if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
+				return ipr.leftmostUntrusted(hops).String()
+			}
+			return peer.String()
 		}
-		return peer.String()
 	}
 
 	return peer.String()
