@@ -15,6 +15,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
@@ -24,6 +25,24 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var verifToken string
+	_ = verifToken
+	var resetTokens []string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		verifToken = p.Token
+		mu.Unlock()
+		return nil
+	}
+	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+		mu.Lock()
+		resetTokens = append(resetTokens, p.Token)
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -37,35 +56,48 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create verified user
-	user, verifyToken, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "reset-test@example.com",
 		Password: "InitialPassword123!",
 	})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
+	mu.Lock()
+	verifyToken := verifToken
+	mu.Unlock()
 	if _, err := authInst.Auth.VerifyEmail(ctx, db.VerifyEmailRequest{Token: verifyToken}); err != nil {
 		t.Fatalf("VerifyEmail failed: %v", err)
 	}
 
 	// 2. Request first reset token
-	rawResetToken1, err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
+	if err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: "reset-test@example.com",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RequestPasswordReset 1 failed: %v", err)
 	}
+	mu.Lock()
+	var rawResetToken1 string
+	if len(resetTokens) > 0 {
+		rawResetToken1 = resetTokens[0]
+	}
+	mu.Unlock()
 	if rawResetToken1 == "" {
 		t.Fatal("expected non-empty reset token 1")
 	}
 
 	// Request second reset token for same user (sibling token)
-	rawResetToken2, err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
+	if err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: "reset-test@example.com",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RequestPasswordReset 2 failed: %v", err)
 	}
+	mu.Lock()
+	var rawResetToken2 string
+	if len(resetTokens) > 1 {
+		rawResetToken2 = resetTokens[1]
+	}
+	mu.Unlock()
 	if rawResetToken2 == "" {
 		t.Fatal("expected non-empty reset token 2")
 	}
@@ -161,6 +193,24 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var verifToken string
+	_ = verifToken
+	var resetTokens []string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		verifToken = p.Token
+		mu.Unlock()
+		return nil
+	}
+	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+		mu.Lock()
+		resetTokens = append(resetTokens, p.Token)
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -173,7 +223,7 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, _, err = authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "expired-reset@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -181,12 +231,14 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
-	rawToken, err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
+	if err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: "expired-reset@example.com",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
+	mu.Lock()
+	rawToken := resetTokens[len(resetTokens)-1]
+	mu.Unlock()
 
 	tokenHash, err := crypto.HashToken(rawToken)
 	if err != nil {
@@ -231,6 +283,24 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var verifToken string
+	_ = verifToken
+	var resetTokens []string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		verifToken = p.Token
+		mu.Unlock()
+		return nil
+	}
+	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+		mu.Lock()
+		resetTokens = append(resetTokens, p.Token)
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -243,7 +313,7 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, _, err = authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "race-reset@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -251,12 +321,14 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
-	rawToken, err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
+	if err := authInst.Auth.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: "race-reset@example.com",
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
+	mu.Lock()
+	rawToken := resetTokens[len(resetTokens)-1]
+	mu.Unlock()
 
 	const concurrency = 8
 	var wg sync.WaitGroup

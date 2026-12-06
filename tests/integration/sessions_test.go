@@ -36,7 +36,7 @@ func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create a user
-	user, _, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "session-owner@example.com",
 		Password: "InitialPassword123!",
 	})
