@@ -557,7 +557,7 @@ const emailResetShell = `<!DOCTYPE html>
 <form id="reset-form" method="post" action="/auth/password/reset">
 <label for="new-password">New password</label>
 <input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
-<button type="submit">Reset password</button>
+<button id="reset-submit" type="submit">Reset password</button>
 </form>
 </main>
 <script src="/auth/email-link.js"></script>
@@ -650,21 +650,34 @@ const emailLinkScript = `(function () {
   if (flow === "reset") {
     var form = document.getElementById("reset-form");
     var passwordEl = document.getElementById("new-password");
+    var submitButton = document.getElementById("reset-submit");
     if (!form || !passwordEl) {
       return;
     }
+    var submitting = false;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
+      if (submitting) {
+        return;
+      }
       var password = passwordEl.value;
       if (!password) {
         setStatus("Enter a new password.");
         return;
+      }
+      submitting = true;
+      if (submitButton) {
+        submitButton.disabled = true;
       }
       setStatus("Resetting your password...");
       post("/auth/password/reset", { token: token, new_password: password }).then(function () {
         form.hidden = true;
         setStatus("Your password has been reset.");
       }).catch(function (error) {
+        submitting = false;
+        if (submitButton) {
+          submitButton.disabled = false;
+        }
         if (error && PASSWORD_REJECTIONS.indexOf(error.code) !== -1) {
           setStatus("Your password does not meet the requirements.");
           return;
