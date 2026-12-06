@@ -109,41 +109,80 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	return store
 }
 
+type userLockEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
 type userLockMap struct {
 	mu    sync.Mutex
-	locks map[uuid.UUID]*sync.Mutex
+	locks map[uuid.UUID]*userLockEntry
 }
 
 func newUserLockMap() *userLockMap {
-	return &userLockMap{locks: make(map[uuid.UUID]*sync.Mutex)}
+	return &userLockMap{locks: make(map[uuid.UUID]*userLockEntry)}
 }
 
-func (m *userLockMap) get(id uuid.UUID) *sync.Mutex {
+func (m *userLockMap) acquire(ctx context.Context, id uuid.UUID) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	mu, ok := m.locks[id]
+	entry, ok := m.locks[id]
 	if !ok {
-		mu = &sync.Mutex{}
-		m.locks[id] = mu
+		entry = &userLockEntry{ch: make(chan struct{}, 1)}
+		m.locks[id] = entry
 	}
-	return mu
+	entry.refs++
+	m.mu.Unlock()
+
+	select {
+	case entry.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		m.releaseRef(id, entry)
+		return ctx.Err()
+	}
 }
 
-func (s *MongoStore) lockUser(id uuid.UUID) func() {
+func (m *userLockMap) release(id uuid.UUID) {
+	m.mu.Lock()
+	if entry, ok := m.locks[id]; ok {
+		<-entry.ch
+		entry.refs--
+		if entry.refs == 0 {
+			delete(m.locks, id)
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (m *userLockMap) releaseRef(id uuid.UUID, entry *userLockEntry) {
+	m.mu.Lock()
+	if cur, ok := m.locks[id]; ok && cur == entry {
+		entry.refs--
+		if entry.refs == 0 {
+			delete(m.locks, id)
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (s *MongoStore) lockUser(ctx context.Context, id uuid.UUID) (func(), error) {
 	if s.userLocks == nil {
-		return nil
+		return nil, nil
 	}
 	if s.heldLocks != nil {
 		if _, ok := s.heldLocks[id]; ok {
-			return nil
+			return nil, nil
 		}
-		s.userLocks.get(id).Lock()
+		if err := s.userLocks.acquire(ctx, id); err != nil {
+			return nil, err
+		}
 		s.heldLocks[id] = struct{}{}
-		return nil
+		return nil, nil
 	}
-	mu := s.userLocks.get(id)
-	mu.Lock()
-	return mu.Unlock
+	if err := s.userLocks.acquire(ctx, id); err != nil {
+		return nil, err
+	}
+	return func() { s.userLocks.release(id) }, nil
 }
 
 func (s *MongoStore) releaseLocks() {
@@ -151,7 +190,7 @@ func (s *MongoStore) releaseLocks() {
 		return
 	}
 	for id := range s.heldLocks {
-		s.userLocks.get(id).Unlock()
+		s.userLocks.release(id)
 		delete(s.heldLocks, id)
 	}
 }
@@ -225,9 +264,10 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 	}
 	defer sess.EndSession(ctx)
 
+	txStore := s.withSession(sess)
+	defer txStore.releaseLocks()
+
 	_, err = sess.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
-		txStore := s.withSession(sess)
-		defer txStore.releaseLocks()
 		return nil, fn(txStore)
 	})
 	if err != nil {
@@ -278,6 +318,14 @@ func isStandaloneTransactionError(err error) bool {
 // version), and idempotently provisions native indexes and the
 // oauth_accounts.verified data backfill.
 func Connect(cfg config.Config) (*MongoStore, error) {
+	if cfg.MongoDB.AllowNonTransactionalMongo {
+		return nil, autherr.New(
+			autherr.CodeInvalidConfig,
+			"AllowNonTransactionalMongo is not permitted: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced",
+			autherr.ErrInvalidConfig,
+		)
+	}
+
 	opts := options.Client().ApplyURI(cfg.DatabaseURL)
 
 	maxOpen := cfg.MaxOpenConns
@@ -346,7 +394,12 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		return nil, err
 	}
 
-	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
+	store, err := New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
+	if err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, err
+	}
+	return store, nil
 }
 
 // ==========================================
@@ -383,7 +436,10 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 }
 
 func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	unlock := s.store.lockUser(id)
+	unlock, err := s.store.lockUser(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	if unlock != nil {
 		defer unlock()
 	}
@@ -1090,12 +1146,15 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 }
 
 func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	unlock := s.store.lockUser(userID)
+	unlock, err := s.store.lockUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	if unlock != nil {
 		defer unlock()
 	}
 	var doc TOTPSecretDoc
-	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
+	err = s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, autherr.ErrNotFound

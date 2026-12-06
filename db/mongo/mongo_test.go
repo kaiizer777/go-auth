@@ -1167,13 +1167,53 @@ func TestMongoStore_LockUserSerialization(t *testing.T) {
 			tx.heldLocks = make(map[uuid.UUID]struct{})
 			defer tx.releaseLocks()
 
-			_ = tx.lockUser(uid)
-			_ = tx.lockUser(uid) // re-entrant within same tx must not deadlock
+			if _, err := tx.lockUser(context.Background(), uid); err != nil {
+				t.Errorf("lockUser: %v", err)
+				return
+			}
+			if _, err := tx.lockUser(context.Background(), uid); err != nil { // re-entrant within same tx must not deadlock
+				t.Errorf("re-entrant lockUser: %v", err)
+				return
+			}
 			counter++
 		}()
 	}
 	wg.Wait()
 	if counter != workers {
 		t.Fatalf("counter = %d, want %d", counter, workers)
+	}
+	if got := len(store.userLocks.locks); got != 0 {
+		t.Fatalf("userLocks len = %d, want 0 after release", got)
+	}
+}
+
+func TestMongoStore_LockUserContextCancel(t *testing.T) {
+	m := newUserLockMap()
+	uid := uuid.New()
+	if err := m.acquire(context.Background(), uid); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.acquire(ctx, uid); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire on canceled ctx = %v, want context.Canceled", err)
+	}
+
+	m.release(uid)
+	if got := len(m.locks); got != 0 {
+		t.Fatalf("locks len = %d, want 0 after release", got)
+	}
+}
+
+func TestConnect_RejectsAllowNonTransactionalBeforeDial(t *testing.T) {
+	cfg := config.Config{
+		DatabaseURL: "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50",
+		MongoDB: config.MongoDBConfig{
+			AllowNonTransactionalMongo: true,
+		},
+	}
+	if _, err := Connect(cfg); !errors.Is(err, autherr.ErrInvalidConfig) {
+		t.Fatalf("Connect = %v, want ErrInvalidConfig", err)
 	}
 }
