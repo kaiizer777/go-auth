@@ -245,9 +245,8 @@ func TestService_Signup(t *testing.T) {
 		raceEmail := "race_user@example.com"
 		var wg sync.WaitGroup
 		type signupResult struct {
-			user  *db.UserView
-			token string
-			err   error
+			user *db.UserView
+			err  error
 		}
 		results := make([]signupResult, 2)
 
