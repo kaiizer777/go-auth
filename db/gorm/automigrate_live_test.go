@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,32 @@ func TestAutoMigrate_LiveBackends(t *testing.T) {
 					t.Errorf("close %s db: %v", tc.name, closeErr)
 				}
 			})
+
+			// Isolate to a fresh schema/database so HasTable/HasColumn prove AutoMigrate created them.
+			sqlDB.SetMaxOpenConns(1)
+			isolatedName := "am_live_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			switch tc.name {
+			case "PostgreSQL":
+				if err := database.Exec(fmt.Sprintf("CREATE SCHEMA %s", isolatedName)).Error; err != nil {
+					t.Fatalf("create schema %s: %v", isolatedName, err)
+				}
+				t.Cleanup(func() {
+					_ = database.Exec(fmt.Sprintf("DROP SCHEMA IF EXISTS %s CASCADE", isolatedName)).Error
+				})
+				if err := database.Exec(fmt.Sprintf("SET search_path TO %s", isolatedName)).Error; err != nil {
+					t.Fatalf("set search_path %s: %v", isolatedName, err)
+				}
+			case "MySQL":
+				if err := database.Exec(fmt.Sprintf("CREATE DATABASE %s", isolatedName)).Error; err != nil {
+					t.Fatalf("create database %s: %v", isolatedName, err)
+				}
+				t.Cleanup(func() {
+					_ = database.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s", isolatedName)).Error
+				})
+				if err := database.Exec(fmt.Sprintf("USE %s", isolatedName)).Error; err != nil {
+					t.Fatalf("use database %s: %v", isolatedName, err)
+				}
+			}
 
 			if err := AutoMigrate(database); err != nil {
 				t.Fatalf("AutoMigrate (%s): %v", tc.name, err)

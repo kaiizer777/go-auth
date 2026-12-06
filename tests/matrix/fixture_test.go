@@ -140,6 +140,7 @@ func setupSQLiteAdapter(t *testing.T) TestAdapter {
 		user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		encrypted_secret BLOB NOT NULL,
 		backup_codes TEXT NOT NULL DEFAULT '[]',
+		secret_kid TEXT NOT NULL DEFAULT '',
 		enabled INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME,
 		updated_at DATETIME
