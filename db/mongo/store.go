@@ -443,6 +443,22 @@ func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.Use
 	if unlock != nil {
 		defer unlock()
 	}
+	if s.store.session != nil {
+		var doc UserDoc
+		err := s.collection().FindOneAndUpdate(
+			s.store.resolveCtx(ctx),
+			bson.M{"_id": id.String()},
+			bson.M{"$inc": bson.M{"_lock_seq": 1}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After),
+		).Decode(&doc)
+		if err != nil {
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				return nil, autherr.ErrNotFound
+			}
+			return nil, err
+		}
+		return doc.toDomain(), nil
+	}
 	return s.GetByID(ctx, id)
 }
 
@@ -472,7 +488,6 @@ func (s *userStore) Update(ctx context.Context, user *db.User) error {
 	if user == nil {
 		return errors.New("mongostore: user is nil")
 	}
-	user.UpdatedAt = time.Now().UTC()
 	update := bson.M{
 		"$set": bson.M{
 			"email":              user.Email,
