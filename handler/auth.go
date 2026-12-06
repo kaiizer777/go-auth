@@ -504,7 +504,8 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	ip := h.clientIP(r)
 	key := ratelimit.Key(ip, "reset-confirm")
 	limiter := h.resetIPLimiter
-	if limiter == nil {
+	usedIPLimiter := limiter != nil
+	if !usedIPLimiter {
 		limiter = h.resetLimiter
 	}
 	if limiter != nil && !limiter.Allow(key) {
@@ -515,7 +516,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		ratelimit.WriteRateLimitError(w, limiter.RetryAfter(key))
 		return
 	}
-	if h.resetLimiter != nil && limiter != h.resetLimiter && !h.resetLimiter.Allow(key) {
+	if usedIPLimiter && h.resetLimiter != nil && !h.resetLimiter.Allow(key) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
 			"ip", ip,
 			"endpoint", r.URL.Path,

@@ -77,7 +77,11 @@ func PreAuthMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 
 func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) http.Handler {
 	cfg = ensureConfig(cfg)
-	ipResolver, _ := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	if err != nil {
+		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
+		ipResolver = &ratelimit.IPResolver{}
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Bearer token requests are inherently immune to CSRF — skip only if a non-empty token is present.
