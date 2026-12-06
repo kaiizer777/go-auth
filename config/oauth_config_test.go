@@ -1709,7 +1709,8 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 	})
 
 	// Merge premise (oauth sync): fixtures use realistic tenant GUIDs because
-	// Validate enforces the tenant gate (fail closed on non-GUID/domain refs).
+	// Validate enforces the tenant gate (rejects references that are not a named
+	// authority, GUID, or domain).
 	t.Run("typed tenant wins over map tenant", func(t *testing.T) {
 		cfg := validOAuthBase()
 		cfg.OAuth.Providers = msMap("55555555-5555-5555-5555-555555555555")
@@ -1736,6 +1737,18 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		}
 		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "22222222-2222-2222-2222-222222222222" {
 			t.Errorf("Tenant = %q; want typed guid", got)
+		}
+	})
+
+	t.Run("typed empty tenant inherits map tenant", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Providers = msMap("44444444-4444-4444-4444-444444444444")
+		cfg.OAuth.Microsoft = msTyped("")
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v", err)
+		}
+		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "44444444-4444-4444-4444-444444444444" {
+			t.Errorf("Tenant = %q; want map guid", got)
 		}
 	})
 
