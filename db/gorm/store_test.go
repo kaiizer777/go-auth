@@ -36,25 +36,8 @@ func setupTestDB(t *testing.T) (*gormdriver.DB, db.Store) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 
-	err = database.AutoMigrate(
-		&db.User{},
-		&db.Session{},
-		&db.VerificationToken{},
-		&db.PasswordResetToken{},
-		&db.OAuthAccount{},
-		&db.TOTPSecret{},
-		&db.TOTPUsedCode{},
-		&db.TwoFactorToken{},
-		&db.ClaimedEmail{},
-	)
-	if err != nil {
+	if err := AutoMigrate(database); err != nil {
 		t.Fatalf("failed to auto-migrate models: %v", err)
-	}
-
-	// secret_kid is deliberately not on db.TOTPSecret, so AutoMigrate cannot
-	// create it; add what migration 000013 adds.
-	if err := database.Exec("ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''").Error; err != nil {
-		t.Fatalf("failed to add totp_secrets.secret_kid: %v", err)
 	}
 
 	store, err := New(database)
