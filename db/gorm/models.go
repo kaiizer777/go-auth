@@ -18,6 +18,7 @@ type User struct {
 	UpdatedAt         time.Time `gorm:"not null"`
 }
 
+// TableName returns the database table name for User.
 func (User) TableName() string { return "users" }
 
 func userFromDomain(u *db.User) *User {
@@ -59,20 +60,8 @@ type ClaimedEmail struct {
 	UpdatedAt   time.Time        `gorm:"column:updated_at;not null"`
 }
 
+// TableName returns the database table name for ClaimedEmail.
 func (ClaimedEmail) TableName() string { return "claimed_emails" }
-
-func claimedEmailFromDomain(c *db.ClaimedEmail) *ClaimedEmail {
-	if c == nil {
-		return nil
-	}
-	return &ClaimedEmail{
-		Email:       c.Email,
-		OwnerUserID: c.OwnerUserID,
-		Verified:    c.Verified,
-		CreatedAt:   c.CreatedAt,
-		UpdatedAt:   c.UpdatedAt,
-	}
-}
 
 func (c *ClaimedEmail) toDomain() *db.ClaimedEmail {
 	if c == nil {
@@ -94,13 +83,14 @@ type Session struct {
 	IDHash            string         `gorm:"column:id_hash;type:varchar(64);uniqueIndex;not null"`
 	SessionType       db.SessionType `gorm:"column:session_type;type:varchar(16);not null;default:cookie"`
 	IPAddress         string         `gorm:"column:ip_address;type:varchar(45);not null;default:''"`
-	UserAgent         string         `gorm:"column:user_agent;type:text;not null;default:''"`
+	UserAgent         string         `gorm:"column:user_agent;type:text;not null"`
 	CredentialVersion int            `gorm:"not null;default:0"`
 	LastActiveAt      time.Time      `gorm:"not null"`
 	AbsoluteExpiresAt time.Time      `gorm:"not null"`
 	CreatedAt         time.Time      `gorm:"not null"`
 }
 
+// TableName returns the database table name for Session.
 func (Session) TableName() string { return "sessions" }
 
 func sessionFromDomain(s *db.Session) *Session {
@@ -147,6 +137,7 @@ type VerificationToken struct {
 	CreatedAt time.Time `gorm:"not null"`
 }
 
+// TableName returns the database table name for VerificationToken.
 func (VerificationToken) TableName() string { return "verification_tokens" }
 
 func verificationTokenFromDomain(v *db.VerificationToken) *VerificationToken {
@@ -181,6 +172,7 @@ type PasswordResetToken struct {
 	CreatedAt time.Time `gorm:"not null"`
 }
 
+// TableName returns the database table name for PasswordResetToken.
 func (PasswordResetToken) TableName() string { return "password_reset_tokens" }
 
 func passwordResetTokenFromDomain(p *db.PasswordResetToken) *PasswordResetToken {
@@ -225,6 +217,7 @@ type OAuthAccount struct {
 	UpdatedAt               time.Time  `gorm:"not null"`
 }
 
+// TableName returns the database table name for OAuthAccount.
 func (OAuthAccount) TableName() string { return "oauth_accounts" }
 
 func oauthAccountFromDomain(o *db.OAuthAccount) *OAuthAccount {
@@ -283,6 +276,7 @@ type TOTPSecret struct {
 	UpdatedAt       time.Time `gorm:"not null"`
 }
 
+// TableName returns the database table name for TOTPSecret.
 func (TOTPSecret) TableName() string { return "totp_secrets" }
 
 func totpSecretFromDomain(t *db.TOTPSecret) *TOTPSecret {
@@ -325,6 +319,7 @@ type TOTPUsedCode struct {
 	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
 }
 
+// TableName returns the database table name for TOTPUsedCode.
 func (TOTPUsedCode) TableName() string { return "totp_used_codes" }
 
 func totpUsedCodeFromDomain(c *db.TOTPUsedCode) *TOTPUsedCode {
@@ -332,18 +327,6 @@ func totpUsedCodeFromDomain(c *db.TOTPUsedCode) *TOTPUsedCode {
 		return nil
 	}
 	return &TOTPUsedCode{
-		ID:       c.ID,
-		UserID:   c.UserID,
-		CodeHash: c.CodeHash,
-		UsedAt:   c.UsedAt,
-	}
-}
-
-func (c *TOTPUsedCode) toDomain() *db.TOTPUsedCode {
-	if c == nil {
-		return nil
-	}
-	return &db.TOTPUsedCode{
 		ID:       c.ID,
 		UserID:   c.UserID,
 		CodeHash: c.CodeHash,
@@ -360,6 +343,7 @@ type TwoFactorToken struct {
 	Attempts  int       `gorm:"not null;default:0"`
 }
 
+// TableName returns the database table name for TwoFactorToken.
 func (TwoFactorToken) TableName() string { return "two_factor_tokens" }
 
 func twoFactorTokenFromDomain(t *db.TwoFactorToken) *TwoFactorToken {
