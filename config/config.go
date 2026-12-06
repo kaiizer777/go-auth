@@ -428,6 +428,11 @@ type Config struct {
 	// "127.0.0.1"). Empty by default: forwarding headers are ignored unless the
 	// immediate socket peer matches an entry.
 	TrustedProxies []string
+
+	// TrustedProxyHeader restricts client IP extraction to a single header
+	// ("X-Forwarded-For" or "Forwarded") when TrustedProxies is non-empty.
+	// Empty defaults to checking X-Forwarded-For then Forwarded.
+	TrustedProxyHeader string
 }
 
 // DefaultConfig returns safe default settings. AllowedOrigins is intentionally
@@ -527,6 +532,12 @@ func (c *Config) validateWithOptions(requireDB bool) error {
 		return err
 	}
 	*c = *working
+	switch c.TrustedProxyHeader {
+	case "", "X-Forwarded-For", "Forwarded":
+	default:
+		return fmt.Errorf("%w: invalid trusted proxy header %q", autherr.ErrInvalidConfig, c.TrustedProxyHeader)
+	}
+
 	return nil
 }
 
@@ -1113,6 +1124,12 @@ func (c *Config) validate(requireDB bool) error {
 		}
 	}
 
+	switch c.TrustedProxyHeader {
+	case "", "X-Forwarded-For", "Forwarded":
+	default:
+		return fmt.Errorf("%w: invalid trusted proxy header %q", autherr.ErrInvalidConfig, c.TrustedProxyHeader)
+	}
+
 	return nil
 }
 
@@ -1147,6 +1164,7 @@ func ValidateGraphVersion(version string) error {
 	if err != nil || n < 19 {
 		return autherr.ErrOAuthGraphVersionInvalid
 	}
+
 	return nil
 }
 
