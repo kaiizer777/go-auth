@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var _ RateLimiter = (*Limiter)(nil)
+
 func TestLimiter_Allow_UnderLimit(t *testing.T) {
 	limiter := NewLimiter(1*time.Minute, 3)
 	key := "test-key-under"

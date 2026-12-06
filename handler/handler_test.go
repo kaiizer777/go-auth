@@ -1012,3 +1012,33 @@ func TestNewHandler_TypedNilDependencies(t *testing.T) {
 		}
 	})
 }
+
+func TestNew_TypedNilLimitersNormalized(t *testing.T) {
+	t.Parallel()
+
+	var typedNil *ratelimit.Limiter
+	h := New(
+		config.DefaultConfig(),
+		nil,
+		WithRateLimiters(typedNil, typedNil, typedNil),
+		WithIPRateLimiters(typedNil, typedNil, typedNil),
+		WithOAuthIPLimiters(typedNil),
+		WithTOTPLimiter(typedNil),
+	)
+
+	limiters := []ratelimit.RateLimiter{
+		h.loginLimiter,
+		h.signupLimiter,
+		h.resetLimiter,
+		h.loginIPLimiter,
+		h.signupIPLimiter,
+		h.resetIPLimiter,
+		h.oauthIPLimiter,
+		h.totpLimiter,
+	}
+	for i, l := range limiters {
+		if l != nil {
+			t.Errorf("limiter[%d] = %v, want untyped nil", i, l)
+		}
+	}
+}
