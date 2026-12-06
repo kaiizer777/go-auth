@@ -1,0 +1,123 @@
+package ratelimit
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestNewIPResolver(t *testing.T) {
+	t.Parallel()
+
+	if _, err := NewIPResolver([]string{"127.0.0.1", "10.0.0.0/8", "::1", "::ffff:192.168.0.0/112"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, bad := range [][]string{{"bad-ip"}, {"10.0.0.0/99"}, {""}} {
+		if _, err := NewIPResolver(bad); err == nil {
+			t.Fatalf("expected error for %v, got nil", bad)
+		}
+	}
+}
+
+func TestIPResolver_Resolve(t *testing.T) {
+	t.Parallel()
+
+	trusted, err := NewIPResolver([]string{"10.0.0.0/8", "127.0.0.1", "::1"})
+	if err != nil {
+		t.Fatalf("NewIPResolver: %v", err)
+	}
+	empty, err := NewIPResolver(nil)
+	if err != nil {
+		t.Fatalf("NewIPResolver(nil): %v", err)
+	}
+
+	if got := trusted.Resolve(nil); got != "" {
+		t.Fatalf("Resolve(nil) = %q, want empty", got)
+	}
+
+	tests := []struct {
+		name       string
+		resolver   *IPResolver
+		remoteAddr string
+		headers    map[string]string
+		want       string
+	}{
+		{
+			name:       "nil resolver falls back to socket peer",
+			resolver:   nil,
+			remoteAddr: "203.0.113.5:4321",
+			headers:    map[string]string{"X-Forwarded-For": "1.2.3.4"},
+			want:       "203.0.113.5",
+		},
+		{
+			name:       "empty trusted proxies ignores forwarding headers",
+			resolver:   empty,
+			remoteAddr: "127.0.0.1:8080",
+			headers:    map[string]string{"X-Forwarded-For": "198.51.100.1", "Forwarded": "for=198.51.100.2"},
+			want:       "127.0.0.1",
+		},
+		{
+			name:       "untrusted peer ignores forwarding headers",
+			resolver:   trusted,
+			remoteAddr: "203.0.113.9:1234",
+			headers:    map[string]string{"X-Forwarded-For": "198.51.100.1"},
+			want:       "203.0.113.9",
+		},
+		{
+			name:       "trusted peer uses leftmost untrusted XFF",
+			resolver:   trusted,
+			remoteAddr: "10.0.0.5:9000",
+			headers:    map[string]string{"X-Forwarded-For": "198.51.100.10, 10.1.2.3, 127.0.0.1"},
+			want:       "198.51.100.10",
+		},
+		{
+			name:       "trusted peer XFF strips ports and unmaps IPv4-mapped IPv6",
+			resolver:   trusted,
+			remoteAddr: "[::ffff:127.0.0.1]:8080",
+			headers:    map[string]string{"X-Forwarded-For": "[::ffff:198.51.100.42]:5555"},
+			want:       "198.51.100.42",
+		},
+		{
+			name:       "trusted peer all hops trusted returns leftmost",
+			resolver:   trusted,
+			remoteAddr: "127.0.0.1:8080",
+			headers:    map[string]string{"X-Forwarded-For": "10.0.0.1, 10.0.0.2"},
+			want:       "10.0.0.1",
+		},
+		{
+			name:       "Forwarded takes precedence over XFF",
+			resolver:   trusted,
+			remoteAddr: "127.0.0.1:8080",
+			headers:    map[string]string{"Forwarded": `for="[2001:db8::1]:443";proto=https`, "X-Forwarded-For": "198.51.100.1"},
+			want:       "2001:db8::1",
+		},
+		{
+			name:       "malformed XFF falls back to socket peer",
+			resolver:   trusted,
+			remoteAddr: "127.0.0.1:8080",
+			headers:    map[string]string{"X-Forwarded-For": "198.51.100.1, not-an-ip"},
+			want:       "127.0.0.1",
+		},
+		{
+			name:       "malformed Forwarded falls back to socket peer",
+			resolver:   trusted,
+			remoteAddr: "127.0.0.1:8080",
+			headers:    map[string]string{"Forwarded": "for=unknown"},
+			want:       "127.0.0.1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tt.remoteAddr
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			if got := tt.resolver.Resolve(req); got != tt.want {
+				t.Fatalf("Resolve() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
