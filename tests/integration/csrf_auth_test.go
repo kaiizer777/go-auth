@@ -217,6 +217,7 @@ func TestCSRFAuth_VerifyAndResetFlows(t *testing.T) {
 	if resetReq.Code != http.StatusOK {
 		t.Fatalf("expected 200 reset-request, got %d: %s", resetReq.Code, resetReq.Body.String())
 	}
+	<-resetTokenCh
 
 	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: emailAddr}); err != nil {
 		t.Fatalf("direct reset-request failed: %v", err)
