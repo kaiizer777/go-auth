@@ -301,7 +301,6 @@ func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 	cfg.DatabaseURL = uri
 	dbName := fmt.Sprintf("goauth_test_%s", strings.ReplaceAll(uuid.New().String(), "-", ""))
 	cfg.MongoDB.Database = dbName
-	cfg.MongoDB.AllowNonTransactionalMongo = true
 
 	store, err := mongostore.Connect(cfg)
 	if err != nil {

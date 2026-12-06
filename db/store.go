@@ -14,6 +14,7 @@ type UserStore interface {
 	// GetByID returns the user with the given ID.
 	GetByID(ctx context.Context, id uuid.UUID) (*User, error)
 	// GetByIDExclusive returns the user with per-user serialization for read-modify-write workflows.
+	// Callers must invoke it inside Store.Transaction so row/user locks hold until commit or rollback.
 	// Implementations must not mutate user fields (including UpdatedAt) on read.
 	GetByIDExclusive(ctx context.Context, id uuid.UUID) (*User, error)
 	// GetByEmail returns the user matching the normalized email address.
