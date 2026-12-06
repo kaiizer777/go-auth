@@ -99,14 +99,26 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(sink, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	app, database, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.RateLimitLoginIPMax = 4
-	})
-
 	emailA := "auditleak_a@example.com"
 	passA := "AuditLeakPass123!"
 	emailB := "auditleak_b@example.com"
 	passB := "AuditLeakPass456!"
+
+	tokenCh := make(chan string, 1)
+	resetTokenCh := make(chan string, 2)
+	app, database, cfg := setupSecurityApp(t, func(c *config.Config) {
+		c.RateLimitLoginIPMax = 4
+		c.EmailHooks.SendVerificationEmail = func(_ context.Context, recipient, tok string) error {
+			if recipient == emailB {
+				tokenCh <- tok
+			}
+			return nil
+		}
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetTokenCh <- tok
+			return nil
+		}
+	})
 
 	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 
@@ -142,11 +154,12 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 		t.Fatal("no session cookie in login response")
 	}
 
-	// Verify user B: service signup yields the raw token, HTTP verify consumes it.
-	_, verifyToken, err := app.Auth.Signup(context.Background(), db.SignupRequest{Email: emailB, Password: passB})
+	// Verify user B: service signup dispatches the raw token, HTTP verify consumes it.
+	_, err := app.Auth.Signup(context.Background(), db.SignupRequest{Email: emailB, Password: passB})
 	if err != nil {
 		t.Fatalf("service signup B failed: %v", err)
 	}
+	verifyToken := <-tokenCh
 	rec = postAuditJSON(t, app.Handler, cfg, "/auth/verify", db.VerifyEmailRequest{Token: verifyToken}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify: expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -162,10 +175,12 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reset-request: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	resetToken, err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: emailA})
-	if err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: emailA}); err != nil {
 		t.Fatalf("service reset request failed: %v", err)
 	}
+	// Drain the token from the HTTP reset-request above, then read the one from the service call.
+	<-resetTokenCh
+	resetToken := <-resetTokenCh
 	newPass := "AuditLeakNewPass789!"
 	rec = postAuditJSON(t, app.Handler, cfg, "/auth/password/reset", db.PasswordResetConfirmRequest{Token: resetToken, NewPassword: newPass}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {

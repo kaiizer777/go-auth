@@ -128,7 +128,7 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 
 func signupSecurityUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, _, err := app.Auth.Signup(context.Background(), db.SignupRequest{
+	u, err := app.Auth.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})

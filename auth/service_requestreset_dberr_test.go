@@ -22,7 +22,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		faults.failUserGetByEmail = true
 
-		_, err = svc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{
+		err = svc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{
 			Email: "anyone@example.com",
 		})
 		if err == nil {
@@ -44,7 +44,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		ctx := context.Background()
 
-		_, _, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "tokcreateerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -54,7 +54,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		faults.failResetCreate = true
 
-		_, err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+		err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 			Email: "tokcreateerr@example.com",
 		})
 		if err == nil {

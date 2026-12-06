@@ -9,9 +9,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestMatrix_ClaimedEmailLifecycle(t *testing.T) {
@@ -87,12 +89,23 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		app := adapter.App
 		store := adapter.Store
 
-		email := fmt.Sprintf("matrix_lifecycle_%s@example.com", uuid.New().String()[:8])
+		emailAddr := fmt.Sprintf("matrix_lifecycle_%s@example.com", uuid.New().String()[:8])
 		password := "SuperSecure#2026!"
 
 		// 1. Registration
-		user, rawToken, err := app.Auth.Signup(ctx, db.SignupRequest{
-			Email:    email,
+		var rawToken string
+		authSvc, err := auth.NewWithStore(adapter.Config, store, email.NewAsyncDispatcher(email.DispatcherConfig{
+			DisableAsyncEmailDispatch: true,
+			SendVerificationEmail: func(_ context.Context, p email.VerificationEmailPayload) error {
+				rawToken = p.Token
+				return nil
+			},
+		}, nil))
+		if err != nil {
+			t.Fatalf("auth.NewWithStore failed: %v", err)
+		}
+		user, err := authSvc.Signup(ctx, db.SignupRequest{
+			Email:    emailAddr,
 			Password: password,
 		})
 		if err != nil {
@@ -149,7 +162,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 
 		// 3. Login
 		loggedInUser, err := app.Auth.Login(ctx, db.LoginRequest{
-			Email:    email,
+			Email:    emailAddr,
 			Password: password,
 		})
 		if err != nil {
@@ -161,7 +174,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 
 		// Invalid password returns ErrInvalidCredentials
 		_, err = app.Auth.Login(ctx, db.LoginRequest{
-			Email:    email,
+			Email:    emailAddr,
 			Password: "WrongPassword123!",
 		})
 		if !errors.Is(err, autherr.ErrInvalidCredentials) {

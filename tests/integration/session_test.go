@@ -127,7 +127,7 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 
 func signupUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, _, err := app.Auth.Signup(context.Background(), db.SignupRequest{
+	u, err := app.Auth.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -149,7 +149,13 @@ func readCookieFromResponse(res *http.Response, name string) *http.Cookie {
 // Test 1: TestLoginCookieFlow (ASVS V3.2, V3.4)
 // POST /auth/login sets sid cookie -> GET /auth/session with cookie returns 200 with 64-char hash -> DELETE invalidates session
 func TestLoginCookieFlow(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "cookie_flow@example.com"
 	pass := "SecurePassword123!"
 	signupUser(t, app, email, pass)
@@ -309,7 +315,13 @@ func TestLoginBearerFlow(t *testing.T) {
 // Test 3: TestSessionFixationPrevention (ASVS V3.2.1)
 // Pre-login session ID is discarded; fresh session ID generated on every login
 func TestSessionFixationPrevention(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "fixation@example.com"
 	pass := "SecurePassword123!"
 	signupUser(t, app, email, pass)
@@ -347,7 +359,13 @@ func TestSessionFixationPrevention(t *testing.T) {
 // Test 4: TestAllSessionsInvalidatedOnPasswordChange (ASVS V3.3.1)
 // Password reset purges all active session rows for the target user
 func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "pw_change_purge@example.com"
 	pass := "OriginalPass123!"
 	newPass := "NewPass9876543!"
@@ -381,13 +399,13 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	}
 
 	// Initiate password reset
-	tok, err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email})
-	if err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
+	tok := <-resetCh
 
 	// Complete password reset
-	_, err = app.Auth.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+	_, err := app.Auth.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
 	})
@@ -417,7 +435,13 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 // simulates the login-vs-reset window: mint-time validation rejects the stale
 // version and persists nothing.
 func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
-	app, database, _ := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, database, _ := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "login_vs_reset@example.com"
 	pass := "OriginalPass123!"
 	newPass := "NewPass9876543!"
@@ -431,10 +455,10 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	oldVersion := user.CredentialVersion
 
 	// Reset completes in between, bumping credential version and purging sessions.
-	tok, err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email})
-	if err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
+	tok := <-resetCh
 	if _, err := app.Auth.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
@@ -470,7 +494,13 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 // Test 5: TestListSessions_MultipleDevices (ASVS V3.2.2)
 // Listing returns all active sessions; is_current is true only for requesting session; session IDs are SHA-256 hashes
 func TestListSessions_MultipleDevices(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "multi_device@example.com"
 	pass := "Pass123456789!"
 	signupUser(t, app, email, pass)
@@ -637,7 +667,13 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 // TestLogin_SetsCSRFCookieAndEnablesImmediateRotation verifies that login attaches a CSRF cookie,
 // and state-changing endpoints can be accessed immediately with that token without an initial GET request.
 func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 	email := "login_csrf_test@example.com"
 	pass := "SecurePassword123!"
 	signupUser(t, app, email, pass)
@@ -689,7 +725,13 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 // TestCSRF_BootstrapOnUnauthenticatedSafeRequest verifies that GET /auth/session attaches a CSRF cookie
 // even when unauthenticated (401 response).
 func TestCSRF_BootstrapOnUnauthenticatedSafeRequest(t *testing.T) {
-	app, _, cfg := setupIntegrationApp(t)
+	resetCh := make(chan string, 1)
+	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
+		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
+			resetCh <- tok
+			return nil
+		}
+	})
 
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getRec := httptest.NewRecorder()

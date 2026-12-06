@@ -11,6 +11,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 // TestService_ResetPassword_DBErrors covers DB errors on cheap-gate lookup,
@@ -48,14 +49,20 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("expired token (count>0 path) returns CodeTokenExpired", func(t *testing.T) {
 		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var rawToken string
+		dispatcher := &fakeEmailDispatcher{
+			onPasswordReset: func(_ context.Context, payload email.PasswordResetEmailPayload) {
+				rawToken = payload.Token
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
 		ctx := context.Background()
 
-		_, _, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "expiredtx@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -63,10 +70,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("signup failed: %v", err)
 		}
 
-		rawToken, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+		if err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 			Email: "expiredtx@example.com",
-		})
-		if err != nil {
+		}); err != nil {
 			t.Fatalf("RequestPasswordReset failed: %v", err)
 		}
 
@@ -99,14 +105,20 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("consumed token (count==0 path) returns CodeInvalidToken", func(t *testing.T) {
 		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var rawToken string
+		dispatcher := &fakeEmailDispatcher{
+			onPasswordReset: func(_ context.Context, payload email.PasswordResetEmailPayload) {
+				rawToken = payload.Token
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
 		ctx := context.Background()
 
-		_, _, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "concurrentreset@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -114,10 +126,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("signup failed: %v", err)
 		}
 
-		rawToken, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+		if err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 			Email: "concurrentreset@example.com",
-		})
-		if err != nil {
+		}); err != nil {
 			t.Fatalf("RequestPasswordReset failed: %v", err)
 		}
 
@@ -146,14 +157,20 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 	t.Run("password hash update error in transaction returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var rawToken string
+		dispatcher := &fakeEmailDispatcher{
+			onPasswordReset: func(_ context.Context, payload email.PasswordResetEmailPayload) {
+				rawToken = payload.Token
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
 		ctx := context.Background()
 
-		_, _, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "hashupdateerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -161,10 +178,9 @@ func TestService_ResetPassword_DBErrors(t *testing.T) {
 			t.Fatalf("signup failed: %v", err)
 		}
 
-		rawToken, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+		if err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 			Email: "hashupdateerr@example.com",
-		})
-		if err != nil {
+		}); err != nil {
 			t.Fatalf("RequestPasswordReset failed: %v", err)
 		}
 
