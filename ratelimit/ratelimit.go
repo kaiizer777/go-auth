@@ -254,6 +254,9 @@ func ClientIP(r *http.Request) string {
 // Allow evaluates whether an action is permitted within the sliding window.
 // Only successful attempts are recorded — blocked calls do not increment counter.
 // Uses an RWMutex read path on existing keys to minimize lock contention.
+// When the key map is at maxEntries capacity, Allow probes a bounded number of
+// entries to reclaim an expired slot and fails closed (returns false) for new
+// keys if no slot is available.
 func (l *Limiter) Allow(key string) bool {
 	l.mu.RLock()
 	entry, ok := l.windows[key]
@@ -270,11 +273,8 @@ func (l *Limiter) Allow(key string) bool {
 				limit = defaultMaxEntries
 			}
 			if len(l.windows) >= limit {
-				l.mu.Unlock()
-				l.prune()
-				l.mu.Lock()
-				entry, ok = l.windows[key]
-				if !ok && len(l.windows) >= limit {
+				l.evictOneExpired(time.Now().Add(-l.duration))
+				if len(l.windows) >= limit {
 					l.mu.Unlock()
 					return false
 				}
@@ -307,6 +307,32 @@ func (l *Limiter) Allow(key string) bool {
 
 	entry.timestamps = append(entry.timestamps, now)
 	return true
+}
+
+// evictOneExpired probes a bounded number of map entries under l.mu.Lock()
+// and deletes the first expired entry found, keeping at-capacity rejection O(1).
+func (l *Limiter) evictOneExpired(cutoff time.Time) {
+	const maxProbes = 8
+	probes := 0
+	for k, e := range l.windows {
+		if probes >= maxProbes {
+			break
+		}
+		probes++
+		e.mu.Lock()
+		expired := true
+		for _, t := range e.timestamps {
+			if t.After(cutoff) {
+				expired = false
+				break
+			}
+		}
+		e.mu.Unlock()
+		if expired {
+			delete(l.windows, k)
+			return
+		}
+	}
 }
 
 // Reset clears the counter for key on successful authentication.
