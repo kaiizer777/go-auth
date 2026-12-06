@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS totp_secrets (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL UNIQUE,
     encrypted_secret BLOB NOT NULL,
+    secret_kid TEXT NOT NULL DEFAULT '',
     backup_codes BLOB NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME,
