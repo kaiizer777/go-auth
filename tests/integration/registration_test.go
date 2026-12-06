@@ -104,11 +104,12 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	}
 	var mu sync.Mutex
 	var rawToken string
-	_ = rawToken
+	var emailCount int
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
 		mu.Lock()
 		rawToken = p.Token
+		emailCount++
 		mu.Unlock()
 		return nil
 	}
@@ -135,6 +136,7 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	}
 	mu.Lock()
 	tok1 := rawToken
+	rawToken = ""
 	mu.Unlock()
 	if user1 == nil || tok1 == "" {
 		t.Fatal("expected successful initial signup")
@@ -152,6 +154,13 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	if user2 != nil {
 		t.Fatalf("expected nil user for anti-enumeration silent success, got %+v", user2)
 	}
+	mu.Lock()
+	gotEmailCount := emailCount
+	gotDupToken := rawToken
+	mu.Unlock()
+	if gotEmailCount != 1 || gotDupToken != "" {
+		t.Fatalf("expected no verification email on duplicate signup, got count=%d token=%q", gotEmailCount, gotDupToken)
+	}
 }
 
 func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
@@ -163,7 +172,6 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var rawToken string
-	_ = rawToken
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
 		mu.Lock()
@@ -224,6 +232,12 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	}
 	if silentSuccessCount.Load() != concurrency-1 {
 		t.Fatalf("expected %d silent successes, got %d", concurrency-1, silentSuccessCount.Load())
+	}
+	mu.Lock()
+	tok := rawToken
+	mu.Unlock()
+	if tok == "" {
+		t.Fatal("expected verification token for created user")
 	}
 
 	// Verify only 1 row exists in DB
