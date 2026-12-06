@@ -18,9 +18,9 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
-	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )

@@ -31,7 +31,6 @@ func (u User) LogValue() slog.Value {
 	)
 }
 
-
 // UserView is the secret-free user projection returned by service boundaries.
 type UserView struct {
 	ID                uuid.UUID
@@ -88,7 +87,6 @@ type ClaimedEmail struct {
 	UpdatedAt   time.Time
 }
 
-
 // SessionType represents the session transport type enum.
 type SessionType string
 
@@ -111,7 +109,6 @@ type Session struct {
 	AbsoluteExpiresAt time.Time
 	CreatedAt         time.Time
 }
-
 
 // LogValue implements slog.LogValuer to prevent session hash leakage in logs.
 func (s Session) LogValue() slog.Value {
@@ -137,7 +134,6 @@ type VerificationToken struct {
 	CreatedAt time.Time
 }
 
-
 // LogValue implements slog.LogValuer to prevent token hash leakage in logs.
 func (v VerificationToken) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -155,7 +151,6 @@ type PasswordResetToken struct {
 	ExpiresAt time.Time
 	CreatedAt time.Time
 }
-
 
 // LogValue implements slog.LogValuer to prevent token hash leakage in logs.
 func (p PasswordResetToken) LogValue() slog.Value {
@@ -201,7 +196,6 @@ type OAuthAccount struct {
 	UpdatedAt               time.Time
 }
 
-
 // LogValue implements slog.LogValuer to prevent federated identifier and token
 // leakage in logs.
 func (o OAuthAccount) LogValue() slog.Value {
@@ -241,7 +235,6 @@ type TOTPSecret struct {
 	UpdatedAt       time.Time
 }
 
-
 // LogValue implements slog.LogValuer to prevent TOTP secret and backup code leakage in logs.
 func (t TOTPSecret) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -264,7 +257,6 @@ type TOTPUsedCode struct {
 	UsedAt   time.Time
 }
 
-
 // LogValue implements slog.LogValuer to prevent code hash leakage in logs.
 func (c TOTPUsedCode) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -284,7 +276,6 @@ type TwoFactorToken struct {
 	ExpiresAt time.Time
 	Attempts  int
 }
-
 
 // LogValue implements slog.LogValuer to prevent challenge token hash leakage in logs.
 func (t TwoFactorToken) LogValue() slog.Value {

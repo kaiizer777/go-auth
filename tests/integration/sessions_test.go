@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth"
-	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 )
 

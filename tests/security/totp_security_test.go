@@ -22,10 +22,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
-	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/totp"
@@ -162,8 +162,8 @@ func createTotpSecUser(t *testing.T, dbConn *gorm.DB, email, rawPassword string,
 		PasswordHash:      hash,
 		CredentialVersion: 1,
 		EmailVerified:     verified,
-		CreatedAt:     time.Now(),
-		UpdatedAt:     time.Now(),
+		CreatedAt:         time.Now(),
+		UpdatedAt:         time.Now(),
 	}
 	if err := dbConn.Create(&user).Error; err != nil {
 		t.Fatalf("create user: %v", err)
