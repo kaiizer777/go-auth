@@ -1,1 +1,1 @@
-Add `secret_kid` column to `totp_secrets` (migration 000013 and `AutoMigrate`) to track encryption key IDs for TOTP secret rewrapping.
+Add `secret_kid` to `TOTPSecret` / `totp_secrets` for TOTP key-ID tracking and fix GORM `AutoMigrate` dialect-specific column types and unique index creation across MySQL, PostgreSQL, and SQLite.
