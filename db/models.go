@@ -84,7 +84,7 @@ type Session struct {
 	IDHash            string      `gorm:"column:id_hash;type:char(64);uniqueIndex;not null" json:"-"`
 	SessionType       SessionType `gorm:"type:varchar(10);not null;default:'cookie'"`
 	IPAddress         string      `gorm:"type:varchar(45);not null;default:''"`
-	UserAgent         string      `gorm:"type:text;not null;default:''"`
+	UserAgent         string      `gorm:"type:text;not null"`
 	CredentialVersion int         `gorm:"not null;default:0"`
 	LastActiveAt      time.Time   `gorm:"not null"`
 	AbsoluteExpiresAt time.Time   `gorm:"not null"`
@@ -177,11 +177,11 @@ type OAuthAccount struct {
 	ProviderUserID          string    `gorm:"type:varchar(255);not null"`
 	Email                   string    `gorm:"type:varchar(255);not null;index"`
 	Verified                bool      `gorm:"not null;default:false"`
-	AccessTokenCiphertext   string    `gorm:"type:text;not null;default:''" json:"-"`
-	RefreshTokenCiphertext  string    `gorm:"type:text;not null;default:''" json:"-"`
+	AccessTokenCiphertext   string    `gorm:"type:text;not null" json:"-"`
+	RefreshTokenCiphertext  string    `gorm:"type:text;not null" json:"-"`
 	RefreshTokenFingerprint string    `gorm:"type:varchar(64);not null;default:''" json:"-"`
 	TokenExpiresAt          *time.Time
-	TokenScope              string `gorm:"type:text;not null;default:''"`
+	TokenScope              string `gorm:"type:text;not null"`
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 }
@@ -221,7 +221,7 @@ type TOTPSecret struct {
 	ID              uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
 	UserID          uuid.UUID `gorm:"type:varchar(36);not null;uniqueIndex:uq_totp_secrets_user_id"`
 	EncryptedSecret []byte    `gorm:"not null" json:"-"`
-	BackupCodes     []byte    `gorm:"not null;default:'[]'" json:"-"`
+	BackupCodes     []byte    `gorm:"not null" json:"-"`
 	Enabled         bool      `gorm:"not null;default:false"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
