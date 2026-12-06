@@ -11,5 +11,6 @@
 - [ ] Tests pass (`go test -v -race ./...`)
 - [ ] Code formatted with gofmt (`gofmt -s -w .`)
 - [ ] Linter clean (`golangci-lint run`)
+- [ ] One `.changeset/` entry per user-visible change (`n` changes = `n` files)
 - [ ] Documentation updated (if applicable)
 - [ ] Architectural boundary preserved (no domain logic in root facade)

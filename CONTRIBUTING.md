@@ -73,6 +73,7 @@ Thank you for contributing to `go-auth`!
      ```markdown
      Add PKCE support to the OAuth 2.0 authorization code flow.
      ```
+   - **One file, one change.** Each `.md` file describes exactly one distinct change. A PR that introduces `n` user-visible changes must include `n` changeset files; never bundle several changes into a single entry.
    - Do not edit `CHANGELOG.md` by hand for unreleased work. At release time the entries are compiled into a dated section and deleted:
      ```bash
      go run scripts/release.go v0.4.0
@@ -81,7 +82,7 @@ Thank you for contributing to `go-auth`!
 6. **Submitting a Pull Request**:
    - Write clear, concise commit messages.
    - Open a PR against `main` explaining the changes and linking relevant issues.
-   - Include a `.changeset/` entry for every user-visible change.
+   - Include one `.changeset/` file per user-visible change: a PR with `n` user-visible changes needs `n` changeset files, as described above.
    - PRs must adhere to the architectural rule mentioned above.
 
 ## Code of Conduct
