@@ -121,3 +121,109 @@ func TestIPResolver_Resolve(t *testing.T) {
 		})
 	}
 }
+
+func TestNewIPResolverWithHeader(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		header  ProxyHeader
+		wantErr bool
+	}{
+		{name: "auto", header: ProxyHeaderAuto},
+		{name: "xff", header: ProxyHeaderXForwardedFor},
+		{name: "forwarded", header: ProxyHeaderForwarded},
+		{name: "invalid", header: ProxyHeader("X-Real-IP"), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := NewIPResolverWithHeader([]string{"127.0.0.1"}, tt.header)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("NewIPResolverWithHeader() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestIPResolver_Resolve_SingleHeader(t *testing.T) {
+	t.Parallel()
+
+	xffOnly, err := NewIPResolverWithHeader([]string{"127.0.0.1"}, ProxyHeaderXForwardedFor)
+	if err != nil {
+		t.Fatalf("NewIPResolverWithHeader(xff) error = %v", err)
+	}
+	fwdOnly, err := NewIPResolverWithHeader([]string{"127.0.0.1"}, ProxyHeaderForwarded)
+	if err != nil {
+		t.Fatalf("NewIPResolverWithHeader(forwarded) error = %v", err)
+	}
+	auto, err := NewIPResolverWithHeader([]string{"127.0.0.1"}, ProxyHeaderAuto)
+	if err != nil {
+		t.Fatalf("NewIPResolverWithHeader(auto) error = %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		resolver *IPResolver
+		headers  map[string]string
+		want     string
+	}{
+		{
+			name:     "xff only uses X-Forwarded-For",
+			resolver: xffOnly,
+			headers:  map[string]string{"X-Forwarded-For": "203.0.113.10", "Forwarded": "for=198.51.100.2"},
+			want:     "203.0.113.10",
+		},
+		{
+			name:     "xff only ignores Forwarded when X-Forwarded-For absent",
+			resolver: xffOnly,
+			headers:  map[string]string{"Forwarded": "for=198.51.100.2"},
+			want:     "127.0.0.1",
+		},
+		{
+			name:     "xff only ignores Forwarded when X-Forwarded-For malformed",
+			resolver: xffOnly,
+			headers:  map[string]string{"X-Forwarded-For": "not-an-ip", "Forwarded": "for=198.51.100.2"},
+			want:     "127.0.0.1",
+		},
+		{
+			name:     "forwarded only uses Forwarded",
+			resolver: fwdOnly,
+			headers:  map[string]string{"X-Forwarded-For": "203.0.113.10", "Forwarded": "for=198.51.100.2"},
+			want:     "198.51.100.2",
+		},
+		{
+			name:     "forwarded only ignores X-Forwarded-For when Forwarded absent",
+			resolver: fwdOnly,
+			headers:  map[string]string{"X-Forwarded-For": "203.0.113.10"},
+			want:     "127.0.0.1",
+		},
+		{
+			name:     "forwarded only ignores X-Forwarded-For when Forwarded malformed",
+			resolver: fwdOnly,
+			headers:  map[string]string{"X-Forwarded-For": "203.0.113.10", "Forwarded": "for=unknown"},
+			want:     "127.0.0.1",
+		},
+		{
+			name:     "auto falls back to Forwarded when X-Forwarded-For absent",
+			resolver: auto,
+			headers:  map[string]string{"Forwarded": "for=198.51.100.2"},
+			want:     "198.51.100.2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = "127.0.0.1:8080"
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			if got := tt.resolver.Resolve(req); got != tt.want {
+				t.Fatalf("Resolve() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
