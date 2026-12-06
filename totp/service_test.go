@@ -1234,8 +1234,8 @@ func (m *mockTotpStoreWrapper) GetSecretByUserID(ctx context.Context, userID uui
 	return m.inner.GetSecretByUserID(ctx, userID)
 }
 
-func (m *mockTotpStoreWrapper) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	return m.inner.GetSecretByUserIDForUpdate(ctx, userID)
+func (m *mockTotpStoreWrapper) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	return m.inner.GetSecretByUserIDExclusive(ctx, userID)
 }
 
 func (m *mockTotpStoreWrapper) EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error {

@@ -128,10 +128,6 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	return &u, nil
 }
 
-func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return s.GetByIDExclusive(ctx, id)
-}
-
 func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	var u db.User
 	if err := lockForUpdate(s.db.WithContext(ctx)).Where("id = ?", id).First(&u).Error; err != nil {
@@ -580,10 +576,6 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 		return nil, normalizeNotFound(err)
 	}
 	return &sec, nil
-}
-
-func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	return s.GetSecretByUserIDExclusive(ctx, userID)
 }
 
 func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {

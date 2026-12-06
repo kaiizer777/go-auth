@@ -1245,7 +1245,7 @@ func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID 
 	linked := false
 	tookOver := false
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		locked, lerr := txStore.Users().GetByIDForUpdate(ctx, ownerID)
+		locked, lerr := txStore.Users().GetByIDExclusive(ctx, ownerID)
 		if lerr != nil {
 			if errors.Is(lerr, autherr.ErrNotFound) || errors.Is(lerr, autherr.ErrUserNotFound) {
 				return autherr.ErrOAuthAccountNotLinked
@@ -1583,7 +1583,7 @@ func isClaimedAccount(u db.User) bool {
 // and this transaction (link lock held, waiting on the owner) deadlock.
 func (s *service) invalidateLink(ctx context.Context, link db.OAuthAccount) {
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		if _, lerr := txStore.Users().GetByIDForUpdate(ctx, link.UserID); lerr != nil {
+		if _, lerr := txStore.Users().GetByIDExclusive(ctx, link.UserID); lerr != nil {
 			if !errors.Is(lerr, autherr.ErrNotFound) && !errors.Is(lerr, autherr.ErrUserNotFound) {
 				return lerr
 			}

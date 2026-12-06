@@ -25,7 +25,7 @@ func ReleaseLinkClaim(ctx context.Context, store Store, link OAuthAccount) error
 	if key == "" {
 		return nil
 	}
-	owner, err := store.Users().GetByIDForUpdate(ctx, link.UserID)
+	owner, err := store.Users().GetByIDExclusive(ctx, link.UserID)
 	switch {
 	case err == nil && owner != nil:
 		if NormalizeEmail(owner.Email) == key {

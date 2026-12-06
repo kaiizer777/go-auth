@@ -165,10 +165,10 @@ func TestUserStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected ErrRecordNotFound for missing user, got %v", err)
 	}
 
-	// 4. GetByIDForUpdate
-	gotUp, err := users.GetByIDForUpdate(ctx, u1.ID)
+	// 4. GetByIDExclusive
+	gotUp, err := users.GetByIDExclusive(ctx, u1.ID)
 	if err != nil || gotUp.ID != u1.ID {
-		t.Fatalf("GetByIDForUpdate failed: %v", err)
+		t.Fatalf("GetByIDExclusive failed: %v", err)
 	}
 
 	// 5. GetByEmail (case-insensitive)
@@ -1466,10 +1466,10 @@ func TestTotpStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected IsTOTPEnabled true, got %v, err=%v", enabledAfter, err)
 	}
 
-	// 6. GetSecretByUserIDForUpdate
-	secUp, err := totp.GetSecretByUserIDForUpdate(ctx, userID)
+	// 6. GetSecretByUserIDExclusive
+	secUp, err := totp.GetSecretByUserIDExclusive(ctx, userID)
 	if err != nil || secUp.ID != secret.ID {
-		t.Fatalf("GetSecretByUserIDForUpdate failed: %v", err)
+		t.Fatalf("GetSecretByUserIDExclusive failed: %v", err)
 	}
 
 	// 7. UpdateBackupCodesCAS
@@ -1988,9 +1988,9 @@ func (s *lockingUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User,
 	return s.inner.GetByID(ctx, id)
 }
 
-func (s *lockingUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.locked = true
-	return s.inner.GetByIDForUpdate(ctx, id)
+	return s.inner.GetByIDExclusive(ctx, id)
 }
 
 func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {

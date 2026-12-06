@@ -13,9 +13,6 @@ type UserStore interface {
 	Create(ctx context.Context, user *User) error
 	// GetByID returns the user with the given ID.
 	GetByID(ctx context.Context, id uuid.UUID) (*User, error)
-	// GetByIDForUpdate returns the user locked for update within a transaction.
-	// Deprecated: use GetByIDExclusive; removed once all callers migrate.
-	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*User, error)
 	// GetByIDExclusive returns the user with per-user serialization for read-modify-write workflows.
 	// Implementations must not mutate user fields (including UpdatedAt) on read.
 	GetByIDExclusive(ctx context.Context, id uuid.UUID) (*User, error)
@@ -189,9 +186,6 @@ type TOTPSecretStore interface {
 	CreateSecret(ctx context.Context, secret *TOTPSecret) error
 	// GetSecretByUserID returns the user's TOTP secret record.
 	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
-	// GetSecretByUserIDForUpdate returns the user's enabled TOTP secret for update workflows.
-	// Deprecated: use GetSecretByUserIDExclusive; removed once all callers migrate.
-	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// GetSecretByUserIDExclusive returns the user's enabled TOTP secret with per-user serialization
 	// for read-modify-write workflows. Implementations must not mutate fields on read.
 	GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)

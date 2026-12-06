@@ -422,8 +422,8 @@ func (u *faultEmailUserStore) Create(ctx context.Context, user *db.User) error {
 func (u *faultEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return u.UserStore.GetByID(ctx, id)
 }
-func (u *faultEmailUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return u.UserStore.GetByIDForUpdate(ctx, id)
+func (u *faultEmailUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.UserStore.GetByIDExclusive(ctx, id)
 }
 func (u *faultEmailUserStore) GetByEmail(context.Context, string) (*db.User, error) {
 	return nil, u.err

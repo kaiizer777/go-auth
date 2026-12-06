@@ -324,10 +324,6 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	return doc.toDomain(), nil
 }
 
-func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return s.GetByIDExclusive(ctx, id)
-}
-
 func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.GetByID(ctx, id)
 }
@@ -1029,10 +1025,6 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 		return nil, err
 	}
 	return doc.toDomain(), nil
-}
-
-func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	return s.GetSecretByUserIDExclusive(ctx, userID)
 }
 
 func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {

@@ -328,10 +328,6 @@ func (u *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	return cloneUser(user), nil
 }
 
-func (u *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return u.GetByIDExclusive(ctx, id)
-}
-
 func (u *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return u.GetByID(ctx, id)
 }
@@ -1108,10 +1104,6 @@ func (t *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 		}
 	}
 	return nil, autherr.ErrNotFound
-}
-
-func (t *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
-	return t.GetSecretByUserIDExclusive(ctx, userID)
 }
 
 func (t *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
