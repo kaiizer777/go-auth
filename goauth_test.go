@@ -829,6 +829,7 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 
 	cfg := config.DefaultConfig()
 	cfg.BaseURL = "https://example.com"
+	cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	store := memstore.New()
 
 	login := &stubRateLimiter{allowResp: true}
@@ -861,6 +862,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	}
 	if a.oauthIPLimiter != oauthIP {
 		t.Fatal("oauth IP limiter was not injected")
+	}
+	if a.totpLimiter != totpLim {
+		t.Fatal("TOTP limiter was not injected")
 	}
 	if len(a.ownedLimiters) != 0 {
 		t.Fatalf("ownedLimiters = %d, want 0 when all limiters are injected", len(a.ownedLimiters))
