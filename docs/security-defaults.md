@@ -17,7 +17,8 @@ address. Plain registration is not gated that way: an unverified provider
 address may create an account, and the user and link rows carry the provider's
 verified flag as-is. An already-linked identity signs in without a fresh email
 check, except that a link stored unverified with an address is invalidated once
-its owner proves the address locally through verification or password reset.
+the address is proved locally through verification or password reset, or claimed
+by a verified provider identity.
 
 Setting it to `false` is the supported opt-out. The value is honored as given:
 validation never rejects it and never converts it back to `true`. Because `false`
