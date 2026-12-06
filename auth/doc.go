@@ -9,7 +9,6 @@
 // stay authoritative. Email verification and password reset are the only
 // unauthenticated paths that prove the address locally, from the mailbox; a
 // provider-attested identity can still take over an unclaimed placeholder (see
-// package oauth). No users predate this contract, so there is no recovery
-// experience to preserve, and refusing every unauthenticated write to an
-// existing account keeps the smallest attack surface.
+// package oauth). Refusing unauthenticated signup writes to an existing account
+// keeps the smallest attack surface.
 package auth

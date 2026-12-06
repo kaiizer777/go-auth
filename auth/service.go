@@ -94,9 +94,9 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 
 	existing, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err == nil && existing != nil {
-		// One discard derivation keeps the response constant-cost on every path.
-		// Nothing else runs: signup never proves or modifies an existing account,
-		// so there is no write, re-read, lock, or mail to perform.
+		// The discard derivation matches only the Argon2id work of account
+		// creation. The branch performs no token, transaction, claim, or mail
+		// work, so total cost is not equalized.
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
 		return nil, "", nil
 	}

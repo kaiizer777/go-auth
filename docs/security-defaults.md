@@ -10,8 +10,10 @@ records what the shipped default protects and exactly what an opt-out gives up.
 
 `RequireEmailVerification` defaults to `true`. While it is true, password login
 returns `403 EMAIL_NOT_VERIFIED` (`autherr.ErrEmailNotVerified`) until the
-account's address is verified. The field gates password login only; OAuth sign-in
-is governed by the provider's email attestation, not by this flag.
+account's address is verified. The field gates password login only. It does not
+gate OAuth sign-in: provider attestation is required when an identity creates an
+account or merges into one, and an already-linked identity signs in without a
+new email check.
 
 Setting it to `false` is the supported opt-out. The value is honored as given:
 validation never rejects it and never converts it back to `true`. Because `false`
@@ -96,10 +98,10 @@ double-submit scheme needs the page to echo it.
   users; password login stays blocked until the address is verified. Activation
   and password reset both complete their exchange in JavaScript
   (`docs/email-links.md`), and the library ships no server-rendered fallback. If
-  you serve clients without JavaScript, build your own POST UI for
-  `POST /auth/verify` and `POST /auth/password/reset`, or keep
-  `RequireEmailVerification` false; otherwise those clients can neither activate
-  an account nor reset its password.
+  you serve clients without JavaScript, the only remedy for both flows is your
+  own POST UI for `POST /auth/verify` and `POST /auth/password/reset`;
+  `RequireEmailVerification=false` removes only the activation requirement and
+  leaves password reset without a completion path.
 - Set a Microsoft tenant explicitly: a GUID or domain for single-tenant apps, or
   `common` / `organizations` together with a populated `TrustedTenants`.
 - Keep `SessionCookieSecure` true everywhere except plain-HTTP localhost.

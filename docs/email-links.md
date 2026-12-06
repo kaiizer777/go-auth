@@ -58,7 +58,7 @@ POST keeps its existing rate limiting.
 
 | Channel | Status | Mitigation |
 | --- | --- | --- |
-| Browser history | Until the script replaces the fragment | `history.replaceState` scrubs to the pathname before any network call; token TTL is 15–60 minutes (default 30) |
+| Browser history | Until the script replaces the fragment | `history.replaceState` scrubs to the pathname before the exchange request; token TTL is 15–60 minutes (default 30) |
 | Email message / mailbox provider | Present | Out of the library's control; short TTL and single use limit replay |
 | Consumer-injected same-origin script | Until the fragment is replaced | Default CSP `default-src 'self'` blocks third-party scripts; any same-origin script the consumer injects runs with page privileges |
 | Access logs, proxy/CDN logs, `Referer` | Eliminated | Fragments are client-only; `Referrer-Policy` remains `strict-origin-when-cross-origin` |
