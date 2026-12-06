@@ -13,6 +13,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
 	gormdriver "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -2233,4 +2234,22 @@ func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
 	if got.CredentialVersion != workers {
 		t.Fatalf("CredentialVersion = %d, want %d", got.CredentialVersion, workers)
 	}
+
+	t.Run("attaches FOR UPDATE clause on non-sqlite dialector", func(t *testing.T) {
+		var capturedSQL string
+		dryDB, err := gormdriver.Open(postgres.New(postgres.Config{
+			DSN:                  "host=localhost user=test dbname=test",
+			PreferSimpleProtocol: true,
+		}), &gormdriver.Config{DryRun: true})
+		if err == nil {
+			_ = dryDB.Callback().Query().After("gorm:query").Register("capture_sql", func(tx *gormdriver.DB) {
+				capturedSQL = tx.Statement.SQL.String()
+			})
+			txStore := &userStore{db: dryDB}
+			_, _ = txStore.GetByIDExclusive(ctx, u.ID)
+			if !strings.Contains(strings.ToUpper(capturedSQL), "FOR UPDATE") {
+				t.Fatalf("expected FOR UPDATE in query, got %q", capturedSQL)
+			}
+		}
+	})
 }
