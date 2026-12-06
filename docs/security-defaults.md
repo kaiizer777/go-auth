@@ -93,7 +93,13 @@ double-submit scheme needs the page to echo it.
 
 - Build configuration from `config.DefaultConfig()`.
 - Keep `RequireEmailVerification` true, and deliver the verification link to
-  users; password login stays blocked until the address is verified.
+  users; password login stays blocked until the address is verified. Activation
+  and password reset both complete their exchange in JavaScript
+  (`docs/email-links.md`), and the library ships no server-rendered fallback. If
+  you serve clients without JavaScript, build your own POST UI for
+  `POST /auth/verify` and `POST /auth/password/reset`, or keep
+  `RequireEmailVerification` false; otherwise those clients can neither activate
+  an account nor reset its password.
 - Set a Microsoft tenant explicitly: a GUID or domain for single-tenant apps, or
   `common` / `organizations` together with a populated `TrustedTenants`.
 - Keep `SessionCookieSecure` true everywhere except plain-HTTP localhost.
