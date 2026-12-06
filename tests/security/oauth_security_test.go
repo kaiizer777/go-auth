@@ -189,7 +189,7 @@ func secCounts(t *testing.T, database *gorm.DB) (users, links, sessions int64) {
 	if err := database.Model(&db.User{}).Count(&users).Error; err != nil {
 		t.Fatalf("count users: %v", err)
 	}
-	if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&links).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if err := database.Model(&db.Session{}).Count(&sessions).Error; err != nil {
@@ -318,7 +318,7 @@ func TestOAuthSecurity_OAuthOnlyLoginDummyHashCost(t *testing.T) {
 				jar = c
 			}
 		}
-		body, _ := json.Marshal(db.LoginRequest{Email: email, Password: password})
+		body, _ := json.Marshal(auth.LoginRequest{Email: email, Password: password})
 		r := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(jar)
@@ -376,7 +376,7 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 		originalPass  = "OriginalPass123!"
 		attemptedPass = "AttemptedPass123!"
 	)
-	seeded, err := authSvc.Signup(ctx, db.SignupRequest{Email: existingAddr, Password: originalPass})
+	seeded, err := authSvc.Signup(ctx, auth.SignupRequest{Email: existingAddr, Password: originalPass})
 	if err != nil || seeded == nil {
 		t.Fatalf("seed signup: user=%v err=%v", seeded, err)
 	}
@@ -403,7 +403,7 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 				jar = c
 			}
 		}
-		body, _ := json.Marshal(db.SignupRequest{Email: email, Password: password})
+		body, _ := json.Marshal(auth.SignupRequest{Email: email, Password: password})
 		var (
 			code                  int
 			respBody, contentType string
@@ -474,7 +474,7 @@ func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email,
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	user, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
+	user, err := authSvc.Signup(context.Background(), auth.SignupRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("signup: %v", err)
 	}
@@ -806,7 +806,7 @@ func TestOAuthSecurity_ZeroSecretLeakInLogs(t *testing.T) {
 	if !secLogLeaks(base64Probe.String(), string(keyBytes)) {
 		t.Fatal("leak detector misses a base64-encoded key")
 	}
-	var stored db.OAuthAccount
+	var stored gormstore.OAuthAccount
 	if err := database.Where("provider_id = ?", "apple").First(&stored).Error; err != nil {
 		t.Fatalf("load linked apple account: %v", err)
 	}

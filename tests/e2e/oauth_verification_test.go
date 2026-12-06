@@ -134,7 +134,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	if _, err := authSvc.Signup(context.Background(), db.SignupRequest{
+	if _, err := authSvc.Signup(context.Background(), auth.SignupRequest{
 		Email:    "pending-pg@example.com",
 		Password: "CorrectHorseBattery9!",
 	}); err != nil {
@@ -160,13 +160,13 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 
 	// The reset token is delivered to the mailbox, so consuming it proves the
 	// address: the account is claimed and email verified.
-	if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: "pending-pg@example.com"}); err != nil {
+	if err := authSvc.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: "pending-pg@example.com"}); err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
 	dispatcher.mu.Lock()
 	resetToken := dispatcher.resetToken
 	dispatcher.mu.Unlock()
-	if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+	if _, err := authSvc.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token: resetToken, NewPassword: "OwnerPassword#2026!",
 	}); err != nil {
 		t.Fatalf("ResetPassword: %v", err)

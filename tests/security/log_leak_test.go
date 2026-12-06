@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 )
 
@@ -123,24 +124,24 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 
 	// Signup user A over HTTP: signup_attempt + signup_success.
-	rec := postAuditJSON(t, app.Handler, cfg, "/auth/signup", db.SignupRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
+	rec := postAuditJSON(t, app.Handler, cfg, "/auth/signup", auth.SignupRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("signup A: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Colliding signup: anti-enumeration 200, no write, attempt only (the
 	// nil-user guard suppresses signup_success).
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/signup", db.SignupRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/signup", auth.SignupRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("colliding signup: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Login failure then success.
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", db.LoginRequest{Email: emailA, Password: "WrongPass000!"}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", auth.LoginRequest{Email: emailA, Password: "WrongPass000!"}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad login: expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", db.LoginRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", auth.LoginRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("good login: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -155,34 +156,34 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	}
 
 	// Verify user B: service signup dispatches the raw token, HTTP verify consumes it.
-	_, err := app.Auth.Signup(context.Background(), db.SignupRequest{Email: emailB, Password: passB})
+	_, err := app.Auth.Signup(context.Background(), auth.SignupRequest{Email: emailB, Password: passB})
 	if err != nil {
 		t.Fatalf("service signup B failed: %v", err)
 	}
 	verifyToken := <-tokenCh
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/verify", db.VerifyEmailRequest{Token: verifyToken}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/verify", auth.VerifyEmailRequest{Token: verifyToken}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	// Invalid token still logs the attempt.
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/verify", db.VerifyEmailRequest{Token: strings.Repeat("0", 64)}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/verify", auth.VerifyEmailRequest{Token: strings.Repeat("0", 64)}, csrfCookie, csrfToken, nil)
 	if rec.Code == http.StatusOK {
 		t.Fatal("invalid verify token unexpectedly accepted")
 	}
 
 	// Password reset request over HTTP, token via service, confirm over HTTP.
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/password/reset-request", db.PasswordResetRequest{Email: emailA}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/password/reset-request", auth.PasswordResetRequest{Email: emailA}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reset-request: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: emailA}); err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: emailA}); err != nil {
 		t.Fatalf("service reset request failed: %v", err)
 	}
 	// Drain the token from the HTTP reset-request above, then read the one from the service call.
 	<-resetTokenCh
 	resetToken := <-resetTokenCh
 	newPass := "AuditLeakNewPass789!"
-	rec = postAuditJSON(t, app.Handler, cfg, "/auth/password/reset", db.PasswordResetConfirmRequest{Token: resetToken, NewPassword: newPass}, csrfCookie, csrfToken, nil)
+	rec = postAuditJSON(t, app.Handler, cfg, "/auth/password/reset", auth.PasswordResetConfirmRequest{Token: resetToken, NewPassword: newPass}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reset confirm: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -199,7 +200,7 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	// Rate limit: hammer bad logins until the IP limiter trips.
 	got429 := false
 	for i := 0; i < 10 && !got429; i++ {
-		rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", db.LoginRequest{Email: emailA, Password: "WrongPass000!"}, csrfCookie, csrfToken, nil)
+		rec = postAuditJSON(t, app.Handler, cfg, "/auth/login", auth.LoginRequest{Email: emailA, Password: "WrongPass000!"}, csrfCookie, csrfToken, nil)
 		got429 = rec.Code == http.StatusTooManyRequests
 	}
 	if !got429 {

@@ -118,6 +118,7 @@ func (s *userStore) Create(ctx context.Context, user *db.User) error {
 	if err != nil {
 		return NormalizeMySQLError(err)
 	}
+	user.CredentialVersion = model.CredentialVersion
 	user.CreatedAt = model.CreatedAt
 	user.UpdatedAt = model.UpdatedAt
 	return nil

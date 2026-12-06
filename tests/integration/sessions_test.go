@@ -12,6 +12,7 @@ import (
 
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
@@ -36,7 +37,7 @@ func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create a user
-	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "session-owner@example.com",
 		Password: "InitialPassword123!",
 	})

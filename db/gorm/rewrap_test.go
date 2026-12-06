@@ -81,7 +81,7 @@ func TestCreateInBatches_GeneratesMissingUUIDs(t *testing.T) {
 	database, _ := setupTestDB(t)
 
 	presetID := uuid.New()
-	ptrUsers := []*db.User{
+	ptrUsers := []*User{
 		{Email: "batch1@example.com", PasswordHash: "h"},
 		{ID: presetID, Email: "batch2@example.com", PasswordHash: "h"},
 	}
@@ -95,7 +95,7 @@ func TestCreateInBatches_GeneratesMissingUUIDs(t *testing.T) {
 		t.Fatalf("preset UUID overwritten: got %s, want %s", ptrUsers[1].ID, presetID)
 	}
 
-	valUsers := []db.User{
+	valUsers := []User{
 		{Email: "batch3@example.com", PasswordHash: "h"},
 		{Email: "batch4@example.com", PasswordHash: "h"},
 	}
@@ -212,10 +212,10 @@ func TestIndexedByteColumns_DialectTypes(t *testing.T) {
 		model     any
 		fieldName string
 	}{
-		{"VerificationToken.TokenHash", &db.VerificationToken{}, "TokenHash"},
-		{"PasswordResetToken.TokenHash", &db.PasswordResetToken{}, "TokenHash"},
-		{"TOTPUsedCode.CodeHash", &db.TOTPUsedCode{}, "CodeHash"},
-		{"TwoFactorToken.TokenHash", &db.TwoFactorToken{}, "TokenHash"},
+		{"VerificationToken.TokenHash", &VerificationToken{}, "TokenHash"},
+		{"PasswordResetToken.TokenHash", &PasswordResetToken{}, "TokenHash"},
+		{"TOTPUsedCode.CodeHash", &TOTPUsedCode{}, "CodeHash"},
+		{"TwoFactorToken.TokenHash", &TwoFactorToken{}, "TokenHash"},
 	}
 
 	mysqlDialector := mysql.Dialector{}

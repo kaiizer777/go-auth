@@ -160,7 +160,7 @@ func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {
 
 	// Verify total links in database is 7
 	var totalLinks int64
-	if err := database.Model(&db.OAuthAccount{}).Count(&totalLinks).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&totalLinks).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if totalLinks != 7 {
@@ -172,7 +172,7 @@ func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {
 		t.Fatalf("delete user failed: %v", err)
 	}
 
-	if err := database.Model(&db.OAuthAccount{}).Count(&totalLinks).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&totalLinks).Error; err != nil {
 		t.Fatalf("count links after delete: %v", err)
 	}
 	if totalLinks != 0 {
@@ -329,7 +329,7 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 
 	// Verify that user now has 3 linked identities (google, discord, x)
 	var linksCount int64
-	if err := database.Model(&db.OAuthAccount{}).Where("user_id = ?", sessG.UserID.String()).Count(&linksCount).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", sessG.UserID.String()).Count(&linksCount).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if linksCount != 3 {

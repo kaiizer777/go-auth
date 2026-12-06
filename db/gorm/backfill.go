@@ -105,7 +105,7 @@ type claimRow struct {
 }
 
 func loadUserClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, error) {
-	var users []db.User
+	var users []User
 	if err := tx.Select("id", "email", "email_verified").
 		Where("id > ?", cursor).Order("id ASC").Limit(limit).Find(&users).Error; err != nil {
 		return nil, err
@@ -125,7 +125,7 @@ func loadUserClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, er
 }
 
 func loadLinkClaimRows(tx *gorm.DB, cursor uuid.UUID, limit int) ([]claimRow, error) {
-	var links []db.OAuthAccount
+	var links []OAuthAccount
 	if err := tx.Select("id", "user_id", "email", "verified").
 		Where("id > ?", cursor).Order("id ASC").Limit(limit).Find(&links).Error; err != nil {
 		return nil, err
@@ -221,12 +221,12 @@ func applyClaimPage(ctx context.Context, tx *gorm.DB, page []claimRow) (ClaimBac
 
 	// One read for the page, so every conflict is reported and nothing is written
 	// when one exists.
-	var existing []db.ClaimedEmail
+	var existing []ClaimedEmail
 	if err := tx.Select("email", "owner_user_id", "verified").
 		Where("email IN ?", keys).Find(&existing).Error; err != nil {
 		return ClaimBackfillResult{}, err
 	}
-	existingByKey := make(map[string]db.ClaimedEmail, len(existing))
+	existingByKey := make(map[string]ClaimedEmail, len(existing))
 	for _, claim := range existing {
 		key := string(claim.Email)
 		existingByKey[key] = claim

@@ -25,6 +25,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/totp"
@@ -156,10 +157,11 @@ func createTotpSecUser(t *testing.T, dbConn *gorm.DB, email, rawPassword string,
 		t.Fatalf("hash password: %v", err)
 	}
 	user := db.User{
-		ID:            uuid.New(),
-		Email:         email,
-		PasswordHash:  hash,
-		EmailVerified: verified,
+		ID:                uuid.New(),
+		Email:             email,
+		PasswordHash:      hash,
+		CredentialVersion: 1,
+		EmailVerified:     verified,
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
@@ -239,7 +241,7 @@ func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID uuid.UUID) (str
 func interceptLogin(t *testing.T, app *goauth.Auth, email, password string) string {
 	t.Helper()
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", db.LoginRequest{
+	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: password,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -794,7 +796,7 @@ func TestUnenrolledUserVerify(t *testing.T) {
 
 	// User logs in without TOTP -> no interception, normal login
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", db.LoginRequest{
+	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -825,7 +827,7 @@ func TestLoginWith2FAEnabledNeverIssuesSession(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", db.LoginRequest{
+	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, []*http.Cookie{csrfCookie}, map[string]string{

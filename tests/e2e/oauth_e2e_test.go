@@ -1503,7 +1503,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		if _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
+		if _, err := authSvc.Signup(context.Background(), auth.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
 			t.Fatalf("password signup: %v", err)
 		}
 
@@ -1522,10 +1522,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// The reset token is delivered to the mailbox, so consuming it proves the
 		// address: the account is claimed and the unverified link is deleted.
-		if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr}); err != nil {
+		if err := authSvc.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: addr}); err != nil {
 			t.Fatalf("RequestPasswordReset: %v", err)
 		}
-		if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+		if _, err := authSvc.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 			Token: resetToken, NewPassword: "OwnerPassword#2026!",
 		}); err != nil {
 			t.Fatalf("ResetPassword: %v", err)

@@ -10,7 +10,7 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/auth"
 )
 
 // fetchCSRFPair returns a valid CSRF cookie+token via GET /auth/csrf.
@@ -74,7 +74,7 @@ func TestCSRFAuth_SignupEnforcedThenSucceeds(t *testing.T) {
 	app, _, _ := setupIntegrationApp(t)
 
 	bare := postJSON(app.Handler, "/auth/signup",
-		db.SignupRequest{Email: "csrf1@example.com", Password: "SecurePassword123!"}, nil, "", nil)
+		auth.SignupRequest{Email: "csrf1@example.com", Password: "SecurePassword123!"}, nil, "", nil)
 	if bare.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 without CSRF, got %d", bare.Code)
 	}
@@ -84,7 +84,7 @@ func TestCSRFAuth_SignupEnforcedThenSucceeds(t *testing.T) {
 
 	cookie, token := fetchCSRFPair(t, app.Handler)
 	ok := postJSON(app.Handler, "/auth/signup",
-		db.SignupRequest{Email: "csrf1@example.com", Password: "SecurePassword123!"}, cookie, token, nil)
+		auth.SignupRequest{Email: "csrf1@example.com", Password: "SecurePassword123!"}, cookie, token, nil)
 	if ok.Code != http.StatusOK {
 		t.Fatalf("expected 200 with CSRF pair, got %d: %s", ok.Code, ok.Body.String())
 	}
@@ -112,7 +112,7 @@ func TestCSRFAuth_AllRoutesAndAliasesEnforce(t *testing.T) {
 	for _, route := range []string{"/auth/password/reset-request", "/api/auth/request-password-reset"} {
 		t.Run(route+" mismatch", func(t *testing.T) {
 			rec := postJSON(app.Handler, route,
-				db.PasswordResetRequest{Email: "nobody@example.com"}, cookie, "z", nil)
+				auth.PasswordResetRequest{Email: "nobody@example.com"}, cookie, "z", nil)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d", rec.Code)
 			}
@@ -128,7 +128,7 @@ func TestCSRFAuth_LoginBearerExemptAndAmbiguous(t *testing.T) {
 	email := "csrfbearer@example.com"
 	signupUser(t, app, email, "SecurePassword123!")
 
-	login := db.LoginRequest{Email: email, Password: "SecurePassword123!"}
+	login := auth.LoginRequest{Email: email, Password: "SecurePassword123!"}
 
 	exempt := postJSON(app.Handler, "/auth/login", login, nil, "",
 		map[string]string{"X-Auth-Type": "bearer"})
@@ -199,7 +199,7 @@ func TestCSRFAuth_VerifyAndResetFlows(t *testing.T) {
 	emailAddr := "csrfverify@example.com"
 	pass := "SecurePassword123!"
 
-	_, err := app.Auth.Signup(context.Background(), db.SignupRequest{Email: emailAddr, Password: pass})
+	_, err := app.Auth.Signup(context.Background(), auth.SignupRequest{Email: emailAddr, Password: pass})
 	if err != nil {
 		t.Fatalf("direct signup failed: %v", err)
 	}
@@ -207,25 +207,25 @@ func TestCSRFAuth_VerifyAndResetFlows(t *testing.T) {
 
 	cookie, token := fetchCSRFPair(t, app.Handler)
 	verify := postJSON(app.Handler, "/auth/verify",
-		db.VerifyEmailRequest{Token: verifyToken}, cookie, token, nil)
+		auth.VerifyEmailRequest{Token: verifyToken}, cookie, token, nil)
 	if verify.Code != http.StatusOK {
 		t.Fatalf("expected 200 verify, got %d: %s", verify.Code, verify.Body.String())
 	}
 
 	resetReq := postJSON(app.Handler, "/auth/password/reset-request",
-		db.PasswordResetRequest{Email: emailAddr}, cookie, token, nil)
+		auth.PasswordResetRequest{Email: emailAddr}, cookie, token, nil)
 	if resetReq.Code != http.StatusOK {
 		t.Fatalf("expected 200 reset-request, got %d: %s", resetReq.Code, resetReq.Body.String())
 	}
 	<-resetTokenCh
 
-	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: emailAddr}); err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: emailAddr}); err != nil {
 		t.Fatalf("direct reset-request failed: %v", err)
 	}
 	resetToken := <-resetTokenCh
 	cookie2, token2 := fetchCSRFPair(t, app.Handler)
 	confirm := postJSON(app.Handler, "/auth/password/reset",
-		db.PasswordResetConfirmRequest{Token: resetToken, NewPassword: "NewSecurePassword456!"}, cookie2, token2, nil)
+		auth.PasswordResetConfirmRequest{Token: resetToken, NewPassword: "NewSecurePassword456!"}, cookie2, token2, nil)
 	if confirm.Code != http.StatusOK {
 		t.Fatalf("expected 200 reset confirm, got %d: %s", confirm.Code, confirm.Body.String())
 	}
@@ -233,7 +233,7 @@ func TestCSRFAuth_VerifyAndResetFlows(t *testing.T) {
 	// New password works over the CSRF-protected login.
 	cookie3, token3 := fetchCSRFPair(t, app.Handler)
 	login := postJSON(app.Handler, "/auth/login",
-		db.LoginRequest{Email: emailAddr, Password: "NewSecurePassword456!"}, cookie3, token3, nil)
+		auth.LoginRequest{Email: emailAddr, Password: "NewSecurePassword456!"}, cookie3, token3, nil)
 	if login.Code != http.StatusOK {
 		t.Fatalf("expected 200 login with new password, got %d: %s", login.Code, login.Body.String())
 	}
@@ -246,7 +246,7 @@ func TestCSRFAuth_LogoutClearsCSRFCookie(t *testing.T) {
 
 	cookie, token := fetchCSRFPair(t, app.Handler)
 	login := postJSON(app.Handler, "/auth/login",
-		db.LoginRequest{Email: email, Password: "SecurePassword123!"}, cookie, token, nil)
+		auth.LoginRequest{Email: email, Password: "SecurePassword123!"}, cookie, token, nil)
 	if login.Code != http.StatusOK {
 		t.Fatalf("expected 200 login, got %d: %s", login.Code, login.Body.String())
 	}

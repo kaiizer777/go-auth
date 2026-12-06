@@ -13,6 +13,7 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
@@ -47,7 +48,7 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Register user
-	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "verify-test@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
@@ -73,7 +74,7 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	}
 
 	// 3. Verify email with raw token
-	_, err = authInst.Auth.VerifyEmail(ctx, db.VerifyEmailRequest{
+	_, err = authInst.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{
 		Token: rawToken,
 	})
 	if err != nil {
@@ -100,7 +101,7 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	}
 
 	// 5. Replay attempt: verifying the same token again must fail with CodeInvalidToken
-	_, err = authInst.Auth.VerifyEmail(ctx, db.VerifyEmailRequest{
+	_, err = authInst.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{
 		Token: rawToken,
 	})
 	if err == nil {
@@ -140,7 +141,7 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "expired-verify@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
@@ -165,7 +166,7 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 	}
 
 	// Verification attempt on expired token
-	_, err = authInst.Auth.VerifyEmail(ctx, db.VerifyEmailRequest{
+	_, err = authInst.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{
 		Token: rawToken,
 	})
 	if err == nil {
@@ -214,7 +215,7 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "race-verify@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
@@ -234,7 +235,7 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := authInst.Auth.VerifyEmail(context.Background(), db.VerifyEmailRequest{
+			_, err := authInst.Auth.VerifyEmail(context.Background(), auth.VerifyEmailRequest{
 				Token: capturedToken,
 			})
 			if err == nil {

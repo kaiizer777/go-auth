@@ -20,6 +20,7 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
@@ -174,7 +175,7 @@ func doRequest(h http.Handler, method, path string, payload any, cookies []*http
 func loginForSession(t *testing.T, app *goauth.Auth, cfg config.Config, email, password string) (*http.Cookie, *http.Cookie, string) {
 	t.Helper()
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	resp := postJSON(app.Handler, "/auth/login", db.LoginRequest{
+	resp := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: password,
 	}, csrfCookie, csrfToken, nil)
@@ -332,7 +333,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 
 	// 1. Password login intercepted: returns 200 with challenge token, NO session cookie
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	loginRec := postJSON(app.Handler, "/auth/login", db.LoginRequest{
+	loginRec := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -429,7 +430,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 8. Test Bearer flow on Verify
-	loginRec2 := postJSON(app.Handler, "/auth/login", db.LoginRequest{
+	loginRec2 := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -525,7 +526,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 	}
 
 	// 6. Normal password login now succeeds without 2FA interception
-	normalLogin := postJSON(app.Handler, "/auth/login", db.LoginRequest{
+	normalLogin := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -555,7 +556,7 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 
 	// Intercept login to obtain challenge token
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	loginRec := postJSON(app.Handler, "/auth/login", db.LoginRequest{
+	loginRec := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)

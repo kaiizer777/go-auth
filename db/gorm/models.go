@@ -12,7 +12,7 @@ type User struct {
 	ID                uuid.UUID `gorm:"type:uuid;primaryKey"`
 	Email             string    `gorm:"type:varchar(255);not null"`
 	PasswordHash      string    `gorm:"type:varchar(255);not null"`
-	CredentialVersion int       `gorm:"not null;default:1"`
+	CredentialVersion int       `gorm:"not null;default:0"`
 	EmailVerified     bool      `gorm:"not null;default:false"`
 	CreatedAt         time.Time `gorm:"not null"`
 	UpdatedAt         time.Time `gorm:"not null"`
@@ -95,7 +95,7 @@ type Session struct {
 	SessionType       db.SessionType `gorm:"column:session_type;type:varchar(16);not null;default:cookie"`
 	IPAddress         string         `gorm:"column:ip_address;type:varchar(45);not null;default:''"`
 	UserAgent         string         `gorm:"column:user_agent;type:text;not null;default:''"`
-	CredentialVersion int            `gorm:"not null;default:1"`
+	CredentialVersion int            `gorm:"not null;default:0"`
 	LastActiveAt      time.Time      `gorm:"not null"`
 	AbsoluteExpiresAt time.Time      `gorm:"not null"`
 	CreatedAt         time.Time      `gorm:"not null"`
@@ -141,7 +141,7 @@ func (s *Session) toDomain() *db.Session {
 
 // VerificationToken is the GORM persistence model for the "verification_tokens" table.
 type VerificationToken struct {
-	TokenHash []byte    `gorm:"type:bytea;primaryKey"`
+	TokenHash []byte    `gorm:"size:32;primaryKey"`
 	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_verification_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time `gorm:"not null"`
@@ -175,7 +175,7 @@ func (v *VerificationToken) toDomain() *db.VerificationToken {
 
 // PasswordResetToken is the GORM persistence model for the "password_reset_tokens" table.
 type PasswordResetToken struct {
-	TokenHash []byte    `gorm:"type:bytea;primaryKey"`
+	TokenHash []byte    `gorm:"size:32;primaryKey"`
 	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_password_reset_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time `gorm:"not null"`
@@ -321,7 +321,7 @@ func (t *TOTPSecret) toDomain() *db.TOTPSecret {
 type TOTPUsedCode struct {
 	ID       uuid.UUID `gorm:"type:uuid;primaryKey"`
 	UserID   uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uq_totp_used_codes_user_code;index:idx_totp_used_codes_user_used_at"`
-	CodeHash []byte    `gorm:"type:bytea;not null;uniqueIndex:uq_totp_used_codes_user_code"`
+	CodeHash []byte    `gorm:"size:32;not null;uniqueIndex:uq_totp_used_codes_user_code"`
 	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
 }
 
@@ -355,7 +355,7 @@ func (c *TOTPUsedCode) toDomain() *db.TOTPUsedCode {
 type TwoFactorToken struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey"`
 	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_two_factor_tokens_user_id"`
-	TokenHash []byte    `gorm:"type:bytea;not null;uniqueIndex:uq_two_factor_tokens_token_hash"`
+	TokenHash []byte    `gorm:"size:32;not null;uniqueIndex:uq_two_factor_tokens_token_hash"`
 	ExpiresAt time.Time `gorm:"not null;index:idx_two_factor_tokens_expires_at"`
 	Attempts  int       `gorm:"not null;default:0"`
 }

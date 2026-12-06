@@ -20,6 +20,7 @@ import (
 
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
@@ -128,7 +129,7 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 
 func signupSecurityUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, err := app.Auth.Signup(context.Background(), db.SignupRequest{
+	u, err := app.Auth.Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -180,7 +181,7 @@ func attachCSRF(req *http.Request, cfg config.Config, cookie *http.Cookie, token
 func loginCookieSession(t *testing.T, app *goauth.Auth, cfg config.Config, email, pass string) *http.Cookie {
 	t.Helper()
 	csrfCookie, token := csrfPairForLogin(t, app)
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	attachCSRF(req, cfg, csrfCookie, token)
 	rec := httptest.NewRecorder()
@@ -204,7 +205,7 @@ func TestReplayDeletedSession(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	// Login with Bearer
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
@@ -292,7 +293,7 @@ func TestCSRFBypassAttempt_BearerEndpoint(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	// Login with Bearer
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
@@ -347,7 +348,7 @@ func TestRateLimitTrigger_Login(t *testing.T) {
 	})
 
 	email := "ratelimit_trigger@example.com"
-	reqBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: "badpassword"})
+	reqBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: "badpassword"})
 	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 
 	for i := 0; i < 3; i++ {
@@ -390,7 +391,7 @@ func TestRateLimitReset_OnSuccess(t *testing.T) {
 	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 
 	// 1 failed attempt
-	badBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: "wrong"})
+	badBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: "wrong"})
 	reqBad := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(badBody))
 	reqBad.RemoteAddr = "10.0.0.2:1234"
 	attachCSRF(reqBad, cfg, csrfCookie, csrfToken)
@@ -398,7 +399,7 @@ func TestRateLimitReset_OnSuccess(t *testing.T) {
 	app.Handler.ServeHTTP(recBad, reqBad)
 
 	// Successful login resets bucket
-	goodBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	goodBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	reqGood := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(goodBody))
 	reqGood.RemoteAddr = "10.0.0.2:1234"
 	attachCSRF(reqGood, cfg, csrfCookie, csrfToken)
@@ -511,7 +512,7 @@ func TestSessionIDNotInURL(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	csrfCookie, csrfToken := csrfPairForLogin(t, app)
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	attachCSRF(loginReq, cfg, csrfCookie, csrfToken)
 	rec := httptest.NewRecorder()
@@ -635,7 +636,7 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	// Login with Bearer
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
@@ -695,7 +696,7 @@ func TestConcurrentLogout(t *testing.T) {
 	pass := "Pass123456789!"
 	signupSecurityUser(t, app, email, pass)
 
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
@@ -773,7 +774,7 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 	}
 
 	// 2. Create bearer session
-	bearerBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	bearerBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	reqBearer := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(bearerBody))
 	reqBearer.Header.Set("X-Auth-Type", "bearer")
 	recBearer := httptest.NewRecorder()
