@@ -9,8 +9,8 @@ import (
 
 // User represents an authenticated account record in the database.
 type User struct {
-	ID                uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	Email             string    `gorm:"type:varchar(255);uniqueIndex;not null"`
+	ID                uuid.UUID `gorm:"primaryKey"`
+	Email             string    `gorm:"type:varchar(255);not null"`
 	PasswordHash      string    `gorm:"type:text;not null" json:"-"`
 	CredentialVersion int       `gorm:"not null;default:0"`
 	EmailVerified     bool      `gorm:"default:false;not null"`
@@ -59,7 +59,7 @@ type ClaimKeyValue string
 // taken over and keeps reporting a conflict.
 type ClaimedEmail struct {
 	Email       ClaimKeyValue `gorm:"primaryKey;type:varchar(255)"`
-	OwnerUserID uuid.UUID     `gorm:"column:owner_user_id;type:varchar(36);not null;index:idx_claimed_emails_owner_user_id"`
+	OwnerUserID uuid.UUID     `gorm:"column:owner_user_id;not null;index:idx_claimed_emails_owner_user_id"`
 	Verified    bool          `gorm:"not null;default:false"`
 	CreatedAt   time.Time     `gorm:"not null"`
 	UpdatedAt   time.Time     `gorm:"not null"`
@@ -79,12 +79,12 @@ const (
 
 // Session represents an active authenticated user session.
 type Session struct {
-	ID                uuid.UUID   `gorm:"primaryKey;type:varchar(36)"`
-	UserID            uuid.UUID   `gorm:"type:varchar(36);not null;index:idx_sessions_user_id"`
+	ID                uuid.UUID   `gorm:"primaryKey"`
+	UserID            uuid.UUID   `gorm:"not null;index:idx_sessions_user_id"`
 	IDHash            string      `gorm:"column:id_hash;type:char(64);uniqueIndex;not null" json:"-"`
 	SessionType       SessionType `gorm:"type:varchar(10);not null;default:'cookie'"`
 	IPAddress         string      `gorm:"type:varchar(45);not null;default:''"`
-	UserAgent         string      `gorm:"type:text;not null;default:''"`
+	UserAgent         string      `gorm:"type:text;not null"`
 	CredentialVersion int         `gorm:"not null;default:0"`
 	LastActiveAt      time.Time   `gorm:"not null"`
 	AbsoluteExpiresAt time.Time   `gorm:"not null"`
@@ -113,7 +113,7 @@ func (s Session) LogValue() slog.Value {
 // VerificationToken represents an email verification token record.
 type VerificationToken struct {
 	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
-	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_verification_tokens_user_id"`
+	UserID    uuid.UUID `gorm:"not null;index:idx_verification_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time
 }
@@ -134,7 +134,7 @@ func (v VerificationToken) LogValue() slog.Value {
 // PasswordResetToken represents a single-use password reset token record.
 type PasswordResetToken struct {
 	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
-	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_password_reset_tokens_user_id"`
+	UserID    uuid.UUID `gorm:"not null;index:idx_password_reset_tokens_user_id"`
 	ExpiresAt time.Time `gorm:"not null"`
 	CreatedAt time.Time
 }
@@ -170,18 +170,18 @@ func (p PasswordResetToken) LogValue() slog.Value {
 // the hex SHA-256 fingerprint of the stored refresh token, and TokenExpiresAt is
 // nil while no token is stored.
 type OAuthAccount struct {
-	ID                      uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	UserID                  uuid.UUID `gorm:"type:varchar(36);not null;index"`
+	ID                      uuid.UUID `gorm:"primaryKey"`
+	UserID                  uuid.UUID `gorm:"not null;index"`
 	ProviderID              string    `gorm:"type:varchar(32);not null"`
 	ProviderTenantID        string    `gorm:"type:varchar(64);not null"`
 	ProviderUserID          string    `gorm:"type:varchar(255);not null"`
 	Email                   string    `gorm:"type:varchar(255);not null;index"`
 	Verified                bool      `gorm:"not null;default:false"`
-	AccessTokenCiphertext   string    `gorm:"type:text;not null;default:''" json:"-"`
-	RefreshTokenCiphertext  string    `gorm:"type:text;not null;default:''" json:"-"`
+	AccessTokenCiphertext   string    `gorm:"type:text;not null" json:"-"`
+	RefreshTokenCiphertext  string    `gorm:"type:text;not null" json:"-"`
 	RefreshTokenFingerprint string    `gorm:"type:varchar(64);not null;default:''" json:"-"`
 	TokenExpiresAt          *time.Time
-	TokenScope              string `gorm:"type:text;not null;default:''"`
+	TokenScope              string `gorm:"type:text;not null"`
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 }
@@ -218,10 +218,11 @@ func (o OAuthAccount) LogValue() slog.Value {
 
 // TOTPSecret represents an enrolled TOTP two-factor configuration for a user.
 type TOTPSecret struct {
-	ID              uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	UserID          uuid.UUID `gorm:"type:varchar(36);not null;uniqueIndex:uq_totp_secrets_user_id"`
+	ID              uuid.UUID `gorm:"primaryKey"`
+	UserID          uuid.UUID `gorm:"not null;uniqueIndex:uq_totp_secrets_user_id"`
 	EncryptedSecret []byte    `gorm:"not null" json:"-"`
-	BackupCodes     []byte    `gorm:"not null;default:'[]'" json:"-"`
+	BackupCodes     []byte    `gorm:"not null" json:"-"`
+	SecretKid       string    `gorm:"column:secret_kid;type:varchar(32);not null;default:''" json:"-"`
 	Enabled         bool      `gorm:"not null;default:false"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -237,6 +238,7 @@ func (t TOTPSecret) LogValue() slog.Value {
 		slog.String("user_id", t.UserID.String()),
 		slog.String("encrypted_secret", "[REDACTED]"),
 		slog.String("backup_codes", "[REDACTED]"),
+		slog.String("secret_kid", t.SecretKid),
 		slog.Bool("enabled", t.Enabled),
 		slog.Time("created_at", t.CreatedAt),
 		slog.Time("updated_at", t.UpdatedAt),
@@ -245,8 +247,8 @@ func (t TOTPSecret) LogValue() slog.Value {
 
 // TOTPUsedCode tracks consumed TOTP verification codes to enforce single-use replay protection.
 type TOTPUsedCode struct {
-	ID       uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	UserID   uuid.UUID `gorm:"type:varchar(36);not null;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code"`
+	ID       uuid.UUID `gorm:"primaryKey"`
+	UserID   uuid.UUID `gorm:"not null;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code"`
 	CodeHash []byte    `gorm:"not null;size:32;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code" json:"-"`
 	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
 }
@@ -267,8 +269,8 @@ func (c TOTPUsedCode) LogValue() slog.Value {
 // TwoFactorToken represents an ephemeral challenge token issued pending 2FA completion.
 // INVARIANT: Soft deletes are strictly banned on security tokens; hard delete only.
 type TwoFactorToken struct {
-	ID        uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	UserID    uuid.UUID `gorm:"type:varchar(36);not null;index:idx_two_factor_tokens_user_id"`
+	ID        uuid.UUID `gorm:"primaryKey"`
+	UserID    uuid.UUID `gorm:"not null;index:idx_two_factor_tokens_user_id"`
 	TokenHash []byte    `gorm:"uniqueIndex:uq_two_factor_tokens_token_hash;size:32;not null" json:"-"`
 	ExpiresAt time.Time `gorm:"not null;index:idx_two_factor_tokens_expires_at"`
 	Attempts  int       `gorm:"not null;default:0"`

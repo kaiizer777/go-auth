@@ -560,6 +560,9 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) err
 	if secret.ID == uuid.Nil {
 		secret.ID = uuid.New()
 	}
+	if secret.BackupCodes == nil {
+		secret.BackupCodes = []byte("[]")
+	}
 	err := s.db.WithContext(ctx).Create(secret).Error
 	if err != nil {
 		return NormalizeMySQLError(err)
@@ -583,9 +586,7 @@ func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 	return &sec, nil
 }
 
-// totpRewrapRow is the explicit projection the sweep reads. secret_kid is not on
-// db.TOTPSecret on purpose: a modelled field would join every SELECT and every
-// INSERT, and a down-migrated database would then break all TOTP traffic.
+// totpRewrapRow is the explicit projection the rewrap sweep reads.
 type totpRewrapRow struct {
 	ID              uuid.UUID `gorm:"column:id"`
 	UserID          uuid.UUID `gorm:"column:user_id"`

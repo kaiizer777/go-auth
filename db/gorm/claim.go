@@ -3,12 +3,17 @@ package gormstore
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
@@ -72,7 +77,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 
 // AutoMigrate runs GORM AutoMigrate for models (or all go-auth models when none
 // are provided), enforces MySQL utf8mb4_bin collation on claimed_emails.email,
-// and ensures the migration-only totp_secrets.secret_kid column exists.
+// and ensures the case-insensitive unique index on users.email exists.
 func AutoMigrate(database *gorm.DB, models ...any) error {
 	if database == nil {
 		return errors.New("gormstore: database is nil")
@@ -90,7 +95,14 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&db.ClaimedEmail{},
 		}
 	}
-	if err := database.AutoMigrate(models...); err != nil {
+	migrateDB, err := isolatedMigrateDB(database)
+	if err != nil {
+		return err
+	}
+	if err := applyDialectColumnTypes(migrateDB, models); err != nil {
+		return err
+	}
+	if err := migrateDB.AutoMigrate(models...); err != nil {
 		return err
 	}
 	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&db.ClaimedEmail{}) {
@@ -100,11 +112,129 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			return err
 		}
 	}
-	if database.Migrator().HasTable(&db.TOTPSecret{}) && !database.Migrator().HasColumn(&db.TOTPSecret{}, "secret_kid") {
-		if err := database.Exec(
-			"ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''",
-		).Error; err != nil {
+	if database.Migrator().HasTable(&db.User{}) && !database.Migrator().HasIndex(&db.User{}, "idx_users_email_lower") {
+		stmt := "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email))"
+		if dialectorIs(database, "mysql") {
+			stmt = "CREATE UNIQUE INDEX idx_users_email_lower ON users ((LOWER(email)))"
+		}
+		if err := database.Exec(stmt).Error; err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+var uuidType = reflect.TypeOf(uuid.UUID{})
+
+func isolatedMigrateDB(database *gorm.DB) (*gorm.DB, error) {
+	cfg := &gorm.Config{
+		NamingStrategy:                           database.NamingStrategy,
+		Logger:                                   database.Logger,
+		NowFunc:                                  database.NowFunc,
+		DryRun:                                   database.DryRun,
+		PrepareStmt:                              false,
+		DisableAutomaticPing:                     true,
+		DisableForeignKeyConstraintWhenMigrating: database.DisableForeignKeyConstraintWhenMigrating,
+		IgnoreRelationshipsWhenMigrating:         database.IgnoreRelationshipsWhenMigrating,
+		DisableNestedTransaction:                 database.DisableNestedTransaction,
+		AllowGlobalUpdate:                        database.AllowGlobalUpdate,
+		QueryFields:                              database.QueryFields,
+		CreateBatchSize:                          database.CreateBatchSize,
+		TranslateError:                           database.TranslateError,
+		ConnPool:                                 database.ConnPool,
+	}
+	migrateDB, err := gorm.Open(cloneDialectorWithConn(database.Dialector, database.ConnPool), cfg)
+	if err != nil {
+		return nil, err
+	}
+	origSQLDB, origErr := database.DB()
+	if newSQLDB, newErr := migrateDB.DB(); newErr == nil && newSQLDB != nil && (origErr != nil || newSQLDB != origSQLDB) {
+		if closeErr := newSQLDB.Close(); closeErr != nil {
+			return nil, closeErr
+		}
+	}
+	migrateDB.ConnPool = database.ConnPool
+	migrateDB.Statement.ConnPool = database.ConnPool
+	return migrateDB, nil
+}
+
+func cloneDialectorWithConn(d gorm.Dialector, conn gorm.ConnPool) gorm.Dialector {
+	if d == nil || conn == nil {
+		return d
+	}
+	switch v := d.(type) {
+	case mysql.Dialector:
+		if v.Config == nil {
+			return d
+		}
+		return mysql.Dialector{Config: cloneMySQLConfig(v.Config, conn)}
+	case *mysql.Dialector:
+		if v == nil || v.Config == nil {
+			return d
+		}
+		return &mysql.Dialector{Config: cloneMySQLConfig(v.Config, conn)}
+	case postgres.Dialector:
+		if v.Config == nil {
+			return d
+		}
+		return postgres.Dialector{Config: clonePostgresConfig(v.Config, conn)}
+	case *postgres.Dialector:
+		if v == nil || v.Config == nil {
+			return d
+		}
+		return &postgres.Dialector{Config: clonePostgresConfig(v.Config, conn)}
+	case sqlite.Dialector:
+		v.Conn = conn
+		return v
+	case *sqlite.Dialector:
+		if v == nil {
+			return d
+		}
+		copyVal := *v
+		copyVal.Conn = conn
+		return &copyVal
+	default:
+		return d
+	}
+}
+
+func cloneMySQLConfig(c *mysql.Config, conn gorm.ConnPool) *mysql.Config {
+	cfgCopy := *c
+	cfgCopy.Conn = conn
+	if cfgCopy.ServerVersion != "" {
+		cfgCopy.SkipInitializeWithVersion = true
+	}
+	return &cfgCopy
+}
+
+func clonePostgresConfig(c *postgres.Config, conn gorm.ConnPool) *postgres.Config {
+	cfgCopy := *c
+	cfgCopy.Conn = conn
+	return &cfgCopy
+}
+
+func applyDialectColumnTypes(database *gorm.DB, models []any) error {
+	isPostgres := dialectorIs(database, "postgres")
+	for _, model := range models {
+		stmt := &gorm.Statement{DB: database}
+		if err := stmt.Parse(model); err != nil {
+			return err
+		}
+		for _, field := range stmt.Schema.Fields {
+			if field.FieldType == uuidType {
+				if isPostgres {
+					field.DataType = schema.DataType("uuid")
+				} else {
+					field.DataType = schema.DataType("varchar(36)")
+				}
+			}
+			if stmt.Schema.Table == "totp_secrets" && field.DBName == "backup_codes" {
+				if isPostgres {
+					field.DataType = schema.DataType("jsonb")
+				} else {
+					field.DataType = schema.DataType("json")
+				}
+			}
 		}
 	}
 	return nil

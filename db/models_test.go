@@ -17,12 +17,12 @@ func TestModelPrimaryKeyTags(t *testing.T) {
 		model       any
 		expectedTag string
 	}{
-		{name: "User", model: User{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "Session", model: Session{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "OAuthAccount", model: OAuthAccount{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TOTPSecret", model: TOTPSecret{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TOTPUsedCode", model: TOTPUsedCode{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TwoFactorToken", model: TwoFactorToken{}, expectedTag: "primaryKey;type:varchar(36)"},
+		{name: "User", model: User{}, expectedTag: "primaryKey"},
+		{name: "Session", model: Session{}, expectedTag: "primaryKey"},
+		{name: "OAuthAccount", model: OAuthAccount{}, expectedTag: "primaryKey"},
+		{name: "TOTPSecret", model: TOTPSecret{}, expectedTag: "primaryKey"},
+		{name: "TOTPUsedCode", model: TOTPUsedCode{}, expectedTag: "primaryKey"},
+		{name: "TwoFactorToken", model: TwoFactorToken{}, expectedTag: "primaryKey"},
 	}
 
 	for _, tc := range uuidPKModels {
@@ -113,9 +113,9 @@ func TestModelUserIDIndexTags(t *testing.T) {
 		model       any
 		expectedTag string
 	}{
-		{name: "Session", model: Session{}, expectedTag: "type:varchar(36);not null;index:idx_sessions_user_id"},
-		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "type:varchar(36);not null;index:idx_verification_tokens_user_id"},
-		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "type:varchar(36);not null;index:idx_password_reset_tokens_user_id"},
+		{name: "Session", model: Session{}, expectedTag: "not null;index:idx_sessions_user_id"},
+		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "not null;index:idx_verification_tokens_user_id"},
+		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "not null;index:idx_password_reset_tokens_user_id"},
 	}
 
 	for _, tc := range models {
@@ -495,5 +495,35 @@ func TestOAuthAccount_LogValue_RedactsTokensAndKeepsNilExpiry(t *testing.T) {
 		if got := a.Value.Time(); !got.Equal(expiresAt) {
 			t.Errorf("token_expires_at = %v; want %v", got, expiresAt)
 		}
+	}
+}
+
+func TestMySQLSafeTextBlobModelTags(t *testing.T) {
+	cases := []struct {
+		name      string
+		model     any
+		fieldName string
+	}{
+		{"Session.UserAgent", Session{}, "UserAgent"},
+		{"OAuthAccount.AccessTokenCiphertext", OAuthAccount{}, "AccessTokenCiphertext"},
+		{"OAuthAccount.RefreshTokenCiphertext", OAuthAccount{}, "RefreshTokenCiphertext"},
+		{"OAuthAccount.TokenScope", OAuthAccount{}, "TokenScope"},
+		{"TOTPSecret.BackupCodes", TOTPSecret{}, "BackupCodes"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			field, ok := reflect.TypeOf(tc.model).FieldByName(tc.fieldName)
+			if !ok {
+				t.Fatalf("missing field %s", tc.name)
+			}
+			tag := field.Tag.Get("gorm")
+			if strings.Contains(tag, "default:") {
+				t.Errorf("%s gorm tag %q must not contain default:", tc.name, tag)
+			}
+			if !strings.Contains(tag, "not null") {
+				t.Errorf("%s gorm tag %q must contain not null", tc.name, tag)
+			}
+		})
 	}
 }

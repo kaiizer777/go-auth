@@ -36,25 +36,8 @@ func setupTestDB(t *testing.T) (*gormdriver.DB, db.Store) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 
-	err = database.AutoMigrate(
-		&db.User{},
-		&db.Session{},
-		&db.VerificationToken{},
-		&db.PasswordResetToken{},
-		&db.OAuthAccount{},
-		&db.TOTPSecret{},
-		&db.TOTPUsedCode{},
-		&db.TwoFactorToken{},
-		&db.ClaimedEmail{},
-	)
-	if err != nil {
+	if err := AutoMigrate(database); err != nil {
 		t.Fatalf("failed to auto-migrate models: %v", err)
-	}
-
-	// secret_kid is deliberately not on db.TOTPSecret, so AutoMigrate cannot
-	// create it; add what migration 000013 adds.
-	if err := database.Exec("ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''").Error; err != nil {
-		t.Fatalf("failed to add totp_secrets.secret_kid: %v", err)
 	}
 
 	store, err := New(database)
@@ -2125,5 +2108,46 @@ func TestClaimedEmailStore_RejectsInvalidAddress(t *testing.T) {
 	}
 	if rows != 0 {
 		t.Fatalf("claim rows = %d; an invalid address must never be stored", rows)
+	}
+}
+
+func TestTotpStore_CreateSecretCoercesNilBackupCodes(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+	totp := store.TOTP()
+
+	uidNil := uuid.New()
+	secNil := &db.TOTPSecret{
+		UserID:          uidNil,
+		EncryptedSecret: []byte("enc_secret"),
+		BackupCodes:     nil,
+	}
+	if err := totp.CreateSecret(ctx, secNil); err != nil {
+		t.Fatalf("CreateSecret(nil BackupCodes) failed: %v", err)
+	}
+	gotNil, err := totp.GetSecretByUserID(ctx, uidNil)
+	if err != nil {
+		t.Fatalf("GetSecretByUserID(uidNil) failed: %v", err)
+	}
+	if string(gotNil.BackupCodes) != "[]" {
+		t.Errorf("BackupCodes = %q; want %q", gotNil.BackupCodes, "[]")
+	}
+
+	uidCustom := uuid.New()
+	customCodes := []byte(`["a1","b2"]`)
+	secCustom := &db.TOTPSecret{
+		UserID:          uidCustom,
+		EncryptedSecret: []byte("enc_secret"),
+		BackupCodes:     customCodes,
+	}
+	if err := totp.CreateSecret(ctx, secCustom); err != nil {
+		t.Fatalf("CreateSecret(custom BackupCodes) failed: %v", err)
+	}
+	gotCustom, err := totp.GetSecretByUserID(ctx, uidCustom)
+	if err != nil {
+		t.Fatalf("GetSecretByUserID(uidCustom) failed: %v", err)
+	}
+	if string(gotCustom.BackupCodes) != string(customCodes) {
+		t.Errorf("BackupCodes = %q; want %q", gotCustom.BackupCodes, customCodes)
 	}
 }
