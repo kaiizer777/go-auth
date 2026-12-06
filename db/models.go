@@ -10,7 +10,7 @@ import (
 // User represents an authenticated account record in the database.
 type User struct {
 	ID                uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
-	Email             string    `gorm:"type:varchar(255);uniqueIndex;not null"`
+	Email             string    `gorm:"type:varchar(255);not null"`
 	PasswordHash      string    `gorm:"type:text;not null" json:"-"`
 	CredentialVersion int       `gorm:"not null;default:0"`
 	EmailVerified     bool      `gorm:"default:false;not null"`
@@ -221,7 +221,8 @@ type TOTPSecret struct {
 	ID              uuid.UUID `gorm:"primaryKey;type:varchar(36)"`
 	UserID          uuid.UUID `gorm:"type:varchar(36);not null;uniqueIndex:uq_totp_secrets_user_id"`
 	EncryptedSecret []byte    `gorm:"not null" json:"-"`
-	BackupCodes     []byte    `gorm:"not null" json:"-"`
+	BackupCodes     []byte    `gorm:"type:json;not null" json:"-"`
+	SecretKid       string    `gorm:"column:secret_kid;type:varchar(32);not null;default:''" json:"-"`
 	Enabled         bool      `gorm:"not null;default:false"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -237,6 +238,7 @@ func (t TOTPSecret) LogValue() slog.Value {
 		slog.String("user_id", t.UserID.String()),
 		slog.String("encrypted_secret", "[REDACTED]"),
 		slog.String("backup_codes", "[REDACTED]"),
+		slog.String("secret_kid", t.SecretKid),
 		slog.Bool("enabled", t.Enabled),
 		slog.Time("created_at", t.CreatedAt),
 		slog.Time("updated_at", t.UpdatedAt),
