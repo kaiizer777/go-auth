@@ -72,7 +72,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 
 // AutoMigrate runs GORM AutoMigrate for models (or all go-auth models when none
 // are provided), enforces MySQL utf8mb4_bin collation on claimed_emails.email,
-// and ensures the migration-only totp_secrets.secret_kid column exists.
+// and ensures the case-insensitive unique index on users.email exists.
 func AutoMigrate(database *gorm.DB, models ...any) error {
 	if database == nil {
 		return errors.New("gormstore: database is nil")
@@ -100,10 +100,12 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			return err
 		}
 	}
-	if database.Migrator().HasTable(&db.TOTPSecret{}) && !database.Migrator().HasColumn(&db.TOTPSecret{}, "secret_kid") {
-		if err := database.Exec(
-			"ALTER TABLE totp_secrets ADD COLUMN secret_kid VARCHAR(32) NOT NULL DEFAULT ''",
-		).Error; err != nil {
+	if database.Migrator().HasTable(&db.User{}) && !database.Migrator().HasIndex(&db.User{}, "idx_users_email_lower") {
+		stmt := "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email))"
+		if dialectorIs(database, "mysql") {
+			stmt = "CREATE UNIQUE INDEX idx_users_email_lower ON users ((LOWER(email)))"
+		}
+		if err := database.Exec(stmt).Error; err != nil {
 			return err
 		}
 	}

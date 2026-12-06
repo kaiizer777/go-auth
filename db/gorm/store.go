@@ -586,9 +586,7 @@ func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.
 	return &sec, nil
 }
 
-// totpRewrapRow is the explicit projection the sweep reads. secret_kid is not on
-// db.TOTPSecret on purpose: a modelled field would join every SELECT and every
-// INSERT, and a down-migrated database would then break all TOTP traffic.
+// totpRewrapRow is the explicit projection the rewrap sweep reads.
 type totpRewrapRow struct {
 	ID              uuid.UUID `gorm:"column:id"`
 	UserID          uuid.UUID `gorm:"column:user_id"`
