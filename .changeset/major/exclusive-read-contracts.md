@@ -1,0 +1,1 @@
+Replaced `UserStore.GetByIDForUpdate` and `TOTPSecretStore.GetSecretByUserIDForUpdate` with backend-agnostic `GetByIDExclusive` and `GetSecretByUserIDExclusive` methods, and removed MongoDB read-path `updated_at` mutations.
