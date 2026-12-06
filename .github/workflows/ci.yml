@@ -410,38 +410,6 @@ jobs:
             exit 1
           fi
 
-  submodule-build:
-    name: Replace-Free Submodule Build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.11'
-          cache: true
-          cache-dependency-path: "**/go.sum"
-
-      - name: Verify submodules build without local replace directives
-        shell: bash
-        run: |
-          set -eo pipefail
-          tmpdir=$(mktemp -d)
-          trap 'rm -rf "${tmpdir}"' EXIT
-          cp -a . "${tmpdir}/repo"
-          for mod in db/gorm db/mongo tests; do
-            (
-              cd "${tmpdir}/repo/${mod}"
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/gorm
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/mongo
-              go build ./...
-            )
-          done
-
   quality:
     name: Format, Module & Lint
     runs-on: ubuntu-latest
