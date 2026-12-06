@@ -191,7 +191,7 @@ func TestPasswordMinLength(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
 	// 7 characters password
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "shortpass@example.com",
 		Password: "short12",
 	})
@@ -210,7 +210,7 @@ func TestPasswordMaxLength(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
 	longPass := strings.Repeat("a", 129)
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "longpass@example.com",
 		Password: longPass,
 	})
@@ -228,7 +228,7 @@ func TestPasswordMaxLength(t *testing.T) {
 func TestPasswordUnicodeCodePoints(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "emoji@example.com",
 		Password: "😀😁😂😃😄😅😆😇",
 	})
@@ -236,7 +236,7 @@ func TestPasswordUnicodeCodePoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d; body: %s", rec.Code, rec.Body.String())
 	}
-	resp := decodeResponseBody[db.MessageResponse](t, rec)
+	resp := decodeResponseBody[MessageResponse](t, rec)
 	wantMsg := "if this email is new, a verification link has been sent"
 	if resp.Message != wantMsg {
 		t.Errorf("expected message %q, got %q", wantMsg, resp.Message)
@@ -248,7 +248,7 @@ func TestPasswordBlocklist(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
 	for _, pass := range []string{"password", "12345678"} {
-		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 			Email:    fmt.Sprintf("blocklist_%s@example.com", pass),
 			Password: pass,
 		})
@@ -267,7 +267,7 @@ func TestPasswordBlocklist(t *testing.T) {
 func TestNoForcedComplexity(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "lowercase@example.com",
 		Password: "purelylowercasepass",
 	})
@@ -290,7 +290,7 @@ func TestEmailValidation(t *testing.T) {
 
 	for _, badEmail := range invalidEmails {
 		// Test on Signup
-		recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 			Email:    badEmail,
 			Password: "validpassword123",
 		})
@@ -303,7 +303,7 @@ func TestEmailValidation(t *testing.T) {
 		}
 
 		// Test on Login
-		recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+		recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 			Email:    badEmail,
 			Password: "validpassword123",
 		})
@@ -316,7 +316,7 @@ func TestEmailValidation(t *testing.T) {
 		}
 
 		// Test on Password Reset Request
-		recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+		recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 			Email: badEmail,
 		})
 		if recReset.Code != http.StatusBadRequest {
@@ -346,7 +346,7 @@ func TestAntiEnumeration_Signup(t *testing.T) {
 
 	signup := func(addr string) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: addr, Password: originalPass})
+		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: addr, Password: originalPass})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("signup %s: expected 200, got %d (%s)", addr, rec.Code, rec.Body.String())
 		}
@@ -398,14 +398,14 @@ func TestAntiEnumeration_Signup(t *testing.T) {
 	// Existing verified account.
 	signup(verifiedAddr)
 	verifiedToken := capture.nextVerificationToken(t)
-	if _, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: verifiedToken}); err != nil {
+	if _, err := svc.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifiedToken}); err != nil {
 		t.Fatalf("VerifyEmail: %v", err)
 	}
 	verifiedBefore := loadUser(verifiedAddr)
 
-	unverifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: unverifiedAddr, Password: attemptedPass})
-	verifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: verifiedAddr, Password: attemptedPass})
-	freshResp := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: freshAddr, Password: originalPass})
+	unverifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: unverifiedAddr, Password: attemptedPass})
+	verifiedResp := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: verifiedAddr, Password: attemptedPass})
+	freshResp := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: freshAddr, Password: originalPass})
 
 	freshBody := freshResp.Body.String()
 	freshContentType := freshResp.Header().Get("Content-Type")
@@ -426,8 +426,8 @@ func TestAntiEnumeration_Signup(t *testing.T) {
 	}
 
 	// Validation precedes any lookup, so a rejected password is indistinguishable too.
-	shortUnverified := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: unverifiedAddr, Password: "short"})
-	shortFresh := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{Email: "short@example.com", Password: "short"})
+	shortUnverified := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: unverifiedAddr, Password: "short"})
+	shortFresh := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: "short@example.com", Password: "short"})
 	shortBody := shortFresh.Body.String()
 	for name, rec := range map[string]*httptest.ResponseRecorder{
 		"existing unverified": shortUnverified,
@@ -500,7 +500,7 @@ func TestAntiEnumeration_Login(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 
 	// Create user
-	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "existing@example.com",
 		Password: "correctpassword123",
 	})
@@ -509,7 +509,7 @@ func TestAntiEnumeration_Login(t *testing.T) {
 	}
 
 	// Case A: Non-existent email
-	recNonExistent := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recNonExistent := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    "nonexistent@example.com",
 		Password: "somepassword123",
 	})
@@ -519,7 +519,7 @@ func TestAntiEnumeration_Login(t *testing.T) {
 	errNonExistent := decodeResponseBody[autherr.Response](t, recNonExistent)
 
 	// Case B: Existing user with wrong password
-	recWrongPass := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recWrongPass := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    "existing@example.com",
 		Password: "wrongpassword123",
 	})
@@ -543,14 +543,14 @@ func TestAntiEnumeration_Login(t *testing.T) {
 func TestAntiEnumeration_Reset(t *testing.T) {
 	store, _, h, capture := setupTestEnv(t)
 
-	rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: "unknown@example.com",
 	})
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
-	resp := decodeResponseBody[db.MessageResponse](t, rec)
+	resp := decodeResponseBody[MessageResponse](t, rec)
 	wantMsg := "if an account with that email exists, a password reset link has been sent"
 	if resp.Message != wantMsg {
 		t.Errorf("expected message %q, got %q", wantMsg, resp.Message)
@@ -569,7 +569,7 @@ func TestRequireEmailVerification(t *testing.T) {
 		c.RequireEmailVerification = true
 	})
 
-	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "verifytest@example.com",
 		Password: "testpassword123",
 	})
@@ -583,7 +583,7 @@ func TestRequireEmailVerification(t *testing.T) {
 	}
 
 	// Attempt login prior to verification -> 403 EMAIL_NOT_VERIFIED
-	recLoginPre := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recLoginPre := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    "verifytest@example.com",
 		Password: "testpassword123",
 	})
@@ -596,26 +596,26 @@ func TestRequireEmailVerification(t *testing.T) {
 	}
 
 	// Verify email
-	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{
 		Token: token,
 	})
 	if recVerify.Code != http.StatusOK {
 		t.Fatalf("verify failed: %d; body: %s", recVerify.Code, recVerify.Body.String())
 	}
-	verifyResp := decodeResponseBody[db.MessageResponse](t, recVerify)
+	verifyResp := decodeResponseBody[MessageResponse](t, recVerify)
 	if verifyResp.Message != "email verified" {
 		t.Errorf("expected message 'email verified', got %q", verifyResp.Message)
 	}
 
 	// Attempt login post-verification -> 200 OK
-	recLoginPost := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recLoginPost := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    "verifytest@example.com",
 		Password: "testpassword123",
 	})
 	if recLoginPost.Code != http.StatusOK {
 		t.Fatalf("post-verify login failed: %d; body: %s", recLoginPost.Code, recLoginPost.Body.String())
 	}
-	loginResp := decodeResponseBody[db.LoginResponse](t, recLoginPost)
+	loginResp := decodeResponseBody[LoginResponse](t, recLoginPost)
 	if loginResp.UserID == uuid.Nil {
 		t.Errorf("expected non-nil user ID")
 	}
@@ -628,13 +628,13 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	})
 
 	// Part A: Verification token replay
-	_ = executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	_ = executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "replay_verify@example.com",
 		Password: "validpassword123",
 	})
 	verifyToken := capture.nextVerificationToken(t)
 
-	recVerify1 := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{
+	recVerify1 := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{
 		Token: verifyToken,
 	})
 	if recVerify1.Code != http.StatusOK {
@@ -642,7 +642,7 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	}
 
 	// Replay verification token
-	recVerify2 := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{
+	recVerify2 := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{
 		Token: verifyToken,
 	})
 	if recVerify2.Code != http.StatusBadRequest {
@@ -654,12 +654,12 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	}
 
 	// Part B: Password reset token replay
-	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: "replay_verify@example.com",
 	})
 	resetToken := capture.nextResetToken(t)
 
-	recReset1 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReset1 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       resetToken,
 		NewPassword: "newpassword123",
 	})
@@ -668,7 +668,7 @@ func TestTokenSingleUseReplay(t *testing.T) {
 	}
 
 	// Replay password reset token
-	recReset2 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReset2 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       resetToken,
 		NewPassword: "anotherpassword123",
 	})
@@ -686,7 +686,7 @@ func TestTokenExpiry(t *testing.T) {
 	store, _, h, _ := setupTestEnv(t)
 
 	// Create user for foreign keys / logic
-	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "expiry@example.com",
 		Password: "validpassword123",
 	})
@@ -714,7 +714,7 @@ func TestTokenExpiry(t *testing.T) {
 		t.Fatalf("failed to create expired verification token: %v", err)
 	}
 
-	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{
 		Token: rawVerifyToken,
 	})
 	if recVerify.Code != http.StatusBadRequest {
@@ -745,7 +745,7 @@ func TestTokenExpiry(t *testing.T) {
 		t.Fatalf("failed to create expired reset token: %v", err)
 	}
 
-	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       rawResetToken,
 		NewPassword: "newsecurepass123",
 	})
@@ -768,7 +768,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	store, _, h, capture := setupTestEnv(t)
 
 	email := "purge@example.com"
-	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    email,
 		Password: "initialpassword123",
 	})
@@ -777,13 +777,13 @@ func TestPasswordResetPurge(t *testing.T) {
 	}
 
 	// Request reset token 1
-	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: email,
 	})
 	tok1 := capture.nextResetToken(t)
 
 	// Request reset token 2
-	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	_ = executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: email,
 	})
 	tok2 := capture.nextResetToken(t)
@@ -798,7 +798,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	}
 
 	// Consume token 2
-	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       tok2,
 		NewPassword: "brandnewpassword123",
 	})
@@ -812,7 +812,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	}
 
 	// Attempting to consume token 1 fails with 400 CodeInvalidToken
-	recReplayTok1 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReplayTok1 := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       tok1,
 		NewPassword: "shouldnotwork123",
 	})
@@ -825,7 +825,7 @@ func TestPasswordResetPurge(t *testing.T) {
 	}
 
 	// User can now log in with the new password
-	recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: "brandnewpassword123",
 	})
@@ -842,7 +842,7 @@ func TestZeroSecretLeakage(t *testing.T) {
 	emailAddr := "leaktest@example.com"
 
 	// 1. Signup
-	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    emailAddr,
 		Password: rawPassword,
 	})
@@ -855,7 +855,7 @@ func TestZeroSecretLeakage(t *testing.T) {
 	}
 
 	// 2. Login
-	recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", db.LoginRequest{
+	recLogin := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    emailAddr,
 		Password: rawPassword,
 	})
@@ -864,7 +864,7 @@ func TestZeroSecretLeakage(t *testing.T) {
 	}
 
 	// 3. Reset Request
-	recResetReq := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	recResetReq := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: emailAddr,
 	})
 	rToken := capture.nextResetToken(t)
@@ -873,7 +873,7 @@ func TestZeroSecretLeakage(t *testing.T) {
 	}
 
 	// 4. Verify
-	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{
 		Token: vToken,
 	})
 	if strings.Contains(recVerify.Body.String(), vToken) {
@@ -882,7 +882,7 @@ func TestZeroSecretLeakage(t *testing.T) {
 
 	// 5. Password Reset Confirm
 	newRawPass := "AnotherSecretPassword123!"
-	recResetConfirm := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recResetConfirm := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       rToken,
 		NewPassword: newRawPass,
 	})
@@ -895,22 +895,22 @@ func TestZeroSecretLeakage(t *testing.T) {
 }
 
 type mockAuthService struct {
-	signupFn               func(ctx context.Context, req db.SignupRequest) (*db.UserView, error)
-	loginFn                func(ctx context.Context, req db.LoginRequest) (*db.UserView, error)
+	signupFn               func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error)
+	loginFn                func(ctx context.Context, req auth.LoginRequest) (*db.UserView, error)
 	logoutFn               func(ctx context.Context, sessionID string) error
-	verifyEmailFn          func(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error)
-	requestPasswordResetFn func(ctx context.Context, req db.PasswordResetRequest) error
-	resetPasswordFn        func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error)
+	verifyEmailFn          func(ctx context.Context, req auth.VerifyEmailRequest) (*db.UserView, error)
+	requestPasswordResetFn func(ctx context.Context, req auth.PasswordResetRequest) error
+	resetPasswordFn        func(ctx context.Context, req auth.PasswordResetConfirmRequest) (*db.UserView, error)
 }
 
-func (m *mockAuthService) Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
+func (m *mockAuthService) Signup(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
 	if m.signupFn != nil {
 		return m.signupFn(ctx, req)
 	}
 	return nil, nil
 }
 
-func (m *mockAuthService) Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
+func (m *mockAuthService) Login(ctx context.Context, req auth.LoginRequest) (*db.UserView, error) {
 	if m.loginFn != nil {
 		return m.loginFn(ctx, req)
 	}
@@ -924,21 +924,21 @@ func (m *mockAuthService) Logout(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *mockAuthService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
+func (m *mockAuthService) VerifyEmail(ctx context.Context, req auth.VerifyEmailRequest) (*db.UserView, error) {
 	if m.verifyEmailFn != nil {
 		return m.verifyEmailFn(ctx, req)
 	}
 	return nil, errors.New("mockAuthService verifyEmail not implemented")
 }
 
-func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error {
+func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req auth.PasswordResetRequest) error {
 	if m.requestPasswordResetFn != nil {
 		return m.requestPasswordResetFn(ctx, req)
 	}
 	return nil
 }
 
-func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
+func (m *mockAuthService) ResetPassword(ctx context.Context, req auth.PasswordResetConfirmRequest) (*db.UserView, error) {
 	if m.resetPasswordFn != nil {
 		return m.resetPasswordFn(ctx, req)
 	}
@@ -949,13 +949,13 @@ func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordRese
 func Test500InternalErrorMasking(t *testing.T) {
 	sensitiveMsg := "pq: password authentication failed for user 'postgres' on 10.0.0.1:5432"
 	mockSvc := &mockAuthService{
-		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
+		signupFn: func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
 			return nil, autherr.New(autherr.CodeInternalError, sensitiveMsg, errors.New("db crash"))
 		},
 	}
 
 	h := New(config.DefaultConfig(), mockSvc)
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "test500@example.com",
 		Password: "validpassword123",
 	})
@@ -984,7 +984,7 @@ func TestSignupRejectsUnclaimableAddress(t *testing.T) {
 
 	const domain = "@example.com"
 	long := strings.Repeat("a", 255-len(domain)-len("Ⱥ")) + "Ⱥ" + domain
-	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    long,
 		Password: "ValidPassword123#",
 	})
@@ -1071,7 +1071,7 @@ func TestRoutingAndAliases(t *testing.T) {
 	}
 
 	// Alias routes: verify they accept identical requests
-	recAPISignup := executeRequest(t, h, http.MethodPost, "/api/auth/signup", db.SignupRequest{
+	recAPISignup := executeRequest(t, h, http.MethodPost, "/api/auth/signup", auth.SignupRequest{
 		Email:    "alias@example.com",
 		Password: "validpassword123",
 	})
@@ -1079,7 +1079,7 @@ func TestRoutingAndAliases(t *testing.T) {
 		t.Fatalf("expected 200 on /api/auth/signup, got %d", recAPISignup.Code)
 	}
 
-	recAPILogin := executeRequest(t, h, http.MethodPost, "/api/auth/login", db.LoginRequest{
+	recAPILogin := executeRequest(t, h, http.MethodPost, "/api/auth/login", auth.LoginRequest{
 		Email:    "alias@example.com",
 		Password: "validpassword123",
 	})
@@ -1087,7 +1087,7 @@ func TestRoutingAndAliases(t *testing.T) {
 		t.Fatalf("expected 200 on /api/auth/login, got %d", recAPILogin.Code)
 	}
 
-	recAPIResetReq := executeRequest(t, h, http.MethodPost, "/api/auth/request-password-reset", db.PasswordResetRequest{
+	recAPIResetReq := executeRequest(t, h, http.MethodPost, "/api/auth/request-password-reset", auth.PasswordResetRequest{
 		Email: "alias@example.com",
 	})
 	if recAPIResetReq.Code != http.StatusOK {
@@ -1434,17 +1434,17 @@ func TestTamperedCookiesAndHeaders(t *testing.T) {
 
 func TestAdversarialPayloadResilience_JSONEndpoints(t *testing.T) {
 	mockSvc := &mockAuthService{
-		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
+		signupFn: func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
 			// Mock should never be reached if DTO validation works properly
 			return nil, nil
 		},
-		loginFn: func(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
+		loginFn: func(ctx context.Context, req auth.LoginRequest) (*db.UserView, error) {
 			return nil, nil
 		},
-		verifyEmailFn: func(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
+		verifyEmailFn: func(ctx context.Context, req auth.VerifyEmailRequest) (*db.UserView, error) {
 			return nil, nil
 		},
-		resetPasswordFn: func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
+		resetPasswordFn: func(ctx context.Context, req auth.PasswordResetConfirmRequest) (*db.UserView, error) {
 			return nil, nil
 		},
 	}
@@ -1522,7 +1522,7 @@ func TestAuthHandler_LoginRateLimiting(t *testing.T) {
 	)
 
 	email := "ratelimit_login@example.com"
-	reqBody := db.LoginRequest{
+	reqBody := auth.LoginRequest{
 		Email:    email,
 		Password: "wrongpassword",
 	}
@@ -1569,7 +1569,7 @@ func TestAuthHandler_RateLimitLogin_EmailCasingSharedBucket(t *testing.T) {
 	// Attempt 1 with lowercase email
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req1.RemoteAddr = "192.168.1.50:12345"
-	b1, _ := json.Marshal(db.LoginRequest{Email: "victim@example.com", Password: "wrongpassword"})
+	b1, _ := json.Marshal(auth.LoginRequest{Email: "victim@example.com", Password: "wrongpassword"})
 	req1.Body = io.NopCloser(bytes.NewReader(b1))
 	rec1 := httptest.NewRecorder()
 	authH.Login(rec1, req1)
@@ -1580,7 +1580,7 @@ func TestAuthHandler_RateLimitLogin_EmailCasingSharedBucket(t *testing.T) {
 	// Attempt 2 with uppercase/mixed case email from same IP should be blocked by rate limit (429)
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req2.RemoteAddr = "192.168.1.50:12345"
-	b2, _ := json.Marshal(db.LoginRequest{Email: "VICTIM@EXAMPLE.COM", Password: "wrongpassword"})
+	b2, _ := json.Marshal(auth.LoginRequest{Email: "VICTIM@EXAMPLE.COM", Password: "wrongpassword"})
 	req2.Body = io.NopCloser(bytes.NewReader(b2))
 	rec2 := httptest.NewRecorder()
 	authH.Login(rec2, req2)
@@ -1608,7 +1608,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	pass := "ValidPassword123!"
 
 	// Signup user
-	_, err = svc.Signup(context.Background(), db.SignupRequest{
+	_, err = svc.Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1620,7 +1620,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	badReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	badReq.RemoteAddr = "192.168.2.1:12345"
 	recBad := httptest.NewRecorder()
-	b, _ := json.Marshal(db.LoginRequest{Email: email, Password: "wrong"})
+	b, _ := json.Marshal(auth.LoginRequest{Email: email, Password: "wrong"})
 	badReq.Body = io.NopCloser(bytes.NewReader(b))
 	authH.Login(recBad, badReq)
 
@@ -1628,7 +1628,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	goodReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	goodReq.RemoteAddr = "192.168.2.1:12345"
 	recGood := httptest.NewRecorder()
-	b, _ = json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	b, _ = json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	goodReq.Body = io.NopCloser(bytes.NewReader(b))
 	authH.Login(recGood, goodReq)
 
@@ -1640,7 +1640,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	anotherReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	anotherReq.RemoteAddr = "192.168.2.1:12345"
 	recAnother := httptest.NewRecorder()
-	b, _ = json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	b, _ = json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	anotherReq.Body = io.NopCloser(bytes.NewReader(b))
 	authH.Login(recAnother, anotherReq)
 
@@ -1664,7 +1664,7 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 
 	email := "sess_create@example.com"
 	pass := "ValidPassword123!"
-	createdUser, err := svc.Signup(context.Background(), db.SignupRequest{
+	createdUser, err := svc.Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1674,7 +1674,7 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 
 	// 1. Cookie login
 	cookieReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	b, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	b, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	cookieReq.Body = io.NopCloser(bytes.NewReader(b))
 	recCookie := httptest.NewRecorder()
 	authH.Login(recCookie, cookieReq)
@@ -1708,7 +1708,7 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 	// 2. Bearer login
 	bearerReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	bearerReq.Header.Set("X-Auth-Type", "bearer")
-	b, _ = json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	b, _ = json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	bearerReq.Body = io.NopCloser(bytes.NewReader(b))
 	recBearer := httptest.NewRecorder()
 	authH.Login(recBearer, bearerReq)
@@ -1755,7 +1755,7 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 
 	bumpedReq := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	bumpedReq.Header.Set("X-Auth-Type", "bearer")
-	bb, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	bb, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	bumpedReq.Body = io.NopCloser(bytes.NewReader(bb))
 	recBumped := httptest.NewRecorder()
 	authH.Login(recBumped, bumpedReq)
@@ -1792,12 +1792,12 @@ func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 
 	email := "csrf_expose@example.com"
 	pass := "ValidPassword123!"
-	if _, err := svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass}); err != nil {
+	if _, err := svc.Signup(context.Background(), auth.SignupRequest{Email: email, Password: pass}); err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	b, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	b, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req.Body = io.NopCloser(bytes.NewReader(b))
 	rec := httptest.NewRecorder()
 	authH.Login(rec, req)
@@ -1838,7 +1838,7 @@ func TestSessionService_StaleMintRejectedAfterVersionBump(t *testing.T) {
 
 	email := "stale-mint@example.com"
 	pass := "ValidPassword123!"
-	createdUser, err := svc.Signup(context.Background(), db.SignupRequest{
+	createdUser, err := svc.Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1890,7 +1890,7 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mockAuth := &mockAuthService{
-				loginFn: func(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
+				loginFn: func(ctx context.Context, req auth.LoginRequest) (*db.UserView, error) {
 					return staleUser, nil
 				},
 			}
@@ -1900,7 +1900,7 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 				},
 			}
 			authH := NewAuthHandler(mockAuth, WithAuthSessionService(mockSess), WithAuthConfig(&cfg))
-			b, _ := json.Marshal(db.LoginRequest{Email: "stale-login@example.com", Password: "ValidPassword123!"})
+			b, _ := json.Marshal(auth.LoginRequest{Email: "stale-login@example.com", Password: "ValidPassword123!"})
 			req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(b))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
@@ -1939,7 +1939,7 @@ func TestAuthHandler_RateLimitResetPassword(t *testing.T) {
 		WithAuthLimiters(nil, nil, resetLimiter),
 	)
 
-	reqBody := db.PasswordResetConfirmRequest{
+	reqBody := auth.PasswordResetConfirmRequest{
 		Token:       strings.Repeat("a", 64),
 		NewPassword: "NewValidPassword123!",
 	}
@@ -1997,7 +1997,7 @@ func TestAuthHandler_ResetPassword_NonComparableLimiter(t *testing.T) {
 		WithAuthLimiters(nil, nil, resetLimiter),
 	)
 
-	reqBody := db.PasswordResetConfirmRequest{
+	reqBody := auth.PasswordResetConfirmRequest{
 		Token:       strings.Repeat("a", 64),
 		NewPassword: "NewValidPassword123!",
 	}
@@ -2030,7 +2030,7 @@ func TestAuthHandler_DualTierRateLimit_HorizontalPasswordSpraying(t *testing.T) 
 	// Attempt 1: email A from IP
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req1.RemoteAddr = ip
-	b1, _ := json.Marshal(db.LoginRequest{Email: "user1@example.com", Password: "wrongpassword"})
+	b1, _ := json.Marshal(auth.LoginRequest{Email: "user1@example.com", Password: "wrongpassword"})
 	req1.Body = io.NopCloser(bytes.NewReader(b1))
 	rec1 := httptest.NewRecorder()
 	authH.Login(rec1, req1)
@@ -2041,7 +2041,7 @@ func TestAuthHandler_DualTierRateLimit_HorizontalPasswordSpraying(t *testing.T) 
 	// Attempt 2: email B from same IP
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req2.RemoteAddr = ip
-	b2, _ := json.Marshal(db.LoginRequest{Email: "user2@example.com", Password: "wrongpassword"})
+	b2, _ := json.Marshal(auth.LoginRequest{Email: "user2@example.com", Password: "wrongpassword"})
 	req2.Body = io.NopCloser(bytes.NewReader(b2))
 	rec2 := httptest.NewRecorder()
 	authH.Login(rec2, req2)
@@ -2052,7 +2052,7 @@ func TestAuthHandler_DualTierRateLimit_HorizontalPasswordSpraying(t *testing.T) 
 	// Attempt 3: email C from same IP — must be blocked by IP-level limiter
 	req3 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req3.RemoteAddr = ip
-	b3, _ := json.Marshal(db.LoginRequest{Email: "user3@example.com", Password: "wrongpassword"})
+	b3, _ := json.Marshal(auth.LoginRequest{Email: "user3@example.com", Password: "wrongpassword"})
 	req3.Body = io.NopCloser(bytes.NewReader(b3))
 	rec3 := httptest.NewRecorder()
 	authH.Login(rec3, req3)
@@ -2066,7 +2066,7 @@ func TestAuthHandler_DualTierRateLimit_HorizontalPasswordSpraying(t *testing.T) 
 	// Attempt 4 from a different IP targeting user3 should be allowed by IP limiter
 	req4 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req4.RemoteAddr = "198.51.100.2:54321"
-	b4, _ := json.Marshal(db.LoginRequest{Email: "user3@example.com", Password: "wrongpassword"})
+	b4, _ := json.Marshal(auth.LoginRequest{Email: "user3@example.com", Password: "wrongpassword"})
 	req4.Body = io.NopCloser(bytes.NewReader(b4))
 	rec4 := httptest.NewRecorder()
 	authH.Login(rec4, req4)
@@ -2093,7 +2093,7 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 	// Attempt 1 from IP 1
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req1.RemoteAddr = "10.0.0.1:12345"
-	b1, _ := json.Marshal(db.LoginRequest{Email: targetEmail, Password: "badpassword1"})
+	b1, _ := json.Marshal(auth.LoginRequest{Email: targetEmail, Password: "badpassword1"})
 	req1.Body = io.NopCloser(bytes.NewReader(b1))
 	rec1 := httptest.NewRecorder()
 	authH.Login(rec1, req1)
@@ -2104,7 +2104,7 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 	// Attempt 2 from IP 2 (rotating IP)
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req2.RemoteAddr = "10.0.0.2:12345"
-	b2, _ := json.Marshal(db.LoginRequest{Email: targetEmail, Password: "badpassword2"})
+	b2, _ := json.Marshal(auth.LoginRequest{Email: targetEmail, Password: "badpassword2"})
 	req2.Body = io.NopCloser(bytes.NewReader(b2))
 	rec2 := httptest.NewRecorder()
 	authH.Login(rec2, req2)
@@ -2115,7 +2115,7 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 	// Attempt 3 from IP 3 (fresh rotating IP) — must be blocked by account limiter
 	req3 := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	req3.RemoteAddr = "10.0.0.3:12345"
-	b3, _ := json.Marshal(db.LoginRequest{Email: targetEmail, Password: "badpassword3"})
+	b3, _ := json.Marshal(auth.LoginRequest{Email: targetEmail, Password: "badpassword3"})
 	req3.Body = io.NopCloser(bytes.NewReader(b3))
 	rec3 := httptest.NewRecorder()
 	authH.Login(rec3, req3)
@@ -2146,7 +2146,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	email := "dual_reset@example.com"
 	pass := "SecurePassword123!"
 
-	_, err = svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
+	_, err = svc.Signup(context.Background(), auth.SignupRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
@@ -2156,7 +2156,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	// Attempt 1: failed login
 	reqBad := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	reqBad.RemoteAddr = ip
-	bBad, _ := json.Marshal(db.LoginRequest{Email: email, Password: "wrong"})
+	bBad, _ := json.Marshal(auth.LoginRequest{Email: email, Password: "wrong"})
 	reqBad.Body = io.NopCloser(bytes.NewReader(bBad))
 	recBad := httptest.NewRecorder()
 	authH.Login(recBad, reqBad)
@@ -2167,7 +2167,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	// Attempt 2: successful login (uses up 2nd attempt on IP limiter)
 	reqGood := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	reqGood.RemoteAddr = ip
-	bGood, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	bGood, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	reqGood.Body = io.NopCloser(bytes.NewReader(bGood))
 	recGood := httptest.NewRecorder()
 	authH.Login(recGood, reqGood)
@@ -2178,7 +2178,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	// Attempt 3 from same IP: IP limiter must NOT have been reset by success, so 3rd attempt is blocked
 	reqBlocked := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	reqBlocked.RemoteAddr = ip
-	bBlocked, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	bBlocked, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	reqBlocked.Body = io.NopCloser(bytes.NewReader(bBlocked))
 	recBlocked := httptest.NewRecorder()
 	authH.Login(recBlocked, reqBlocked)
@@ -2189,7 +2189,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	// Attempt 4 from a DIFFERENT IP for the same account should succeed (account limiter was reset)
 	reqOtherIP := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 	reqOtherIP.RemoteAddr = "192.0.2.101:1111"
-	bOtherIP, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	bOtherIP, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	reqOtherIP.Body = io.NopCloser(bytes.NewReader(bOtherIP))
 	recOtherIP := httptest.NewRecorder()
 	authH.Login(recOtherIP, reqOtherIP)
@@ -2216,7 +2216,7 @@ func TestAuthHandler_DualTierRateLimit_SignupMassRegistration(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/auth/signup", nil)
 		req.RemoteAddr = ip
-		b, _ := json.Marshal(db.SignupRequest{
+		b, _ := json.Marshal(auth.SignupRequest{
 			Email:    fmt.Sprintf("mass_reg_%d@example.com", i),
 			Password: "StrongPassword123!",
 		})
@@ -2231,7 +2231,7 @@ func TestAuthHandler_DualTierRateLimit_SignupMassRegistration(t *testing.T) {
 	// 3rd signup from same IP must be blocked by IP rate limiter
 	req3 := httptest.NewRequest(http.MethodPost, "/auth/signup", nil)
 	req3.RemoteAddr = ip
-	b3, _ := json.Marshal(db.SignupRequest{
+	b3, _ := json.Marshal(auth.SignupRequest{
 		Email:    "mass_reg_3@example.com",
 		Password: "StrongPassword123!",
 	})

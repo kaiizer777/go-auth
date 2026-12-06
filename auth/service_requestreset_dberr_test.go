@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/kaiizer777/go-auth/autherr"
-	"github.com/kaiizer777/go-auth/db"
 )
 
 // TestService_RequestPasswordReset_DBErrors covers DB errors on user lookup
@@ -22,7 +21,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		faults.failUserGetByEmail = true
 
-		err = svc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{
+		err = svc.RequestPasswordReset(context.Background(), PasswordResetRequest{
 			Email: "anyone@example.com",
 		})
 		if err == nil {
@@ -44,7 +43,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		ctx := context.Background()
 
-		_, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, SignupRequest{
 			Email:    "tokcreateerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -54,7 +53,7 @@ func TestService_RequestPasswordReset_DBErrors(t *testing.T) {
 
 		faults.failResetCreate = true
 
-		err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+		err = svc.RequestPasswordReset(ctx, PasswordResetRequest{
 			Email: "tokcreateerr@example.com",
 		})
 		if err == nil {

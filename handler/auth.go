@@ -23,6 +23,16 @@ import (
 	"github.com/kaiizer777/go-auth/totp"
 )
 
+// LoginResponse represents the response envelope on successful login.
+type LoginResponse struct {
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// MessageResponse represents a generic success response message envelope.
+type MessageResponse struct {
+	Message string `json:"message"`
+}
+
 // AuthSessionService defines the session operations required by AuthHandler.
 type AuthSessionService interface {
 	// CreateSession creates a new session and returns the model and raw session token.
@@ -164,7 +174,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
 	}
-	req, ok := decodeJSON[db.SignupRequest](w, r)
+	req, ok := decodeJSON[auth.SignupRequest](w, r)
 	if !ok {
 		return
 	}
@@ -214,7 +224,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 			"account", db.NormalizeEmail(req.Email),
 		)
 	}
-	writeJSON(w, http.StatusOK, db.MessageResponse{
+	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "if this email is new, a verification link has been sent",
 	})
 }
@@ -225,7 +235,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
 	}
-	req, ok := decodeJSON[db.LoginRequest](w, r)
+	req, ok := decodeJSON[auth.LoginRequest](w, r)
 	if !ok {
 		return
 	}
@@ -365,7 +375,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, db.LoginResponse{
+	writeJSON(w, http.StatusOK, LoginResponse{
 		UserID: user.ID,
 	})
 }
@@ -406,7 +416,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
 	}
-	req, ok := decodeJSON[db.VerifyEmailRequest](w, r)
+	req, ok := decodeJSON[auth.VerifyEmailRequest](w, r)
 	if !ok {
 		return
 	}
@@ -431,7 +441,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		"user_id", user.ID.String(),
 		"ip", h.clientIP(r),
 	)
-	writeJSON(w, http.StatusOK, db.MessageResponse{
+	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "email verified",
 	})
 }
@@ -442,7 +452,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
 	}
-	req, ok := decodeJSON[db.PasswordResetRequest](w, r)
+	req, ok := decodeJSON[auth.PasswordResetRequest](w, r)
 	if !ok {
 		return
 	}
@@ -482,7 +492,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		"user_agent", r.UserAgent(),
 		"account", db.NormalizeEmail(req.Email),
 	)
-	writeJSON(w, http.StatusOK, db.MessageResponse{
+	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "if an account with that email exists, a password reset link has been sent",
 	})
 }
@@ -493,7 +503,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
 	}
-	req, ok := decodeJSON[db.PasswordResetConfirmRequest](w, r)
+	req, ok := decodeJSON[auth.PasswordResetConfirmRequest](w, r)
 	if !ok {
 		return
 	}
@@ -543,7 +553,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 
 	session.ClearSessionCookie(w, h.cfg)
 
-	writeJSON(w, http.StatusOK, db.MessageResponse{
+	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "password reset successful",
 	})
 }

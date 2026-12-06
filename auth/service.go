@@ -19,17 +19,17 @@ import (
 // Service defines the business operations for core user authentication.
 type Service interface {
 	// Signup registers a new user account and dispatches a verification email.
-	Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error)
+	Signup(ctx context.Context, req SignupRequest) (*db.UserView, error)
 	// Login authenticates a user by email and password.
-	Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error)
+	Login(ctx context.Context, req LoginRequest) (*db.UserView, error)
 	// Logout invalidates the session identified by the raw session token.
 	Logout(ctx context.Context, sessionID string) error
 	// VerifyEmail consumes a verification token and marks the user's email verified.
-	VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error)
+	VerifyEmail(ctx context.Context, req VerifyEmailRequest) (*db.UserView, error)
 	// RequestPasswordReset issues a password reset token and dispatches a reset email.
-	RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error
+	RequestPasswordReset(ctx context.Context, req PasswordResetRequest) error
 	// ResetPassword consumes a reset token, updates the password hash, and revokes active sessions.
-	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error)
+	ResetPassword(ctx context.Context, req PasswordResetConfirmRequest) (*db.UserView, error)
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
@@ -84,7 +84,7 @@ func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher)
 // is a silent no-op: it performs the same Argon2id work and returns the same generic
 // success without writing a password, bumping the credential version, purging OAuth
 // links, deleting verification tokens or sessions, or re-sending verification mail.
-func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
+func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserView, error) {
 	if err := db.ValidateEmail(req.Email); err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 }
 
 // Login verifies credentials using constant-time Argon2id comparison and returns the user.
-func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
+func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 // The claim also invalidates the account's unverified OAuth links: they were
 // built from a provider claim nobody proved, and the proven owner takes the
 // account back.
-func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
+func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (*db.UserView, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 
 // RequestPasswordReset initiates a password reset flow, generating a single-use token.
 // Non-existent emails trigger anti-enumeration parity operations and return silent success.
-func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error {
+func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordResetRequest) error {
 	if err := req.Validate(); err != nil {
 		return err
 	}
@@ -382,7 +382,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 // consumed token also proves the caller reads the mailbox, so the account is
 // marked email-verified and its unverified OAuth links are deleted: an attested
 // link keeps working, a link built from an unverified provider claim does not.
-func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
+func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfirmRequest) (*db.UserView, error) {
 	if err := crypto.ValidatePassword(req.NewPassword, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
 		return nil, err
 	}

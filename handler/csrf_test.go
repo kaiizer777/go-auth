@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
-	"github.com/kaiizer777/go-auth/db"
 )
 
 // csrfPair fetches a valid CSRF cookie+token via GET /auth/csrf.
@@ -231,7 +231,7 @@ func TestStateChangingRoutes_RejectMismatch(t *testing.T) {
 
 func TestLogin_XAuthTypeBearerExempt(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
-	body, _ := json.Marshal(db.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Auth-Type", "bearer")
@@ -247,7 +247,7 @@ func TestLogin_XAuthTypeBearerExempt(t *testing.T) {
 
 func TestLogin_AuthorizationBearerNotExempt(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
-	body, _ := json.Marshal(db.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer [REDACTED]")
@@ -263,7 +263,7 @@ func TestLogin_AuthorizationBearerNotExempt(t *testing.T) {
 
 func TestLogin_XAuthTypeBearerWithSessionCookieRejected(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
-	body, _ := json.Marshal(db.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Auth-Type", "bearer")
@@ -295,7 +295,7 @@ func TestSafeMethod_XAuthTypeBearerWithSessionCookieSkipped(t *testing.T) {
 
 func TestLogin_QueryTypeBearerNotExempt(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
-	body, _ := json.Marshal(db.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login?type=bearer", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -323,7 +323,7 @@ func TestCSRF_EdgeCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body, _ := json.Marshal(db.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+			body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
 			req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(&http.Cookie{Name: "csrf_token", Value: tc.cookieVal})

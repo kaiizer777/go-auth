@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/kaiizer777/go-auth/autherr"
-	"github.com/kaiizer777/go-auth/db"
 )
 
 // TestService_Login_DBErrors covers the non-NotFound DB error on the user lookup.
@@ -21,7 +20,7 @@ func TestService_Login_DBErrors(t *testing.T) {
 
 		faults.failUserGetByEmail = true
 
-		_, err = svc.Login(context.Background(), db.LoginRequest{
+		_, err = svc.Login(context.Background(), LoginRequest{
 			Email:    "anyone@example.com",
 			Password: "SecureAlpha#2026!",
 		})
