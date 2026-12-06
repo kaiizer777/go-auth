@@ -80,7 +80,7 @@ func WithAuthConfig(cfg *config.Config) AuthOption {
 	}
 }
 
-// WithAuthLimiters configures in-memory account-tier rate limiters for AuthHandler.
+// WithAuthLimiters configures account-tier rate limiters for AuthHandler.
 func WithAuthLimiters(login, signup, reset ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginLimiter = login
@@ -89,7 +89,7 @@ func WithAuthLimiters(login, signup, reset ratelimit.RateLimiter) AuthOption {
 	}
 }
 
-// WithAuthIPLimiters configures in-memory IP-tier rate limiters for AuthHandler.
+// WithAuthIPLimiters configures IP-tier rate limiters for AuthHandler.
 func WithAuthIPLimiters(loginIP, signupIP, resetIP ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginIPLimiter = loginIP
@@ -113,6 +113,18 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	}
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
+	}
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.loginLimiter,
+		&h.signupLimiter,
+		&h.resetLimiter,
+		&h.loginIPLimiter,
+		&h.signupIPLimiter,
+		&h.resetIPLimiter,
+	} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
 	}
 	if h.cfg == nil {
 		defaultCfg := config.DefaultConfig()

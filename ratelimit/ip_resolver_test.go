@@ -85,11 +85,11 @@ func TestIPResolver_Resolve(t *testing.T) {
 			want:       "10.0.0.1",
 		},
 		{
-			name:       "Forwarded takes precedence over XFF",
+			name:       "XFF takes precedence over Forwarded",
 			resolver:   trusted,
 			remoteAddr: "127.0.0.1:8080",
 			headers:    map[string]string{"Forwarded": `for="[2001:db8::1]:443";proto=https`, "X-Forwarded-For": "198.51.100.1"},
-			want:       "2001:db8::1",
+			want:       "198.51.100.1",
 		},
 		{
 			name:       "malformed XFF falls back to socket peer",

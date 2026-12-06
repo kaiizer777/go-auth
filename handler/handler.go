@@ -201,6 +201,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 			*l = nil
 		}
 	}
+	if h.ipResolver == nil && len(h.cfg.TrustedProxies) > 0 {
+		h.ipResolver, _ = ratelimit.NewIPResolver(h.cfg.TrustedProxies)
+	}
 
 	h.registerRoutes()
 	h.chain = SecurityHeaders(&h.cfg)(CORS(h.cfg)(http.HandlerFunc(h.serveMux)))

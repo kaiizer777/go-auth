@@ -145,15 +145,15 @@ func (ipr *IPResolver) Resolve(r *http.Request) string {
 		return peer.String()
 	}
 
-	if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
-		if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
 			return ipr.leftmostUntrusted(hops).String()
 		}
 		return peer.String()
 	}
 
-	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-		if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
+	if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
+		if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
 			return ipr.leftmostUntrusted(hops).String()
 		}
 		return peer.String()

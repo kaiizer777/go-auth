@@ -135,7 +135,7 @@ func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry
 	}
 	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
 	if err != nil {
-		return nil, err
+		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid trusted proxies")
 	}
 	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer, ipResolver: ipResolver}, nil
 }
