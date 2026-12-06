@@ -64,6 +64,9 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	if database == nil {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo database cannot be nil", autherr.ErrInvalidConfig)
 	}
+	if allowNonTransactional {
+		slog.Warn("AllowNonTransactionalMongo enabled: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced")
+	}
 	store := &MongoStore{
 		client:                client,
 		database:              database,
@@ -322,19 +325,10 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 }
 
 func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	if s.store.session != nil {
-		filter := bson.M{"_id": id.String()}
-		update := bson.M{"$set": bson.M{"updated_at": time.Now().UTC()}}
-		var doc UserDoc
-		err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update).Decode(&doc)
-		if err != nil {
-			if errors.Is(err, mongo.ErrNoDocuments) {
-				return nil, autherr.ErrNotFound
-			}
-			return nil, NormalizeMongoError(err)
-		}
-		return doc.toDomain(), nil
-	}
+	return s.GetByIDExclusive(ctx, id)
+}
+
+func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.GetByID(ctx, id)
 }
 
@@ -361,6 +355,9 @@ func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 }
 
 func (s *userStore) Update(ctx context.Context, user *db.User) error {
+	if user == nil {
+		return errors.New("mongostore: user is nil")
+	}
 	user.UpdatedAt = time.Now().UTC()
 	update := bson.M{
 		"$set": bson.M{
@@ -371,9 +368,12 @@ func (s *userStore) Update(ctx context.Context, user *db.User) error {
 			"updated_at":         user.UpdatedAt,
 		},
 	}
-	_, err := s.collection().UpdateOne(s.store.resolveCtx(ctx), bson.M{"_id": user.ID.String()}, update)
+	res, err := s.collection().UpdateOne(s.store.resolveCtx(ctx), bson.M{"_id": user.ID.String()}, update)
 	if err != nil {
 		return NormalizeMongoError(err)
+	}
+	if res.MatchedCount == 0 {
+		return autherr.New(autherr.CodeUserNotFound, "user not found", autherr.ErrNotFound)
 	}
 	return nil
 }
@@ -1032,6 +1032,10 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 }
 
 func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	return s.GetSecretByUserIDExclusive(ctx, userID)
+}
+
+func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
 	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {

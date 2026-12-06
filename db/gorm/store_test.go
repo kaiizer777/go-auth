@@ -1993,6 +1993,11 @@ func (s *lockingUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (
 	return s.inner.GetByIDForUpdate(ctx, id)
 }
 
+func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	*s.locked = true
+	return s.inner.GetByIDExclusive(ctx, id)
+}
+
 func (s *lockingUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return s.inner.GetByEmail(ctx, email)
 }
