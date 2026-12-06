@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -516,7 +517,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		ratelimit.WriteRateLimitError(w, limiter.RetryAfter(key))
 		return
 	}
-	if usedIPLimiter && h.resetLimiter != nil && !h.resetLimiter.Allow(key) {
+	if usedIPLimiter && h.resetLimiter != nil && !sameLimiter(h.resetLimiter, h.resetIPLimiter) && !h.resetLimiter.Allow(key) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
 			"ip", ip,
 			"endpoint", r.URL.Path,
@@ -765,4 +766,15 @@ func (h *Handler) ServeEmailLinkScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, script)
+}
+
+func sameLimiter(a, b ratelimit.RateLimiter) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb || !ta.Comparable() {
+		return false
+	}
+	return a == b
 }

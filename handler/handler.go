@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -202,7 +203,12 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		}
 	}
 	if h.ipResolver == nil && len(h.cfg.TrustedProxies) > 0 {
-		h.ipResolver, _ = ratelimit.NewIPResolver(h.cfg.TrustedProxies)
+		ipResolver, err := ratelimit.NewIPResolver(h.cfg.TrustedProxies)
+		if err != nil {
+			slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
+			ipResolver = &ratelimit.IPResolver{}
+		}
+		h.ipResolver = ipResolver
 	}
 
 	h.registerRoutes()
