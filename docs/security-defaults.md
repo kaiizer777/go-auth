@@ -66,17 +66,22 @@ defaults an empty tenant to `common`. Configuration that goes through
 
 ## Session cookies
 
-`SessionCookieSecure` defaults to `true`. With it true, the session cookie and the
-CSRF double-submit cookie are issued with the `Secure` attribute, so browsers send
-them only over TLS.
+`SessionCookieSecure` defaults to `true`. With it true, the session cookie, the
+CSRF double-submit cookie, and the OAuth state cookie are issued with the
+`Secure` attribute, so browsers send them only over TLS.
 
-Setting it to `false` removes `Secure` from both cookies, including the rotated
-CSRF cookie and the logout cookie. Browsers then send them over plain HTTP, and
-anyone observing the network path can read and replay the session cookie and
-reconstruct the CSRF pair. HSTS does not help: it is only emitted over TLS and
-cannot protect a request that is already cleartext. Keep the value `false` only
-for plain-HTTP development on localhost. Validation still accepts it and logs a
-warning.
+Setting it to `false` drops `Secure` from the session cookie (issue, rotation,
+and logout), the CSRF cookie (issue, rotation, and clearing), and the OAuth
+state cookie that carries the state token, OIDC nonce, and PKCE verifier on
+GET-redirect flows. The exception is a state cookie that resolves to
+`SameSite=None` — always the case for Apple's `form_post`, and for every
+provider when `OAuth.StateCookieSameSite` is `None` — because `None` forces
+`Secure` back on regardless of this setting. Browsers then send the rest over
+plain HTTP, and anyone observing the network path can read and replay the
+session cookie, reconstruct the CSRF pair, and read the state cookie's signed
+payload. HSTS does not help: it is only emitted over TLS and cannot protect a
+request that is already cleartext. Keep the value `false` only for plain-HTTP
+development on localhost. Validation still accepts it and logs a warning.
 
 `SessionCookieSameSite=None` still requires `SessionCookieSecure=true`; the
 combination is a hard validation error (`autherr.ErrSessionSameSiteNoneInsecure`)
