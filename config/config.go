@@ -387,8 +387,10 @@ type Config struct {
 	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
 	SessionCookiePath     string        // cookie Path attribute; default "/"
 	// SessionCookieSecure defaults to true. Setting it to false omits the Secure
-	// attribute from the session and CSRF cookies; use it only for plain-HTTP
-	// local development.
+	// attribute from the session cookie (issue, rotation, logout), the CSRF
+	// cookie (issue, rotation, clearing), and the OAuth state cookie on
+	// GET-redirect flows; a state cookie that resolves to SameSite=None keeps
+	// Secure. Plain-HTTP local dev only.
 	SessionCookieSecure   bool
 	SessionCookieSameSite http.SameSite // default http.SameSiteLaxMode
 
