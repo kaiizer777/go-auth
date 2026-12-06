@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var _ RateLimiter = (*Limiter)(nil)
+
 func TestLimiter_Allow_UnderLimit(t *testing.T) {
 	limiter := NewLimiter(1*time.Minute, 3)
 	key := "test-key-under"
@@ -586,5 +588,73 @@ func TestLimiter_Allow_AutoPruneOnCapacity(t *testing.T) {
 
 	if !limiter.Allow("key-3") {
 		t.Fatal("key-3 should be allowed after automatic inline eviction")
+	}
+}
+
+func TestLimiter_Allow_AtCapacity_ZeroAllocAndExistingKeysUnaffected(t *testing.T) {
+	const capacity = 1000
+	limiter := NewLimiter(time.Minute, 2)
+	limiter.SetMaxEntries(capacity)
+
+	for i := range capacity {
+		k := fmt.Sprintf("warm-%d", i)
+		if !limiter.Allow(k) {
+			t.Fatalf("expected warm key %s to be allowed", k)
+		}
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		if limiter.Allow("new-rejected-key") {
+			t.Fatal("expected new key to be rejected at capacity")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs on at-capacity rejection, got %v", allocs)
+	}
+
+	if !limiter.Allow("warm-0") {
+		t.Fatal("expected existing key warm-0 to still be allowed for 2nd attempt")
+	}
+	if limiter.Allow("warm-0") {
+		t.Fatal("expected existing key warm-0 to be blocked on 3rd attempt")
+	}
+}
+
+func TestLimiter_Allow_AtCapacity_ConcurrentRejection(t *testing.T) {
+	const capacity = 500
+	limiter := NewLimiter(time.Minute, 100)
+	limiter.SetMaxEntries(capacity)
+
+	for i := range capacity {
+		limiter.Allow(fmt.Sprintf("warm-%d", i))
+	}
+
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 50 {
+				_ = limiter.Allow(fmt.Sprintf("new-%d-%d", id, i))
+				_ = limiter.Allow("warm-0")
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func BenchmarkLimiter_Allow_AtCapacity_Rejection(b *testing.B) {
+	const capacity = 10000
+	limiter := NewLimiter(time.Minute, 5)
+	limiter.SetMaxEntries(capacity)
+
+	for i := range capacity {
+		limiter.Allow(fmt.Sprintf("warm-%d", i))
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		limiter.Allow("new-rejected-key")
 	}
 }

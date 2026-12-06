@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -422,6 +423,11 @@ type Config struct {
 	RateLimitOAuthWindow  time.Duration // for oauth initiate/callback; default 15m
 	RateLimitOAuthIPMax   int           // max oauth calls per IP in window; default 100
 	RateLimitCleanupTick  time.Duration // how often to prune expired entries; default 5m
+
+	// TrustedProxies lists trusted reverse-proxy IPs or CIDRs (e.g. "10.0.0.0/8",
+	// "127.0.0.1"). Empty by default: forwarding headers are ignored unless the
+	// immediate socket peer matches an entry.
+	TrustedProxies []string
 }
 
 // DefaultConfig returns safe default settings. AllowedOrigins is intentionally
@@ -1093,6 +1099,18 @@ func (c *Config) validate(requireDB bool) error {
 		c.RateLimitLoginIPMax < 1 || c.RateLimitResetIPMax < 1 || c.RateLimitSignupIPMax < 1 ||
 		c.RateLimitOAuthIPMax < 1 {
 		return autherr.ErrRateLimitMaxInvalid
+	}
+
+	for _, entry := range c.TrustedProxies {
+		if strings.Contains(entry, "/") {
+			if _, err := netip.ParsePrefix(entry); err != nil {
+				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+			}
+		} else {
+			if _, err := netip.ParseAddr(entry); err != nil {
+				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+			}
+		}
 	}
 
 	return nil

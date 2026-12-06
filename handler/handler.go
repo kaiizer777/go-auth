@@ -51,19 +51,27 @@ type Handler struct {
 	oauthSvc        OAuthService
 	oauthRegistry   OAuthRegistry
 	sessHandler     *SessionHandler
-	loginLimiter    *ratelimit.Limiter
-	signupLimiter   *ratelimit.Limiter
-	resetLimiter    *ratelimit.Limiter
-	loginIPLimiter  *ratelimit.Limiter
-	signupIPLimiter *ratelimit.Limiter
-	resetIPLimiter  *ratelimit.Limiter
-	oauthIPLimiter  *ratelimit.Limiter
+	loginLimiter    ratelimit.RateLimiter
+	signupLimiter   ratelimit.RateLimiter
+	resetLimiter    ratelimit.RateLimiter
+	loginIPLimiter  ratelimit.RateLimiter
+	signupIPLimiter ratelimit.RateLimiter
+	resetIPLimiter  ratelimit.RateLimiter
+	oauthIPLimiter  ratelimit.RateLimiter
 	totpSvc         totp.Service
-	totpLimiter     *ratelimit.Limiter
+	totpLimiter     ratelimit.RateLimiter
+	ipResolver      *ratelimit.IPResolver
 }
 
 // Option configures optional dependencies for Handler.
 type Option func(*Handler)
+
+// WithIPResolver injects a proxy-aware IPResolver for client IP extraction.
+func WithIPResolver(r *ratelimit.IPResolver) Option {
+	return func(h *Handler) {
+		h.ipResolver = r
+	}
+}
 
 // WithStore wires a db.Store as the health-check Pinger when no explicit Pinger is set.
 func WithStore(store db.Store) Option {
@@ -104,8 +112,8 @@ func WithOAuthRegistry(svc OAuthService, registry OAuthRegistry) Option {
 	}
 }
 
-// WithRateLimiters attaches custom in-memory rate limiters to the Handler.
-func WithRateLimiters(login, reset, signup *ratelimit.Limiter) Option {
+// WithRateLimiters attaches custom rate limiters to the Handler.
+func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
 	return func(h *Handler) {
 		h.loginLimiter = login
 		h.resetLimiter = reset
@@ -113,8 +121,8 @@ func WithRateLimiters(login, reset, signup *ratelimit.Limiter) Option {
 	}
 }
 
-// WithIPRateLimiters attaches custom in-memory IP-tier rate limiters to the Handler.
-func WithIPRateLimiters(loginIP, resetIP, signupIP *ratelimit.Limiter) Option {
+// WithIPRateLimiters attaches custom IP-tier rate limiters to the Handler.
+func WithIPRateLimiters(loginIP, resetIP, signupIP ratelimit.RateLimiter) Option {
 	return func(h *Handler) {
 		h.loginIPLimiter = loginIP
 		h.resetIPLimiter = resetIP
@@ -122,10 +130,10 @@ func WithIPRateLimiters(loginIP, resetIP, signupIP *ratelimit.Limiter) Option {
 	}
 }
 
-// WithOAuthIPLimiters attaches a custom in-memory IP-tier rate limiter for the
+// WithOAuthIPLimiters attaches a custom IP-tier rate limiter for the
 // OAuth initiate/callback routes. No account tier exists: no identity is
 // authenticated before the callback completes.
-func WithOAuthIPLimiters(oauthIP *ratelimit.Limiter) Option {
+func WithOAuthIPLimiters(oauthIP ratelimit.RateLimiter) Option {
 	return func(h *Handler) {
 		h.oauthIPLimiter = oauthIP
 	}
@@ -138,8 +146,8 @@ func WithTOTPService(svc totp.Service) Option {
 	}
 }
 
-// WithTOTPLimiter attaches a custom in-memory rate limiter for TOTP verification.
-func WithTOTPLimiter(limiter *ratelimit.Limiter) Option {
+// WithTOTPLimiter attaches a custom rate limiter for TOTP verification.
+func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
 	return func(h *Handler) {
 		h.totpLimiter = limiter
 	}
@@ -178,6 +186,23 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	}
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
+	}
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.loginLimiter,
+		&h.signupLimiter,
+		&h.resetLimiter,
+		&h.loginIPLimiter,
+		&h.signupIPLimiter,
+		&h.resetIPLimiter,
+		&h.oauthIPLimiter,
+		&h.totpLimiter,
+	} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
+	}
+	if h.ipResolver == nil && len(h.cfg.TrustedProxies) > 0 {
+		h.ipResolver, _ = ratelimit.NewIPResolver(h.cfg.TrustedProxies)
 	}
 
 	h.registerRoutes()
@@ -265,6 +290,7 @@ func (h *Handler) registerRoutes() {
 			WithAuthConfig(&h.cfg),
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
+			WithAuthIPResolver(h.ipResolver),
 		)
 		// Pre-auth handlers never consume the Authorization header, so the
 		// bearer exemption must not apply here (login CSRF bypass).

@@ -5,6 +5,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,13 @@ type windowEntry struct {
 
 // defaultMaxEntries bounds the maximum number of distinct keys tracked in memory.
 const defaultMaxEntries = 100000
+
+// RateLimiter defines the rate-limiting contract for endpoint and IP limiters.
+type RateLimiter interface {
+	Allow(key string) bool
+	Reset(key string)
+	RetryAfter(key string) time.Duration
+}
 
 // Limiter is a concurrency-safe sliding-window in-memory rate limiter with optimized RWMutex read paths.
 type Limiter struct {
@@ -86,22 +94,172 @@ func TOTPUserKey(userID string) string {
 	return "totp:user:" + userID
 }
 
-// ClientIP extracts the client IP address from r.RemoteAddr, stripping the port
-// and normalizing IPv6 bracket enclosing formats.
-func ClientIP(r *http.Request) string {
+// IPResolver extracts the client IP address from an HTTP request, honoring
+// Forwarded and X-Forwarded-For headers only when the immediate socket peer
+// belongs to the configured trusted-proxy set.
+type IPResolver struct {
+	trusted []netip.Prefix
+}
+
+var defaultIPResolver = &IPResolver{}
+
+// NewIPResolver constructs an IPResolver from a list of trusted proxy IPs or
+// CIDRs. An empty list trusts no proxies and always returns the socket peer.
+func NewIPResolver(trustedProxies []string) (*IPResolver, error) {
+	if len(trustedProxies) == 0 {
+		return &IPResolver{}, nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(trustedProxies))
+	for _, entry := range trustedProxies {
+		if strings.Contains(entry, "/") {
+			p, err := netip.ParsePrefix(entry)
+			if err != nil {
+				return nil, fmt.Errorf("ratelimit: invalid trusted proxy %q: %w", entry, err)
+			}
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("ratelimit: invalid IPv4-mapped trusted proxy %q: prefix length %d < 96", entry, p.Bits())
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+			prefixes = append(prefixes, p)
+			continue
+		}
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			return nil, fmt.Errorf("ratelimit: invalid trusted proxy %q: %w", entry, err)
+		}
+		addr = addr.Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return &IPResolver{trusted: prefixes}, nil
+}
+
+// Resolve returns the normalized client IP for r, or "" if r is nil.
+func (ipr *IPResolver) Resolve(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = strings.TrimSpace(r.RemoteAddr)
+	peer, ok := parseHostPortIP(r.RemoteAddr)
+	if !ok {
+		return stripHostPort(r.RemoteAddr)
 	}
-	return strings.Trim(host, "[]")
+	if ipr == nil || !ipr.isTrusted(peer) {
+		return peer.String()
+	}
+
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
+			return ipr.leftmostUntrusted(hops).String()
+		}
+		return peer.String()
+	}
+
+	if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
+		if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
+			return ipr.leftmostUntrusted(hops).String()
+		}
+		return peer.String()
+	}
+
+	return peer.String()
+}
+
+func (ipr *IPResolver) isTrusted(addr netip.Addr) bool {
+	for _, p := range ipr.trusted {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (ipr *IPResolver) leftmostUntrusted(hops []netip.Addr) netip.Addr {
+	for i := len(hops) - 1; i >= 0; i-- {
+		if !ipr.isTrusted(hops[i]) {
+			return hops[i]
+		}
+	}
+	return hops[0]
+}
+
+func parseForwardedHops(values []string) ([]netip.Addr, bool) {
+	var hops []netip.Addr
+	for _, v := range values {
+		for _, elem := range strings.Split(v, ",") {
+			var foundFor bool
+			for _, param := range strings.Split(elem, ";") {
+				param = strings.TrimSpace(param)
+				if len(param) < 4 || !strings.EqualFold(param[:4], "for=") {
+					continue
+				}
+				val := strings.TrimSpace(param[4:])
+				val = strings.Trim(val, `"`)
+				addr, ok := parseHostPortIP(val)
+				if !ok {
+					return nil, false
+				}
+				hops = append(hops, addr)
+				foundFor = true
+				break
+			}
+			if !foundFor {
+				return nil, false
+			}
+		}
+	}
+	return hops, true
+}
+
+func parseXFFHops(values []string) ([]netip.Addr, bool) {
+	var hops []netip.Addr
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			addr, ok := parseHostPortIP(part)
+			if !ok {
+				return nil, false
+			}
+			hops = append(hops, addr)
+		}
+	}
+	return hops, true
+}
+
+func parseHostPortIP(raw string) (netip.Addr, bool) {
+	s := stripHostPort(raw)
+	if s == "" {
+		return netip.Addr{}, false
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
+func stripHostPort(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	return strings.Trim(s, "[]")
+}
+
+// ClientIP extracts the client IP address from r.RemoteAddr, stripping the port
+// and normalizing IPv6 bracket enclosing formats.
+func ClientIP(r *http.Request) string {
+	return defaultIPResolver.Resolve(r)
 }
 
 // Allow evaluates whether an action is permitted within the sliding window.
 // Only successful attempts are recorded — blocked calls do not increment counter.
 // Uses an RWMutex read path on existing keys to minimize lock contention.
+// When the key map is at maxEntries capacity, Allow probes a bounded number of
+// entries to reclaim an expired slot and fails closed (returns false) for new
+// keys if no slot is available.
 func (l *Limiter) Allow(key string) bool {
 	l.mu.RLock()
 	entry, ok := l.windows[key]
@@ -118,11 +276,8 @@ func (l *Limiter) Allow(key string) bool {
 				limit = defaultMaxEntries
 			}
 			if len(l.windows) >= limit {
-				l.mu.Unlock()
-				l.prune()
-				l.mu.Lock()
-				entry, ok = l.windows[key]
-				if !ok && len(l.windows) >= limit {
+				l.evictOneExpired(time.Now().Add(-l.duration))
+				if len(l.windows) >= limit {
 					l.mu.Unlock()
 					return false
 				}
@@ -155,6 +310,32 @@ func (l *Limiter) Allow(key string) bool {
 
 	entry.timestamps = append(entry.timestamps, now)
 	return true
+}
+
+// evictOneExpired probes a bounded number of map entries under l.mu.Lock()
+// and deletes the first expired entry found, keeping at-capacity rejection O(1).
+func (l *Limiter) evictOneExpired(cutoff time.Time) {
+	const maxProbes = 8
+	probes := 0
+	for k, e := range l.windows {
+		if probes >= maxProbes {
+			break
+		}
+		probes++
+		e.mu.Lock()
+		expired := true
+		for _, t := range e.timestamps {
+			if t.After(cutoff) {
+				expired = false
+				break
+			}
+		}
+		e.mu.Unlock()
+		if expired {
+			delete(l.windows, k)
+			return
+		}
+	}
 }
 
 // Reset clears the counter for key on successful authentication.

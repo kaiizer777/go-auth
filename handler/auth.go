@@ -36,12 +36,24 @@ type AuthHandler struct {
 	sessionSvc      AuthSessionService
 	totpSvc         totp.Service
 	cfg             *config.Config
-	loginLimiter    *ratelimit.Limiter
-	loginIPLimiter  *ratelimit.Limiter
-	signupLimiter   *ratelimit.Limiter
-	signupIPLimiter *ratelimit.Limiter
-	resetLimiter    *ratelimit.Limiter
-	resetIPLimiter  *ratelimit.Limiter
+	loginLimiter    ratelimit.RateLimiter
+	loginIPLimiter  ratelimit.RateLimiter
+	signupLimiter   ratelimit.RateLimiter
+	signupIPLimiter ratelimit.RateLimiter
+	resetLimiter    ratelimit.RateLimiter
+	resetIPLimiter  ratelimit.RateLimiter
+	ipResolver      *ratelimit.IPResolver
+}
+
+// WithAuthIPResolver configures a proxy-aware IPResolver for AuthHandler.
+func WithAuthIPResolver(r *ratelimit.IPResolver) AuthOption {
+	return func(h *AuthHandler) {
+		h.ipResolver = r
+	}
+}
+
+func (h *AuthHandler) clientIP(r *http.Request) string {
+	return h.ipResolver.Resolve(r)
 }
 
 // AuthOption configures optional dependencies for AuthHandler.
@@ -68,8 +80,8 @@ func WithAuthConfig(cfg *config.Config) AuthOption {
 	}
 }
 
-// WithAuthLimiters configures in-memory account-tier rate limiters for AuthHandler.
-func WithAuthLimiters(login, signup, reset *ratelimit.Limiter) AuthOption {
+// WithAuthLimiters configures account-tier rate limiters for AuthHandler.
+func WithAuthLimiters(login, signup, reset ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginLimiter = login
 		h.signupLimiter = signup
@@ -77,8 +89,8 @@ func WithAuthLimiters(login, signup, reset *ratelimit.Limiter) AuthOption {
 	}
 }
 
-// WithAuthIPLimiters configures in-memory IP-tier rate limiters for AuthHandler.
-func WithAuthIPLimiters(loginIP, signupIP, resetIP *ratelimit.Limiter) AuthOption {
+// WithAuthIPLimiters configures IP-tier rate limiters for AuthHandler.
+func WithAuthIPLimiters(loginIP, signupIP, resetIP ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginIPLimiter = loginIP
 		h.signupIPLimiter = signupIP
@@ -101,6 +113,18 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 	}
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
+	}
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.loginLimiter,
+		&h.signupLimiter,
+		&h.resetLimiter,
+		&h.loginIPLimiter,
+		&h.signupIPLimiter,
+		&h.resetIPLimiter,
+	} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
 	}
 	if h.cfg == nil {
 		defaultCfg := config.DefaultConfig()
@@ -148,7 +172,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	slog.InfoContext(r.Context(), "signup_attempt",
 		"ip", ip,
 		"user_agent", r.UserAgent(),
@@ -209,7 +233,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	ipKey := ratelimit.IPKey(ip)
 	if h.loginIPLimiter != nil && !h.loginIPLimiter.Allow(ipKey) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
@@ -390,7 +414,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.InfoContext(r.Context(), "email_verification_attempt",
-		"ip", realIP(r),
+		"ip", h.clientIP(r),
 		"user_agent", r.UserAgent(),
 	)
 	user, err := h.svc.VerifyEmail(r.Context(), req)
@@ -404,7 +428,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "email_verified",
 		"user_id", user.ID.String(),
-		"ip", realIP(r),
+		"ip", h.clientIP(r),
 	)
 	writeJSON(w, http.StatusOK, db.MessageResponse{
 		Message: "email verified",
@@ -426,7 +450,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	ipKey := ratelimit.IPKey(ip)
 	if h.resetIPLimiter != nil && !h.resetIPLimiter.Allow(ipKey) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
@@ -477,7 +501,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	key := ratelimit.Key(ip, "reset-confirm")
 	limiter := h.resetIPLimiter
 	if limiter == nil {
