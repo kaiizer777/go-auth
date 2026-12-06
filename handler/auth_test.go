@@ -1983,10 +1983,10 @@ func TestAuthHandler_RateLimitResetPassword(t *testing.T) {
 
 type nonComparableLimiter []int
 
-func (n nonComparableLimiter) Allow(string) bool                  { return true }
-func (n nonComparableLimiter) RetryAfter(string) time.Duration    { return 0 }
-func (n nonComparableLimiter) Remaining(string) int               { return 1 }
-func (n nonComparableLimiter) Reset(string)                       {}
+func (n nonComparableLimiter) Allow(string) bool               { return true }
+func (n nonComparableLimiter) RetryAfter(string) time.Duration { return 0 }
+func (n nonComparableLimiter) Remaining(string) int            { return 1 }
+func (n nonComparableLimiter) Reset(string)                    {}
 
 func TestAuthHandler_ResetPassword_NonComparableLimiter(t *testing.T) {
 	_, svc, _, _ := setupTestEnv(t)
