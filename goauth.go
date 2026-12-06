@@ -320,7 +320,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		}
 	}
 
-	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	ipResolver, err := ratelimit.NewIPResolverWithHeader(cfg.TrustedProxies, ratelimit.ProxyHeader(cfg.TrustedProxyHeader))
 	if err != nil {
 		close(limiterDone)
 		return nil, err
