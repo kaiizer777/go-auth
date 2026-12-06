@@ -62,7 +62,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 	// Locking read: under MySQL's default REPEATABLE READ a plain SELECT reuses
 	// the snapshot an earlier statement in this transaction took, so it would miss
 	// the claim a competing writer committed while this insert was blocked.
-	var claim db.ClaimedEmail
+	var claim ClaimedEmail
 	if err := lockForUpdate(tx).Where("email = ?", key).First(&claim).Error; err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func ClaimWithin(ctx context.Context, database *gorm.DB, email string, ownerID u
 		return autherr.ErrEmailClaimed
 	}
 	if verified && !claim.Verified {
-		return tx.Model(&db.ClaimedEmail{}).Where("email = ? AND owner_user_id = ?", key, ownerID).Update("verified", true).Error
+		return tx.Model(&ClaimedEmail{}).Where("email = ? AND owner_user_id = ?", key, ownerID).Update("verified", true).Error
 	}
 	return nil
 }
@@ -84,15 +84,15 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 	}
 	if len(models) == 0 {
 		models = []any{
-			&db.User{},
-			&db.Session{},
-			&db.VerificationToken{},
-			&db.PasswordResetToken{},
-			&db.OAuthAccount{},
-			&db.TOTPSecret{},
-			&db.TOTPUsedCode{},
-			&db.TwoFactorToken{},
-			&db.ClaimedEmail{},
+			&User{},
+			&Session{},
+			&VerificationToken{},
+			&PasswordResetToken{},
+			&OAuthAccount{},
+			&TOTPSecret{},
+			&TOTPUsedCode{},
+			&TwoFactorToken{},
+			&ClaimedEmail{},
 		}
 	}
 	migrateDB, err := isolatedMigrateDB(database)
@@ -105,14 +105,14 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 	if err := migrateDB.AutoMigrate(models...); err != nil {
 		return err
 	}
-	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&db.ClaimedEmail{}) {
+	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&ClaimedEmail{}) {
 		if err := database.Exec(
 			"ALTER TABLE claimed_emails MODIFY COLUMN email VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL",
 		).Error; err != nil {
 			return err
 		}
 	}
-	if database.Migrator().HasTable(&db.User{}) && !database.Migrator().HasIndex(&db.User{}, "idx_users_email_lower") {
+	if database.Migrator().HasTable(&User{}) && !database.Migrator().HasIndex(&User{}, "idx_users_email_lower") {
 		stmt := "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email))"
 		if dialectorIs(database, "mysql") {
 			stmt = "CREATE UNIQUE INDEX idx_users_email_lower ON users ((LOWER(email)))"
