@@ -120,8 +120,10 @@ func NewIPResolver(trustedProxies []string) (*IPResolver, error) {
 	return NewIPResolverWithHeader(trustedProxies, ProxyHeaderAuto)
 }
 
-// NewIPResolverWithHeader constructs an IPResolver that honors only header
-// when the socket peer is in trustedProxies.
+// NewIPResolverWithHeader constructs an IPResolver that honors the configured
+// forwarding header when the socket peer is in trustedProxies.
+// ProxyHeaderAuto checks X-Forwarded-For then Forwarded; ProxyHeaderXForwardedFor
+// and ProxyHeaderForwarded honor only that header.
 func NewIPResolverWithHeader(trustedProxies []string, header ProxyHeader) (*IPResolver, error) {
 	switch header {
 	case ProxyHeaderAuto, ProxyHeaderXForwardedFor, ProxyHeaderForwarded:
