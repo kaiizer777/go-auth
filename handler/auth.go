@@ -556,7 +556,7 @@ const emailResetShell = `<!DOCTYPE html>
 <p id="status">Choose a new password for your account.</p>
 <form id="reset-form" method="post" action="/auth/password/reset">
 <label for="new-password">New password</label>
-<input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+<input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
 <button type="submit">Reset password</button>
 </form>
 </main>
@@ -572,6 +572,7 @@ const emailLinkScript = `(function () {
   "use strict";
 
   var CSRF_HEADER = __CSRF_HEADER__;
+  var PASSWORD_REJECTIONS = ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_TOO_COMMON"];
   var statusEl = document.getElementById("status");
   var flow = document.body ? document.body.getAttribute("data-flow") : "";
 
@@ -617,9 +618,16 @@ const emailLinkScript = `(function () {
         body: JSON.stringify(payload)
       });
     }).then(function (response) {
-      if (!response.ok) {
-        throw new Error("request");
+      if (response.ok) {
+        return;
       }
+      return response.json().catch(function () {
+        return {};
+      }).then(function (body) {
+        var err = new Error("request");
+        err.code = (body && body.code) || "";
+        throw err;
+      });
     });
   }
 
@@ -656,7 +664,11 @@ const emailLinkScript = `(function () {
       post("/auth/password/reset", { token: token, new_password: password }).then(function () {
         form.hidden = true;
         setStatus("Your password has been reset.");
-      }).catch(function () {
+      }).catch(function (error) {
+        if (error && PASSWORD_REJECTIONS.indexOf(error.code) !== -1) {
+          setStatus("Your password does not meet the requirements.");
+          return;
+        }
         setStatus("This link is invalid or has expired.");
       });
     });

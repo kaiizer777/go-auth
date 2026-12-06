@@ -498,6 +498,9 @@ func TestEmailLinkLanding_ResetShell(t *testing.T) {
 	if strings.Contains(body, "token") {
 		t.Error("shell must never contain a token")
 	}
+	if strings.Contains(body, "minlength") {
+		t.Error("shell must not hardcode a password minimum; the server enforces the configured policy")
+	}
 	if body != emailResetShell {
 		t.Error("shell must be the static constant")
 	}
@@ -530,6 +533,10 @@ func TestEmailLinkScript(t *testing.T) {
 		`addEventListener("click"`,
 		`addEventListener("submit"`,
 		`"` + cfg.CSRFHeaderName + `"`,
+		`var PASSWORD_REJECTIONS = ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_TOO_COMMON"];`,
+		`PASSWORD_REJECTIONS.indexOf(error.code)`,
+		`"Your password does not meet the requirements."`,
+		`err.code = (body && body.code) || ""`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("script missing %q", want)
@@ -543,6 +550,54 @@ func TestEmailLinkScript(t *testing.T) {
 	}
 	if strings.Contains(body, "token=") {
 		t.Error("script must never hardcode a token")
+	}
+}
+
+func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
+	_, _, h, capture := setupTestEnv(t)
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "resetpolicy@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+		Email: "resetpolicy@example.com",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("reset request: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextResetToken(t)
+
+	recShort := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "short",
+	})
+	if recShort.Code != http.StatusBadRequest {
+		t.Fatalf("short password: expected 400, got %d", recShort.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recShort); errResp.Code != autherr.CodePasswordTooShort {
+		t.Fatalf("short password: code = %s, want %s", errResp.Code, autherr.CodePasswordTooShort)
+	}
+
+	// A policy rejection is not a token failure: the same token still resets.
+	recValid := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "newpassword123",
+	})
+	if recValid.Code != http.StatusOK {
+		t.Fatalf("reset with accepted password: expected 200, got %d: %s", recValid.Code, recValid.Body.String())
+	}
+
+	recBadToken := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       strings.Repeat("0", 64),
+		NewPassword: "newpassword123",
+	})
+	if recBadToken.Code != http.StatusBadRequest {
+		t.Fatalf("bad token: expected 400, got %d", recBadToken.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recBadToken); errResp.Code != autherr.CodeInvalidToken {
+		t.Fatalf("bad token: code = %s, want %s", errResp.Code, autherr.CodeInvalidToken)
 	}
 }
 
