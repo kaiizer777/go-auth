@@ -1234,18 +1234,18 @@ func applyTokenRecord(row *db.OAuthAccount, rec db.OAuthTokenRecord) {
 }
 
 // attachLink attaches the provider identity to ownerID in one transaction: the
-// owner is re-read under a row lock, the claim gate is evaluated on that locked
-// row, and the link insert commits inside the same transaction. A concurrent
-// claim or revocation therefore either lands before the gate (and is honoured)
-// or blocks until the insert commits; it can no longer slip between a stale read
-// and the write. Losing the unique race converges on the winner's row, which
-// reports linked=false.
+// owner is re-read via GetByIDExclusive (per-user serialization), the claim gate
+// is evaluated on that locked record, and the link insert commits inside the same
+// transaction. A concurrent claim or revocation therefore either lands before the
+// gate (and is honoured) or blocks until the insert commits; it can no longer slip
+// between a stale read and the write. Losing the unique race converges on the
+// winner's row, which reports linked=false.
 func (s *service) attachLink(ctx context.Context, ownerID uuid.UUID, providerID string, info *OAuthUser, tokens *OAuthToken) (db.User, bool, error) {
 	var owner db.User
 	linked := false
 	tookOver := false
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		locked, lerr := txStore.Users().GetByIDForUpdate(ctx, ownerID)
+		locked, lerr := txStore.Users().GetByIDExclusive(ctx, ownerID)
 		if lerr != nil {
 			if errors.Is(lerr, autherr.ErrNotFound) || errors.Is(lerr, autherr.ErrUserNotFound) {
 				return autherr.ErrOAuthAccountNotLinked
@@ -1583,7 +1583,7 @@ func isClaimedAccount(u db.User) bool {
 // and this transaction (link lock held, waiting on the owner) deadlock.
 func (s *service) invalidateLink(ctx context.Context, link db.OAuthAccount) {
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		if _, lerr := txStore.Users().GetByIDForUpdate(ctx, link.UserID); lerr != nil {
+		if _, lerr := txStore.Users().GetByIDExclusive(ctx, link.UserID); lerr != nil {
 			if !errors.Is(lerr, autherr.ErrNotFound) && !errors.Is(lerr, autherr.ErrUserNotFound) {
 				return lerr
 			}

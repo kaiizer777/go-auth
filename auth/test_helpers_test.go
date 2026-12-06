@@ -150,7 +150,7 @@ func (u *staleReadUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Use
 	return u.UserStore.GetByID(ctx, id)
 }
 
-func (u *staleReadUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+func (u *staleReadUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return u.GetByID(ctx, id)
 }
 
@@ -224,8 +224,8 @@ func (u *faultUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, e
 	return u.users.GetByID(ctx, id)
 }
 
-func (u *faultUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return u.users.GetByIDForUpdate(ctx, id)
+func (u *faultUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return u.users.GetByIDExclusive(ctx, id)
 }
 
 func (u *faultUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {

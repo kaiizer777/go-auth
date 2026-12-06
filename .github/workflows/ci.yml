@@ -189,6 +189,7 @@ jobs:
         image: mongo:7
         ports:
           - 27017:27017
+        command: "--replSet rs0 --bind_ip_all"
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok'"
           --health-interval 10s
@@ -205,6 +206,41 @@ jobs:
           cache: true
           cache-dependency-path: "**/go.sum"
 
+      - name: Initialise MongoDB replica set
+        shell: bash
+        run: |
+          set -eo pipefail
+          container=$(docker ps -q --filter ancestor=mongo:7)
+          if [ -z "${container}" ]; then
+            echo "no running mongo:7 container found for the mongodb service"
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "${container}" | wc -l)" -ne 1 ]; then
+            echo "expected exactly one mongo:7 container, found:"
+            printf '%s\n' "${container}"
+            exit 1
+          fi
+          docker exec "${container}" mongosh --quiet --eval 'try { rs.status() } catch (e) { rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]}) }'
+
+      - name: Wait for MongoDB primary
+        shell: bash
+        run: |
+          set -eo pipefail
+          container=$(docker ps -q --filter ancestor=mongo:7)
+          if [ -z "${container}" ]; then
+            echo "no running mongo:7 container found for the mongodb service"
+            exit 1
+          fi
+          for attempt in $(seq 1 60); do
+            if docker exec "${container}" mongosh "mongodb://localhost:27017/?replicaSet=rs0" --quiet --eval 'db.hello().isWritablePrimary' | grep -q '^true$'; then
+              echo "replica set rs0 elected a primary after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "no primary elected for replica set rs0 after 60 attempts"
+          exit 1
+
       - name: Vet MongoDB Tests
         working-directory: db/mongo
         run: go vet -tags=mongodb ./...
@@ -213,7 +249,7 @@ jobs:
         working-directory: db/mongo
         shell: bash
         env:
-          TEST_MONGO_URI: mongodb://localhost:27017
+          TEST_MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0
         run: |
           set -eo pipefail
           go test -v -race -tags=mongodb -shuffle=on -count=1 -timeout=10m ./... | tee mongo-test.log

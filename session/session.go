@@ -112,7 +112,7 @@ func (s *service) CreateSession(
 
 	var sessionErr error
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		user, uerr := txStore.Users().GetByIDForUpdate(ctx, userID)
+		user, uerr := txStore.Users().GetByIDExclusive(ctx, userID)
 		if uerr != nil {
 			if errors.Is(uerr, autherr.ErrNotFound) || errors.Is(uerr, autherr.ErrUserNotFound) {
 				slog.InfoContext(ctx, "session_invalidated",
@@ -373,7 +373,7 @@ func (s *service) RotateSession(
 	)
 
 	err = s.store.Transaction(ctx, func(txStore db.Store) error {
-		user, uerr := txStore.Users().GetByIDForUpdate(ctx, oldRecord.UserID)
+		user, uerr := txStore.Users().GetByIDExclusive(ctx, oldRecord.UserID)
 		if uerr != nil {
 			if errors.Is(uerr, autherr.ErrNotFound) {
 				_, _ = txStore.Sessions().DeleteByIDHash(ctx, oldHash)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
 	gormdriver "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -165,10 +166,10 @@ func TestUserStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected ErrRecordNotFound for missing user, got %v", err)
 	}
 
-	// 4. GetByIDForUpdate
-	gotUp, err := users.GetByIDForUpdate(ctx, u1.ID)
+	// 4. GetByIDExclusive
+	gotUp, err := users.GetByIDExclusive(ctx, u1.ID)
 	if err != nil || gotUp.ID != u1.ID {
-		t.Fatalf("GetByIDForUpdate failed: %v", err)
+		t.Fatalf("GetByIDExclusive failed: %v", err)
 	}
 
 	// 5. GetByEmail (case-insensitive)
@@ -1466,10 +1467,10 @@ func TestTotpStore_AllMethods(t *testing.T) {
 		t.Fatalf("expected IsTOTPEnabled true, got %v, err=%v", enabledAfter, err)
 	}
 
-	// 6. GetSecretByUserIDForUpdate
-	secUp, err := totp.GetSecretByUserIDForUpdate(ctx, userID)
+	// 6. GetSecretByUserIDExclusive
+	secUp, err := totp.GetSecretByUserIDExclusive(ctx, userID)
 	if err != nil || secUp.ID != secret.ID {
-		t.Fatalf("GetSecretByUserIDForUpdate failed: %v", err)
+		t.Fatalf("GetSecretByUserIDExclusive failed: %v", err)
 	}
 
 	// 7. UpdateBackupCodesCAS
@@ -1988,9 +1989,9 @@ func (s *lockingUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User,
 	return s.inner.GetByID(ctx, id)
 }
 
-func (s *lockingUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.locked = true
-	return s.inner.GetByIDForUpdate(ctx, id)
+	return s.inner.GetByIDExclusive(ctx, id)
 }
 
 func (s *lockingUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
@@ -2150,4 +2151,105 @@ func TestTotpStore_CreateSecretCoercesNilBackupCodes(t *testing.T) {
 	if string(gotCustom.BackupCodes) != string(customCodes) {
 		t.Errorf("BackupCodes = %q; want %q", gotCustom.BackupCodes, customCodes)
 	}
+}
+
+func TestUserStore_UpdateParity(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:            uuid.New(),
+		Email:         "parity@example.com",
+		PasswordHash:  "hash-initial",
+		EmailVerified: true,
+		CreatedAt:     time.Now().UTC().Truncate(time.Second),
+		UpdatedAt:     time.Now().UTC().Truncate(time.Second),
+	}
+	if err := store.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	u.PasswordHash = ""
+	u.EmailVerified = false
+	u.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	if err := store.Users().Update(ctx, u); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	got, err := store.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.PasswordHash != "" {
+		t.Fatalf("PasswordHash = %q, want empty", got.PasswordHash)
+	}
+	if got.EmailVerified {
+		t.Fatalf("EmailVerified = true, want false")
+	}
+}
+
+func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "serial-gorm@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	const workers = 10
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- store.Transaction(ctx, func(tx db.Store) error {
+				cur, err := tx.Users().GetByIDExclusive(ctx, u.ID)
+				if err != nil {
+					return err
+				}
+				cur.CredentialVersion++
+				return tx.Users().Update(ctx, cur)
+			})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("Transaction: %v", err)
+		}
+	}
+
+	got, err := store.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.CredentialVersion != workers {
+		t.Fatalf("CredentialVersion = %d, want %d", got.CredentialVersion, workers)
+	}
+
+	t.Run("attaches FOR UPDATE clause on non-sqlite dialector", func(t *testing.T) {
+		var capturedSQL string
+		dryDB, err := gormdriver.Open(postgres.New(postgres.Config{
+			DSN:                  "host=localhost user=test dbname=test",
+			PreferSimpleProtocol: true,
+		}), &gormdriver.Config{DryRun: true})
+		if err == nil {
+			_ = dryDB.Callback().Query().After("gorm:query").Register("capture_sql", func(tx *gormdriver.DB) {
+				capturedSQL = tx.Statement.SQL.String()
+			})
+			txStore := &userStore{db: dryDB}
+			_, _ = txStore.GetByIDExclusive(ctx, u.ID)
+			if !strings.Contains(strings.ToUpper(capturedSQL), "FOR UPDATE") {
+				t.Fatalf("expected FOR UPDATE in query, got %q", capturedSQL)
+			}
+		}
+	})
 }

@@ -13,11 +13,15 @@ type UserStore interface {
 	Create(ctx context.Context, user *User) error
 	// GetByID returns the user with the given ID.
 	GetByID(ctx context.Context, id uuid.UUID) (*User, error)
-	// GetByIDForUpdate returns the user locked for update within a transaction.
-	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*User, error)
+	// GetByIDExclusive returns the user with per-user serialization for read-modify-write workflows.
+	// Callers must invoke it inside Store.Transaction so row/user locks hold until commit or rollback.
+	// Implementations must not mutate user fields (including UpdatedAt) on read.
+	GetByIDExclusive(ctx context.Context, id uuid.UUID) (*User, error)
 	// GetByEmail returns the user matching the normalized email address.
 	GetByEmail(ctx context.Context, email string) (*User, error)
-	// Update persists changes to an existing user record.
+	// Update persists a full replacement of mutable user fields (Email, PasswordHash,
+	// CredentialVersion, EmailVerified, UpdatedAt), leaving ID and CreatedAt unchanged.
+	// Callers set UpdatedAt; implementations persist it as provided.
 	Update(ctx context.Context, user *User) error
 	// UpdatePassword updates a user's password hash.
 	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error
@@ -184,8 +188,10 @@ type TOTPSecretStore interface {
 	CreateSecret(ctx context.Context, secret *TOTPSecret) error
 	// GetSecretByUserID returns the user's TOTP secret record.
 	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
-	// GetSecretByUserIDForUpdate returns the user's enabled TOTP secret for update workflows.
-	GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
+	// GetSecretByUserIDExclusive returns the user's enabled TOTP secret with per-user serialization
+	// for read-modify-write workflows. Callers must invoke this inside Store.Transaction.
+	// Implementations must not mutate fields on read.
+	GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// EnableSecret activates a pending TOTP secret and stores its hashed backup codes.
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error
 	// DeleteSecret removes the user's TOTP secret record.

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,8 @@ type MongoStore struct {
 	database              *mongo.Database
 	allowNonTransactional bool
 	session               *mongo.Session
+	userLocks             *userLockMap
+	heldLocks             map[uuid.UUID]struct{}
 
 	users              *userStore
 	sessions           *sessionStore
@@ -64,10 +67,18 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	if database == nil {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo database cannot be nil", autherr.ErrInvalidConfig)
 	}
+	if allowNonTransactional {
+		return nil, autherr.New(
+			autherr.CodeInvalidConfig,
+			"AllowNonTransactionalMongo is not permitted: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced",
+			autherr.ErrInvalidConfig,
+		)
+	}
 	store := &MongoStore{
 		client:                client,
 		database:              database,
 		allowNonTransactional: allowNonTransactional,
+		userLocks:             newUserLockMap(),
 	}
 	store.users = &userStore{store: store}
 	store.sessions = &sessionStore{store: store}
@@ -85,6 +96,8 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 		database:              s.database,
 		allowNonTransactional: s.allowNonTransactional,
 		session:               sess,
+		userLocks:             s.userLocks,
+		heldLocks:             make(map[uuid.UUID]struct{}),
 	}
 	store.users = &userStore{store: store}
 	store.sessions = &sessionStore{store: store}
@@ -94,6 +107,92 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
 	return store
+}
+
+type userLockEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
+type userLockMap struct {
+	mu    sync.Mutex
+	locks map[uuid.UUID]*userLockEntry
+}
+
+func newUserLockMap() *userLockMap {
+	return &userLockMap{locks: make(map[uuid.UUID]*userLockEntry)}
+}
+
+func (m *userLockMap) acquire(ctx context.Context, id uuid.UUID) error {
+	m.mu.Lock()
+	entry, ok := m.locks[id]
+	if !ok {
+		entry = &userLockEntry{ch: make(chan struct{}, 1)}
+		m.locks[id] = entry
+	}
+	entry.refs++
+	m.mu.Unlock()
+
+	select {
+	case entry.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		m.releaseRef(id, entry)
+		return ctx.Err()
+	}
+}
+
+func (m *userLockMap) release(id uuid.UUID) {
+	m.mu.Lock()
+	if entry, ok := m.locks[id]; ok {
+		<-entry.ch
+		entry.refs--
+		if entry.refs == 0 {
+			delete(m.locks, id)
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (m *userLockMap) releaseRef(id uuid.UUID, entry *userLockEntry) {
+	m.mu.Lock()
+	if cur, ok := m.locks[id]; ok && cur == entry {
+		entry.refs--
+		if entry.refs == 0 {
+			delete(m.locks, id)
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (s *MongoStore) lockUser(ctx context.Context, id uuid.UUID) (func(), error) {
+	if s.userLocks == nil {
+		return nil, nil
+	}
+	if s.heldLocks != nil {
+		if _, ok := s.heldLocks[id]; ok {
+			return nil, nil
+		}
+		if err := s.userLocks.acquire(ctx, id); err != nil {
+			return nil, err
+		}
+		s.heldLocks[id] = struct{}{}
+		return nil, nil
+	}
+	if err := s.userLocks.acquire(ctx, id); err != nil {
+		return nil, err
+	}
+	return func() { s.userLocks.release(id) }, nil
+}
+
+func (s *MongoStore) releaseLocks() {
+	if s.userLocks == nil || len(s.heldLocks) == 0 {
+		return
+	}
+	for id := range s.heldLocks {
+		s.userLocks.release(id)
+		delete(s.heldLocks, id)
+	}
 }
 
 func (s *MongoStore) resolveCtx(ctx context.Context) context.Context {
@@ -165,8 +264,10 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 	}
 	defer sess.EndSession(ctx)
 
+	txStore := s.withSession(sess)
+	defer txStore.releaseLocks()
+
 	_, err = sess.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
-		txStore := s.withSession(sess)
 		return nil, fn(txStore)
 	})
 	if err != nil {
@@ -217,6 +318,14 @@ func isStandaloneTransactionError(err error) bool {
 // version), and idempotently provisions native indexes and the
 // oauth_accounts.verified data backfill.
 func Connect(cfg config.Config) (*MongoStore, error) {
+	if cfg.MongoDB.AllowNonTransactionalMongo {
+		return nil, autherr.New(
+			autherr.CodeInvalidConfig,
+			"AllowNonTransactionalMongo is not permitted: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced",
+			autherr.ErrInvalidConfig,
+		)
+	}
+
 	opts := options.Client().ApplyURI(cfg.DatabaseURL)
 
 	maxOpen := cfg.MaxOpenConns
@@ -285,7 +394,12 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		return nil, err
 	}
 
-	return New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
+	store, err := New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
+	if err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, err
+	}
+	return store, nil
 }
 
 // ==========================================
@@ -321,17 +435,27 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 	return doc.toDomain(), nil
 }
 
-func (s *userStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	unlock, err := s.store.lockUser(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
+	}
 	if s.store.session != nil {
-		filter := bson.M{"_id": id.String()}
-		update := bson.M{"$set": bson.M{"updated_at": time.Now().UTC()}}
 		var doc UserDoc
-		err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update).Decode(&doc)
+		err := s.collection().FindOneAndUpdate(
+			s.store.resolveCtx(ctx),
+			bson.M{"_id": id.String()},
+			bson.M{"$inc": bson.M{"_lock_seq": 1}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After),
+		).Decode(&doc)
 		if err != nil {
 			if errors.Is(err, mongo.ErrNoDocuments) {
 				return nil, autherr.ErrNotFound
 			}
-			return nil, NormalizeMongoError(err)
+			return nil, err
 		}
 		return doc.toDomain(), nil
 	}
@@ -361,7 +485,9 @@ func (s *userStore) GetByEmail(ctx context.Context, email string) (*db.User, err
 }
 
 func (s *userStore) Update(ctx context.Context, user *db.User) error {
-	user.UpdatedAt = time.Now().UTC()
+	if user == nil {
+		return errors.New("mongostore: user is nil")
+	}
 	update := bson.M{
 		"$set": bson.M{
 			"email":              user.Email,
@@ -371,9 +497,12 @@ func (s *userStore) Update(ctx context.Context, user *db.User) error {
 			"updated_at":         user.UpdatedAt,
 		},
 	}
-	_, err := s.collection().UpdateOne(s.store.resolveCtx(ctx), bson.M{"_id": user.ID.String()}, update)
+	res, err := s.collection().UpdateOne(s.store.resolveCtx(ctx), bson.M{"_id": user.ID.String()}, update)
 	if err != nil {
 		return NormalizeMongoError(err)
+	}
+	if res.MatchedCount == 0 {
+		return autherr.New(autherr.CodeUserNotFound, "user not found", autherr.ErrNotFound)
 	}
 	return nil
 }
@@ -1031,9 +1160,16 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 	return doc.toDomain(), nil
 }
 
-func (s *totpStore) GetSecretByUserIDForUpdate(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	unlock, err := s.store.lockUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if unlock != nil {
+		defer unlock()
+	}
 	var doc TOTPSecretDoc
-	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
+	err = s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, autherr.ErrNotFound

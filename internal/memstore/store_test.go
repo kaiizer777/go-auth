@@ -390,3 +390,108 @@ func TestIncrementCredentialVersion_Bounds(t *testing.T) {
 		})
 	}
 }
+
+func TestMemStore_ExclusiveReadDoesNotMutateUpdatedAt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "exclusive@example.com",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := s.Users().GetByIDExclusive(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByIDExclusive: %v", err)
+	}
+	if !got.UpdatedAt.Equal(now) {
+		t.Fatalf("UpdatedAt mutated on exclusive read: got %v, want %v", got.UpdatedAt, now)
+	}
+}
+
+func TestMemStore_UsersUpdatePreservesImmutableFields(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+
+	created := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "before@example.com",
+		CreatedAt: created,
+		UpdatedAt: created,
+	}
+	if err := s.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	updatedAt := time.Now().UTC().Truncate(time.Millisecond)
+	u.Email = "after@example.com"
+	u.EmailVerified = true
+	u.UpdatedAt = updatedAt
+	if err := s.Users().Update(ctx, u); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	got, err := s.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.Email != "after@example.com" || !got.EmailVerified {
+		t.Fatalf("Update did not persist mutable fields: %+v", got)
+	}
+	if !got.CreatedAt.Equal(created) {
+		t.Fatalf("CreatedAt changed: got %v, want %v", got.CreatedAt, created)
+	}
+}
+
+func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
+	s := New()
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "serial-mem@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := s.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.Transaction(ctx, func(tx db.Store) error {
+				cur, err := tx.Users().GetByIDExclusive(ctx, u.ID)
+				if err != nil {
+					return err
+				}
+				cur.CredentialVersion++
+				return tx.Users().Update(ctx, cur)
+			})
+			if err != nil {
+				t.Errorf("Transaction: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	got, err := s.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.CredentialVersion != workers {
+		t.Fatalf("CredentialVersion = %d, want %d", got.CredentialVersion, workers)
+	}
+}

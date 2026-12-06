@@ -1283,8 +1283,8 @@ func (f *failingGetByIDUserStore) Create(ctx context.Context, u *db.User) error 
 func (f *failingGetByIDUserStore) GetByID(context.Context, uuid.UUID) (*db.User, error) {
 	return nil, f.err
 }
-func (f *failingGetByIDUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return f.UserStore.GetByIDForUpdate(ctx, id)
+func (f *failingGetByIDUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return f.UserStore.GetByIDExclusive(ctx, id)
 }
 func (f *failingGetByIDUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return f.UserStore.GetByEmail(ctx, email)
@@ -1315,8 +1315,8 @@ func (n nilUserStore) Create(ctx context.Context, u *db.User) error {
 	return n.UserStore.Create(ctx, u)
 }
 func (nilUserStore) GetByID(context.Context, uuid.UUID) (*db.User, error) { return nil, nil }
-func (n nilUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return n.UserStore.GetByIDForUpdate(ctx, id)
+func (n nilUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return n.UserStore.GetByIDExclusive(ctx, id)
 }
 func (n nilUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return n.UserStore.GetByEmail(ctx, email)
@@ -1506,8 +1506,8 @@ func (h *hidesEmailUserStore) Create(ctx context.Context, u *db.User) error {
 func (h *hidesEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return h.UserStore.GetByID(ctx, id)
 }
-func (h *hidesEmailUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return h.UserStore.GetByIDForUpdate(ctx, id)
+func (h *hidesEmailUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return h.UserStore.GetByIDExclusive(ctx, id)
 }
 func (h *hidesEmailUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	if db.NormalizeEmail(email) == h.email && h.hidden.CompareAndSwap(true, false) {
@@ -1682,9 +1682,9 @@ func (s *lockOrderUserStore) Create(ctx context.Context, u *db.User) error {
 func (s *lockOrderUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.UserStore.GetByID(ctx, id)
 }
-func (s *lockOrderUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
+func (s *lockOrderUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.calls = append(*s.calls, "lock")
-	return s.UserStore.GetByIDForUpdate(ctx, id)
+	return s.UserStore.GetByIDExclusive(ctx, id)
 }
 func (s *lockOrderUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return s.UserStore.GetByEmail(ctx, email)
@@ -1900,8 +1900,8 @@ func (s *createRejectsUser) Create(ctx context.Context, user *db.User) error {
 func (s *createRejectsUser) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.UserStore.GetByID(ctx, id)
 }
-func (s *createRejectsUser) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return s.UserStore.GetByIDForUpdate(ctx, id)
+func (s *createRejectsUser) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByIDExclusive(ctx, id)
 }
 func (s *createRejectsUser) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return s.UserStore.GetByEmail(ctx, email)
@@ -2323,7 +2323,7 @@ func TestHandleCallbackLinkConflictSameOwnerConverges(t *testing.T) {
 // Users().GetByID returns the verified snapshot the gate would have used, while
 // the locking read observes the current (unverified) row. Transaction rebinds
 // the snapshot to the tx store, so only GetByID is overridden and every other
-// user read, GetByIDForUpdate included, stays on the transaction's connection.
+// user read, GetByIDExclusive included, stays on the transaction's connection.
 type staleOwnerStore struct {
 	Store db.Store
 	stale *db.User
@@ -2368,8 +2368,8 @@ func (s *staleOwnerUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.Us
 	}
 	return s.UserStore.GetByID(ctx, id)
 }
-func (s *staleOwnerUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return s.UserStore.GetByIDForUpdate(ctx, id)
+func (s *staleOwnerUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return s.UserStore.GetByIDExclusive(ctx, id)
 }
 func (s *staleOwnerUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return s.UserStore.GetByEmail(ctx, email)
@@ -2886,8 +2886,8 @@ func (i *interceptUserStore) Create(ctx context.Context, u *db.User) error {
 func (i *interceptUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return i.UserStore.GetByID(ctx, id)
 }
-func (i *interceptUserStore) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	return i.UserStore.GetByIDForUpdate(ctx, id)
+func (i *interceptUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	return i.UserStore.GetByIDExclusive(ctx, id)
 }
 func (i *interceptUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return i.UserStore.GetByEmail(ctx, email)

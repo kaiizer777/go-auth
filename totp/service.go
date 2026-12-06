@@ -515,7 +515,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 	}
 
 	err := s.store.Transaction(ctx, func(txStore db.Store) error {
-		secretRecord, err := txStore.TOTP().GetSecretByUserIDForUpdate(ctx, userID)
+		secretRecord, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
 		if err != nil {
 			if errors.Is(err, autherr.ErrNotFound) {
 				return autherr.ErrTOTPNotEnrolled

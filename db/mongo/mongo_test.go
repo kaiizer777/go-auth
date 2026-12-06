@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -808,7 +809,7 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	defer func() { _ = client.Disconnect(context.Background()) }()
 
 	dbInst := client.Database("test_db")
-	store, err := New(client, dbInst, true)
+	store, err := New(client, dbInst, false)
 	if err != nil {
 		t.Fatalf("New failed: %v", err)
 	}
@@ -841,8 +842,8 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("Users.Create", store.Users().Create(ctx, user))
 	_, err = store.Users().GetByID(ctx, uid)
 	assertCanceled("Users.GetByID", err)
-	_, err = store.Users().GetByIDForUpdate(ctx, uid)
-	assertCanceled("Users.GetByIDForUpdate", err)
+	_, err = store.Users().GetByIDExclusive(ctx, uid)
+	assertCanceled("Users.GetByIDExclusive", err)
 	_, err = store.Users().GetByEmail(ctx, "test@example.com")
 	assertCanceled("Users.GetByEmail", err)
 	assertCanceled("Users.Update", store.Users().Update(ctx, user))
@@ -930,8 +931,8 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("Totp.CreateSecret", store.TOTP().CreateSecret(ctx, sec))
 	_, err = store.TOTP().GetSecretByUserID(ctx, uid)
 	assertCanceled("Totp.GetSecretByUserID", err)
-	_, err = store.TOTP().GetSecretByUserIDForUpdate(ctx, uid)
-	assertCanceled("Totp.GetSecretByUserIDForUpdate", err)
+	_, err = store.TOTP().GetSecretByUserIDExclusive(ctx, uid)
+	assertCanceled("Totp.GetSecretByUserIDExclusive", err)
 	assertCanceled("Totp.EnableSecret", store.TOTP().EnableSecret(ctx, sec.ID, []byte("[]")))
 	_, err = store.TOTP().UpdateBackupCodesCAS(ctx, uid, []string{"1"}, []string{"2"})
 	assertCanceled("Totp.UpdateBackupCodesCAS", err)
@@ -1126,5 +1127,133 @@ func TestIncrementCredentialVersionFilter_PreMutationBounds(t *testing.T) {
 	}
 	if exists, ok := missing["$exists"].(bool); !ok || exists {
 		t.Fatalf("credential_version missing clause = %v, want {$exists: false}", missing)
+	}
+}
+
+func TestNew_AllowNonTransactionalRejected(t *testing.T) {
+	client, err := mongo.Connect(options.Client().ApplyURI("mongodb://localhost:27017"))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	defer func() { _ = client.Disconnect(context.Background()) }()
+
+	_, err = New(client, client.Database("testdb"), true)
+	if !errors.Is(err, autherr.ErrInvalidConfig) {
+		t.Fatalf("New(..., allowNonTransactional=true) = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestMongoStore_LockUserSerialization(t *testing.T) {
+	client, err := mongo.Connect(options.Client().ApplyURI("mongodb://localhost:27017"))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	defer func() { _ = client.Disconnect(context.Background()) }()
+
+	store, err := New(client, client.Database("testdb"), false)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	uid := uuid.New()
+	const workers = 16
+	counter := 0
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tx := store.withSession(nil)
+			tx.heldLocks = make(map[uuid.UUID]struct{})
+			defer tx.releaseLocks()
+
+			if _, err := tx.lockUser(context.Background(), uid); err != nil {
+				t.Errorf("lockUser: %v", err)
+				return
+			}
+			if _, err := tx.lockUser(context.Background(), uid); err != nil { // re-entrant within same tx must not deadlock
+				t.Errorf("re-entrant lockUser: %v", err)
+				return
+			}
+			counter++
+		}()
+	}
+	wg.Wait()
+	if counter != workers {
+		t.Fatalf("counter = %d, want %d", counter, workers)
+	}
+	if got := len(store.userLocks.locks); got != 0 {
+		t.Fatalf("userLocks len = %d, want 0 after release", got)
+	}
+
+	// Deterministic mutual-exclusion check without -race: second caller must block until first releases.
+	tx1 := store.withSession(nil)
+	tx1.heldLocks = make(map[uuid.UUID]struct{})
+	if _, err := tx1.lockUser(context.Background(), uid); err != nil {
+		t.Fatalf("tx1 lockUser: %v", err)
+	}
+
+	acquired := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		tx2 := store.withSession(nil)
+		tx2.heldLocks = make(map[uuid.UUID]struct{})
+		defer tx2.releaseLocks()
+		if _, err := tx2.lockUser(context.Background(), uid); err != nil {
+			errCh <- err
+			return
+		}
+		close(acquired)
+	}()
+
+	select {
+	case <-acquired:
+		tx1.releaseLocks()
+		t.Fatal("tx2 acquired lock while tx1 still held it")
+	case err := <-errCh:
+		tx1.releaseLocks()
+		t.Fatalf("tx2 lockUser: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	tx1.releaseLocks()
+
+	select {
+	case <-acquired:
+	case err := <-errCh:
+		t.Fatalf("tx2 lockUser: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("tx2 did not acquire lock after tx1 released")
+	}
+}
+
+func TestMongoStore_LockUserContextCancel(t *testing.T) {
+	m := newUserLockMap()
+	uid := uuid.New()
+	if err := m.acquire(context.Background(), uid); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.acquire(ctx, uid); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire on canceled ctx = %v, want context.Canceled", err)
+	}
+
+	m.release(uid)
+	if got := len(m.locks); got != 0 {
+		t.Fatalf("locks len = %d, want 0 after release", got)
+	}
+}
+
+func TestConnect_RejectsAllowNonTransactionalBeforeDial(t *testing.T) {
+	cfg := config.Config{
+		DatabaseURL: "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50",
+		MongoDB: config.MongoDBConfig{
+			AllowNonTransactionalMongo: true,
+		},
+	}
+	if _, err := Connect(cfg); !errors.Is(err, autherr.ErrInvalidConfig) {
+		t.Fatalf("Connect = %v, want ErrInvalidConfig", err)
 	}
 }
