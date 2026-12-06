@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -18,6 +19,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -31,6 +33,20 @@ const testTokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 // journey that runs against the real embedded migrations (up) instead of a
 // sqlite DDL fixture. It proves 000009 exists and is used: the link insert and
 // the link trust check read oauth_accounts.verified.
+type e2eResetDispatcher struct {
+	mu         sync.Mutex
+	resetToken string
+}
+
+func (d *e2eResetDispatcher) DispatchVerification(_ context.Context, _ email.VerificationEmailPayload) {
+}
+
+func (d *e2eResetDispatcher) DispatchPasswordReset(_ context.Context, p email.PasswordResetEmailPayload) {
+	d.mu.Lock()
+	d.resetToken = p.Token
+	d.mu.Unlock()
+}
+
 func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = resolveDatabaseURL()
@@ -113,11 +129,12 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, nil)
+	dispatcher := &e2eResetDispatcher{}
+	authSvc, err := auth.NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{
+	if _, err := authSvc.Signup(context.Background(), db.SignupRequest{
 		Email:    "pending-pg@example.com",
 		Password: "CorrectHorseBattery9!",
 	}); err != nil {
@@ -143,10 +160,12 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 
 	// The reset token is delivered to the mailbox, so consuming it proves the
 	// address: the account is claimed and email verified.
-	resetToken, err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: "pending-pg@example.com"})
-	if err != nil {
+	if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: "pending-pg@example.com"}); err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
+	dispatcher.mu.Lock()
+	resetToken := dispatcher.resetToken
+	dispatcher.mu.Unlock()
 	if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
 		Token: resetToken, NewPassword: "OwnerPassword#2026!",
 	}); err != nil {
@@ -185,7 +204,8 @@ func oauthJourneyServer(t *testing.T, database *gorm.DB, cfg config.Config, prov
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	authSvc, err := auth.NewWithStore(cfg, store, nil)
+	dispatcher := &e2eResetDispatcher{}
+	authSvc, err := auth.NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}

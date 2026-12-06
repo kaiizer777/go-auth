@@ -15,6 +15,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
@@ -23,6 +24,15 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	store, err := gormstore.New(database)
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
+	}
+	var mu sync.Mutex
+	var rawToken string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		mu.Unlock()
+		return nil
 	}
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
@@ -37,16 +47,19 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Register user
-	user, rawToken, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "verify-test@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
+	mu.Lock()
+	capturedToken := rawToken
+	mu.Unlock()
 
 	// 2. Inspect BYTEA primary key in PostgreSQL verification_tokens table
-	tokenHash, err := crypto.HashToken(rawToken)
+	tokenHash, err := crypto.HashToken(capturedToken)
 	if err != nil {
 		t.Fatalf("HashToken failed: %v", err)
 	}
@@ -106,6 +119,15 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var rawToken string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		mu.Unlock()
+		return nil
+	}
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -118,15 +140,18 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, rawToken, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "expired-verify@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
+	mu.Lock()
+	capturedToken := rawToken
+	mu.Unlock()
 
-	tokenHash, err := crypto.HashToken(rawToken)
+	tokenHash, err := crypto.HashToken(capturedToken)
 	if err != nil {
 		t.Fatalf("HashToken failed: %v", err)
 	}
@@ -168,6 +193,15 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var rawToken string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		mu.Unlock()
+		return nil
+	}
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -180,13 +214,16 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, rawToken, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	_, err = authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "race-verify@example.com",
 		Password: "CorrectHorseBatteryStaple123!",
 	})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
+	mu.Lock()
+	capturedToken := rawToken
+	mu.Unlock()
 
 	const concurrency = 8
 	var wg sync.WaitGroup
@@ -198,7 +235,7 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, err := authInst.Auth.VerifyEmail(context.Background(), db.VerifyEmailRequest{
-				Token: rawToken,
+				Token: capturedToken,
 			})
 			if err == nil {
 				successCount.Add(1)

@@ -59,7 +59,7 @@ func (m *mockTotpService) VerifyBackupCode(context.Context, uuid.UUID, string, s
 	return nil
 }
 
-func (m *mockTotpService) ConsumeChallengeToken(context.Context, string) (*db.User, error) {
+func (m *mockTotpService) ConsumeChallengeToken(context.Context, string) (*db.UserView, error) {
 	return nil, nil
 }
 

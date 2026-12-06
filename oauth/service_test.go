@@ -622,7 +622,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{
+		if _, err := authSvc.Signup(context.Background(), db.SignupRequest{
 			Email: addr, Password: "CorrectHorseBattery9!",
 		}); err != nil {
 			t.Fatalf("password signup: %v", err)

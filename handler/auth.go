@@ -201,7 +201,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, _, err := h.svc.Signup(r.Context(), req)
+	user, err := h.svc.Signup(r.Context(), req)
 	if err != nil {
 		autherr.WriteJSON(w, err)
 		return
@@ -473,7 +473,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if _, err := h.svc.RequestPasswordReset(r.Context(), req); err != nil {
+	if err := h.svc.RequestPasswordReset(r.Context(), req); err != nil {
 		autherr.WriteJSON(w, err)
 		return
 	}

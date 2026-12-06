@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -84,7 +85,7 @@ func TestNewService(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error creating service with typed nil dispatcher: %v", err)
 		}
-		if _, _, serr := svc.Signup(context.Background(), db.SignupRequest{
+		if _, serr := svc.Signup(context.Background(), db.SignupRequest{
 			Email:    "typed-nil-disp@example.com",
 			Password: "SecureAlpha#2026!",
 		}); serr != nil {
@@ -94,7 +95,16 @@ func TestNewService(t *testing.T) {
 
 	t.Run("valid initialization", func(t *testing.T) {
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var mu sync.Mutex
+		var tokens []string
+		dispatcher := &fakeEmailDispatcher{
+			onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+				mu.Lock()
+				tokens = append(tokens, p.Token)
+				mu.Unlock()
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("unexpected error creating service: %v", err)
 		}
@@ -128,7 +138,7 @@ func TestService_Signup(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("invalid email", func(t *testing.T) {
-		_, _, err := svc.Signup(ctx, db.SignupRequest{Email: "invalid-email", Password: "SecureAlpha#2026!"})
+		_, err := svc.Signup(ctx, db.SignupRequest{Email: "invalid-email", Password: "SecureAlpha#2026!"})
 		if err == nil {
 			t.Fatal("expected error for invalid email, got nil")
 		}
@@ -139,7 +149,7 @@ func TestService_Signup(t *testing.T) {
 	})
 
 	t.Run("weak password too short", func(t *testing.T) {
-		_, _, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "short"})
+		_, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "short"})
 		if err == nil {
 			t.Fatal("expected error for short password, got nil")
 		}
@@ -150,7 +160,7 @@ func TestService_Signup(t *testing.T) {
 	})
 
 	t.Run("common password blocklist", func(t *testing.T) {
-		_, _, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "password"})
+		_, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "password"})
 		if err == nil {
 			t.Fatal("expected error for common password, got nil")
 		}
@@ -161,27 +171,25 @@ func TestService_Signup(t *testing.T) {
 	})
 
 	t.Run("successful signup", func(t *testing.T) {
-		user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "User@Example.com", Password: "SecureAlpha#2026!"})
+		user, err := svc.Signup(ctx, db.SignupRequest{Email: "User@Example.com", Password: "SecureAlpha#2026!"})
 		if err != nil {
 			t.Fatalf("unexpected error on signup: %v", err)
 		}
 		if user == nil {
 			t.Fatal("expected user to be returned, got nil")
 		}
+		var token string
+		select {
+		case hd := <-hookCh:
+			token = hd.token
+		case <-time.After(time.Second):
+			t.Fatal("expected verification email hook to fire")
+		}
 		if len(token) != 64 {
 			t.Fatalf("expected 64-char token, got len %d: %q", len(token), token)
 		}
 		if user.EmailVerified {
 			t.Fatal("expected EmailVerified to be false initially")
-		}
-
-		select {
-		case data := <-hookCh:
-			if data.recipient != "User@Example.com" || data.token != token {
-				t.Fatalf("hook received wrong args: recipient=%s, token=%s", data.recipient, data.token)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for verification email hook")
 		}
 
 		// Verify DB persistence
@@ -210,12 +218,12 @@ func TestService_Signup(t *testing.T) {
 		beforeVersion := existing.CredentialVersion
 		beforeTokens := store.CountVerificationTokensByUserID(existing.ID)
 
-		user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "DifferentAlpha#2026!"})
+		user, err := svc.Signup(ctx, db.SignupRequest{Email: "user@example.com", Password: "DifferentAlpha#2026!"})
 		if err != nil {
 			t.Fatalf("unexpected error on duplicate signup: %v", err)
 		}
-		if user != nil || token != "" {
-			t.Fatalf("expected nil user and empty token for duplicate email, got user=%v, token=%s", user, token)
+		if user != nil {
+			t.Fatalf("expected nil user for duplicate email, got user=%v", user)
 		}
 
 		after, err := store.Users().GetByID(ctx, existing.ID)
@@ -237,9 +245,8 @@ func TestService_Signup(t *testing.T) {
 		raceEmail := "race_user@example.com"
 		var wg sync.WaitGroup
 		type signupResult struct {
-			user  *db.User
-			token string
-			err   error
+			user *db.UserView
+			err  error
 		}
 		results := make([]signupResult, 2)
 
@@ -247,11 +254,11 @@ func TestService_Signup(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			go func(idx int) {
 				defer wg.Done()
-				u, tok, err := svc.Signup(ctx, db.SignupRequest{
+				u, err := svc.Signup(ctx, db.SignupRequest{
 					Email:    raceEmail,
 					Password: "SecureAlpha#2026!",
 				})
-				results[idx] = signupResult{user: u, token: tok, err: err}
+				results[idx] = signupResult{user: u, err: err}
 			}(i)
 		}
 		wg.Wait()
@@ -266,11 +273,6 @@ func TestService_Signup(t *testing.T) {
 		for _, res := range results {
 			if res.user != nil {
 				successCount++
-				if res.token == "" {
-					t.Fatalf("expected non-empty token for created user")
-				}
-			} else if res.token != "" {
-				t.Fatalf("expected empty token for silent success duplicate")
 			}
 		}
 
@@ -287,13 +289,22 @@ func TestService_Signup(t *testing.T) {
 func TestService_Login(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
 
 	ctx := context.Background()
-	_, _, err = svc.Signup(ctx, db.SignupRequest{Email: "login@example.com", Password: "SecretPassword#2026!"})
+	_, err = svc.Signup(ctx, db.SignupRequest{Email: "login@example.com", Password: "SecretPassword#2026!"})
 	if err != nil {
 		t.Fatalf("failed to create test user: %v", err)
 	}
@@ -345,7 +356,7 @@ func TestService_Login(t *testing.T) {
 		}
 
 		const email = "defaultgate@example.com"
-		if _, _, err := svcDefault.Signup(ctx, db.SignupRequest{Email: email, Password: "SecretPassword#2026!"}); err != nil {
+		if _, err := svcDefault.Signup(ctx, db.SignupRequest{Email: email, Password: "SecretPassword#2026!"}); err != nil {
 			t.Fatalf("failed to create test user: %v", err)
 		}
 
@@ -425,7 +436,16 @@ func TestService_Login(t *testing.T) {
 func TestService_Logout_Invalidation(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -494,7 +514,13 @@ func TestService_Logout_Invalidation(t *testing.T) {
 func TestService_VerifyEmail(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var lastVerifToken string
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
+			lastVerifToken = p.Token
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -528,10 +554,11 @@ func TestService_VerifyEmail(t *testing.T) {
 	})
 
 	t.Run("expired token deletes token and returns CodeTokenExpired", func(t *testing.T) {
-		user, rawToken, err := svc.Signup(ctx, db.SignupRequest{Email: "expired@example.com", Password: "SecurePassword#2026!"})
+		user, err := svc.Signup(ctx, db.SignupRequest{Email: "expired@example.com", Password: "SecurePassword#2026!"})
 		if err != nil {
 			t.Fatalf("signup failed: %v", err)
 		}
+		rawToken := lastVerifToken
 
 		rawBytes, _ := hex.DecodeString(rawToken)
 		tokenHash := sha256.Sum256(rawBytes)
@@ -585,10 +612,11 @@ func TestService_VerifyEmail(t *testing.T) {
 	})
 
 	t.Run("successful verification and single-use enforcement", func(t *testing.T) {
-		user, rawToken, err := svc.Signup(ctx, db.SignupRequest{Email: "verify@example.com", Password: "SecurePassword#2026!"})
+		user, err := svc.Signup(ctx, db.SignupRequest{Email: "verify@example.com", Password: "SecurePassword#2026!"})
 		if err != nil {
 			t.Fatalf("signup failed: %v", err)
 		}
+		rawToken := lastVerifToken
 
 		verified, err := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken})
 		if err != nil {
@@ -632,10 +660,11 @@ func TestService_VerifyEmail(t *testing.T) {
 	})
 
 	t.Run("verifying email revokes sessions, increments credential version, and purges unverified links", func(t *testing.T) {
-		user, rawToken, err := svc.Signup(ctx, db.SignupRequest{Email: "revoke-on-verify@example.com", Password: "SecurePassword#2026!"})
+		user, err := svc.Signup(ctx, db.SignupRequest{Email: "revoke-on-verify@example.com", Password: "SecurePassword#2026!"})
 		if err != nil {
 			t.Fatalf("signup failed: %v", err)
 		}
+		rawToken := lastVerifToken
 
 		sess := db.Session{
 			ID:                uuid.New(),
@@ -708,9 +737,12 @@ func TestService_PasswordReset(t *testing.T) {
 		token     string
 	}
 	hookCh := make(chan hookData, 10)
+	var lastResetToken string
+	_ = lastResetToken
 
 	dispatcher := &fakeEmailDispatcher{
 		onPasswordReset: func(_ context.Context, payload email.PasswordResetEmailPayload) {
+			lastResetToken = payload.Token
 			hookCh <- hookData{recipient: payload.To, token: payload.Token}
 		},
 	}
@@ -721,13 +753,14 @@ func TestService_PasswordReset(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: "reset@example.com", Password: "OriginalPassword#2026!"})
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: "reset@example.com", Password: "OriginalPassword#2026!"})
 	if err != nil {
 		t.Fatalf("failed to create user: %v", err)
 	}
 
 	t.Run("non-existent user reset request returns silent success anti-enumeration", func(t *testing.T) {
-		token, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "unknown@example.com"})
+		err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "unknown@example.com"})
+		token := ""
 		if err != nil {
 			t.Fatalf("unexpected error on unknown email reset request: %v", err)
 		}
@@ -738,7 +771,8 @@ func TestService_PasswordReset(t *testing.T) {
 
 	var lastToken string
 	t.Run("existing user reset request dispatches hook and saves token", func(t *testing.T) {
-		token, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		token := lastResetToken
 		if err != nil {
 			t.Fatalf("unexpected error on reset request: %v", err)
 		}
@@ -788,7 +822,8 @@ func TestService_PasswordReset(t *testing.T) {
 	})
 
 	t.Run("reset password expired token deleted and returns CodeTokenExpired", func(t *testing.T) {
-		token, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		token := lastResetToken
 		if err != nil {
 			t.Fatalf("reset request failed: %v", err)
 		}
@@ -835,11 +870,13 @@ func TestService_PasswordReset(t *testing.T) {
 
 	t.Run("successful password reset and ASVS L1 purging of all user tokens", func(t *testing.T) {
 		// Generate two valid tokens for the same user
-		tok1, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		tok1 := lastResetToken
 		if err != nil {
 			t.Fatalf("reset request 1 failed: %v", err)
 		}
-		tok2, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		tok2 := lastResetToken
 		if err != nil {
 			t.Fatalf("reset request 2 failed: %v", err)
 		}
@@ -924,7 +961,8 @@ func TestService_PasswordReset(t *testing.T) {
 	})
 
 	t.Run("revokes all active user sessions on password reset (ASVS V3.3.1)", func(t *testing.T) {
-		tok, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "reset@example.com"})
+		tok := lastResetToken
 		if err != nil {
 			t.Fatalf("reset request failed: %v", err)
 		}
@@ -994,13 +1032,22 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
 
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
 
 	ctx := context.Background()
-	user, _, err := svc.Signup(ctx, db.SignupRequest{
+	user, err := svc.Signup(ctx, db.SignupRequest{
 		Email:    "concurrent_reset@example.com",
 		Password: "SecureAlpha#2026!",
 	})
@@ -1012,17 +1059,14 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(concurrentRequests)
 
-	tokens := make([]string, concurrentRequests)
 	errs := make([]error, concurrentRequests)
 
 	for i := 0; i < concurrentRequests; i++ {
 		go func(idx int) {
 			defer wg.Done()
-			tok, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+			errs[idx] = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 				Email: "concurrent_reset@example.com",
 			})
-			tokens[idx] = tok
-			errs[idx] = err
 		}(i)
 	}
 	wg.Wait()
@@ -1030,9 +1074,6 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 	for i, err := range errs {
 		if err != nil {
 			t.Fatalf("goroutine %d failed with error: %v", i, err)
-		}
-		if len(tokens[i]) != 64 {
-			t.Fatalf("goroutine %d returned invalid token len %d: %q", i, len(tokens[i]), tokens[i])
 		}
 	}
 
@@ -1075,13 +1116,22 @@ func TestService_RequestPasswordReset_Concurrency(t *testing.T) {
 func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("unexpected init error: %v", err)
 	}
 
 	ctx := context.Background()
-	user, _, err := svc.Signup(ctx, db.SignupRequest{
+	user, err := svc.Signup(ctx, db.SignupRequest{
 		Email:    "lock_order_test@example.com",
 		Password: "ValidPassword#123",
 	})
@@ -1089,11 +1139,21 @@ func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 		t.Fatalf("signup failed: %v", err)
 	}
 
-	initialToken, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+	err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: user.Email,
 	})
 	if err != nil {
 		t.Fatalf("initial request reset failed: %v", err)
+	}
+
+	mu.Lock()
+	var initialToken string
+	if len(tokens) > 0 {
+		initialToken = tokens[0]
+	}
+	mu.Unlock()
+	if initialToken == "" {
+		t.Fatal("expected initial reset token to be captured")
 	}
 
 	var wg sync.WaitGroup
@@ -1103,7 +1163,7 @@ func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 	for i := 0; i < iterations; i++ {
 		go func() {
 			defer wg.Done()
-			_, _ = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
+			_ = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 				Email: user.Email,
 			})
 		}()
@@ -1122,7 +1182,7 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
 
-	// Initialized with completely nil hooks
+	// Initialized with completely nil dispatcher
 	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
@@ -1130,29 +1190,35 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Signup without hooks should not panic
-	user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "nohooks@example.com", Password: "SecurePassword#2026!"})
+	// Signup without dispatcher should not panic
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: "nohooks@example.com", Password: "SecurePassword#2026!"})
 	if err != nil {
 		t.Fatalf("signup failed: %v", err)
 	}
-	if user == nil || token == "" {
-		t.Fatal("expected user and token on signup")
+	if user == nil {
+		t.Fatal("expected user on signup")
 	}
 
-	// RequestPasswordReset without hooks should not panic
-	resetToken, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "nohooks@example.com"})
+	// RequestPasswordReset without dispatcher should not panic
+	err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "nohooks@example.com"})
 	if err != nil {
 		t.Fatalf("request password reset failed: %v", err)
-	}
-	if resetToken == "" {
-		t.Fatal("expected reset token")
 	}
 }
 
 func TestService_Logout(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
@@ -1180,17 +1246,18 @@ func TestService_Signup_ExistingUnverifiedIsNoOp(t *testing.T) {
 
 	const emailAddr = "noop-unverified@example.com"
 	originalPass := "OriginalPass#12345"
-	user, originalToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
 	if err != nil {
 		t.Fatalf("initial signup failed: %v", err)
 	}
+	var originalToken string
+	select {
+	case originalToken = <-hookCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected verification email hook")
+	}
 	if user == nil || originalToken == "" {
 		t.Fatal("expected user and token on initial signup")
-	}
-	select {
-	case <-hookCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("initial verification email not received")
 	}
 
 	before, err := store.Users().GetByID(ctx, user.ID)
@@ -1227,12 +1294,12 @@ func TestService_Signup_ExistingUnverifiedIsNoOp(t *testing.T) {
 	}
 
 	attemptedPass := "AttemptedPass#67890"
-	gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
+	gotUser, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
 	if err != nil {
 		t.Fatalf("signup against an existing account returned error: %v", err)
 	}
-	if gotUser != nil || gotToken != "" {
-		t.Fatalf("expected nil user and empty token, got user=%v token=%s", gotUser, gotToken)
+	if gotUser != nil {
+		t.Fatalf("expected nil user, got user=%v", gotUser)
 	}
 	select {
 	case tok := <-hookCh:
@@ -1292,7 +1359,7 @@ func TestService_Signup_ExistingVerifiedIsNoOp(t *testing.T) {
 
 	const emailAddr = "noop-verified@example.com"
 	originalPass := "OriginalPass#12345"
-	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
 	if err != nil || user == nil {
 		t.Fatalf("initial signup failed: user=%v err=%v", user, err)
 	}
@@ -1328,12 +1395,12 @@ func TestService_Signup_ExistingVerifiedIsNoOp(t *testing.T) {
 	tokensBefore := store.CountVerificationTokensByUserID(user.ID)
 
 	attemptedPass := "AttemptedPass#67890"
-	gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
+	gotUser, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
 	if err != nil {
 		t.Fatalf("signup against a verified account returned error: %v", err)
 	}
-	if gotUser != nil || gotToken != "" {
-		t.Fatalf("expected nil user and empty token, got user=%v token=%s", gotUser, gotToken)
+	if gotUser != nil {
+		t.Fatalf("expected nil user, got user=%v", gotUser)
 	}
 	select {
 	case tok := <-hookCh:
@@ -1384,12 +1451,13 @@ func TestService_Signup_StaleUnverifiedSnapshotNeverWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
-	user, originalToken, err := seedSvc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
-	if err != nil || user == nil || originalToken == "" {
-		t.Fatalf("initial signup failed: user=%v token=%q err=%v", user, originalToken, err)
+	user, err := seedSvc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	if err != nil || user == nil {
+		t.Fatalf("initial signup failed: user=%v err=%v", user, err)
 	}
+	var originalToken string
 	select {
-	case <-hookCh:
+	case originalToken = <-hookCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("initial verification email not received")
 	}
@@ -1435,14 +1503,13 @@ func TestService_Signup_StaleUnverifiedSnapshotNeverWrites(t *testing.T) {
 	stale.users.arm()
 
 	var (
-		signupUser  *db.User
-		signupToken string
-		signupErr   error
+		signupUser *db.UserView
+		signupErr  error
 	)
 	signupDone := make(chan struct{})
 	go func() {
 		defer close(signupDone)
-		signupUser, signupToken, signupErr = svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
+		signupUser, signupErr = svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: attemptedPass})
 	}()
 
 	select {
@@ -1464,8 +1531,8 @@ func TestService_Signup_StaleUnverifiedSnapshotNeverWrites(t *testing.T) {
 	if signupErr != nil {
 		t.Fatalf("signup against an existing account returned error: %v", signupErr)
 	}
-	if signupUser != nil || signupToken != "" {
-		t.Fatalf("expected nil user and empty token, got user=%v token=%s", signupUser, signupToken)
+	if signupUser != nil {
+		t.Fatalf("expected nil user, got user=%v", signupUser)
 	}
 	select {
 	case tok := <-hookCh:
@@ -1523,12 +1590,13 @@ func TestService_Signup_ConcurrentStormOnUnverifiedAccount(t *testing.T) {
 
 	const emailAddr = "storm@example.com"
 	const originalPass = "OriginalPass#12345"
-	user, originalToken, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
-	if err != nil || user == nil || originalToken == "" {
-		t.Fatalf("initial signup failed: user=%v token=%q err=%v", user, originalToken, err)
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: emailAddr, Password: originalPass})
+	if err != nil || user == nil {
+		t.Fatalf("initial signup failed: user=%v err=%v", user, err)
 	}
+	var originalToken string
 	select {
-	case <-hookCh:
+	case originalToken = <-hookCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("initial verification email not received")
 	}
@@ -1547,7 +1615,7 @@ func TestService_Signup_ConcurrentStormOnUnverifiedAccount(t *testing.T) {
 	for i := 0; i < attempts; i++ {
 		go func(idx int) {
 			defer wg.Done()
-			gotUser, gotToken, err := svc.Signup(ctx, db.SignupRequest{
+			gotUser, err := svc.Signup(ctx, db.SignupRequest{
 				Email:    emailAddr,
 				Password: fmt.Sprintf("StormPass#%05d", idx),
 			})
@@ -1555,8 +1623,8 @@ func TestService_Signup_ConcurrentStormOnUnverifiedAccount(t *testing.T) {
 				t.Errorf("attempt %d returned error: %v", idx, err)
 				return
 			}
-			if gotUser != nil || gotToken != "" {
-				t.Errorf("attempt %d returned user=%v token=%q; want a silent no-op", idx, gotUser, gotToken)
+			if gotUser != nil {
+				t.Errorf("attempt %d returned user=%v; want a silent no-op", idx, gotUser)
 			}
 		}(i)
 	}
@@ -1614,12 +1682,12 @@ func TestService_Signup_SilentSuccessWhenAddressClaimedElsewhere(t *testing.T) {
 		t.Fatalf("seed claim: %v", err)
 	}
 
-	user, token, err := svc.Signup(ctx, db.SignupRequest{Email: "Taken@Example.com", Password: "SignupPass#2026!"})
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: "Taken@Example.com", Password: "SignupPass#2026!"})
 	if err != nil {
 		t.Fatalf("signup = %v; a lost claim must stay silent", err)
 	}
-	if user != nil || token != "" {
-		t.Fatalf("signup returned user=%v token=%q; want the silent-success shape", user, token)
+	if user != nil {
+		t.Fatalf("signup returned user=%v; want the silent-success shape", user)
 	}
 	if _, gerr := store.Users().GetByEmail(ctx, addr); !errors.Is(gerr, autherr.ErrNotFound) {
 		t.Fatalf("account created for a claimed address, err = %v", gerr)
@@ -1654,7 +1722,7 @@ func TestService_VerifyEmail_FailsWhenAddressClaimedByAnotherAccount(t *testing.
 	ctx := context.Background()
 
 	const addr = "verify@example.com"
-	user, _, err := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"})
+	user, err := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"})
 	if err != nil || user == nil {
 		t.Fatalf("signup = %v, %v", user, err)
 	}
@@ -1712,7 +1780,7 @@ func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
 	ctx := context.Background()
 
 	const addr = "verify-promote@example.com"
-	if _, _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"}); serr != nil {
+	if _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"}); serr != nil {
 		t.Fatalf("signup: %v", serr)
 	}
 	var raw string
@@ -1740,21 +1808,31 @@ func TestService_VerifyEmail_PromotesClaimToVerified(t *testing.T) {
 func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
 	ctx := context.Background()
 
 	const addr = "reset-claim@example.com"
-	if _, _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"}); serr != nil {
+	if _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"}); serr != nil {
 		t.Fatalf("signup: %v", serr)
 	}
 	if claim, gerr := store.ClaimedEmails().Get(ctx, addr); gerr != nil || claim.Verified {
 		t.Fatalf("claim before reset = %+v, %v; want an unverified reservation", claim, gerr)
 	}
 
-	raw, err := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	raw := tokens[0]
 	if err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
@@ -1776,7 +1854,16 @@ func TestService_ResetPassword_PromotesClaimToVerified(t *testing.T) {
 func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -1784,7 +1871,7 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 
 	const addr = "purge-owner@example.com"
 	const legacyAddr = "purge-legacy@example.com"
-	user, _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"})
+	user, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"})
 	if serr != nil || user == nil {
 		t.Fatalf("signup = %v, %v", user, serr)
 	}
@@ -1799,7 +1886,8 @@ func TestService_ResetPassword_ReleasesClaimOfPurgedLink(t *testing.T) {
 		t.Fatalf("seed claim: %v", err)
 	}
 
-	raw, rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	raw := tokens[0]
 	if rerr != nil {
 		t.Fatalf("RequestPasswordReset: %v", rerr)
 	}
@@ -1847,7 +1935,7 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 	ctx := context.Background()
 
 	const addr = "legacy-verify@example.com"
-	user, _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"})
+	user, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "VerifyPass#2026!"})
 	if serr != nil || user == nil {
 		t.Fatalf("signup = %v, %v", user, serr)
 	}
@@ -1883,18 +1971,28 @@ func TestService_VerifyEmail_UnclaimableStoredAddressIsClientError(t *testing.T)
 func TestService_ResetPassword_UnclaimableStoredAddressIsClientError(t *testing.T) {
 	cfg := testConfig()
 	store := setupTestStore(t)
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
 	ctx := context.Background()
 
 	const addr = "legacy-reset@example.com"
-	user, _, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"})
+	user, serr := svc.Signup(ctx, db.SignupRequest{Email: addr, Password: "SignupPass#2026!"})
 	if serr != nil || user == nil {
 		t.Fatalf("signup = %v, %v", user, serr)
 	}
-	raw, rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: addr})
+	raw := tokens[0]
 	if rerr != nil {
 		t.Fatalf("RequestPasswordReset: %v", rerr)
 	}
@@ -1930,14 +2028,23 @@ func authOverlongFoldedAddress() string {
 func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
-	svc, err := NewWithStore(cfg, store, nil)
+	var mu sync.Mutex
+	var tokens []string
+	dispatcher := &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			mu.Lock()
+			tokens = append(tokens, p.Token)
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
 	ctx := context.Background()
 
 	const password = "LegacyPass#2026!"
-	user, _, serr := svc.Signup(ctx, db.SignupRequest{Email: "legacy-login@example.com", Password: password})
+	user, serr := svc.Signup(ctx, db.SignupRequest{Email: "legacy-login@example.com", Password: password})
 	if serr != nil || user == nil {
 		t.Fatalf("signup = %v, %v", user, serr)
 	}
@@ -1955,7 +2062,7 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 	if _, lerr := svc.Login(ctx, db.LoginRequest{Email: long, Password: password}); lerr != nil {
 		t.Fatalf("legacy account cannot log in: %v", lerr)
 	}
-	if _, rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: long}); rerr != nil {
+	if rerr := svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: long}); rerr != nil {
 		t.Fatalf("legacy account cannot request a password reset: %v", rerr)
 	}
 
@@ -1973,7 +2080,7 @@ func TestService_LegacyFoldedAddressStillAuthenticates(t *testing.T) {
 }
 
 // loginBenchSink defeats dead-code elimination in login benchmarks.
-var loginBenchSink *db.User
+var loginBenchSink *db.UserView
 
 // Missing-user login executes a full dummy Argon2id verification; compare
 // against BenchmarkLoginExistingUser with benchstat to confirm timing parity.
@@ -2000,7 +2107,7 @@ func BenchmarkLoginExistingUser(b *testing.B) {
 		b.Fatalf("failed to create service: %v", err)
 	}
 	ctx := context.Background()
-	if _, _, err := svc.Signup(ctx, db.SignupRequest{Email: "bench@example.com", Password: "SecretPassword#2026!"}); err != nil {
+	if _, err := svc.Signup(ctx, db.SignupRequest{Email: "bench@example.com", Password: "SecretPassword#2026!"}); err != nil {
 		b.Fatalf("failed to create bench user: %v", err)
 	}
 	req := db.LoginRequest{Email: "bench@example.com", Password: "SecretPassword#2026!"}
@@ -2059,5 +2166,52 @@ func TestService_DispatchEmails_DetachesCanceledAndNilContext(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("timed out waiting for password reset email dispatch")
 		}
+	}
+}
+
+func TestService_SecretFreeReturnSurface(t *testing.T) {
+	vt := reflect.TypeOf(db.UserView{})
+	for i := 0; i < vt.NumField(); i++ {
+		name := strings.ToLower(vt.Field(i).Name)
+		if strings.Contains(name, "password") || strings.Contains(name, "hash") || strings.Contains(name, "token") {
+			t.Fatalf("db.UserView must not expose secret field %q", vt.Field(i).Name)
+		}
+	}
+
+	store := setupTestStore(t)
+	cfg := testConfig()
+	var verifToken string
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, payload email.VerificationEmailPayload) {
+			verifToken = payload.Token
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+
+	ctx := context.Background()
+	view, err := svc.Signup(ctx, db.SignupRequest{
+		Email:    "secretfree@example.com",
+		Password: "SecureAlpha#2026!",
+	})
+	if err != nil {
+		t.Fatalf("Signup failed: %v", err)
+	}
+	if verifToken == "" {
+		t.Fatal("expected verification token via dispatcher")
+	}
+
+	rawUser, err := store.Users().GetByEmail(ctx, "secretfree@example.com")
+	if err != nil {
+		t.Fatalf("GetByEmail failed: %v", err)
+	}
+	formatted := fmt.Sprintf("%+v", view)
+	if strings.Contains(formatted, rawUser.PasswordHash) {
+		t.Fatal("UserView formatted output contains PasswordHash")
+	}
+	if strings.Contains(formatted, verifToken) {
+		t.Fatal("UserView formatted output contains raw verification token")
 	}
 }

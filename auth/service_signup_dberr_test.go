@@ -22,7 +22,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 
 		faults.failUserGetByEmail = true
 
-		_, _, err = svc.Signup(context.Background(), db.SignupRequest{
+		_, err = svc.Signup(context.Background(), db.SignupRequest{
 			Email:    "dberr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -45,7 +45,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 
 		faults.failVerifyCreate = true
 
-		_, _, err = svc.Signup(context.Background(), db.SignupRequest{
+		_, err = svc.Signup(context.Background(), db.SignupRequest{
 			Email:    "txerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})

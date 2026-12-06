@@ -13,6 +13,7 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestRegistration_PersistenceAndDefaults(t *testing.T) {
@@ -22,6 +23,17 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var rawToken string
+	_ = rawToken
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -35,7 +47,7 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Successful Signup
-	user, rawToken, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "tester@example.com",
 		Password: "SuperSecurePassword123!",
 	})
@@ -51,7 +63,10 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	if user.Email != "tester@example.com" {
 		t.Fatalf("expected email tester@example.com, got %s", user.Email)
 	}
-	if rawToken == "" {
+	mu.Lock()
+	capturedToken := rawToken
+	mu.Unlock()
+	if capturedToken == "" {
 		t.Fatal("expected non-empty verification rawToken")
 	}
 
@@ -87,6 +102,18 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var rawToken string
+	var emailCount int
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		emailCount++
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -100,20 +127,24 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	ctx := context.Background()
 
 	// 1. Initial signup
-	user1, tok1, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user1, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "Alice@Example.COM",
 		Password: "Password12345!",
 	})
 	if err != nil {
 		t.Fatalf("initial signup failed: %v", err)
 	}
+	mu.Lock()
+	tok1 := rawToken
+	rawToken = ""
+	mu.Unlock()
 	if user1 == nil || tok1 == "" {
 		t.Fatal("expected successful initial signup")
 	}
 
 	// 2. Duplicate signup with different casing -> triggers LOWER(email) unique index
-	// Must return (nil, "", nil) anti-enumeration silent success
-	user2, tok2, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	// Must return (nil, nil) anti-enumeration silent success
+	user2, err := authInst.Auth.Signup(ctx, db.SignupRequest{
 		Email:    "alice@example.com",
 		Password: "Password12345!",
 	})
@@ -123,8 +154,12 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	if user2 != nil {
 		t.Fatalf("expected nil user for anti-enumeration silent success, got %+v", user2)
 	}
-	if tok2 != "" {
-		t.Fatalf("expected empty token for duplicate signup, got %s", tok2)
+	mu.Lock()
+	gotEmailCount := emailCount
+	gotDupToken := rawToken
+	mu.Unlock()
+	if gotEmailCount != 1 || gotDupToken != "" {
+		t.Fatalf("expected no verification email on duplicate signup, got count=%d token=%q", gotEmailCount, gotDupToken)
 	}
 }
 
@@ -135,6 +170,16 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New failed: %v", err)
 	}
+	var mu sync.Mutex
+	var rawToken string
+	cfg.DisableAsyncEmailDispatch = true
+	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+		mu.Lock()
+		rawToken = p.Token
+		mu.Unlock()
+		return nil
+	}
+
 	authInst, err := goauth.NewWithStore(store, cfg)
 	if err != nil {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
@@ -161,7 +206,7 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 				emailVariant = "RACEUSER@example.com"
 			}
 
-			user, tok, err := authInst.Auth.Signup(context.Background(), db.SignupRequest{
+			user, err := authInst.Auth.Signup(context.Background(), db.SignupRequest{
 				Email:    emailVariant,
 				Password: "RacePassword123!",
 			})
@@ -169,9 +214,9 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 				errorCount.Add(1)
 				return
 			}
-			if user != nil && tok != "" {
+			if user != nil {
 				successCreatedCount.Add(1)
-			} else if user == nil && tok == "" {
+			} else {
 				silentSuccessCount.Add(1)
 			}
 		}(i)
@@ -187,6 +232,12 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	}
 	if silentSuccessCount.Load() != concurrency-1 {
 		t.Fatalf("expected %d silent successes, got %d", concurrency-1, silentSuccessCount.Load())
+	}
+	mu.Lock()
+	tok := rawToken
+	mu.Unlock()
+	if tok == "" {
+		t.Fatal("expected verification token for created user")
 	}
 
 	// Verify only 1 row exists in DB

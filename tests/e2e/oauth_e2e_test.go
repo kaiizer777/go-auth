@@ -23,6 +23,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/session"
@@ -1491,11 +1492,18 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("gormstore.New: %v", err)
 		}
-		authSvc, err := auth.NewWithStore(cfg, store, nil)
+		var resetToken string
+		authSvc, err := auth.NewWithStore(cfg, store, email.NewAsyncDispatcher(email.DispatcherConfig{
+			DisableAsyncEmailDispatch: true,
+			SendPasswordResetEmail: func(_ context.Context, p email.PasswordResetEmailPayload) error {
+				resetToken = p.Token
+				return nil
+			},
+		}, nil))
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
+		if _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
 			t.Fatalf("password signup: %v", err)
 		}
 
@@ -1514,8 +1522,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// The reset token is delivered to the mailbox, so consuming it proves the
 		// address: the account is claimed and the unverified link is deleted.
-		resetToken, err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr})
-		if err != nil {
+		if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr}); err != nil {
 			t.Fatalf("RequestPasswordReset: %v", err)
 		}
 		if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{

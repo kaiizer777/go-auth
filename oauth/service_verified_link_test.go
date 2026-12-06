@@ -37,7 +37,7 @@ func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, add
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	if _, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: password}); err != nil {
+	if _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: password}); err != nil {
 		t.Fatalf("password signup: %v", err)
 	}
 }
@@ -65,7 +65,7 @@ func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Con
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	ctx := context.Background()
-	if _, _, err := authSvc.Signup(ctx, db.SignupRequest{Email: addr, Password: password}); err != nil {
+	if _, err := authSvc.Signup(ctx, db.SignupRequest{Email: addr, Password: password}); err != nil {
 		t.Fatalf("password signup: %v", err)
 	}
 	select {
@@ -649,12 +649,18 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if _, err := loginViaGoogle(t, svc, cfg); err != nil {
 			t.Fatalf("unverified login = %v", err)
 		}
-		authSvc, err := auth.NewWithStore(*cfg, database, nil)
+		var rawToken string
+		authSvc, err := auth.NewWithStore(*cfg, database, email.NewAsyncDispatcher(email.DispatcherConfig{
+			DisableAsyncEmailDispatch: true,
+			SendPasswordResetEmail: func(_ context.Context, payload email.PasswordResetEmailPayload) error {
+				rawToken = payload.Token
+				return nil
+			},
+		}, nil))
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		rawToken, err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr})
-		if err != nil {
+		if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr}); err != nil {
 			t.Fatalf("RequestPasswordReset: %v", err)
 		}
 		resetUser, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{

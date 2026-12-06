@@ -8,6 +8,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
 )
 
 // TestService_VerifyEmail_DBErrors covers DB error on lookup, user update error,
@@ -41,14 +42,20 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 	t.Run("user update DB error returns CodeDatabaseError", func(t *testing.T) {
 		store, faults := newFaultStore()
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var rawToken string
+		dispatcher := &fakeEmailDispatcher{
+			onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
+				rawToken = p.Token
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
 		ctx := context.Background()
 
-		_, rawToken, err := svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "updateerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -71,14 +78,20 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 	t.Run("RowsAffected==0 on delete returns CodeInvalidToken (token pre-consumed)", func(t *testing.T) {
 		store := setupTestStore(t)
 		cfg := testConfig()
-		svc, err := NewWithStore(cfg, store, nil)
+		var rawToken string
+		dispatcher := &fakeEmailDispatcher{
+			onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
+				rawToken = p.Token
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
 		}
 
 		ctx := context.Background()
 
-		_, rawToken, err := svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, db.SignupRequest{
 			Email:    "concurrentverify@example.com",
 			Password: "SecureAlpha#2026!",
 		})

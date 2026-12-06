@@ -376,12 +376,16 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 		originalPass  = "OriginalPass123!"
 		attemptedPass = "AttemptedPass123!"
 	)
-	seeded, _, err := authSvc.Signup(ctx, db.SignupRequest{Email: existingAddr, Password: originalPass})
+	seeded, err := authSvc.Signup(ctx, db.SignupRequest{Email: existingAddr, Password: originalPass})
 	if err != nil || seeded == nil {
 		t.Fatalf("seed signup: user=%v err=%v", seeded, err)
 	}
 	if seeded.EmailVerified {
 		t.Fatal("seed signup must leave the row unverified")
+	}
+	var before db.User
+	if err := database.Where("id = ?", seeded.ID).First(&before).Error; err != nil {
+		t.Fatalf("load seeded user: %v", err)
 	}
 
 	signup := func(email, password string) (int, string, string, uint64) {
@@ -439,7 +443,7 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 	if err := database.Where("id = ?", seeded.ID).First(&after).Error; err != nil {
 		t.Fatalf("reload user: %v", err)
 	}
-	if after.PasswordHash != seeded.PasswordHash {
+	if after.PasswordHash != before.PasswordHash {
 		t.Fatal("signup rewrote the password hash")
 	}
 	if match, _ := crypto.VerifyPassword(originalPass, after.PasswordHash); !match {
@@ -460,7 +464,7 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 	}
 }
 
-func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email, pass string) db.User {
+func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email, pass string) db.UserView {
 	t.Helper()
 	store, err := gormstore.New(database)
 	if err != nil {
@@ -470,7 +474,7 @@ func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email,
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	user, _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
+	user, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("signup: %v", err)
 	}

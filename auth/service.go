@@ -18,18 +18,18 @@ import (
 
 // Service defines the business operations for core user authentication.
 type Service interface {
-	// Signup registers a new user account and returns the created user and raw verification token.
-	Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error)
+	// Signup registers a new user account and dispatches a verification email.
+	Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error)
 	// Login authenticates a user by email and password.
-	Login(ctx context.Context, req db.LoginRequest) (*db.User, error)
+	Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error)
 	// Logout invalidates the session identified by the raw session token.
 	Logout(ctx context.Context, sessionID string) error
 	// VerifyEmail consumes a verification token and marks the user's email verified.
-	VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error)
-	// RequestPasswordReset issues a password reset token for the requested email.
-	RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error)
+	VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error)
+	// RequestPasswordReset issues a password reset token and dispatches a reset email.
+	RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error
 	// ResetPassword consumes a reset token, updates the password hash, and revokes active sessions.
-	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error)
+	ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error)
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
@@ -84,12 +84,12 @@ func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher)
 // is a silent no-op: it performs the same Argon2id work and returns the same generic
 // success without writing a password, bumping the credential version, purging OAuth
 // links, deleting verification tokens or sessions, or re-sending verification mail.
-func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
+func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
 	if err := db.ValidateEmail(req.Email); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if err := crypto.ValidatePassword(req.Password, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	existing, err := s.store.Users().GetByEmail(ctx, req.Email)
@@ -98,20 +98,20 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		// creation. The branch performs no token, transaction, claim, or mail
 		// work, so total cost is not equalized.
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
-		return nil, "", nil
+		return nil, nil
 	}
 	if err != nil && !errors.Is(err, autherr.ErrNotFound) {
-		return nil, "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
 	}
 
 	passwordHash, err := crypto.HashPassword(req.Password, s.hashParams)
 	if err != nil {
-		return nil, "", autherr.Wrap(err, autherr.CodeInternalError, "failed to hash password")
+		return nil, autherr.Wrap(err, autherr.CodeInternalError, "failed to hash password")
 	}
 
 	rawToken, tokenHash, err := crypto.GenerateToken()
 	if err != nil {
-		return nil, "", autherr.Wrap(err, autherr.CodeInternalError, "failed to generate verification token")
+		return nil, autherr.Wrap(err, autherr.CodeInternalError, "failed to generate verification token")
 	}
 
 	user := db.User{
@@ -149,19 +149,19 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		// held by another account's link has none.
 		if errors.Is(err, autherr.ErrEmailClaimed) {
 			_, _ = crypto.HashPassword(req.Password, s.hashParams)
-			return nil, "", nil
+			return nil, nil
 		}
 		// An address the claim key cannot represent is a request error, not a
 		// database failure.
 		if errors.Is(err, autherr.ErrInvalidEmail) {
-			return nil, "", err
+			return nil, err
 		}
 		if existingUser, queryErr := s.store.Users().GetByEmail(ctx, req.Email); queryErr == nil && existingUser != nil {
 			// Anti-enumeration parity: concurrent signup succeeded
 			_, _ = crypto.HashPassword(req.Password, s.hashParams)
-			return nil, "", nil
+			return nil, nil
 		}
-		return nil, "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
+		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
 	}
 
 	s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
@@ -171,11 +171,11 @@ func (s *authService) Signup(ctx context.Context, req db.SignupRequest) (*db.Use
 		ExpiresAt: tok.ExpiresAt,
 	})
 
-	return &user, rawToken, nil
+	return user.View(), nil
 }
 
 // Login verifies credentials using constant-time Argon2id comparison and returns the user.
-func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.User, error) {
+func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (s *authService) Login(ctx context.Context, req db.LoginRequest) (*db.User,
 		return nil, autherr.ErrEmailNotVerified
 	}
 
-	return user, nil
+	return user.View(), nil
 }
 
 // Logout invalidates the active session by hashed token.
@@ -223,7 +223,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 // The claim also invalidates the account's unverified OAuth links: they were
 // built from a provider claim nobody proved, and the proven owner takes the
 // account back.
-func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error) {
+func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -313,14 +313,14 @@ func (s *authService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest
 		return nil, autherr.ErrTokenExpired
 	}
 
-	return &verifiedUser, nil
+	return verifiedUser.View(), nil
 }
 
 // RequestPasswordReset initiates a password reset flow, generating a single-use token.
 // Non-existent emails trigger anti-enumeration parity operations and return silent success.
-func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error) {
+func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error {
 	if err := req.Validate(); err != nil {
-		return "", err
+		return err
 	}
 
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
@@ -330,9 +330,9 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 			// Anti-enumeration timing parity: perform a simulated DB query to equalize latency with found branch
 			var dummyToken []byte
 			_, _ = s.store.PasswordResetTokens().GetByTokenHash(ctx, dummyToken)
-			return "", nil
+			return nil
 		}
-		return "", autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
+		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
 	}
 
 	var rawToken string
@@ -364,7 +364,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 		return txStore.PasswordResetTokens().Create(ctx, &resetToken)
 	}); terr != nil {
-		return "", autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
+		return autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
 	}
 
 	s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
@@ -374,7 +374,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 		ExpiresAt: tokenExpiresAt,
 	})
 
-	return rawToken, nil
+	return nil
 }
 
 // ResetPassword consumes a reset token, updates the password hash, and purges all
@@ -382,7 +382,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 // consumed token also proves the caller reads the mailbox, so the account is
 // marked email-verified and its unverified OAuth links are deleted: an attested
 // link keeps working, a link built from an unverified provider claim does not.
-func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error) {
+func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
 	if err := crypto.ValidatePassword(req.NewPassword, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
 		return nil, err
 	}
@@ -484,7 +484,7 @@ func (s *authService) ResetPassword(ctx context.Context, req db.PasswordResetCon
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to reset password")
 	}
 
-	return &resetUser, nil
+	return resetUser.View(), nil
 }
 
 // purgeUnverifiedLinks deletes the oauth links whose provider never attested the

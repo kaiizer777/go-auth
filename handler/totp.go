@@ -359,7 +359,7 @@ func (h *Handler) HandleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) issueTotpSession(w http.ResponseWriter, r *http.Request, user *db.User, eventName string) {
+func (h *Handler) issueTotpSession(w http.ResponseWriter, r *http.Request, user *db.UserView, eventName string) {
 	ip := h.clientIP(r)
 	if h.sessionSvc != nil {
 		sessType := db.SessionTypeCookie

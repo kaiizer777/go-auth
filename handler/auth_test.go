@@ -895,22 +895,22 @@ func TestZeroSecretLeakage(t *testing.T) {
 }
 
 type mockAuthService struct {
-	signupFn               func(ctx context.Context, req db.SignupRequest) (*db.User, string, error)
-	loginFn                func(ctx context.Context, req db.LoginRequest) (*db.User, error)
+	signupFn               func(ctx context.Context, req db.SignupRequest) (*db.UserView, error)
+	loginFn                func(ctx context.Context, req db.LoginRequest) (*db.UserView, error)
 	logoutFn               func(ctx context.Context, sessionID string) error
-	verifyEmailFn          func(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error)
-	requestPasswordResetFn func(ctx context.Context, req db.PasswordResetRequest) (string, error)
-	resetPasswordFn        func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error)
+	verifyEmailFn          func(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error)
+	requestPasswordResetFn func(ctx context.Context, req db.PasswordResetRequest) error
+	resetPasswordFn        func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error)
 }
 
-func (m *mockAuthService) Signup(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
+func (m *mockAuthService) Signup(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
 	if m.signupFn != nil {
 		return m.signupFn(ctx, req)
 	}
-	return nil, "", nil
+	return nil, nil
 }
 
-func (m *mockAuthService) Login(ctx context.Context, req db.LoginRequest) (*db.User, error) {
+func (m *mockAuthService) Login(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
 	if m.loginFn != nil {
 		return m.loginFn(ctx, req)
 	}
@@ -924,21 +924,21 @@ func (m *mockAuthService) Logout(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *mockAuthService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error) {
+func (m *mockAuthService) VerifyEmail(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
 	if m.verifyEmailFn != nil {
 		return m.verifyEmailFn(ctx, req)
 	}
 	return nil, errors.New("mockAuthService verifyEmail not implemented")
 }
 
-func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) (string, error) {
+func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req db.PasswordResetRequest) error {
 	if m.requestPasswordResetFn != nil {
 		return m.requestPasswordResetFn(ctx, req)
 	}
-	return "", nil
+	return nil
 }
 
-func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error) {
+func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
 	if m.resetPasswordFn != nil {
 		return m.resetPasswordFn(ctx, req)
 	}
@@ -949,8 +949,8 @@ func (m *mockAuthService) ResetPassword(ctx context.Context, req db.PasswordRese
 func Test500InternalErrorMasking(t *testing.T) {
 	sensitiveMsg := "pq: password authentication failed for user 'postgres' on 10.0.0.1:5432"
 	mockSvc := &mockAuthService{
-		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
-			return nil, "", autherr.New(autherr.CodeInternalError, sensitiveMsg, errors.New("db crash"))
+		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
+			return nil, autherr.New(autherr.CodeInternalError, sensitiveMsg, errors.New("db crash"))
 		},
 	}
 
@@ -1434,17 +1434,17 @@ func TestTamperedCookiesAndHeaders(t *testing.T) {
 
 func TestAdversarialPayloadResilience_JSONEndpoints(t *testing.T) {
 	mockSvc := &mockAuthService{
-		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.User, string, error) {
+		signupFn: func(ctx context.Context, req db.SignupRequest) (*db.UserView, error) {
 			// Mock should never be reached if DTO validation works properly
-			return nil, "", nil
-		},
-		loginFn: func(ctx context.Context, req db.LoginRequest) (*db.User, error) {
 			return nil, nil
 		},
-		verifyEmailFn: func(ctx context.Context, req db.VerifyEmailRequest) (*db.User, error) {
+		loginFn: func(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
 			return nil, nil
 		},
-		resetPasswordFn: func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.User, error) {
+		verifyEmailFn: func(ctx context.Context, req db.VerifyEmailRequest) (*db.UserView, error) {
+			return nil, nil
+		},
+		resetPasswordFn: func(ctx context.Context, req db.PasswordResetConfirmRequest) (*db.UserView, error) {
 			return nil, nil
 		},
 	}
@@ -1608,7 +1608,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	pass := "ValidPassword123!"
 
 	// Signup user
-	_, _, err = svc.Signup(context.Background(), db.SignupRequest{
+	_, err = svc.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1664,7 +1664,7 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 
 	email := "sess_create@example.com"
 	pass := "ValidPassword123!"
-	createdUser, _, err := svc.Signup(context.Background(), db.SignupRequest{
+	createdUser, err := svc.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1792,7 +1792,7 @@ func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 
 	email := "csrf_expose@example.com"
 	pass := "ValidPassword123!"
-	if _, _, err := svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass}); err != nil {
+	if _, err := svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass}); err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
@@ -1838,7 +1838,7 @@ func TestSessionService_StaleMintRejectedAfterVersionBump(t *testing.T) {
 
 	email := "stale-mint@example.com"
 	pass := "ValidPassword123!"
-	createdUser, _, err := svc.Signup(context.Background(), db.SignupRequest{
+	createdUser, err := svc.Signup(context.Background(), db.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -1879,7 +1879,7 @@ func TestSessionService_StaleMintRejectedAfterVersionBump(t *testing.T) {
 func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 	cfg := testConfig()
 	userID := uuid.New()
-	staleUser := &db.User{ID: userID, Email: "stale-login@example.com", CredentialVersion: 0}
+	staleUser := &db.UserView{ID: userID, Email: "stale-login@example.com", CredentialVersion: 0}
 	cases := []struct {
 		name    string
 		mintErr error
@@ -1890,7 +1890,7 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mockAuth := &mockAuthService{
-				loginFn: func(ctx context.Context, req db.LoginRequest) (*db.User, error) {
+				loginFn: func(ctx context.Context, req db.LoginRequest) (*db.UserView, error) {
 					return staleUser, nil
 				},
 			}
@@ -2146,7 +2146,7 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 	email := "dual_reset@example.com"
 	pass := "SecurePassword123!"
 
-	_, _, err = svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
+	_, err = svc.Signup(context.Background(), db.SignupRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("Signup failed: %v", err)
 	}
