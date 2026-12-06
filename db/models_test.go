@@ -17,12 +17,12 @@ func TestModelPrimaryKeyTags(t *testing.T) {
 		model       any
 		expectedTag string
 	}{
-		{name: "User", model: User{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "Session", model: Session{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "OAuthAccount", model: OAuthAccount{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TOTPSecret", model: TOTPSecret{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TOTPUsedCode", model: TOTPUsedCode{}, expectedTag: "primaryKey;type:varchar(36)"},
-		{name: "TwoFactorToken", model: TwoFactorToken{}, expectedTag: "primaryKey;type:varchar(36)"},
+		{name: "User", model: User{}, expectedTag: "primaryKey"},
+		{name: "Session", model: Session{}, expectedTag: "primaryKey"},
+		{name: "OAuthAccount", model: OAuthAccount{}, expectedTag: "primaryKey"},
+		{name: "TOTPSecret", model: TOTPSecret{}, expectedTag: "primaryKey"},
+		{name: "TOTPUsedCode", model: TOTPUsedCode{}, expectedTag: "primaryKey"},
+		{name: "TwoFactorToken", model: TwoFactorToken{}, expectedTag: "primaryKey"},
 	}
 
 	for _, tc := range uuidPKModels {
@@ -113,9 +113,9 @@ func TestModelUserIDIndexTags(t *testing.T) {
 		model       any
 		expectedTag string
 	}{
-		{name: "Session", model: Session{}, expectedTag: "type:varchar(36);not null;index:idx_sessions_user_id"},
-		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "type:varchar(36);not null;index:idx_verification_tokens_user_id"},
-		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "type:varchar(36);not null;index:idx_password_reset_tokens_user_id"},
+		{name: "Session", model: Session{}, expectedTag: "not null;index:idx_sessions_user_id"},
+		{name: "VerificationToken", model: VerificationToken{}, expectedTag: "not null;index:idx_verification_tokens_user_id"},
+		{name: "PasswordResetToken", model: PasswordResetToken{}, expectedTag: "not null;index:idx_password_reset_tokens_user_id"},
 	}
 
 	for _, tc := range models {

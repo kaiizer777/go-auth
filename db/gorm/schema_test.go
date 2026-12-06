@@ -78,10 +78,136 @@ func TestAutoMigrate_EmailUniquenessCaseInsensitive(t *testing.T) {
 
 func TestAutoMigrate_IdempotentOnPrebuiltSchema(t *testing.T) {
 	database := openSchemaTestDB(t)
+
+	prebuiltDDL := []string{
+		`CREATE TABLE users (
+			id varchar(36) PRIMARY KEY,
+			email varchar(255) NOT NULL,
+			password_hash varchar(255) NOT NULL,
+			email_verified integer NOT NULL DEFAULT 0,
+			role varchar(50) NOT NULL DEFAULT 'user',
+			is_active integer NOT NULL DEFAULT 1,
+			two_factor_enabled integer NOT NULL DEFAULT 0,
+			totp_failed_attempts integer NOT NULL DEFAULT 0,
+			totp_locked_until datetime,
+			failed_login_attempts integer NOT NULL DEFAULT 0,
+			locked_until datetime,
+			created_at datetime,
+			updated_at datetime
+		)`,
+		`CREATE UNIQUE INDEX idx_users_email_lower ON users (LOWER(email))`,
+		`CREATE TABLE claimed_emails (
+			email varchar(255) PRIMARY KEY,
+			owner_user_id varchar(36) NOT NULL,
+			claimed_at datetime NOT NULL
+		)`,
+		`CREATE INDEX idx_claimed_emails_owner_user_id ON claimed_emails (owner_user_id)`,
+		`CREATE TABLE sessions (
+			id varchar(36) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			id_hash varchar(64),
+			refresh_token_hash varchar(255) NOT NULL,
+			family_id varchar(64) NOT NULL,
+			parent_session_id varchar(64),
+			is_revoked integer NOT NULL DEFAULT 0,
+			expires_at datetime NOT NULL,
+			user_agent varchar(512),
+			ip_address varchar(45),
+			created_at datetime
+		)`,
+		`CREATE INDEX idx_sessions_user_id ON sessions (user_id)`,
+		`CREATE UNIQUE INDEX idx_sessions_refresh_token_hash ON sessions (refresh_token_hash)`,
+		`CREATE INDEX idx_sessions_family_id ON sessions (family_id)`,
+		`CREATE TABLE verification_tokens (
+			token_hash varchar(64) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			purpose varchar(32) NOT NULL DEFAULT 'email_verify',
+			expires_at datetime NOT NULL,
+			created_at datetime
+		)`,
+		`CREATE INDEX idx_verification_tokens_user_id ON verification_tokens (user_id)`,
+		`CREATE TABLE password_reset_tokens (
+			token_hash varchar(64) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			expires_at datetime NOT NULL,
+			created_at datetime
+		)`,
+		`CREATE INDEX idx_password_reset_tokens_user_id ON password_reset_tokens (user_id)`,
+		`CREATE TABLE oauth_accounts (
+			id varchar(36) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			provider varchar(50) NOT NULL,
+			provider_user_id varchar(255) NOT NULL,
+			email varchar(255),
+			encrypted_access_token blob,
+			encrypted_refresh_token blob,
+			token_expires_at datetime,
+			created_at datetime,
+			updated_at datetime
+		)`,
+		`CREATE INDEX idx_oauth_accounts_user_id ON oauth_accounts (user_id)`,
+		`CREATE TABLE totp_secrets (
+			id varchar(36) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			encrypted_secret blob NOT NULL,
+			backup_codes json NOT NULL,
+			secret_kid varchar(32) NOT NULL DEFAULT '',
+			verified integer NOT NULL DEFAULT 0,
+			created_at datetime,
+			updated_at datetime
+		)`,
+		`CREATE UNIQUE INDEX uq_totp_secrets_user_id ON totp_secrets (user_id)`,
+		`CREATE TABLE totp_used_codes (
+			id varchar(36) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			code_hash varchar(64) NOT NULL,
+			expires_at datetime NOT NULL,
+			created_at datetime
+		)`,
+		`CREATE UNIQUE INDEX uq_totp_used_codes_user_code ON totp_used_codes (user_id, code_hash)`,
+		`CREATE TABLE two_factor_tokens (
+			id varchar(36) PRIMARY KEY,
+			user_id varchar(36) NOT NULL,
+			token_hash varchar(64) NOT NULL,
+			expires_at datetime NOT NULL,
+			used integer NOT NULL DEFAULT 0,
+			created_at datetime
+		)`,
+		`CREATE INDEX idx_two_factor_tokens_user_id ON two_factor_tokens (user_id)`,
+		`CREATE UNIQUE INDEX idx_two_factor_tokens_token_hash ON two_factor_tokens (token_hash)`,
+	}
+	for _, stmt := range prebuiltDDL {
+		if err := database.Exec(stmt).Error; err != nil {
+			t.Fatalf("exec prebuilt DDL: %v", err)
+		}
+	}
+
 	if err := AutoMigrate(database); err != nil {
-		t.Fatalf("first AutoMigrate failed: %v", err)
+		t.Fatalf("AutoMigrate on prebuilt schema failed: %v", err)
 	}
 	if err := AutoMigrate(database); err != nil {
-		t.Fatalf("second AutoMigrate failed: %v", err)
+		t.Fatalf("second AutoMigrate on prebuilt schema failed: %v", err)
+	}
+
+	type pragmaCol struct {
+		Name string
+		Type string
+	}
+	var cols []pragmaCol
+	if err := database.Raw("PRAGMA table_info(totp_secrets)").Scan(&cols).Error; err != nil {
+		t.Fatalf("PRAGMA table_info(totp_secrets): %v", err)
+	}
+	colTypes := make(map[string]string, len(cols))
+	for _, c := range cols {
+		colTypes[c.Name] = c.Type
+	}
+	if colTypes["id"] != "varchar(36)" {
+		t.Fatalf("totp_secrets.id type = %q, want %q", colTypes["id"], "varchar(36)")
+	}
+	if colTypes["backup_codes"] != "json" {
+		t.Fatalf("totp_secrets.backup_codes type = %q, want %q", colTypes["backup_codes"], "json")
+	}
+	if colTypes["secret_kid"] != "varchar(32)" {
+		t.Fatalf("totp_secrets.secret_kid type = %q, want %q", colTypes["secret_kid"], "varchar(32)")
 	}
 }

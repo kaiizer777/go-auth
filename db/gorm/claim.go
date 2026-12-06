@@ -3,12 +3,14 @@ package gormstore
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
@@ -90,6 +92,9 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&db.ClaimedEmail{},
 		}
 	}
+	if err := applyDialectColumnTypes(database, models); err != nil {
+		return err
+	}
 	if err := database.AutoMigrate(models...); err != nil {
 		return err
 	}
@@ -107,6 +112,35 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 		}
 		if err := database.Exec(stmt).Error; err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+var uuidType = reflect.TypeOf(uuid.UUID{})
+
+func applyDialectColumnTypes(database *gorm.DB, models []any) error {
+	isPostgres := dialectorIs(database, "postgres")
+	for _, model := range models {
+		stmt := &gorm.Statement{DB: database}
+		if err := stmt.Parse(model); err != nil {
+			return err
+		}
+		for _, field := range stmt.Schema.Fields {
+			if field.FieldType == uuidType {
+				if isPostgres {
+					field.DataType = schema.DataType("uuid")
+				} else {
+					field.DataType = schema.DataType("varchar(36)")
+				}
+			}
+			if stmt.Schema.Table == "totp_secrets" && field.DBName == "backup_codes" {
+				if isPostgres {
+					field.DataType = schema.DataType("jsonb")
+				} else {
+					field.DataType = schema.DataType("json")
+				}
+			}
 		}
 	}
 	return nil
