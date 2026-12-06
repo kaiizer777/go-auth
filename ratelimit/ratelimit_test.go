@@ -626,7 +626,9 @@ func TestLimiter_Allow_AtCapacity_ConcurrentRejection(t *testing.T) {
 	limiter.SetMaxEntries(capacity)
 
 	for i := range capacity {
-		limiter.Allow(fmt.Sprintf("warm-%d", i))
+		if !limiter.Allow(fmt.Sprintf("warm-%d", i)) {
+			t.Fatalf("warm-up key warm-%d should be admitted", i)
+		}
 	}
 
 	var wg sync.WaitGroup
@@ -635,7 +637,9 @@ func TestLimiter_Allow_AtCapacity_ConcurrentRejection(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			for i := range 50 {
-				_ = limiter.Allow(fmt.Sprintf("new-%d-%d", id, i))
+				if limiter.Allow(fmt.Sprintf("new-%d-%d", id, i)) {
+					t.Errorf("new key new-%d-%d should be rejected at capacity", id, i)
+				}
 				_ = limiter.Allow("warm-0")
 			}
 		}(g)
