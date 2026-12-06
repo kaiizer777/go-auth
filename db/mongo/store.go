@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,8 @@ type MongoStore struct {
 	database              *mongo.Database
 	allowNonTransactional bool
 	session               *mongo.Session
+	userLocks             *userLockMap
+	heldLocks             map[uuid.UUID]struct{}
 
 	users              *userStore
 	sessions           *sessionStore
@@ -65,12 +68,17 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 		return nil, autherr.New(autherr.CodeInvalidConfig, "mongo database cannot be nil", autherr.ErrInvalidConfig)
 	}
 	if allowNonTransactional {
-		slog.Warn("AllowNonTransactionalMongo enabled: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced")
+		return nil, autherr.New(
+			autherr.CodeInvalidConfig,
+			"AllowNonTransactionalMongo is not permitted: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced",
+			autherr.ErrInvalidConfig,
+		)
 	}
 	store := &MongoStore{
 		client:                client,
 		database:              database,
 		allowNonTransactional: allowNonTransactional,
+		userLocks:             newUserLockMap(),
 	}
 	store.users = &userStore{store: store}
 	store.sessions = &sessionStore{store: store}
@@ -88,6 +96,8 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 		database:              s.database,
 		allowNonTransactional: s.allowNonTransactional,
 		session:               sess,
+		userLocks:             s.userLocks,
+		heldLocks:             make(map[uuid.UUID]struct{}),
 	}
 	store.users = &userStore{store: store}
 	store.sessions = &sessionStore{store: store}
@@ -97,6 +107,53 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
 	return store
+}
+
+type userLockMap struct {
+	mu    sync.Mutex
+	locks map[uuid.UUID]*sync.Mutex
+}
+
+func newUserLockMap() *userLockMap {
+	return &userLockMap{locks: make(map[uuid.UUID]*sync.Mutex)}
+}
+
+func (m *userLockMap) get(id uuid.UUID) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mu, ok := m.locks[id]
+	if !ok {
+		mu = &sync.Mutex{}
+		m.locks[id] = mu
+	}
+	return mu
+}
+
+func (s *MongoStore) lockUser(id uuid.UUID) func() {
+	if s.userLocks == nil {
+		return nil
+	}
+	if s.heldLocks != nil {
+		if _, ok := s.heldLocks[id]; ok {
+			return nil
+		}
+		s.userLocks.get(id).Lock()
+		s.heldLocks[id] = struct{}{}
+		return nil
+	}
+	mu := s.userLocks.get(id)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (s *MongoStore) releaseLocks() {
+	if s.userLocks == nil || len(s.heldLocks) == 0 {
+		return
+	}
+	for id := range s.heldLocks {
+		s.userLocks.get(id).Unlock()
+		delete(s.heldLocks, id)
+	}
 }
 
 func (s *MongoStore) resolveCtx(ctx context.Context) context.Context {
@@ -170,6 +227,7 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 
 	_, err = sess.WithTransaction(ctx, func(sessCtx context.Context) (any, error) {
 		txStore := s.withSession(sess)
+		defer txStore.releaseLocks()
 		return nil, fn(txStore)
 	})
 	if err != nil {
@@ -325,6 +383,10 @@ func (s *userStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error)
 }
 
 func (s *userStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	unlock := s.store.lockUser(id)
+	if unlock != nil {
+		defer unlock()
+	}
 	return s.GetByID(ctx, id)
 }
 
@@ -1028,6 +1090,10 @@ func (s *totpStore) GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*d
 }
 
 func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*db.TOTPSecret, error) {
+	unlock := s.store.lockUser(userID)
+	if unlock != nil {
+		defer unlock()
+	}
 	var doc TOTPSecretDoc
 	err := s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
 	if err != nil {

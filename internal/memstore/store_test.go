@@ -451,3 +451,47 @@ func TestMemStore_UsersUpdatePreservesImmutableFields(t *testing.T) {
 		t.Fatalf("CreatedAt changed: got %v, want %v", got.CreatedAt, created)
 	}
 }
+
+func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
+	s := New()
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "serial-mem@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := s.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.Transaction(ctx, func(tx db.Store) error {
+				cur, err := tx.Users().GetByIDExclusive(ctx, u.ID)
+				if err != nil {
+					return err
+				}
+				cur.CredentialVersion++
+				return tx.Users().Update(ctx, cur)
+			})
+			if err != nil {
+				t.Errorf("Transaction: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	got, err := s.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.CredentialVersion != workers {
+		t.Fatalf("CredentialVersion = %d, want %d", got.CredentialVersion, workers)
+	}
+}

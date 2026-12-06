@@ -1993,11 +1993,6 @@ func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (
 	return s.inner.GetByIDExclusive(ctx, id)
 }
 
-func (s *lockingUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
-	*s.locked = true
-	return s.inner.GetByIDExclusive(ctx, id)
-}
-
 func (s *lockingUserStore) GetByEmail(ctx context.Context, email string) (*db.User, error) {
 	return s.inner.GetByEmail(ctx, email)
 }
@@ -2154,5 +2149,88 @@ func TestTotpStore_CreateSecretCoercesNilBackupCodes(t *testing.T) {
 	}
 	if string(gotCustom.BackupCodes) != string(customCodes) {
 		t.Errorf("BackupCodes = %q; want %q", gotCustom.BackupCodes, customCodes)
+	}
+}
+
+func TestUserStore_UpdateParity(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:            uuid.New(),
+		Email:         "parity@example.com",
+		PasswordHash:  "hash-initial",
+		EmailVerified: true,
+		CreatedAt:     time.Now().UTC().Truncate(time.Second),
+		UpdatedAt:     time.Now().UTC().Truncate(time.Second),
+	}
+	if err := store.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	u.PasswordHash = ""
+	u.EmailVerified = false
+	u.UpdatedAt = time.Now().UTC().Truncate(time.Second)
+	if err := store.Users().Update(ctx, u); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	got, err := store.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.PasswordHash != "" {
+		t.Fatalf("PasswordHash = %q, want empty", got.PasswordHash)
+	}
+	if got.EmailVerified {
+		t.Fatalf("EmailVerified = true, want false")
+	}
+}
+
+func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+
+	u := &db.User{
+		ID:        uuid.New(),
+		Email:     "serial-gorm@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(ctx, u); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	const workers = 10
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- store.Transaction(ctx, func(tx db.Store) error {
+				cur, err := tx.Users().GetByIDExclusive(ctx, u.ID)
+				if err != nil {
+					return err
+				}
+				cur.CredentialVersion++
+				return tx.Users().Update(ctx, cur)
+			})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("Transaction: %v", err)
+		}
+	}
+
+	got, err := store.Users().GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.CredentialVersion != workers {
+		t.Fatalf("CredentialVersion = %d, want %d", got.CredentialVersion, workers)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -808,7 +809,7 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	defer func() { _ = client.Disconnect(context.Background()) }()
 
 	dbInst := client.Database("test_db")
-	store, err := New(client, dbInst, true)
+	store, err := New(client, dbInst, false)
 	if err != nil {
 		t.Fatalf("New failed: %v", err)
 	}
@@ -1126,5 +1127,53 @@ func TestIncrementCredentialVersionFilter_PreMutationBounds(t *testing.T) {
 	}
 	if exists, ok := missing["$exists"].(bool); !ok || exists {
 		t.Fatalf("credential_version missing clause = %v, want {$exists: false}", missing)
+	}
+}
+
+func TestNew_AllowNonTransactionalRejected(t *testing.T) {
+	client, err := mongo.Connect(options.Client().ApplyURI("mongodb://localhost:27017"))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	defer func() { _ = client.Disconnect(context.Background()) }()
+
+	_, err = New(client, client.Database("testdb"), true)
+	if !errors.Is(err, autherr.ErrInvalidConfig) {
+		t.Fatalf("New(..., allowNonTransactional=true) = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestMongoStore_LockUserSerialization(t *testing.T) {
+	client, err := mongo.Connect(options.Client().ApplyURI("mongodb://localhost:27017"))
+	if err != nil {
+		t.Fatalf("mongo.Connect: %v", err)
+	}
+	defer func() { _ = client.Disconnect(context.Background()) }()
+
+	store, err := New(client, client.Database("testdb"), false)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	uid := uuid.New()
+	const workers = 16
+	counter := 0
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tx := store.withSession(nil)
+			tx.heldLocks = make(map[uuid.UUID]struct{})
+			defer tx.releaseLocks()
+
+			_ = tx.lockUser(uid)
+			_ = tx.lockUser(uid) // re-entrant within same tx must not deadlock
+			counter++
+		}()
+	}
+	wg.Wait()
+	if counter != workers {
+		t.Fatalf("counter = %d, want %d", counter, workers)
 	}
 }
