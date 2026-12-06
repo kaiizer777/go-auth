@@ -1185,6 +1185,46 @@ func TestMongoStore_LockUserSerialization(t *testing.T) {
 	if got := len(store.userLocks.locks); got != 0 {
 		t.Fatalf("userLocks len = %d, want 0 after release", got)
 	}
+
+	// Deterministic mutual-exclusion check without -race: second caller must block until first releases.
+	tx1 := store.withSession(nil)
+	tx1.heldLocks = make(map[uuid.UUID]struct{})
+	if _, err := tx1.lockUser(context.Background(), uid); err != nil {
+		t.Fatalf("tx1 lockUser: %v", err)
+	}
+
+	acquired := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		tx2 := store.withSession(nil)
+		tx2.heldLocks = make(map[uuid.UUID]struct{})
+		defer tx2.releaseLocks()
+		if _, err := tx2.lockUser(context.Background(), uid); err != nil {
+			errCh <- err
+			return
+		}
+		close(acquired)
+	}()
+
+	select {
+	case <-acquired:
+		tx1.releaseLocks()
+		t.Fatal("tx2 acquired lock while tx1 still held it")
+	case err := <-errCh:
+		tx1.releaseLocks()
+		t.Fatalf("tx2 lockUser: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	tx1.releaseLocks()
+
+	select {
+	case <-acquired:
+	case err := <-errCh:
+		t.Fatalf("tx2 lockUser: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("tx2 did not acquire lock after tx1 released")
+	}
 }
 
 func TestMongoStore_LockUserContextCancel(t *testing.T) {
