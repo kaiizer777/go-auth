@@ -1,6 +1,7 @@
 package gormstore
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -209,5 +210,39 @@ func TestAutoMigrate_IdempotentOnPrebuiltSchema(t *testing.T) {
 	}
 	if colTypes["secret_kid"] != "varchar(32)" {
 		t.Fatalf("totp_secrets.secret_kid type = %q, want %q", colTypes["secret_kid"], "varchar(32)")
+	}
+}
+
+func TestAutoMigrateConcurrentAndSharedConfig(t *testing.T) {
+	sharedCfg := &gorm.Config{}
+	db1, err := gorm.Open(sqlite.Open("file:automigrate_race?mode=memory&cache=shared"), sharedCfg)
+	if err != nil {
+		t.Fatalf("open db1: %v", err)
+	}
+	if err := AutoMigrate(db1); err != nil {
+		t.Fatalf("initial AutoMigrate: %v", err)
+	}
+	db2 := db1.Session(&gorm.Session{NewDB: true})
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		target := db1
+		if i%2 == 1 {
+			target = db2
+		}
+		wg.Add(1)
+		go func(d *gorm.DB) {
+			defer wg.Done()
+			if err := AutoMigrate(d); err != nil {
+				errs <- err
+			}
+		}(target)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent AutoMigrate failed: %v", err)
 	}
 }

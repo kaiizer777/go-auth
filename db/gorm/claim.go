@@ -92,10 +92,14 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&db.ClaimedEmail{},
 		}
 	}
-	if err := applyDialectColumnTypes(database, models); err != nil {
+	migrateDB, err := isolatedMigrateDB(database)
+	if err != nil {
 		return err
 	}
-	if err := database.AutoMigrate(models...); err != nil {
+	if err := applyDialectColumnTypes(migrateDB, models); err != nil {
+		return err
+	}
+	if err := migrateDB.AutoMigrate(models...); err != nil {
 		return err
 	}
 	if dialectorIs(database, "mysql") && database.Migrator().HasTable(&db.ClaimedEmail{}) {
@@ -118,6 +122,32 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 }
 
 var uuidType = reflect.TypeOf(uuid.UUID{})
+
+func isolatedMigrateDB(database *gorm.DB) (*gorm.DB, error) {
+	cfg := &gorm.Config{
+		NamingStrategy:                           database.NamingStrategy,
+		Logger:                                   database.Logger,
+		NowFunc:                                  database.NowFunc,
+		DryRun:                                   database.DryRun,
+		PrepareStmt:                              database.PrepareStmt,
+		DisableAutomaticPing:                     true,
+		DisableForeignKeyConstraintWhenMigrating: database.DisableForeignKeyConstraintWhenMigrating,
+		IgnoreRelationshipsWhenMigrating:         database.IgnoreRelationshipsWhenMigrating,
+		DisableNestedTransaction:                 database.DisableNestedTransaction,
+		AllowGlobalUpdate:                        database.AllowGlobalUpdate,
+		QueryFields:                              database.QueryFields,
+		CreateBatchSize:                          database.CreateBatchSize,
+		TranslateError:                           database.TranslateError,
+		ConnPool:                                 database.ConnPool,
+	}
+	migrateDB, err := gorm.Open(database.Dialector, cfg)
+	if err != nil {
+		return nil, err
+	}
+	migrateDB.ConnPool = database.ConnPool
+	migrateDB.Statement.ConnPool = database.ConnPool
+	return migrateDB, nil
+}
 
 func applyDialectColumnTypes(database *gorm.DB, models []any) error {
 	isPostgres := dialectorIs(database, "postgres")
