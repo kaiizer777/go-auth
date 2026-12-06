@@ -560,6 +560,9 @@ func (s *totpStore) CreateSecret(ctx context.Context, secret *db.TOTPSecret) err
 	if secret.ID == uuid.Nil {
 		secret.ID = uuid.New()
 	}
+	if secret.BackupCodes == nil {
+		secret.BackupCodes = []byte("[]")
+	}
 	err := s.db.WithContext(ctx).Create(secret).Error
 	if err != nil {
 		return NormalizeMySQLError(err)
