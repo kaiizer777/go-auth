@@ -96,15 +96,15 @@ func TestNewService(t *testing.T) {
 	t.Run("valid initialization", func(t *testing.T) {
 		cfg := testConfig()
 		var mu sync.Mutex
-	var tokens []string
-	dispatcher := &fakeEmailDispatcher{
-		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
-			mu.Lock()
-			tokens = append(tokens, p.Token)
-			mu.Unlock()
-		},
-	}
-	svc, err := NewWithStore(cfg, store, dispatcher)
+		var tokens []string
+		dispatcher := &fakeEmailDispatcher{
+			onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+				mu.Lock()
+				tokens = append(tokens, p.Token)
+				mu.Unlock()
+			},
+		}
+		svc, err := NewWithStore(cfg, store, dispatcher)
 		if err != nil {
 			t.Fatalf("unexpected error creating service: %v", err)
 		}
@@ -1140,13 +1140,21 @@ func TestResetPassword_CanonicalLockOrderConcurrent(t *testing.T) {
 		t.Fatalf("signup failed: %v", err)
 	}
 
-	initialToken := ""
-	_ = initialToken
 	err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{
 		Email: user.Email,
 	})
 	if err != nil {
 		t.Fatalf("initial request reset failed: %v", err)
+	}
+
+	mu.Lock()
+	var initialToken string
+	if len(tokens) > 0 {
+		initialToken = tokens[0]
+	}
+	mu.Unlock()
+	if initialToken == "" {
+		t.Fatal("expected initial reset token to be captured")
 	}
 
 	var wg sync.WaitGroup
@@ -1175,41 +1183,27 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
 
-	// Initialized with completely nil hooks
-	var lastVerifToken, lastResetToken string
-	dispatcher := &fakeEmailDispatcher{
-		onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
-			lastVerifToken = p.Token
-		},
-		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
-			lastResetToken = p.Token
-		},
-	}
-	svc, err := NewWithStore(cfg, store, dispatcher)
+	// Initialized with completely nil dispatcher
+	svc, err := NewWithStore(cfg, store, nil)
 	if err != nil {
 		t.Fatalf("failed to create service: %v", err)
 	}
 
 	ctx := context.Background()
 
-	// Signup without hooks should not panic
+	// Signup without dispatcher should not panic
 	user, err := svc.Signup(ctx, db.SignupRequest{Email: "nohooks@example.com", Password: "SecurePassword#2026!"})
-	token := lastVerifToken
 	if err != nil {
 		t.Fatalf("signup failed: %v", err)
 	}
-	if user == nil || token == "" {
-		t.Fatal("expected user and token on signup")
+	if user == nil {
+		t.Fatal("expected user on signup")
 	}
 
-	// RequestPasswordReset without hooks should not panic
+	// RequestPasswordReset without dispatcher should not panic
 	err = svc.RequestPasswordReset(ctx, db.PasswordResetRequest{Email: "nohooks@example.com"})
-	resetToken := lastResetToken
 	if err != nil {
 		t.Fatalf("request password reset failed: %v", err)
-	}
-	if resetToken == "" {
-		t.Fatal("expected reset token")
 	}
 }
 
