@@ -180,7 +180,7 @@ func TestAutoMigrate_PreSetConn_PrepareStmt_Concurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := isolatedMigrateDB(database)
+			err := AutoMigrate(database)
 			errs <- err
 		}()
 	}
@@ -189,7 +189,7 @@ func TestAutoMigrate_PreSetConn_PrepareStmt_Concurrent(t *testing.T) {
 
 	for err := range errs {
 		if err != nil {
-			t.Fatalf("concurrent isolatedMigrateDB failed: %v", err)
+			t.Fatalf("concurrent AutoMigrate failed: %v", err)
 		}
 	}
 	if err := origSQLDB.PingContext(context.Background()); err != nil {
@@ -237,7 +237,7 @@ func TestCloneDialectorWithConn_GuardsAndCloning(t *testing.T) {
 		if cloned == orig || cloned.Config == origCfg {
 			t.Fatal("expected shallow copy of dialector and config")
 		}
-		if cloned.Config.Conn != conn || !cloned.Config.SkipInitializeWithVersion {
+		if cloned.Conn != conn || !cloned.SkipInitializeWithVersion {
 			t.Fatal("expected Conn set and SkipInitializeWithVersion enabled")
 		}
 		if origCfg.Conn != nil || origCfg.SkipInitializeWithVersion {
@@ -259,7 +259,7 @@ func TestCloneDialectorWithConn_GuardsAndCloning(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected postgres.Dialector")
 		}
-		if cloned.Config == origCfg || cloned.Config.Conn != conn {
+		if cloned.Config == origCfg || cloned.Conn != conn {
 			t.Fatal("expected cloned postgres.Config with Conn set")
 		}
 		if origCfg.Conn != nil {
