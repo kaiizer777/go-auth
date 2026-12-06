@@ -12,7 +12,7 @@ func TestNewIPResolver(t *testing.T) {
 	if _, err := NewIPResolver([]string{"127.0.0.1", "10.0.0.0/8", "::1", "::ffff:192.168.0.0/112"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for _, bad := range [][]string{{"bad-ip"}, {"10.0.0.0/99"}, {""}} {
+	for _, bad := range [][]string{{"bad-ip"}, {"10.0.0.0/99"}, {""}, {"::ffff:0.0.0.0/64"}} {
 		if _, err := NewIPResolver(bad); err == nil {
 			t.Fatalf("expected error for %v, got nil", bad)
 		}

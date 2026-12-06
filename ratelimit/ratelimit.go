@@ -116,7 +116,10 @@ func NewIPResolver(trustedProxies []string) (*IPResolver, error) {
 			if err != nil {
 				return nil, fmt.Errorf("ratelimit: invalid trusted proxy %q: %w", entry, err)
 			}
-			if p.Addr().Is4In6() && p.Bits() >= 96 {
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("ratelimit: invalid IPv4-mapped trusted proxy %q: prefix length %d < 96", entry, p.Bits())
+				}
 				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 			}
 			prefixes = append(prefixes, p)
