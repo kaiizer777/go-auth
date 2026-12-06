@@ -346,6 +346,102 @@ jobs:
             exit 1
           fi
 
+      - name: Run GORM live AutoMigrate
+        working-directory: db/gorm
+        shell: bash
+        env:
+          TEST_MATRIX_STRICT: '1'
+          TEST_POSTGRES_URL: postgres://postgres:postgrespassword@localhost:5432/goauth_test?sslmode=disable
+          TEST_MYSQL_DSN: root:rootpassword@tcp(127.0.0.1:3306)/goauth_test?parseTime=true
+        run: |
+          set -eo pipefail
+          go test -v -race -count=1 -timeout=10m -run TestAutoMigrate_LiveBackends ./... | tee automigrate-test.log
+          for backend in PostgreSQL MySQL; do
+            if ! grep -q -- "--- PASS: TestAutoMigrate_LiveBackends/${backend} (" automigrate-test.log; then
+              echo "live AutoMigrate did not execute: expected TestAutoMigrate_LiveBackends/${backend} to pass"
+              exit 1
+            fi
+          done
+          if grep -q -- '--- SKIP: TestAutoMigrate_LiveBackends/' automigrate-test.log; then
+            echo "live AutoMigrate skipped a backend: TestAutoMigrate_LiveBackends must not skip"
+            exit 1
+          fi
+
+  mysql-floor:
+    name: MySQL 8.0 Floor (AutoMigrate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpassword
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: goauth_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -prootpassword --silent"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Run MySQL 8.0 AutoMigrate
+        working-directory: db/gorm
+        shell: bash
+        env:
+          TEST_MATRIX_STRICT: '1'
+          TEST_MYSQL_DSN: root:rootpassword@tcp(127.0.0.1:3306)/goauth_test?parseTime=true
+        run: |
+          set -eo pipefail
+          go test -v -race -count=1 -timeout=10m -run TestAutoMigrate_LiveBackends/MySQL ./... | tee automigrate-mysql80.log
+          if ! grep -q -- '--- PASS: TestAutoMigrate_LiveBackends/MySQL (' automigrate-mysql80.log; then
+            echo "MySQL 8.0 floor AutoMigrate did not pass"
+            exit 1
+          fi
+
+  submodule-build:
+    name: Replace-Free Submodule Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Verify submodules build without local replace directives
+        shell: bash
+        run: |
+          set -eo pipefail
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "${tmpdir}"' EXIT
+          cp -a . "${tmpdir}/repo"
+          for mod in db/gorm db/mongo tests; do
+            (
+              cd "${tmpdir}/repo/${mod}"
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth || true
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/gorm || true
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/mongo || true
+              go build ./...
+            )
+          done
+
   quality:
     name: Format, Module & Lint
     runs-on: ubuntu-latest
