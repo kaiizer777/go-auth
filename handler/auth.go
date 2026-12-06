@@ -36,12 +36,12 @@ type AuthHandler struct {
 	sessionSvc      AuthSessionService
 	totpSvc         totp.Service
 	cfg             *config.Config
-	loginLimiter    *ratelimit.Limiter
-	loginIPLimiter  *ratelimit.Limiter
-	signupLimiter   *ratelimit.Limiter
-	signupIPLimiter *ratelimit.Limiter
-	resetLimiter    *ratelimit.Limiter
-	resetIPLimiter  *ratelimit.Limiter
+	loginLimiter    ratelimit.RateLimiter
+	loginIPLimiter  ratelimit.RateLimiter
+	signupLimiter   ratelimit.RateLimiter
+	signupIPLimiter ratelimit.RateLimiter
+	resetLimiter    ratelimit.RateLimiter
+	resetIPLimiter  ratelimit.RateLimiter
 }
 
 // AuthOption configures optional dependencies for AuthHandler.
@@ -69,7 +69,7 @@ func WithAuthConfig(cfg *config.Config) AuthOption {
 }
 
 // WithAuthLimiters configures in-memory account-tier rate limiters for AuthHandler.
-func WithAuthLimiters(login, signup, reset *ratelimit.Limiter) AuthOption {
+func WithAuthLimiters(login, signup, reset ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginLimiter = login
 		h.signupLimiter = signup
@@ -78,7 +78,7 @@ func WithAuthLimiters(login, signup, reset *ratelimit.Limiter) AuthOption {
 }
 
 // WithAuthIPLimiters configures in-memory IP-tier rate limiters for AuthHandler.
-func WithAuthIPLimiters(loginIP, signupIP, resetIP *ratelimit.Limiter) AuthOption {
+func WithAuthIPLimiters(loginIP, signupIP, resetIP ratelimit.RateLimiter) AuthOption {
 	return func(h *AuthHandler) {
 		h.loginIPLimiter = loginIP
 		h.signupIPLimiter = signupIP
