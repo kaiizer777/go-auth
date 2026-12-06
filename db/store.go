@@ -189,7 +189,8 @@ type TOTPSecretStore interface {
 	// GetSecretByUserID returns the user's TOTP secret record.
 	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// GetSecretByUserIDExclusive returns the user's enabled TOTP secret with per-user serialization
-	// for read-modify-write workflows. Implementations must not mutate fields on read.
+	// for read-modify-write workflows. Callers must invoke this inside Store.Transaction.
+	// Implementations must not mutate fields on read.
 	GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// EnableSecret activates a pending TOTP secret and stores its hashed backup codes.
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error
