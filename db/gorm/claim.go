@@ -7,7 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
@@ -129,7 +132,7 @@ func isolatedMigrateDB(database *gorm.DB) (*gorm.DB, error) {
 		Logger:                                   database.Logger,
 		NowFunc:                                  database.NowFunc,
 		DryRun:                                   database.DryRun,
-		PrepareStmt:                              database.PrepareStmt,
+		PrepareStmt:                              false,
 		DisableAutomaticPing:                     true,
 		DisableForeignKeyConstraintWhenMigrating: database.DisableForeignKeyConstraintWhenMigrating,
 		IgnoreRelationshipsWhenMigrating:         database.IgnoreRelationshipsWhenMigrating,
@@ -140,13 +143,74 @@ func isolatedMigrateDB(database *gorm.DB) (*gorm.DB, error) {
 		TranslateError:                           database.TranslateError,
 		ConnPool:                                 database.ConnPool,
 	}
-	migrateDB, err := gorm.Open(database.Dialector, cfg)
+	migrateDB, err := gorm.Open(cloneDialectorWithConn(database.Dialector, database.ConnPool), cfg)
 	if err != nil {
 		return nil, err
+	}
+	origSQLDB, origErr := database.DB()
+	if newSQLDB, newErr := migrateDB.DB(); newErr == nil && newSQLDB != nil && (origErr != nil || newSQLDB != origSQLDB) {
+		if closeErr := newSQLDB.Close(); closeErr != nil {
+			return nil, closeErr
+		}
 	}
 	migrateDB.ConnPool = database.ConnPool
 	migrateDB.Statement.ConnPool = database.ConnPool
 	return migrateDB, nil
+}
+
+func cloneDialectorWithConn(d gorm.Dialector, conn gorm.ConnPool) gorm.Dialector {
+	if d == nil || conn == nil {
+		return d
+	}
+	switch v := d.(type) {
+	case mysql.Dialector:
+		if v.Config == nil {
+			return d
+		}
+		return mysql.Dialector{Config: cloneMySQLConfig(v.Config, conn)}
+	case *mysql.Dialector:
+		if v == nil || v.Config == nil {
+			return d
+		}
+		return &mysql.Dialector{Config: cloneMySQLConfig(v.Config, conn)}
+	case postgres.Dialector:
+		if v.Config == nil {
+			return d
+		}
+		return postgres.Dialector{Config: clonePostgresConfig(v.Config, conn)}
+	case *postgres.Dialector:
+		if v == nil || v.Config == nil {
+			return d
+		}
+		return &postgres.Dialector{Config: clonePostgresConfig(v.Config, conn)}
+	case sqlite.Dialector:
+		v.Conn = conn
+		return v
+	case *sqlite.Dialector:
+		if v == nil {
+			return d
+		}
+		copyVal := *v
+		copyVal.Conn = conn
+		return &copyVal
+	default:
+		return d
+	}
+}
+
+func cloneMySQLConfig(c *mysql.Config, conn gorm.ConnPool) *mysql.Config {
+	cfgCopy := *c
+	cfgCopy.Conn = conn
+	if cfgCopy.ServerVersion != "" {
+		cfgCopy.SkipInitializeWithVersion = true
+	}
+	return &cfgCopy
+}
+
+func clonePostgresConfig(c *postgres.Config, conn gorm.ConnPool) *postgres.Config {
+	cfgCopy := *c
+	cfgCopy.Conn = conn
+	return &cfgCopy
 }
 
 func applyDialectColumnTypes(database *gorm.DB, models []any) error {
