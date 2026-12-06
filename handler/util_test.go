@@ -76,9 +76,9 @@ func TestRealIP(t *testing.T) {
 				r.RemoteAddr = tt.remoteAddr
 			}
 
-			got := realIP(r)
+			got := (&Handler{}).clientIP(r)
 			if got != tt.want {
-				t.Fatalf("realIP() = %q, want %q", got, tt.want)
+				t.Fatalf("clientIP() = %q, want %q", got, tt.want)
 			}
 		})
 	}

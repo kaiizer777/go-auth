@@ -177,8 +177,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", bytes.NewReader(bodyBytes))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("X-Auth-Type", "bearer")
-				// Assign distinct client IP to prevent IP-rate-limiter interference
-				req.Header.Set("X-Forwarded-For", fmt.Sprintf("192.168.10.%d", 20+idx))
+				req.RemoteAddr = fmt.Sprintf("192.168.10.%d:12345", 20+idx)
 
 				rec := httptest.NewRecorder()
 				app.Handler.ServeHTTP(rec, req)

@@ -49,14 +49,15 @@ type Auth struct {
 	// SessionHandler is the HTTP handler for session management.
 	SessionHandler *handler.SessionHandler
 
-	loginLimiter    *ratelimit.Limiter
-	loginIPLimiter  *ratelimit.Limiter
-	resetLimiter    *ratelimit.Limiter
-	resetIPLimiter  *ratelimit.Limiter
-	signupLimiter   *ratelimit.Limiter
-	signupIPLimiter *ratelimit.Limiter
-	oauthIPLimiter  *ratelimit.Limiter
-	totpLimiter     *ratelimit.Limiter
+	loginLimiter    ratelimit.RateLimiter
+	loginIPLimiter  ratelimit.RateLimiter
+	resetLimiter    ratelimit.RateLimiter
+	resetIPLimiter  ratelimit.RateLimiter
+	signupLimiter   ratelimit.RateLimiter
+	signupIPLimiter ratelimit.RateLimiter
+	oauthIPLimiter  ratelimit.RateLimiter
+	totpLimiter     ratelimit.RateLimiter
+	ownedLimiters   []*ratelimit.Limiter
 	limiterDone     chan struct{}
 	closeErr        error
 	closeOnce       sync.Once
@@ -66,8 +67,16 @@ type Auth struct {
 type Option func(*options)
 
 type options struct {
-	oauthProviders []oauth.Provider
-	oauthRegistry  oauth.Registry
+	oauthProviders  []oauth.Provider
+	oauthRegistry   oauth.Registry
+	loginLimiter    ratelimit.RateLimiter
+	loginIPLimiter  ratelimit.RateLimiter
+	resetLimiter    ratelimit.RateLimiter
+	resetIPLimiter  ratelimit.RateLimiter
+	signupLimiter   ratelimit.RateLimiter
+	signupIPLimiter ratelimit.RateLimiter
+	oauthIPLimiter  ratelimit.RateLimiter
+	totpLimiter     ratelimit.RateLimiter
 }
 
 // WithOAuthProvider registers a custom OAuth provider on the Auth instance's registry.
@@ -86,6 +95,73 @@ func WithOAuthRegistry(r oauth.Registry) Option {
 			o.oauthRegistry = r
 		}
 	}
+}
+
+// WithRateLimiters supplies custom account-tier rate limiters for login, reset, and signup.
+// Auth.Close does not close custom limiters; the caller owns their lifecycle.
+func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(login) {
+			o.loginLimiter = login
+		}
+		if !nilcheck.IsNil(reset) {
+			o.resetLimiter = reset
+		}
+		if !nilcheck.IsNil(signup) {
+			o.signupLimiter = signup
+		}
+	}
+}
+
+// WithIPRateLimiters supplies custom IP-tier rate limiters for login, reset, and signup.
+// Auth.Close does not close custom limiters; the caller owns their lifecycle.
+func WithIPRateLimiters(loginIP, resetIP, signupIP ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(loginIP) {
+			o.loginIPLimiter = loginIP
+		}
+		if !nilcheck.IsNil(resetIP) {
+			o.resetIPLimiter = resetIP
+		}
+		if !nilcheck.IsNil(signupIP) {
+			o.signupIPLimiter = signupIP
+		}
+	}
+}
+
+// WithOAuthIPLimiter supplies a custom IP-tier rate limiter for OAuth routes.
+func WithOAuthIPLimiter(oauthIP ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(oauthIP) {
+			o.oauthIPLimiter = oauthIP
+		}
+	}
+}
+
+// WithTOTPLimiter supplies a custom rate limiter for TOTP verification.
+func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(limiter) {
+			o.totpLimiter = limiter
+		}
+	}
+}
+
+func resolveLimiter(
+	custom ratelimit.RateLimiter,
+	window time.Duration,
+	maxAttempts int,
+	tick time.Duration,
+	done <-chan struct{},
+	owned *[]*ratelimit.Limiter,
+) ratelimit.RateLimiter {
+	if custom != nil {
+		return custom
+	}
+	l := ratelimit.NewLimiter(window, maxAttempts)
+	l.StartCleanup(tick, done)
+	*owned = append(*owned, l)
+	return l
 }
 
 // tokenKEKEnvVar is the only place the token keyring environment variable is read.
@@ -177,26 +253,19 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, err
 	}
 
-	loginLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginMax)
-	loginIPLimiter := ratelimit.NewLimiter(cfg.RateLimitLoginWindow, cfg.RateLimitLoginIPMax)
-	resetLimiter := ratelimit.NewLimiter(cfg.RateLimitResetWindow, cfg.RateLimitResetMax)
-	resetIPLimiter := ratelimit.NewLimiter(cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax)
-	signupLimiter := ratelimit.NewLimiter(cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax)
-	signupIPLimiter := ratelimit.NewLimiter(cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax)
-	oauthIPLimiter := ratelimit.NewLimiter(cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax)
-
 	limiterDone := make(chan struct{})
 	cleanupTick := cfg.RateLimitCleanupTick
 	if cleanupTick <= 0 {
 		cleanupTick = config.DefaultConfig().RateLimitCleanupTick
 	}
-	loginLimiter.StartCleanup(cleanupTick, limiterDone)
-	loginIPLimiter.StartCleanup(cleanupTick, limiterDone)
-	resetLimiter.StartCleanup(cleanupTick, limiterDone)
-	resetIPLimiter.StartCleanup(cleanupTick, limiterDone)
-	signupLimiter.StartCleanup(cleanupTick, limiterDone)
-	signupIPLimiter.StartCleanup(cleanupTick, limiterDone)
-	oauthIPLimiter.StartCleanup(cleanupTick, limiterDone)
+	var ownedLimiters []*ratelimit.Limiter
+	loginLimiter := resolveLimiter(o.loginLimiter, cfg.RateLimitLoginWindow, cfg.RateLimitLoginMax, cleanupTick, limiterDone, &ownedLimiters)
+	loginIPLimiter := resolveLimiter(o.loginIPLimiter, cfg.RateLimitLoginWindow, cfg.RateLimitLoginIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetLimiter := resolveLimiter(o.resetLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetIPLimiter := resolveLimiter(o.resetIPLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupLimiter := resolveLimiter(o.signupLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupIPLimiter := resolveLimiter(o.signupIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
 
@@ -233,7 +302,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	}
 
 	var totpSvc totp.Service
-	var totpLimiter *ratelimit.Limiter
+	var totpLimiter ratelimit.RateLimiter
 	if cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "" {
 		window := cfg.TOTP.AttemptWindow
 		if window <= 0 {
@@ -243,13 +312,18 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		if maxAttempts <= 0 {
 			maxAttempts = 5
 		}
-		totpLimiter = ratelimit.NewLimiter(window, maxAttempts)
-		totpLimiter.StartCleanup(cleanupTick, limiterDone)
+		totpLimiter = resolveLimiter(o.totpLimiter, window, maxAttempts, cleanupTick, limiterDone, &ownedLimiters)
 		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
 		if err != nil {
 			close(limiterDone)
 			return nil, err
 		}
+	}
+
+	ipResolver, err := ratelimit.NewIPResolverWithHeader(cfg.TrustedProxies, ratelimit.ProxyHeader(cfg.TrustedProxyHeader))
+	if err != nil {
+		close(limiterDone)
+		return nil, err
 	}
 
 	handlerOpts := []handler.Option{
@@ -259,6 +333,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
+		handler.WithIPResolver(ipResolver),
 	}
 	if oauthOpt != nil {
 		handlerOpts = append(handlerOpts, oauthOpt)
@@ -289,6 +364,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		signupIPLimiter: signupIPLimiter,
 		oauthIPLimiter:  oauthIPLimiter,
 		totpLimiter:     totpLimiter,
+		ownedLimiters:   ownedLimiters,
 		limiterDone:     limiterDone,
 	}
 	return a, nil
@@ -322,29 +398,8 @@ func (a *Auth) Close() error {
 		if a.limiterDone != nil {
 			close(a.limiterDone)
 		}
-		if a.loginLimiter != nil {
-			a.loginLimiter.Close()
-		}
-		if a.loginIPLimiter != nil {
-			a.loginIPLimiter.Close()
-		}
-		if a.resetLimiter != nil {
-			a.resetLimiter.Close()
-		}
-		if a.resetIPLimiter != nil {
-			a.resetIPLimiter.Close()
-		}
-		if a.signupLimiter != nil {
-			a.signupLimiter.Close()
-		}
-		if a.signupIPLimiter != nil {
-			a.signupIPLimiter.Close()
-		}
-		if a.oauthIPLimiter != nil {
-			a.oauthIPLimiter.Close()
-		}
-		if a.totpLimiter != nil {
-			a.totpLimiter.Close()
+		for _, l := range a.ownedLimiters {
+			l.Close()
 		}
 		if a.emailDispatcher != nil {
 			timeout := a.cfg.EmailDispatchTimeout

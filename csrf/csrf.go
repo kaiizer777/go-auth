@@ -77,6 +77,11 @@ func PreAuthMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 
 func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) http.Handler {
 	cfg = ensureConfig(cfg)
+	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	if err != nil {
+		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
+		ipResolver = &ratelimit.IPResolver{}
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Bearer token requests are inherently immune to CSRF — skip only if a non-empty token is present.
@@ -93,7 +98,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 							// Exact "bearer" mirrors Login's transport check.
 							if !safeMethods[r.Method] && r.Header.Get("X-Auth-Type") == "bearer" {
 								if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
-									logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+									logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 									autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 									return
 								}
@@ -129,7 +134,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// applies only when the handler treats the request as bearer.
 			if r.Header.Get("X-Auth-Type") == "bearer" {
 				if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
-					logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+					logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 					autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 					return
 				}
@@ -139,32 +144,32 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
 			if err != nil || csrfCookie.Value == "" {
-				logViolation(r, string(autherr.CodeCSRFTokenMissing))
+				logViolation(r, string(autherr.CodeCSRFTokenMissing), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(csrfCookie.Value) {
-				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			headerToken := r.Header.Get(cfg.CSRFHeaderName)
 			if headerToken == "" {
-				logViolation(r, string(autherr.CodeCSRFTokenMissing))
+				logViolation(r, string(autherr.CodeCSRFTokenMissing), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(headerToken) {
-				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			if !secureCompare(csrfCookie.Value, headerToken) {
-				logViolation(r, string(autherr.CodeCSRFTokenInvalid))
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
@@ -238,9 +243,9 @@ func ValidToken(s string) bool {
 }
 
 // logViolation records a CSRF rejection. Token values are never emitted.
-func logViolation(r *http.Request, reason string) {
+func logViolation(r *http.Request, reason string, ipResolver *ratelimit.IPResolver) {
 	slog.WarnContext(r.Context(), "csrf_violation",
-		"ip", ratelimit.ClientIP(r),
+		"ip", ipResolver.Resolve(r),
 		"user_agent", r.UserAgent(),
 		"path", r.URL.Path,
 		"reason", reason,

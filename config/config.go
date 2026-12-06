@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -422,6 +423,16 @@ type Config struct {
 	RateLimitOAuthWindow  time.Duration // for oauth initiate/callback; default 15m
 	RateLimitOAuthIPMax   int           // max oauth calls per IP in window; default 100
 	RateLimitCleanupTick  time.Duration // how often to prune expired entries; default 5m
+
+	// TrustedProxies lists trusted reverse-proxy IPs or CIDRs (e.g. "10.0.0.0/8",
+	// "127.0.0.1"). Empty by default: forwarding headers are ignored unless the
+	// immediate socket peer matches an entry.
+	TrustedProxies []string
+
+	// TrustedProxyHeader restricts client IP extraction to a single header
+	// ("X-Forwarded-For" or "Forwarded") when TrustedProxies is non-empty.
+	// Empty defaults to checking X-Forwarded-For then Forwarded.
+	TrustedProxyHeader string
 }
 
 // DefaultConfig returns safe default settings. AllowedOrigins is intentionally
@@ -521,6 +532,12 @@ func (c *Config) validateWithOptions(requireDB bool) error {
 		return err
 	}
 	*c = *working
+	switch c.TrustedProxyHeader {
+	case "", "X-Forwarded-For", "Forwarded":
+	default:
+		return fmt.Errorf("%w: invalid trusted proxy header %q", autherr.ErrInvalidConfig, c.TrustedProxyHeader)
+	}
+
 	return nil
 }
 
@@ -1095,6 +1112,24 @@ func (c *Config) validate(requireDB bool) error {
 		return autherr.ErrRateLimitMaxInvalid
 	}
 
+	for _, entry := range c.TrustedProxies {
+		if strings.Contains(entry, "/") {
+			if _, err := netip.ParsePrefix(entry); err != nil {
+				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+			}
+		} else {
+			if _, err := netip.ParseAddr(entry); err != nil {
+				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+			}
+		}
+	}
+
+	switch c.TrustedProxyHeader {
+	case "", "X-Forwarded-For", "Forwarded":
+	default:
+		return fmt.Errorf("%w: invalid trusted proxy header %q", autherr.ErrInvalidConfig, c.TrustedProxyHeader)
+	}
+
 	return nil
 }
 
@@ -1129,6 +1164,7 @@ func ValidateGraphVersion(version string) error {
 	if err != nil || n < 19 {
 		return autherr.ErrOAuthGraphVersionInvalid
 	}
+
 	return nil
 }
 

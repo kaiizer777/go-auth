@@ -513,3 +513,17 @@ func TestSessionHandler_ListSessions_NilSessionService_ReturnsInternalError(t *t
 		t.Fatalf("expected 500 Internal Server Error on nil sessionSvc, got %d", rec.Code)
 	}
 }
+
+func TestNewSessionHandler_InvalidTrustedProxies_FallsBackToSocketPeer(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.TrustedProxies = []string{"not-a-cidr"}
+
+	h := NewSessionHandler(nil, &cfg)
+	req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
+	req.RemoteAddr = "203.0.113.10:12345"
+	req.Header.Set("X-Forwarded-For", "198.51.100.2")
+
+	if got := h.clientIP(req); got != "203.0.113.10" {
+		t.Fatalf("expected socket peer fallback 203.0.113.10, got %q", got)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -18,6 +19,11 @@ import (
 type SessionHandler struct {
 	sessionSvc session.Service
 	cfg        *config.Config
+	ipResolver *ratelimit.IPResolver
+}
+
+func (h *SessionHandler) clientIP(r *http.Request) string {
+	return h.ipResolver.Resolve(r)
 }
 
 // NewSessionHandler constructs a SessionHandler backed by sessionSvc.
@@ -26,9 +32,15 @@ func NewSessionHandler(sessionSvc session.Service, cfg *config.Config) *SessionH
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg
 	}
+	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	if err != nil {
+		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
+		ipResolver = &ratelimit.IPResolver{}
+	}
 	return &SessionHandler{
 		sessionSvc: sessionSvc,
 		cfg:        cfg,
+		ipResolver: ipResolver,
 	}
 }
 
@@ -69,7 +81,7 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	rawID := rawIDFromContext(r.Context())
 	userID := userIDFromContext(r.Context())
-	ip := realIP(r)
+	ip := h.clientIP(r)
 
 	if h.sessionSvc != nil && rawID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), rawID); err != nil {
@@ -143,7 +155,7 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
-	ip := realIP(r)
+	ip := h.clientIP(r)
 
 	if h.sessionSvc != nil {
 		if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
@@ -178,7 +190,7 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	ua := r.UserAgent()
 
 	newSess, newRawID, err := h.sessionSvc.RotateSession(r.Context(), oldRawID, ip, ua)

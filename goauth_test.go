@@ -21,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/oauth"
+	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
 type closeTrackingStore struct {
@@ -805,4 +806,96 @@ func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
 			t.Fatalf("GET /auth/oauth/custom-idp status = %d; want 302", rec.Code)
 		}
 	})
+}
+
+type stubRateLimiter struct {
+	allowCalls atomic.Int64
+	allowResp  bool
+}
+
+func (s *stubRateLimiter) Allow(string) bool {
+	s.allowCalls.Add(1)
+	return s.allowResp
+}
+
+func (s *stubRateLimiter) Reset(string) {}
+
+func (s *stubRateLimiter) RetryAfter(string) time.Duration {
+	return time.Second
+}
+
+func TestNewWithStore_CustomRateLimiters(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://example.com"
+	cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	store := memstore.New()
+
+	login := &stubRateLimiter{allowResp: true}
+	reset := &stubRateLimiter{allowResp: true}
+	signup := &stubRateLimiter{allowResp: true}
+	loginIP := &stubRateLimiter{allowResp: true}
+	resetIP := &stubRateLimiter{allowResp: true}
+	signupIP := &stubRateLimiter{allowResp: true}
+	oauthIP := &stubRateLimiter{allowResp: true}
+	totpLim := &stubRateLimiter{allowResp: true}
+
+	a, err := NewWithStore(
+		store,
+		cfg,
+		WithRateLimiters(login, reset, signup),
+		WithIPRateLimiters(loginIP, resetIP, signupIP),
+		WithOAuthIPLimiter(oauthIP),
+		WithTOTPLimiter(totpLim),
+	)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if a.loginLimiter != login || a.resetLimiter != reset || a.signupLimiter != signup {
+		t.Fatal("account-tier limiters were not injected")
+	}
+	if a.loginIPLimiter != loginIP || a.resetIPLimiter != resetIP || a.signupIPLimiter != signupIP {
+		t.Fatal("IP-tier limiters were not injected")
+	}
+	if a.oauthIPLimiter != oauthIP {
+		t.Fatal("oauth IP limiter was not injected")
+	}
+	if a.totpLimiter != totpLim {
+		t.Fatal("TOTP limiter was not injected")
+	}
+	if len(a.ownedLimiters) != 0 {
+		t.Fatalf("ownedLimiters = %d, want 0 when all limiters are injected", len(a.ownedLimiters))
+	}
+}
+
+func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://example.com"
+	store := memstore.New()
+	var typedNil *ratelimit.Limiter
+
+	a, err := NewWithStore(
+		store,
+		cfg,
+		WithRateLimiters(typedNil, typedNil, typedNil),
+		WithIPRateLimiters(typedNil, typedNil, typedNil),
+		WithOAuthIPLimiter(typedNil),
+		WithTOTPLimiter(typedNil),
+	)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if a.loginLimiter == nil || a.loginIPLimiter == nil || a.oauthIPLimiter == nil {
+		t.Fatal("expected default limiters when typed-nil options are passed")
+	}
+	if len(a.ownedLimiters) != 7 {
+		t.Fatalf("ownedLimiters = %d, want 7 default limiters", len(a.ownedLimiters))
+	}
 }
