@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -86,6 +86,7 @@ type service struct {
 	registry   Registry
 	cfg        *config.Config
 	sealer     *crypto.TokenSealer
+	ipResolver *ratelimit.IPResolver
 
 	// refreshFlight collapses concurrent renewals of one account. It is an
 	// optimisation only: the CAS on the stored fingerprint is what keeps
@@ -132,19 +133,11 @@ func NewServiceWithRegistry(store db.Store, sessionSvc session.Service, registry
 	if nilcheck.IsNil(registry) {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "oauth registry is required", nil)
 	}
-	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer}, nil
-}
-
-// clientIP extracts the remote IP, stripping the port. Direct-connection IP for v1.
-func clientIP(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
 	if err != nil {
-		return strings.TrimSpace(r.RemoteAddr)
+		return nil, err
 	}
-	return host
+	return &service{store: store, sessionSvc: sessionSvc, registry: registry, cfg: cfg, sealer: sealer, ipResolver: ipResolver}, nil
 }
 
 // CanonicalProviderSlug normalizes a provider slug for gating and dispatch. The
@@ -764,7 +757,7 @@ func (s *service) InitiateFlow(w http.ResponseWriter, r *http.Request, providerI
 	}
 	redirect := ""
 	logCtx := context.Background()
-	ip, ua := clientIP(r), ""
+	ip, ua := s.ipResolver.Resolve(r), ""
 	var activeUserID string
 	if r != nil {
 		redirect = r.URL.Query().Get("redirect_url")
@@ -821,7 +814,7 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ip, ua := clientIP(r), ""
+	ip, ua := s.ipResolver.Resolve(r), ""
 	if r != nil {
 		ua = r.UserAgent()
 	}

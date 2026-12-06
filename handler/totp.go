@@ -67,7 +67,7 @@ func (h *Handler) HandleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 
 	slog.InfoContext(r.Context(), "totp_enrolled",
 		"user_id", userID.String(),
-		"ip", realIP(r),
+		"ip", h.clientIP(r),
 		"user_agent", r.UserAgent(),
 	)
 
@@ -88,7 +88,7 @@ func (h *Handler) HandleTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	if h.totpLimiter != nil {
 		ipKey := ratelimit.TOTPIPKey(ip)
 		if !h.totpLimiter.Allow(ipKey) {
@@ -155,7 +155,7 @@ func (h *Handler) HandleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 
 	// Step 1: Rate limit by client IP before token lookup
 	if h.totpLimiter != nil {
@@ -224,7 +224,7 @@ func (h *Handler) HandleTOTPBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 
 	// Step 1: Rate limit by client IP before token lookup
 	if h.totpLimiter != nil {
@@ -282,7 +282,7 @@ func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	var ipKey, userKey string
 	if h.totpLimiter != nil {
 		ipKey = ratelimit.TOTPIPKey(ip)
@@ -360,7 +360,7 @@ func (h *Handler) HandleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) issueTotpSession(w http.ResponseWriter, r *http.Request, user *db.User, eventName string) {
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	if h.sessionSvc != nil {
 		sessType := db.SessionTypeCookie
 		if r.Header.Get("X-Auth-Type") == "bearer" || r.URL.Query().Get("type") == "bearer" {

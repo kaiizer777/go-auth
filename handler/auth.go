@@ -42,6 +42,18 @@ type AuthHandler struct {
 	signupIPLimiter ratelimit.RateLimiter
 	resetLimiter    ratelimit.RateLimiter
 	resetIPLimiter  ratelimit.RateLimiter
+	ipResolver      *ratelimit.IPResolver
+}
+
+// WithAuthIPResolver configures a proxy-aware IPResolver for AuthHandler.
+func WithAuthIPResolver(r *ratelimit.IPResolver) AuthOption {
+	return func(h *AuthHandler) {
+		h.ipResolver = r
+	}
+}
+
+func (h *AuthHandler) clientIP(r *http.Request) string {
+	return h.ipResolver.Resolve(r)
 }
 
 // AuthOption configures optional dependencies for AuthHandler.
@@ -148,7 +160,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	slog.InfoContext(r.Context(), "signup_attempt",
 		"ip", ip,
 		"user_agent", r.UserAgent(),
@@ -209,7 +221,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	ipKey := ratelimit.IPKey(ip)
 	if h.loginIPLimiter != nil && !h.loginIPLimiter.Allow(ipKey) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
@@ -390,7 +402,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.InfoContext(r.Context(), "email_verification_attempt",
-		"ip", realIP(r),
+		"ip", h.clientIP(r),
 		"user_agent", r.UserAgent(),
 	)
 	user, err := h.svc.VerifyEmail(r.Context(), req)
@@ -404,7 +416,7 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "email_verified",
 		"user_id", user.ID.String(),
-		"ip", realIP(r),
+		"ip", h.clientIP(r),
 	)
 	writeJSON(w, http.StatusOK, db.MessageResponse{
 		Message: "email verified",
@@ -426,7 +438,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	ipKey := ratelimit.IPKey(ip)
 	if h.resetIPLimiter != nil && !h.resetIPLimiter.Allow(ipKey) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
@@ -477,7 +489,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	key := ratelimit.Key(ip, "reset-confirm")
 	limiter := h.resetIPLimiter
 	if limiter == nil {

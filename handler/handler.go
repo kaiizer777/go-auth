@@ -60,10 +60,18 @@ type Handler struct {
 	oauthIPLimiter  ratelimit.RateLimiter
 	totpSvc         totp.Service
 	totpLimiter     ratelimit.RateLimiter
+	ipResolver      *ratelimit.IPResolver
 }
 
 // Option configures optional dependencies for Handler.
 type Option func(*Handler)
+
+// WithIPResolver injects a proxy-aware IPResolver for client IP extraction.
+func WithIPResolver(r *ratelimit.IPResolver) Option {
+	return func(h *Handler) {
+		h.ipResolver = r
+	}
+}
 
 // WithStore wires a db.Store as the health-check Pinger when no explicit Pinger is set.
 func WithStore(store db.Store) Option {
@@ -279,6 +287,7 @@ func (h *Handler) registerRoutes() {
 			WithAuthConfig(&h.cfg),
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
+			WithAuthIPResolver(h.ipResolver),
 		)
 		// Pre-auth handlers never consume the Authorization header, so the
 		// bearer exemption must not apply here (login CSRF bypass).

@@ -74,7 +74,7 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		slog.InfoContext(r.Context(), "oauth_callback_failure",
 			"provider", providerID,
 			"reason", "provider_error",
-			"ip", realIP(r),
+			"ip", h.clientIP(r),
 			"user_agent", r.UserAgent(),
 		)
 		// Single-use state must not survive a failed flow.
@@ -172,7 +172,7 @@ func (h *Handler) allowOAuth(w http.ResponseWriter, r *http.Request, providerID 
 	if h.oauthIPLimiter == nil {
 		return true
 	}
-	ip := realIP(r)
+	ip := h.clientIP(r)
 	key := ratelimit.Key(ip, "oauth:"+providerID)
 	if !h.oauthIPLimiter.Allow(key) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
