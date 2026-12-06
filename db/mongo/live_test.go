@@ -686,7 +686,6 @@ func TestUserStore_Delete_Cascade(t *testing.T) {
 	cfg.DatabaseType = config.DatabaseTypeMongo
 	cfg.DatabaseURL = uri
 	cfg.MongoDB.Database = fmt.Sprintf("goauth_test_cascade_%s", strings.ReplaceAll(uuid.New().String(), "-", ""))
-	cfg.MongoDB.AllowNonTransactionalMongo = true
 
 	store, err := Connect(cfg)
 	if err != nil {
