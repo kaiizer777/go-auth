@@ -318,6 +318,12 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		}
 	}
 
+	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	if err != nil {
+		close(limiterDone)
+		return nil, err
+	}
+
 	handlerOpts := []handler.Option{
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
@@ -325,6 +331,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
+		handler.WithIPResolver(ipResolver),
 	}
 	if oauthOpt != nil {
 		handlerOpts = append(handlerOpts, oauthOpt)
