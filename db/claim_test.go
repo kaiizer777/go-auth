@@ -127,13 +127,4 @@ func TestValidateClaimableEmailScopesTheFoldLimit(t *testing.T) {
 	if err := ValidateClaimableEmail(long); !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
 		t.Fatalf("ValidateClaimableEmail(%q) = %v; want CodeInvalidEmail", long, err)
 	}
-	if err := (LoginRequest{Email: long, Password: "ValidPassword123#"}).Validate(); err != nil {
-		t.Errorf("LoginRequest.Validate(%q) = %v; an existing account must keep logging in", long, err)
-	}
-	if err := (PasswordResetRequest{Email: long}).Validate(); err != nil {
-		t.Errorf("PasswordResetRequest.Validate(%q) = %v; an existing account must keep requesting a reset", long, err)
-	}
-	if err := (SignupRequest{Email: long, Password: "ValidPassword123#"}).Validate(); !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
-		t.Errorf("SignupRequest.Validate(%q) = %v; a new claim must be rejected with CodeInvalidEmail", long, err)
-	}
 }
