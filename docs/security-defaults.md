@@ -10,10 +10,14 @@ records what the shipped default protects and exactly what an opt-out gives up.
 
 `RequireEmailVerification` defaults to `true`. While it is true, password login
 returns `403 EMAIL_NOT_VERIFIED` (`autherr.ErrEmailNotVerified`) until the
-account's address is verified. The field gates password login only. It does not
-gate OAuth sign-in: provider attestation is required when an identity creates an
-account or merges into one, and an already-linked identity signs in without a
-new email check.
+account's address is verified. The field gates password login only; OAuth never
+consults it. Merging a provider identity into an existing local account, or
+explicitly linking one to a signed-in user, requires provider attestation of the
+address. Plain registration is not gated that way: an unverified provider
+address may create an account, and the user and link rows carry the provider's
+verified flag as-is. An already-linked identity signs in without a fresh email
+check, except that a link stored unverified with an address is invalidated once
+its owner proves the address locally through verification or password reset.
 
 Setting it to `false` is the supported opt-out. The value is honored as given:
 validation never rejects it and never converts it back to `true`. Because `false`
