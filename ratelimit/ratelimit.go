@@ -97,6 +97,7 @@ func TOTPUserKey(userID string) string {
 // ProxyHeader selects which proxy header IPResolver trusts.
 type ProxyHeader string
 
+// ProxyHeader values select which forwarding header IPResolver trusts.
 const (
 	ProxyHeaderAuto          ProxyHeader = ""
 	ProxyHeaderXForwardedFor ProxyHeader = "X-Forwarded-For"
