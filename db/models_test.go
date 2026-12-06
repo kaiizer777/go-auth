@@ -497,3 +497,33 @@ func TestOAuthAccount_LogValue_RedactsTokensAndKeepsNilExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLSafeTextBlobModelTags(t *testing.T) {
+	cases := []struct {
+		name      string
+		model     any
+		fieldName string
+	}{
+		{"Session.UserAgent", Session{}, "UserAgent"},
+		{"OAuthAccount.AccessTokenCiphertext", OAuthAccount{}, "AccessTokenCiphertext"},
+		{"OAuthAccount.RefreshTokenCiphertext", OAuthAccount{}, "RefreshTokenCiphertext"},
+		{"OAuthAccount.TokenScope", OAuthAccount{}, "TokenScope"},
+		{"TOTPSecret.BackupCodes", TOTPSecret{}, "BackupCodes"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			field, ok := reflect.TypeOf(tc.model).FieldByName(tc.fieldName)
+			if !ok {
+				t.Fatalf("missing field %s", tc.name)
+			}
+			tag := field.Tag.Get("gorm")
+			if strings.Contains(tag, "default:") {
+				t.Errorf("%s gorm tag %q must not contain default:", tc.name, tag)
+			}
+			if !strings.Contains(tag, "not null") {
+				t.Errorf("%s gorm tag %q must contain not null", tc.name, tag)
+			}
+		})
+	}
+}
