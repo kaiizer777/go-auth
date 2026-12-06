@@ -435,9 +435,9 @@ jobs:
           for mod in db/gorm db/mongo tests; do
             (
               cd "${tmpdir}/repo/${mod}"
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth || true
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/gorm || true
-              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/mongo || true
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/gorm
+              go mod edit -dropreplace=github.com/kaiizer777/go-auth/db/mongo
               go build ./...
             )
           done

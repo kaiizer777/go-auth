@@ -114,8 +114,15 @@ func TestAutoMigrate_LiveBackends(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListSecretsForRewrap after AutoMigrate (%s): %v", tc.name, err)
 			}
-			if len(rows) == 0 {
-				t.Fatalf("expected at least 1 rewrap row (%s)", tc.name)
+			found := false
+			for _, row := range rows {
+				if row.ID == sec.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected rewrap rows to contain newly created secret %s (%s)", sec.ID, tc.name)
 			}
 
 			updated, err := store.TOTP().UpdateSecretForRewrap(ctx, sec.ID, v1, []byte("cipher-v2"), "k2")
