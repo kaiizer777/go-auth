@@ -98,6 +98,7 @@ func WithOAuthRegistry(r oauth.Registry) Option {
 }
 
 // WithRateLimiters supplies custom account-tier rate limiters for login, reset, and signup.
+// Auth.Close does not close custom limiters; the caller owns their lifecycle.
 func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(login) {
@@ -113,6 +114,7 @@ func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
 }
 
 // WithIPRateLimiters supplies custom IP-tier rate limiters for login, reset, and signup.
+// Auth.Close does not close custom limiters; the caller owns their lifecycle.
 func WithIPRateLimiters(loginIP, resetIP, signupIP ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(loginIP) {

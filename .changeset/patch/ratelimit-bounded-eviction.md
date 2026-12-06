@@ -1,1 +1,1 @@
-Bound at-capacity key eviction in `Limiter.Allow` to O(1) probes with zero heap allocations, failing closed for new keys when no expired slot is available.
+Cap the built-in rate limiter at `maxEntries` tracked keys and reject new keys when bounded probes find no expired entry.
