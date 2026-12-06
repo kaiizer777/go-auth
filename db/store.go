@@ -20,6 +20,7 @@ type UserStore interface {
 	GetByEmail(ctx context.Context, email string) (*User, error)
 	// Update persists a full replacement of mutable user fields (Email, PasswordHash,
 	// CredentialVersion, EmailVerified, UpdatedAt), leaving ID and CreatedAt unchanged.
+	// Callers set UpdatedAt; implementations persist it as provided.
 	Update(ctx context.Context, user *User) error
 	// UpdatePassword updates a user's password hash.
 	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error

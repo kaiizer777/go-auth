@@ -337,8 +337,8 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req db.PasswordR
 
 	var rawToken string
 	var tokenExpiresAt time.Time
-	// Invalidate prior unconsumed reset tokens. Serialize per-user via a row lock
-	// on the user record so concurrent requests under READ COMMITTED cannot race.
+	// Invalidate prior unconsumed reset tokens. Serialize per-user via
+	// GetByIDExclusive so concurrent requests under READ COMMITTED cannot race.
 	if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
 		if _, err := txStore.Users().GetByIDExclusive(ctx, user.ID); err != nil {
 			return err

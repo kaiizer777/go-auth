@@ -1,1 +1,1 @@
-Documented `UserStore.Update` as a full replacement of mutable user fields (`Email`, `PasswordHash`, `CredentialVersion`, `EmailVerified`, `UpdatedAt`) while leaving `ID` and `CreatedAt` unchanged across all storage adapters.
+Documented `UserStore.Update` as a full replacement of mutable user fields (`Email`, `PasswordHash`, `CredentialVersion`, `EmailVerified`, `UpdatedAt`) where callers set `UpdatedAt` and implementations persist it as provided, leaving `ID` and `CreatedAt` unchanged across all storage adapters.

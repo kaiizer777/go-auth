@@ -14,12 +14,12 @@ import (
 // another account.
 //
 // Callers invoke it in the same transaction as the link delete, after the row is
-// gone, so a stale claim cannot outlive the row that justified it. The owner row
-// is read FOR UPDATE first: a concurrent attachLink of the same owner holds that
-// same lock, so either it commits before this scan (and its link is seen, blocking
-// the release) or it waits until after the release (and re-claims the address
-// itself). Without the lock, a link inserted between the scan and the release
-// would keep the address without its claim.
+// gone, so a stale claim cannot outlive the row that justified it. The owner
+// record is read via GetByIDExclusive first: a concurrent attachLink of the same
+// owner holds that same per-user lock, so either it commits before this scan (and
+// its link is seen, blocking the release) or it waits until after the release
+// (and re-claims the address itself). Without the lock, a link inserted between
+// the scan and the release would keep the address without its claim.
 func ReleaseLinkClaim(ctx context.Context, store Store, link OAuthAccount) error {
 	key := NormalizeEmail(link.Email)
 	if key == "" {
