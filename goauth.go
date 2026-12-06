@@ -540,7 +540,7 @@ func (unconfiguredTOTPService) VerifyBackupCode(context.Context, uuid.UUID, stri
 	return errTOTPNotConfigured
 }
 
-func (unconfiguredTOTPService) ConsumeChallengeToken(context.Context, string) (*db.User, error) {
+func (unconfiguredTOTPService) ConsumeChallengeToken(context.Context, string) (*db.UserView, error) {
 	return nil, errTOTPNotConfigured
 }
 

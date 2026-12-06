@@ -34,6 +34,31 @@ func (u User) LogValue() slog.Value {
 // TableName returns the table name for User.
 func (User) TableName() string { return "users" }
 
+// UserView is the secret-free user projection returned by service boundaries.
+type UserView struct {
+	ID                uuid.UUID
+	Email             string
+	CredentialVersion int
+	EmailVerified     bool
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+// View returns a secret-free UserView projection of u.
+func (u *User) View() *UserView {
+	if u == nil {
+		return nil
+	}
+	return &UserView{
+		ID:                u.ID,
+		Email:             u.Email,
+		CredentialVersion: u.CredentialVersion,
+		EmailVerified:     u.EmailVerified,
+		CreatedAt:         u.CreatedAt,
+		UpdatedAt:         u.UpdatedAt,
+	}
+}
+
 // ClaimKeyValue is the stored form of a claim key: NormalizeEmail output, compared
 // byte for byte.
 type ClaimKeyValue string

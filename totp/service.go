@@ -56,7 +56,7 @@ type Service interface {
 	// VerifyBackupCode validates and consumes a single-use backup code for userID.
 	VerifyBackupCode(ctx context.Context, userID uuid.UUID, backupCode, clientIP string) error
 	// ConsumeChallengeToken validates and atomically consumes a challenge token, returning the user.
-	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error)
+	ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.UserView, error)
 	// DisableTOTP verifies either the user's password or TOTP code before removing TOTP enrollment.
 	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
 	// Status reports whether TOTP is enabled for userID.
@@ -442,7 +442,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 }
 
 // ConsumeChallengeToken hard-deletes the token and returns the associated user.
-func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.User, error) {
+func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string) (*db.UserView, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
 		return nil, autherr.ErrTwoFactorTokenInvalid
@@ -489,7 +489,7 @@ func (s *totpService) ConsumeChallengeToken(ctx context.Context, rawToken string
 		return nil, err
 	}
 
-	return user, nil
+	return user.View(), nil
 }
 
 // VerifyBackupCode validates and consumes a backup code.
