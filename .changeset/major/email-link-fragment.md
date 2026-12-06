@@ -1,0 +1,1 @@
+Verification and password-reset emails now put the token in the URL fragment, and the bundled page script completes the exchange, so JavaScript is required. Links issued before the upgrade are no longer read; their tokens expire within the token lifetime (default 30 minutes).

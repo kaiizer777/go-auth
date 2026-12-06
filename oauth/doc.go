@@ -24,8 +24,9 @@
 //
 // Link trust: every oauth_accounts row records whether the provider attested the
 // address it carries. An unverified link may sign in the account it was created
-// on, and only while that account still holds no proven credential; once a
-// password signup, reset, or email verification claims the address the link is
+// on, and only while that account still holds no proven credential; a password
+// signup neither proves nor spends it, so the link survives. Once the owner
+// proves the mailbox with an email verification or a password reset the link is
 // deleted and refuses. Unverified links never merge, recover, or resolve an
 // account by email, and ?link=true cannot persist an unattested address.
 //

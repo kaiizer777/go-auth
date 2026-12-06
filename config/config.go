@@ -52,11 +52,13 @@ type ProviderConfig struct {
 	PrivateKey string // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
 
 	// Authority settings shared across adapters; currently consumed only by
-	// Microsoft Entra ID. Empty Tenant and non-positive JWKSCacheTTL fall back
-	// to provider defaults ("common" / 24h). Empty TrustedTenants means no
-	// allowlist: every tenant the configured authority admits stays trusted. A
-	// non-empty allowlist marks unlisted tenants untrusted and evicts their
-	// existing links on the next callback.
+	// Microsoft Entra ID. Tenant has no default: an enabled Microsoft provider
+	// must name "common", "organizations", "consumers", a tenant GUID, or a
+	// domain, and validation rejects an empty effective tenant. A non-positive
+	// JWKSCacheTTL falls back to the provider default (24h). Empty
+	// TrustedTenants means no allowlist: every tenant the configured authority
+	// admits stays trusted. A non-empty allowlist marks unlisted tenants
+	// untrusted and evicts their existing links on the next callback.
 	Tenant         string        `json:"tenant,omitempty"`
 	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
 	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
@@ -364,7 +366,11 @@ type Config struct {
 	// PasswordMaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
 	PasswordMaxLength uint
 
-	// RequireEmailVerification blocks login for unverified accounts when true.
+	// RequireEmailVerification blocks password login until the address is
+	// verified. Default: true. Setting it to false is the supported opt-out and
+	// permits password login for unverified accounts; it is honored as given and
+	// only logs a warning at validation. The zero value is false, so a struct
+	// literal that omits the field opts out and warns as well.
 	RequireEmailVerification bool
 	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
 	VerificationTokenExpiry time.Duration
@@ -380,7 +386,12 @@ type Config struct {
 	SessionCookieName     string        // cookie name; default "sid"
 	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
 	SessionCookiePath     string        // cookie Path attribute; default "/"
-	SessionCookieSecure   bool          // must be true in prod; default true
+	// SessionCookieSecure defaults to true. Setting it to false omits the Secure
+	// attribute from the session cookie (issue, rotation, logout), the CSRF
+	// cookie (issue, rotation, clearing), and the OAuth state cookie on
+	// GET-redirect flows; a state cookie that resolves to SameSite=None keeps
+	// Secure. Plain-HTTP local dev only.
+	SessionCookieSecure   bool
 	SessionCookieSameSite http.SameSite // default http.SameSiteLaxMode
 
 	// CSRF
@@ -435,7 +446,7 @@ func DefaultConfig() Config {
 		},
 		PasswordMinLength:        8,
 		PasswordMaxLength:        128,
-		RequireEmailVerification: false,
+		RequireEmailVerification: true,
 		VerificationTokenExpiry:  30 * time.Minute,
 		PasswordResetTokenExpiry: 30 * time.Minute,
 
@@ -914,14 +925,12 @@ func (c *Config) validate(requireDB bool) error {
 
 	if c.OAuth.Microsoft != nil {
 		// Merge rule: typed defaults materialise only without a map entry for
-		// this provider. A pre-merge "common"/scope/TTL default reads as an
-		// explicit typed value and would otherwise shadow explicit map config.
+		// this provider. A pre-merge scope/TTL default reads as an explicit
+		// typed value and would otherwise shadow explicit map config. Tenant is
+		// never defaulted: empty means unset on this surface, so the map entry
+		// can still supply it.
 		_, msMapEntry := c.OAuth.Providers["microsoft"]
-		tenant := c.OAuth.Microsoft.Tenant
-		if strings.TrimSpace(tenant) == "" && !msMapEntry {
-			tenant = "common"
-		}
-		normalized, err := normalizeMicrosoftTenant(tenant)
+		normalized, err := normalizeMicrosoftTenant(c.OAuth.Microsoft.Tenant)
 		if err != nil {
 			return err
 		}
@@ -983,6 +992,12 @@ func (c *Config) validate(requireDB bool) error {
 			}
 		}
 	}
+	// An empty effective tenant used to default to "common", which admits every
+	// personal and work/school tenant. Checked after the credential loop so a
+	// half-configured provider still reports its missing credential first.
+	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Tenant == "" {
+		return autherr.ErrOAuthTenantRequired
+	}
 
 	if c.TOTP.Issuer == "" {
 		c.TOTP.Issuer = "go-auth"
@@ -1026,6 +1041,9 @@ func (c *Config) validate(requireDB bool) error {
 	}
 	if c.TOTP.AttemptWindow < time.Minute {
 		return autherr.ErrTOTPAttemptWindowInvalid
+	}
+	if !c.RequireEmailVerification {
+		slog.Warn("RequireEmailVerification is false — password login is permitted before the email address is verified")
 	}
 	if !c.SessionCookieSecure {
 		slog.Warn("SessionCookieSecure is false — not safe for production")
@@ -1162,7 +1180,9 @@ func isMicrosoftTenantRef(tenant string) bool {
 }
 
 // normalizeMicrosoftTenant lowercases and trims tenant, then rejects anything
-// that is not a named authority, GUID, or domain.
+// that is not a named authority, GUID, or domain. Empty is returned unchanged so
+// a typed-empty section can inherit the map tenant; the enabled-provider tenant
+// requirement is enforced separately, after the merge.
 func normalizeMicrosoftTenant(tenant string) (string, error) {
 	tenant = strings.ToLower(strings.TrimSpace(tenant))
 	switch tenant {

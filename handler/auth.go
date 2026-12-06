@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -519,4 +520,224 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, db.MessageResponse{
 		Message: "password reset successful",
 	})
+}
+
+// emailVerifyShell and emailResetShell are the library-hosted landing pages.
+// The link token is only ever read from the URL fragment, so these bodies are
+// identical for every token value and never contain one.
+const emailVerifyShell = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify your email</title>
+</head>
+<body data-flow="verify">
+<main>
+<h1>Verify your email</h1>
+<p id="status">Confirm your email address.</p>
+<button id="action" type="button">Verify email address</button>
+</main>
+<script src="/auth/email-link.js"></script>
+</body>
+</html>
+`
+
+const emailResetShell = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reset your password</title>
+</head>
+<body data-flow="reset">
+<main>
+<h1>Reset your password</h1>
+<p id="status">Choose a new password for your account.</p>
+<form id="reset-form" method="post" action="/auth/password/reset">
+<label for="new-password">New password</label>
+<input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
+<button id="reset-submit" type="submit">Reset password</button>
+</form>
+</main>
+<script src="/auth/email-link.js"></script>
+</body>
+</html>
+`
+
+// emailLinkScript reads the fragment, strips it from history, and exchanges the
+// token through the existing CSRF-protected POST routes. It never renders the
+// response body: only generic success/failure text reaches the page.
+const emailLinkScript = `(function () {
+  "use strict";
+
+  var CSRF_HEADER = __CSRF_HEADER__;
+  var PASSWORD_REJECTIONS = ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_TOO_COMMON"];
+  var statusEl = document.getElementById("status");
+  var flow = document.body ? document.body.getAttribute("data-flow") : "";
+
+  function setStatus(message) {
+    if (statusEl) {
+      statusEl.textContent = message;
+    }
+  }
+
+  function linkToken() {
+    var fragment = window.location.hash.replace(/^#/, "");
+    return new URLSearchParams(fragment).get("token") || "";
+  }
+
+  function stripFragment() {
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, document.title, window.location.pathname);
+    }
+  }
+
+  function csrfToken() {
+    return fetch("/auth/csrf", { credentials: "same-origin" }).then(function (response) {
+      if (!response.ok) {
+        throw new Error("csrf");
+      }
+      return response.json();
+    }).then(function (body) {
+      return (body && body.csrf_token) || "";
+    });
+  }
+
+  function post(endpoint, payload) {
+    return csrfToken().then(function (token) {
+      if (!token) {
+        throw new Error("csrf");
+      }
+      var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+      headers[CSRF_HEADER] = token;
+      return fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: headers,
+        body: JSON.stringify(payload)
+      });
+    }).then(function (response) {
+      if (response.ok) {
+        return;
+      }
+      return response.json().catch(function () {
+        return {};
+      }).then(function (body) {
+        var err = new Error("request");
+        err.code = (body && body.code) || "";
+        throw err;
+      });
+    });
+  }
+
+  var token = linkToken();
+  stripFragment();
+
+  if (!token) {
+    var invalidForm = document.getElementById("reset-form");
+    var invalidButton = document.getElementById("action");
+    if (invalidForm) {
+      invalidForm.hidden = true;
+    }
+    if (invalidButton) {
+      invalidButton.disabled = true;
+    }
+    setStatus("This link is invalid or has expired.");
+    return;
+  }
+
+  if (flow === "reset") {
+    var form = document.getElementById("reset-form");
+    var passwordEl = document.getElementById("new-password");
+    var submitButton = document.getElementById("reset-submit");
+    if (!form || !passwordEl) {
+      return;
+    }
+    var submitting = false;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (submitting) {
+        return;
+      }
+      var password = passwordEl.value;
+      if (!password) {
+        setStatus("Enter a new password.");
+        return;
+      }
+      submitting = true;
+      if (submitButton) {
+        submitButton.disabled = true;
+      }
+      setStatus("Resetting your password...");
+      post("/auth/password/reset", { token: token, new_password: password }).then(function () {
+        form.hidden = true;
+        setStatus("Your password has been reset.");
+      }).catch(function (error) {
+        submitting = false;
+        if (submitButton) {
+          submitButton.disabled = false;
+        }
+        if (error && PASSWORD_REJECTIONS.indexOf(error.code) !== -1) {
+          setStatus("Your password does not meet the requirements.");
+          return;
+        }
+        setStatus("This link is invalid or has expired.");
+      });
+    });
+    return;
+  }
+
+  var button = document.getElementById("action");
+  if (!button) {
+    return;
+  }
+  button.addEventListener("click", function () {
+    button.disabled = true;
+    setStatus("Verifying your email...");
+    post("/auth/verify", { token: token }).then(function () {
+      setStatus("Your email has been verified.");
+    }).catch(function () {
+      setStatus("This link is invalid or has expired.");
+      button.disabled = false;
+    });
+  });
+})();
+`
+
+// ServeEmailVerificationLanding serves the token-free verification shell.
+func (h *Handler) ServeEmailVerificationLanding(w http.ResponseWriter, r *http.Request) {
+	writeEmailShell(w, emailVerifyShell)
+}
+
+// ServePasswordResetLanding serves the token-free reset shell, which collects
+// the new password and posts it to the existing CSRF-protected route.
+func (h *Handler) ServePasswordResetLanding(w http.ResponseWriter, r *http.Request) {
+	writeEmailShell(w, emailResetShell)
+}
+
+func writeEmailShell(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
+}
+
+// ServeEmailLinkScript serves the same-origin exchange script. The CSRF header
+// name is injected from config so a renamed header keeps working.
+func (h *Handler) ServeEmailLinkScript(w http.ResponseWriter, r *http.Request) {
+	headerName := h.cfg.CSRFHeaderName
+	if headerName == "" {
+		headerName = config.DefaultConfig().CSRFHeaderName
+	}
+	header, err := json.Marshal(headerName)
+	if err != nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "failed to encode email link script", err))
+		return
+	}
+	script := strings.ReplaceAll(emailLinkScript, "__CSRF_HEADER__", string(header))
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, script)
 }

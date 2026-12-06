@@ -338,11 +338,23 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "ms-client-id",
 					ClientSecret: "ms-client-secret",
 					RedirectURI:  "https://example.com/callback",
+					Tenant:       "common",
 				}
 			},
 			wantErr:              nil,
 			wantMicrosoftTenant:  "common",
 			wantMicrosoftJWKSTTL: 24 * time.Hour,
+		},
+		{
+			name: "microsoft enabled without tenant rejected",
+			mutate: func(c *Config) {
+				c.OAuth.Microsoft = &MicrosoftConfig{
+					ClientID:     "ms-client-id",
+					ClientSecret: "ms-client-secret",
+					RedirectURI:  "https://example.com/callback",
+				}
+			},
+			wantErr: autherr.ErrOAuthTenantRequired,
 		},
 		{
 			name: "microsoft config missing client id rejected",
@@ -428,6 +440,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "ms-client-id",
 					ClientSecret: "ms-client-secret",
 					RedirectURL:  "https://example.com/callback",
+					Tenant:       "common",
 				})
 			},
 			wantErr: nil,
@@ -975,10 +988,12 @@ func TestConfigValidate_MapMicrosoftTenantNormalisation(t *testing.T) {
 		wantErr *autherr.Error
 	}{
 		{name: "named authority lowercased", tenant: "Common", want: "common"},
+		{name: "consumers authority accepted", tenant: "Consumers", want: "consumers"},
 		{name: "surrounding space trimmed", tenant: " common ", want: "common"},
 		{name: "uppercase guid lowercased", tenant: "  9188040D-6C67-4C5B-B112-36A304B66DAD  ", want: "9188040d-6c67-4c5b-b112-36a304b66dad"},
 		{name: "domain lowercased", tenant: "Contoso.OnMicrosoft.com", want: "contoso.onmicrosoft.com"},
-		{name: "empty defaults to common", tenant: "", want: "common"},
+		{name: "empty rejected", wantErr: autherr.ErrOAuthTenantRequired},
+		{name: "whitespace-only rejected", tenant: "   ", wantErr: autherr.ErrOAuthTenantRequired},
 		{name: "garbage rejected", tenant: "not a tenant!!", wantErr: autherr.ErrOAuthTenantInvalid},
 		{name: "single label rejected", tenant: "mytenant", wantErr: autherr.ErrOAuthTenantInvalid},
 	}
@@ -1014,7 +1029,8 @@ func TestConfigValidate_TenantValidationParity(t *testing.T) {
 		{name: "named authority", tenant: " Common ", want: "common"},
 		{name: "uppercase guid", tenant: "  9188040D-6C67-4C5B-B112-36A304B66DAD  ", want: "9188040d-6c67-4c5b-b112-36a304b66dad"},
 		{name: "mixed-case domain", tenant: "Contoso.OnMicrosoft.com", want: "contoso.onmicrosoft.com"},
-		{name: "empty", tenant: "", want: "common"},
+		{name: "empty", wantErr: autherr.ErrOAuthTenantRequired},
+		{name: "whitespace-only", tenant: "  ", wantErr: autherr.ErrOAuthTenantRequired},
 		{name: "garbage", tenant: "not a tenant!!", wantErr: autherr.ErrOAuthTenantInvalid},
 		{name: "single label", tenant: "mytenant", wantErr: autherr.ErrOAuthTenantInvalid},
 	}
@@ -1693,7 +1709,8 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 	})
 
 	// Merge premise (oauth sync): fixtures use realistic tenant GUIDs because
-	// Validate enforces the tenant gate (fail closed on non-GUID/domain refs).
+	// Validate enforces the tenant gate (rejects references that are not a named
+	// authority, GUID, or domain).
 	t.Run("typed tenant wins over map tenant", func(t *testing.T) {
 		cfg := validOAuthBase()
 		cfg.OAuth.Providers = msMap("55555555-5555-5555-5555-555555555555")
@@ -1723,24 +1740,37 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		}
 	})
 
-	t.Run("common remains reachable when nothing configures a tenant", func(t *testing.T) {
+	t.Run("typed empty tenant inherits map tenant", func(t *testing.T) {
 		cfg := validOAuthBase()
+		cfg.OAuth.Providers = msMap("44444444-4444-4444-4444-444444444444")
 		cfg.OAuth.Microsoft = msTyped("")
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "common" {
-			t.Errorf("Tenant = %q; want common", got)
+		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "44444444-4444-4444-4444-444444444444" {
+			t.Errorf("Tenant = %q; want map guid", got)
 		}
 	})
 
-	t.Run("typed provider registers without a map entry", func(t *testing.T) {
+	t.Run("implicit empty tenant rejected", func(t *testing.T) {
 		cfg := validOAuthBase()
 		cfg.OAuth.Microsoft = msTyped("")
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrOAuthTenantRequired) {
+			t.Fatalf("Validate = %v; want %v", err, autherr.ErrOAuthTenantRequired)
+		}
+	})
+
+	t.Run("explicit common resolves without a map entry", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Microsoft = msTyped("common")
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if !cfg.OAuth.Providers["microsoft"].Enabled {
+		p := cfg.OAuth.Providers["microsoft"]
+		if p.Tenant != "common" {
+			t.Errorf("Tenant = %q; want common", p.Tenant)
+		}
+		if !p.Enabled {
 			t.Error("merged microsoft entry is disabled; want enabled")
 		}
 	})
@@ -1755,6 +1785,35 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		cfg.OAuth.Microsoft = msTyped("")
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
+		}
+		if cfg.OAuth.Providers["microsoft"].Enabled {
+			t.Error("merged microsoft entry is enabled; want disabled")
+		}
+	})
+
+	t.Run("map-disabled provider needs no tenant", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.StateSecret = ""
+		cfg.OAuth.Providers = map[string]ProviderConfig{"microsoft": {
+			ClientID:     "map-id",
+			ClientSecret: "map-secret",
+			RedirectURL:  "https://example.com/cb",
+			Enabled:      false,
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v; want nil", err)
+		}
+	})
+
+	t.Run("typed-disabled provider needs no tenant", func(t *testing.T) {
+		off := false
+		cfg := validOAuthBase()
+		cfg.OAuth.StateSecret = ""
+		typed := msTyped("")
+		typed.Enabled = &off
+		cfg.OAuth.Microsoft = typed
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v; want nil", err)
 		}
 		if cfg.OAuth.Providers["microsoft"].Enabled {
 			t.Error("merged microsoft entry is enabled; want disabled")

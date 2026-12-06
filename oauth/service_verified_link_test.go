@@ -13,6 +13,7 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
@@ -28,8 +29,8 @@ func loginViaGoogle(t *testing.T, svc Service, cfg *config.Config) (*session.Ses
 	return sess, err
 }
 
-// signupPassword runs the real password signup for addr, which is the path that
-// binds a caller-supplied password to an existing unverified row.
+// signupPassword runs the real password signup for addr. It binds a password
+// only when no row exists yet; against an existing account it is a silent no-op.
 func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
 	authSvc, err := auth.NewWithStore(*cfg, store, nil)
@@ -43,7 +44,8 @@ func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, add
 
 // signupPasswordVerified runs the real password signup for addr, captures the
 // verification token it dispatches, and consumes it: the flow that turns a
-// caller-supplied password into a locally proven address.
+// caller-supplied password into a locally proven address. addr must not have a
+// user row yet, because signup against an existing account dispatches nothing.
 func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Config, addr, password string) {
 	t.Helper()
 	tokens := make(chan string, 1)
@@ -561,9 +563,9 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		}
 	}
 
-	// An unverified link must not survive a password claim. A password signup
-	// atomically purges any unverified OAuth links on the account.
-	t.Run("password-only signup purges the unverified link", func(t *testing.T) {
+	// A password signup neither proves the address nor spends the link, because
+	// it is a no-op on an existing account.
+	t.Run("password-only signup leaves the unverified link in place", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, unverified())
 		first, err := loginViaGoogle(t, svc, cfg)
 		if err != nil {
@@ -575,23 +577,63 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load owner: %v", err)
 		}
+		if owner.PasswordHash != "" {
+			t.Fatalf("password-only signup bound a password to the pending row: %q", owner.PasswordHash)
+		}
 		if owner.EmailVerified {
 			t.Fatal("password signup must not mark the address verified")
 		}
-		if _, err := loginViaGoogle(t, svc, cfg); err == nil {
-			t.Fatal("expected unverified login after a password-only signup to fail, got nil")
+		sess, err := loginViaGoogle(t, svc, cfg)
+		if err != nil {
+			t.Fatalf("unverified login after a password-only signup = %v", err)
 		}
-		requireLinkGone(t, database)
+		if sess.UserID != first.UserID {
+			t.Fatalf("session user = %v; want %v", sess.UserID, first.UserID)
+		}
+		if n := database.CountOAuthAccounts(); n != 1 {
+			t.Fatalf("oauth_accounts = %d; want the unverified link to survive", n)
+		}
 	})
 
+	// Preservation guard for the frozen proof path: VerifyEmail still claims the
+	// address and purges the unverified link. The token is seeded because signup
+	// no longer issues one for an existing account.
 	t.Run("verification claims the address and purges the link", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, unverified())
 		if _, err := loginViaGoogle(t, svc, cfg); err != nil {
 			t.Fatalf("unverified login = %v", err)
 		}
-		signupPasswordVerified(t, database, cfg, addr, "CorrectHorseBattery9!")
-		// The verification token came from the mailbox, so the account is claimed
-		// and the unverified link is gone before its next callback.
+		// A password signup is a no-op on this existing row, so the mailbox proof
+		// is seeded directly: a token whose hash is what a dispatched mail carries.
+		owner, err := database.Users().GetByEmail(context.Background(), addr)
+		if err != nil {
+			t.Fatalf("load owner: %v", err)
+		}
+		rawToken, tokenHash, err := crypto.GenerateToken()
+		if err != nil {
+			t.Fatalf("GenerateToken: %v", err)
+		}
+		now := time.Now().UTC()
+		if err := database.VerificationTokens().Create(context.Background(), &db.VerificationToken{
+			TokenHash: tokenHash[:],
+			UserID:    owner.ID,
+			ExpiresAt: now.Add(cfg.VerificationTokenExpiry),
+			CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("seed verification token: %v", err)
+		}
+		authSvc, err := auth.NewWithStore(*cfg, database, nil)
+		if err != nil {
+			t.Fatalf("auth.NewWithStore: %v", err)
+		}
+		verified, err := authSvc.VerifyEmail(context.Background(), db.VerifyEmailRequest{Token: rawToken})
+		if err != nil {
+			t.Fatalf("VerifyEmail: %v", err)
+		}
+		if !verified.EmailVerified {
+			t.Fatal("verification must mark the address")
+		}
+		// The account is claimed and the unverified link is gone before its next callback.
 		requireLinkGone(t, database)
 
 		sess, err := loginViaGoogle(t, svc, cfg)

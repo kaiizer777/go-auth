@@ -605,16 +605,17 @@ func TestHandleCallbackEmailGate(t *testing.T) {
 
 // TestUnverifiedSignupLinkProvenance pins what an unverified provider claim
 // leaves behind: a link row marked unverified that signs in its own account, and
-// keeps doing so through a password-only recovery signup, because a caller-set
-// password proves nothing about the address. Only local proof (verification or
-// password reset) spends it.
+// keeps doing so through a password-only signup, because a password signup is a
+// no-op on an existing account and proves nothing about the address. Only local
+// proof (verification or password reset) spends it.
 func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 	const addr = "victim@example.com"
 	unverified := func() *OAuthUser {
 		return &OAuthUser{ProviderID: "google", ProviderUserID: "sub-unverified-bind", Email: addr}
 	}
-	// passwordSignup runs the real recovery signup, which binds the caller's
-	// password to the pending row and drops its sessions.
+	// passwordSignup runs the real password signup for the address. On an address
+	// that already has a row it is a silent no-op, which is exactly what the
+	// unverified-owner cases below pin.
 	passwordSignup := func(t *testing.T, store *memstore.Store, cfg *config.Config) {
 		t.Helper()
 		authSvc, err := auth.NewWithStore(*cfg, store, nil)
@@ -635,7 +636,7 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		return sess, err
 	}
 
-	t.Run("unverified link is purged by password-only recovery signup", func(t *testing.T) {
+	t.Run("unverified link survives a password-only signup", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, unverified())
 		first, err := callback(t, svc, cfg)
 		if err != nil {
@@ -654,22 +655,25 @@ func TestUnverifiedSignupLinkProvenance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load owner: %v", err)
 		}
-		if owner.PasswordHash == "" {
-			t.Fatal("password signup did not bind a password to the pending row")
+		if owner.PasswordHash != "" {
+			t.Fatalf("password-only signup bound a password to the pending row: %q", owner.PasswordHash)
 		}
 		if owner.EmailVerified {
 			t.Fatal("password signup must not prove the address")
 		}
 		sess, err := callback(t, svc, cfg)
-		if err == nil || sess != nil {
-			t.Fatalf("login through unverified link should fail after password signup, got sess = %v", sess)
+		if err != nil {
+			t.Fatalf("login through the surviving unverified link = %v", err)
+		}
+		if sess.UserID != first.UserID {
+			t.Fatalf("session user = %v; want %v", sess.UserID, first.UserID)
 		}
 		userLinks, err := database.OAuthAccounts().GetByUserID(context.Background(), first.UserID)
 		if err != nil {
 			t.Fatalf("list links: %v", err)
 		}
-		if len(userLinks) != 0 {
-			t.Fatalf("expected 0 links after password signup, got %d", len(userLinks))
+		if len(userLinks) != 1 {
+			t.Fatalf("expected 1 link after password signup, got %d", len(userLinks))
 		}
 	})
 
@@ -1104,25 +1108,27 @@ func TestExplicitLinkRequiresClaimedOwner(t *testing.T) {
 		requireIdentityRows(t, database, 1, 0, 1)
 	})
 
+	// Preservation guard: the claim-less row keeps failing the gate even with a
+	// seeded credential, so the gate itself, not signup, is what is under test.
 	t.Run("password alone does not authorize the link", func(t *testing.T) {
 		database, cfg, _, svc := setupServiceTest(t, linkInfo())
-		owner, _ := seedUnclaimed(t, database, cfg)
-		signupPassword(t, database, cfg, owner.Email, "CorrectHorseBattery9!")
+		owner, rawSession := seedUnclaimed(t, database, cfg)
+		// Seed the credential on the claim-less row directly: a real signup
+		// against an existing account is now a no-op, and a first signup would
+		// claim the address this case needs to stay unclaimed.
+		if err := database.Users().UpdatePassword(context.Background(), owner.ID, "password-hash"); err != nil {
+			t.Fatalf("seed password: %v", err)
+		}
 
 		claimed, err := database.Users().GetByID(context.Background(), owner.ID)
 		if err != nil {
 			t.Fatalf("load claimed owner: %v", err)
 		}
 		if claimed.PasswordHash == "" {
-			t.Fatal("password signup did not bind a password")
+			t.Fatal("seeded password is missing")
 		}
 		if claimed.EmailVerified {
-			t.Fatal("password signup must not mark the address verified")
-		}
-		_, rawSession, err := mustNewSessionService(t, database, cfg).
-			CreateSession(context.Background(), claimed.ID, claimed.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
-		if err != nil {
-			t.Fatalf("create session: %v", err)
+			t.Fatal("a seeded password must not mark the address verified")
 		}
 
 		sess, err := linkAttempt(t, svc, cfg, rawSession)

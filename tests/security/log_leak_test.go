@@ -116,8 +116,8 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 		t.Fatalf("signup A: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Colliding signup: anti-enumeration 200, attempt only (nil-user guard).
-	// Same password: the unverified-recovery path re-binds an identical hash.
+	// Colliding signup: anti-enumeration 200, no write, attempt only (the
+	// nil-user guard suppresses signup_success).
 	rec = postAuditJSON(t, app.Handler, cfg, "/auth/signup", db.SignupRequest{Email: emailA, Password: passA}, csrfCookie, csrfToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("colliding signup: expected 200, got %d: %s", rec.Code, rec.Body.String())

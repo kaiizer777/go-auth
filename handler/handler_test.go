@@ -6,11 +6,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -428,6 +433,327 @@ func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 				t.Errorf("expected body %q, got %q", wantBody, body)
 			}
 		})
+	}
+}
+
+func TestEmailLinkLanding_VerificationShell(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	for _, path := range []string{"/auth/verify/email?token=leaked", "/auth/verify/email?token=other"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("%s: Content-Type = %q", path, got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, got)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `data-flow="verify"`) {
+			t.Errorf("%s: shell missing verify flow marker", path)
+		}
+		if !strings.Contains(body, `src="/auth/email-link.js"`) {
+			t.Errorf("%s: shell missing same-origin script", path)
+		}
+		if strings.Contains(body, "token") {
+			t.Errorf("%s: shell must never contain a token", path)
+		}
+		if strings.Contains(body, "<script>") || strings.Contains(body, "style=") {
+			t.Errorf("%s: shell must not use inline script or style", path)
+		}
+		if body != emailVerifyShell {
+			t.Errorf("%s: shell must be the static constant", path)
+		}
+	}
+}
+
+func TestEmailLinkLanding_ResetShell(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/password/reset", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `data-flow="reset"`) {
+		t.Error("shell missing reset flow marker")
+	}
+	if !strings.Contains(body, `name="new_password"`) {
+		t.Error("shell must collect the new password")
+	}
+	if strings.Contains(body, "token") {
+		t.Error("shell must never contain a token")
+	}
+	if strings.Contains(body, "minlength") {
+		t.Error("shell must not hardcode a password minimum; the server enforces the configured policy")
+	}
+	if body != emailResetShell {
+		t.Error("shell must be the static constant")
+	}
+}
+
+func TestEmailLinkScript(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/email-link.js", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/javascript; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`"/auth/csrf"`,
+		`"/auth/verify"`,
+		`"/auth/password/reset"`,
+		`window.location.hash`,
+		`window.location.pathname`,
+		`replaceState`,
+		`addEventListener("click"`,
+		`addEventListener("submit"`,
+		`"` + cfg.CSRFHeaderName + `"`,
+		`var PASSWORD_REJECTIONS = ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_TOO_COMMON"];`,
+		`PASSWORD_REJECTIONS.indexOf(error.code)`,
+		`"Your password does not meet the requirements."`,
+		`err.code = (body && body.code) || ""`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("script missing %q", want)
+		}
+	}
+	if strings.Contains(body, "window.location.search") {
+		t.Error("stripFragment must drop the query string from history")
+	}
+	if strings.Contains(body, "__CSRF_HEADER__") {
+		t.Error("CSRF header placeholder was not substituted")
+	}
+	if strings.Contains(body, "token=") {
+		t.Error("script must never hardcode a token")
+	}
+}
+
+func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
+	_, _, h, capture := setupTestEnv(t)
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "resetpolicy@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+		Email: "resetpolicy@example.com",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("reset request: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextResetToken(t)
+
+	recShort := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "short",
+	})
+	if recShort.Code != http.StatusBadRequest {
+		t.Fatalf("short password: expected 400, got %d", recShort.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recShort); errResp.Code != autherr.CodePasswordTooShort {
+		t.Fatalf("short password: code = %s, want %s", errResp.Code, autherr.CodePasswordTooShort)
+	}
+
+	// A policy rejection is not a token failure: the same token still resets.
+	recValid := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "newpassword123",
+	})
+	if recValid.Code != http.StatusOK {
+		t.Fatalf("reset with accepted password: expected 200, got %d: %s", recValid.Code, recValid.Body.String())
+	}
+
+	recBadToken := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       strings.Repeat("0", 64),
+		NewPassword: "newpassword123",
+	})
+	if recBadToken.Code != http.StatusBadRequest {
+		t.Fatalf("bad token: expected 400, got %d", recBadToken.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recBadToken); errResp.Code != autherr.CodeInvalidToken {
+		t.Fatalf("bad token: code = %s, want %s", errResp.Code, autherr.CodeInvalidToken)
+	}
+}
+
+func TestEmailLinkLanding_NilAuthService(t *testing.T) {
+	h := New(config.DefaultConfig(), nil)
+
+	for _, path := range []string{"/auth/verify/email", "/auth/password/reset", "/auth/email-link.js"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404 without an auth service, got %d", path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/json" {
+			t.Errorf("%s: Content-Type = %q", path, got)
+		}
+	}
+}
+
+func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
+	store, _, h, capture := setupTestEnv(t, func(c *config.Config) {
+		c.RequireEmailVerification = true
+	})
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "linkroute@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextVerificationToken(t)
+
+	link := email.BuildVerificationURL("http://localhost:8080", token)
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("parse emitted link %q: %v", link, err)
+	}
+	if parsed.RawQuery != "" {
+		t.Fatalf("emitted link carries a query: %q", parsed.RawQuery)
+	}
+	if strings.Contains(parsed.EscapedPath(), token) {
+		t.Fatal("emitted link carries the token in the path")
+	}
+	if parsed.Fragment != "token="+token {
+		t.Fatalf("fragment = %q, want token fragment", parsed.Fragment)
+	}
+
+	// A mail client sends only the path; the landing must resolve and stay inert.
+	recGet := executeRequest(t, h, http.MethodGet, parsed.RequestURI(), nil)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET emitted link: expected 200, got %d", recGet.Code)
+	}
+	if strings.Contains(recGet.Body.String(), token) {
+		t.Error("landing echoed the token")
+	}
+
+	// The GET must not consume the single-use token.
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	if recVerify.Code != http.StatusOK {
+		t.Fatalf("verify after GET: expected 200, got %d: %s", recVerify.Code, recVerify.Body.String())
+	}
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	if recReplay.Code != http.StatusBadRequest {
+		t.Fatalf("replay: expected 400, got %d", recReplay.Code)
+	}
+	if strings.Contains(recReplay.Body.String(), token) {
+		t.Error("replay response echoed the token")
+	}
+
+	// Expired tokens fail on the POST while the landing stays generic.
+	user, err := store.Users().GetByEmail(context.Background(), "linkroute@example.com")
+	if err != nil {
+		t.Fatalf("query user: %v", err)
+	}
+	expiredRaw, expiredHash, err := crypto.GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	expired := db.VerificationToken{
+		TokenHash: expiredHash[:],
+		UserID:    user.ID,
+		ExpiresAt: time.Now().UTC().Add(-10 * time.Minute),
+		CreatedAt: time.Now().UTC().Add(-20 * time.Minute),
+	}
+	if err := store.VerificationTokens().Create(context.Background(), &expired); err != nil {
+		t.Fatalf("create expired token: %v", err)
+	}
+	expiredLink := email.BuildVerificationURL("http://localhost:8080", expiredRaw)
+	parsedExpired, err := url.Parse(expiredLink)
+	if err != nil {
+		t.Fatalf("parse expired link: %v", err)
+	}
+	if rec := executeRequest(t, h, http.MethodGet, parsedExpired.RequestURI(), nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET expired link: expected 200, got %d", rec.Code)
+	}
+	recExpired := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: expiredRaw})
+	if recExpired.Code != http.StatusBadRequest {
+		t.Fatalf("expired verify: expected 400, got %d", recExpired.Code)
+	}
+	if errResp := decodeResponseBody[autherr.Response](t, recExpired); errResp.Code != autherr.CodeTokenExpired {
+		t.Errorf("expired verify: code = %s, want %s", errResp.Code, autherr.CodeTokenExpired)
+	}
+}
+
+func TestEmailResetLink_EmittedPathResolves(t *testing.T) {
+	_, _, h, capture := setupTestEnv(t)
+
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+		Email:    "resetlink@example.com",
+		Password: "validpassword123",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("signup: expected 200, got %d", rec.Code)
+	}
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+		Email: "resetlink@example.com",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("reset request: expected 200, got %d", rec.Code)
+	}
+	token := capture.nextResetToken(t)
+
+	link := email.BuildResetURL("http://localhost:8080", token)
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("parse emitted link %q: %v", link, err)
+	}
+	if parsed.RawQuery != "" {
+		t.Fatalf("emitted link carries a query: %q", parsed.RawQuery)
+	}
+	if parsed.Fragment != "token="+token {
+		t.Fatalf("fragment = %q, want token fragment", parsed.Fragment)
+	}
+
+	recGet := executeRequest(t, h, http.MethodGet, parsed.RequestURI(), nil)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET emitted link: expected 200, got %d", recGet.Code)
+	}
+	if strings.Contains(recGet.Body.String(), token) {
+		t.Error("landing echoed the token")
+	}
+	if !strings.Contains(recGet.Body.String(), `name="new_password"`) {
+		t.Error("reset landing must collect the new password")
+	}
+
+	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "newpassword123",
+	})
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("reset after GET: expected 200, got %d: %s", recReset.Code, recReset.Body.String())
+	}
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+		Token:       token,
+		NewPassword: "anotherpassword123",
+	})
+	if recReplay.Code != http.StatusBadRequest {
+		t.Fatalf("replay: expected 400, got %d", recReplay.Code)
 	}
 }
 

@@ -152,8 +152,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.PasswordMaxLength != 128 {
 		t.Errorf("got %d, want 128", cfg.PasswordMaxLength)
 	}
-	if cfg.RequireEmailVerification {
-		t.Errorf("expected RequireEmailVerification false, got true")
+	if !cfg.RequireEmailVerification {
+		t.Errorf("expected RequireEmailVerification true, got false")
 	}
 	if cfg.VerificationTokenExpiry != 30*time.Minute {
 		t.Errorf("got %v, want 30m", cfg.VerificationTokenExpiry)
@@ -926,6 +926,69 @@ func TestConfig_SessionCookieSecureFalse_Warns(t *testing.T) {
 	if !strings.Contains(output, "level=WARN") {
 		t.Fatalf("expected level=WARN in log output, got %q", output)
 	}
+}
+
+const emailVerificationWarning = "RequireEmailVerification is false — password login is permitted before the email address is verified"
+
+func TestConfig_RequireEmailVerificationFalse_Warns(t *testing.T) {
+	var buf bytes.Buffer
+	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+	})
+
+	t.Run("explicit opt-out warns and stays valid", func(t *testing.T) {
+		buf.Reset()
+		cfg := DefaultConfig()
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://example.com"
+		cfg.RequireEmailVerification = false
+
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() rejected explicit false: %v", err)
+		}
+		if cfg.RequireEmailVerification {
+			t.Fatal("Validate() flipped explicit false to true")
+		}
+		output := buf.String()
+		if !strings.Contains(output, emailVerificationWarning) {
+			t.Fatalf("expected warning log in output, got %q", output)
+		}
+		if !strings.Contains(output, "level=WARN") {
+			t.Fatalf("expected level=WARN in log output, got %q", output)
+		}
+	})
+
+	t.Run("zero-value literal warns through external-store validation", func(t *testing.T) {
+		buf.Reset()
+		cfg := Config{BaseURL: "https://example.com"}
+
+		if err := cfg.ValidateForExternalStore(); err != nil {
+			t.Fatalf("ValidateForExternalStore() unexpected err = %v", err)
+		}
+		if cfg.RequireEmailVerification {
+			t.Fatal("ValidateForExternalStore() assigned the safe value to a zero-value field")
+		}
+		if !strings.Contains(buf.String(), emailVerificationWarning) {
+			t.Fatalf("expected warning log in output, got %q", buf.String())
+		}
+	})
+
+	t.Run("default true does not warn", func(t *testing.T) {
+		buf.Reset()
+		cfg := DefaultConfig()
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://example.com"
+
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("unexpected validation error: %v", err)
+		}
+		if strings.Contains(buf.String(), emailVerificationWarning) {
+			t.Fatalf("safe default warned: %q", buf.String())
+		}
+	})
 }
 
 func TestConfig_RateLimitMax_Error(t *testing.T) {
@@ -2155,6 +2218,7 @@ func TestConfigValidate_SplitCredentialsBoot(t *testing.T) {
 						ClientID:    "ms-map-id",
 						RedirectURL: "https://example.com/callback",
 						Enabled:     true,
+						Tenant:      "common",
 					},
 				}
 				c.OAuth.Microsoft = &MicrosoftConfig{

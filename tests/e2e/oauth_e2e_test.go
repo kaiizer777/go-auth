@@ -1485,7 +1485,8 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatal("an unverified provider address must not verify the account")
 		}
 
-		// Once password signup claims the address, the unverified link is deleted.
+		// A password signup is a no-op on the existing row, so the unverified
+		// link survives and keeps signing in its owner.
 		store, err := gormstore.New(dbConn)
 		if err != nil {
 			t.Fatalf("gormstore.New: %v", err)
@@ -1499,29 +1500,16 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
-			t.Fatalf("expected unverified link to be deleted on password signup, got count=%d err=%v", linkCount, err)
+		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 1 {
+			t.Fatalf("expected the unverified link to survive password signup, got count=%d err=%v", linkCount, err)
 		}
 
 		rec := login()
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("login after password signup = %d (%s); want 400", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusFound {
+			t.Fatalf("login after password signup = %d (%s); want 302", rec.Code, rec.Body.String())
 		}
-		assertErrorCode(t, rec, "OAUTH_EMAIL_UNVERIFIED")
-
-		// Re-seed an unverified link to explicitly test that ResetPassword purges it.
-		if err := dbConn.Create(&db.OAuthAccount{
-			UserID:         user.ID,
-			ProviderID:     "facebook",
-			ProviderUserID: idp.UserID,
-			Email:          addr,
-			Verified:       false,
-		}).Error; err != nil {
-			t.Fatalf("seed unverified link before reset: %v", err)
-		}
-
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 1 {
-			t.Fatalf("expected 1 unverified link before password reset, got count=%d err=%v", linkCount, err)
+		if responseCookie(t, rec, cfg.SessionCookieName) == nil {
+			t.Fatal("login after password signup set no session cookie")
 		}
 
 		// The reset token is delivered to the mailbox, so consuming it proves the
