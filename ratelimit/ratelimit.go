@@ -21,6 +21,13 @@ type windowEntry struct {
 // defaultMaxEntries bounds the maximum number of distinct keys tracked in memory.
 const defaultMaxEntries = 100000
 
+// RateLimiter defines the rate-limiting contract for endpoint and IP limiters.
+type RateLimiter interface {
+	Allow(key string) bool
+	Reset(key string)
+	RetryAfter(key string) time.Duration
+}
+
 // Limiter is a concurrency-safe sliding-window in-memory rate limiter with optimized RWMutex read paths.
 type Limiter struct {
 	mu         sync.RWMutex
