@@ -138,14 +138,14 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 			"user_id":      sess.UserID,
 			"csrf_token":   csrfToken,
 			"expires_at":   sess.AbsoluteExpiresAt,
-			"redirect_url": safeOAuthRedirect(redirect),
+			"redirect_url": oauth.SafeRedirect(redirect),
 		})
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	// #nosec G710 -- safeOAuthRedirect restricts redirect targets to same-origin relative paths.
-	http.Redirect(w, r, safeOAuthRedirect(redirect), http.StatusFound)
+	// #nosec G710 -- oauth.SafeRedirect restricts redirect targets to same-origin relative paths.
+	http.Redirect(w, r, oauth.SafeRedirect(redirect), http.StatusFound)
 }
 
 // oauthProviderKnown reports whether the handler may dispatch providerID. The
@@ -196,20 +196,4 @@ func oauthTransport(r *http.Request) (bearer, wantJSON bool) {
 		return true, true
 	}
 	return false, strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")
-}
-
-// safeOAuthRedirect allows only same-origin redirect targets to avoid turning
-// the post-login redirect into an open redirector. Absolute URLs, protocol-
-// relative URLs, and backslash tricks fall back to "/".
-func safeOAuthRedirect(target string) string {
-	if target == "" || target[0] != '/' {
-		return "/"
-	}
-	if len(target) > 1 && (target[1] == '/' || target[1] == '\\') {
-		return "/"
-	}
-	if strings.ContainsAny(target, "\\ \t\r\n") {
-		return "/"
-	}
-	return target
 }
