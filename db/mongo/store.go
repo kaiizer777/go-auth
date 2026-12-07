@@ -260,7 +260,7 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 			slog.Warn("MongoDB StartSession failed; executing non-transactional fallback", "err", err)
 			return fn(s)
 		}
-		return autherr.Wrap(autherr.ErrTransactionUnsupported, autherr.CodeTransactionUnsupported, err.Error())
+		return autherr.Wrap(err, autherr.CodeTransactionUnsupported, "transactions are not supported")
 	}
 	defer sess.EndSession(ctx)
 
@@ -276,7 +276,7 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 				slog.Warn("MongoDB standalone instance detected with AllowNonTransactionalMongo enabled; executing transaction callback without session isolation")
 				return fn(s)
 			}
-			return autherr.Wrap(autherr.ErrTransactionUnsupported, autherr.CodeTransactionUnsupported, err.Error())
+			return autherr.Wrap(err, autherr.CodeTransactionUnsupported, "transactions are not supported")
 		}
 		return NormalizeMongoError(err)
 	}
