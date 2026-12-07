@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
@@ -556,20 +557,20 @@ func TestEmailLinkScript(t *testing.T) {
 func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t)
 
-	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "resetpolicy@example.com",
 		Password: "validpassword123",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("signup: expected 200, got %d", rec.Code)
 	}
-	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: "resetpolicy@example.com",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("reset request: expected 200, got %d", rec.Code)
 	}
 	token := capture.nextResetToken(t)
 
-	recShort := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recShort := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       token,
 		NewPassword: "short",
 	})
@@ -581,7 +582,7 @@ func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
 	}
 
 	// A policy rejection is not a token failure: the same token still resets.
-	recValid := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recValid := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       token,
 		NewPassword: "newpassword123",
 	})
@@ -589,7 +590,7 @@ func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
 		t.Fatalf("reset with accepted password: expected 200, got %d: %s", recValid.Code, recValid.Body.String())
 	}
 
-	recBadToken := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recBadToken := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       strings.Repeat("0", 64),
 		NewPassword: "newpassword123",
 	})
@@ -622,7 +623,7 @@ func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 		c.RequireEmailVerification = true
 	})
 
-	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "linkroute@example.com",
 		Password: "validpassword123",
 	}); rec.Code != http.StatusOK {
@@ -655,11 +656,11 @@ func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 	}
 
 	// The GET must not consume the single-use token.
-	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	recVerify := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{Token: token})
 	if recVerify.Code != http.StatusOK {
 		t.Fatalf("verify after GET: expected 200, got %d: %s", recVerify.Code, recVerify.Body.String())
 	}
-	recReplay := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: token})
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{Token: token})
 	if recReplay.Code != http.StatusBadRequest {
 		t.Fatalf("replay: expected 400, got %d", recReplay.Code)
 	}
@@ -693,7 +694,7 @@ func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 	if rec := executeRequest(t, h, http.MethodGet, parsedExpired.RequestURI(), nil); rec.Code != http.StatusOK {
 		t.Fatalf("GET expired link: expected 200, got %d", rec.Code)
 	}
-	recExpired := executeRequest(t, h, http.MethodPost, "/auth/verify", db.VerifyEmailRequest{Token: expiredRaw})
+	recExpired := executeRequest(t, h, http.MethodPost, "/auth/verify", auth.VerifyEmailRequest{Token: expiredRaw})
 	if recExpired.Code != http.StatusBadRequest {
 		t.Fatalf("expired verify: expected 400, got %d", recExpired.Code)
 	}
@@ -705,13 +706,13 @@ func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 func TestEmailResetLink_EmittedPathResolves(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t)
 
-	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", db.SignupRequest{
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
 		Email:    "resetlink@example.com",
 		Password: "validpassword123",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("signup: expected 200, got %d", rec.Code)
 	}
-	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", db.PasswordResetRequest{
+	if rec := executeRequest(t, h, http.MethodPost, "/auth/password/reset-request", auth.PasswordResetRequest{
 		Email: "resetlink@example.com",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("reset request: expected 200, got %d", rec.Code)
@@ -741,14 +742,14 @@ func TestEmailResetLink_EmittedPathResolves(t *testing.T) {
 		t.Error("reset landing must collect the new password")
 	}
 
-	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReset := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       token,
 		NewPassword: "newpassword123",
 	})
 	if recReset.Code != http.StatusOK {
 		t.Fatalf("reset after GET: expected 200, got %d: %s", recReset.Code, recReset.Body.String())
 	}
-	recReplay := executeRequest(t, h, http.MethodPost, "/auth/password/reset", db.PasswordResetConfirmRequest{
+	recReplay := executeRequest(t, h, http.MethodPost, "/auth/password/reset", auth.PasswordResetConfirmRequest{
 		Token:       token,
 		NewPassword: "anotherpassword123",
 	})

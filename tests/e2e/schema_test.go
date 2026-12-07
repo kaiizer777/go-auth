@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm/schema"
 
-	"github.com/kaiizer777/go-auth/db"
+	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
 // sqliteSchema is the single sqlite DDL source for this package. The production
@@ -34,16 +34,16 @@ var tableConstraintKeywords = map[string]bool{
 }
 
 // TestE2E_SQLiteSchemaMatchesModels fails loudly when schema_sqlite.sql drifts
-// from db/models.go: SELECT * decodes a missing column as a zero value, so the
+// from db/gorm/models.go: SELECT * decodes a missing column as a zero value, so the
 // suite would otherwise keep passing against an incomplete schema.
 func TestE2E_SQLiteSchemaMatchesModels(t *testing.T) {
 	cache := &sync.Map{}
 	namer := schema.NamingStrategy{}
 	expected := make(map[string][]string)
 	for _, model := range []any{
-		&db.User{}, &db.Session{}, &db.VerificationToken{}, &db.PasswordResetToken{},
-		&db.OAuthAccount{}, &db.TOTPSecret{}, &db.TOTPUsedCode{}, &db.TwoFactorToken{},
-		&db.ClaimedEmail{},
+		&gormstore.User{}, &gormstore.Session{}, &gormstore.VerificationToken{}, &gormstore.PasswordResetToken{},
+		&gormstore.OAuthAccount{}, &gormstore.TOTPSecret{}, &gormstore.TOTPUsedCode{}, &gormstore.TwoFactorToken{},
+		&gormstore.ClaimedEmail{},
 	} {
 		parsed, err := schema.Parse(model, cache, namer)
 		if err != nil {

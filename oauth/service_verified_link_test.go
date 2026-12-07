@@ -37,7 +37,7 @@ func signupPassword(t *testing.T, store *memstore.Store, cfg *config.Config, add
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	if _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: password}); err != nil {
+	if _, err := authSvc.Signup(context.Background(), auth.SignupRequest{Email: addr, Password: password}); err != nil {
 		t.Fatalf("password signup: %v", err)
 	}
 }
@@ -65,12 +65,12 @@ func signupPasswordVerified(t *testing.T, store *memstore.Store, cfg *config.Con
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
 	ctx := context.Background()
-	if _, err := authSvc.Signup(ctx, db.SignupRequest{Email: addr, Password: password}); err != nil {
+	if _, err := authSvc.Signup(ctx, auth.SignupRequest{Email: addr, Password: password}); err != nil {
 		t.Fatalf("password signup: %v", err)
 	}
 	select {
 	case raw := <-tokens:
-		if _, err := authSvc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: raw}); err != nil {
+		if _, err := authSvc.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: raw}); err != nil {
 			t.Fatalf("VerifyEmail: %v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -145,7 +145,7 @@ func TestPasswordSquatLosesAccountToProviderProof(t *testing.T) {
 	if aerr != nil {
 		t.Fatalf("auth.NewWithStore: %v", aerr)
 	}
-	if _, lerr := authSvc.Login(ctx, db.LoginRequest{Email: addr, Password: squatterPassword}); lerr == nil {
+	if _, lerr := authSvc.Login(ctx, auth.LoginRequest{Email: addr, Password: squatterPassword}); lerr == nil {
 		t.Fatal("the squatter's password still authenticates")
 	}
 	// Row level, not just usability: the only session left belongs to the callback
@@ -626,7 +626,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		verified, err := authSvc.VerifyEmail(context.Background(), db.VerifyEmailRequest{Token: rawToken})
+		verified, err := authSvc.VerifyEmail(context.Background(), auth.VerifyEmailRequest{Token: rawToken})
 		if err != nil {
 			t.Fatalf("VerifyEmail: %v", err)
 		}
@@ -660,10 +660,10 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr}); err != nil {
+		if err := authSvc.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: addr}); err != nil {
 			t.Fatalf("RequestPasswordReset: %v", err)
 		}
-		resetUser, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+		resetUser, err := authSvc.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 			Token: rawToken, NewPassword: "CorrectHorseBattery9!",
 		})
 		if err != nil {

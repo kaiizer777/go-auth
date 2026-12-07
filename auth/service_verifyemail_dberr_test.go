@@ -7,7 +7,6 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/crypto"
-	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 )
 
@@ -29,7 +28,7 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 
 		faults.failVerifyGet = true
 
-		_, err = svc.VerifyEmail(context.Background(), db.VerifyEmailRequest{Token: rawToken})
+		_, err = svc.VerifyEmail(context.Background(), VerifyEmailRequest{Token: rawToken})
 		if err == nil {
 			t.Fatal("expected error on token lookup failure, got nil")
 		}
@@ -55,7 +54,7 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 
 		ctx := context.Background()
 
-		_, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, SignupRequest{
 			Email:    "updateerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -65,7 +64,7 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 
 		faults.failUserSetEmailVerified = true
 
-		_, err = svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken})
+		_, err = svc.VerifyEmail(ctx, VerifyEmailRequest{Token: rawToken})
 		if err == nil {
 			t.Fatal("expected error when user email_verified update fails, got nil")
 		}
@@ -91,7 +90,7 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 
 		ctx := context.Background()
 
-		_, err = svc.Signup(ctx, db.SignupRequest{
+		_, err = svc.Signup(ctx, SignupRequest{
 			Email:    "concurrentverify@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -100,12 +99,12 @@ func TestService_VerifyEmail_DBErrors(t *testing.T) {
 		}
 
 		// Verify once: succeeds, token deleted.
-		if _, verr := svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken}); verr != nil {
+		if _, verr := svc.VerifyEmail(ctx, VerifyEmailRequest{Token: rawToken}); verr != nil {
 			t.Fatalf("first VerifyEmail failed unexpectedly: %v", verr)
 		}
 
 		// Second attempt: token is gone -> CodeInvalidToken.
-		_, err = svc.VerifyEmail(ctx, db.VerifyEmailRequest{Token: rawToken})
+		_, err = svc.VerifyEmail(ctx, VerifyEmailRequest{Token: rawToken})
 		if err == nil {
 			t.Fatal("expected CodeInvalidToken on replay, got nil")
 		}

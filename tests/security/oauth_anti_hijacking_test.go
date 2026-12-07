@@ -169,7 +169,7 @@ func TestSecurity_PreHijackingUnverifiedClaimTakeover(t *testing.T) {
 	}
 	var users, links int64
 	database.Model(&db.User{}).Count(&users)
-	database.Model(&db.OAuthAccount{}).Count(&links)
+	database.Model(&gormstore.OAuthAccount{}).Count(&links)
 	if users != 1 || links != 1 {
 		t.Fatalf("users=%d links=%d; want one handed-over account with one link", users, links)
 	}
@@ -235,7 +235,7 @@ func TestSecurity_PreHijackingVerifiedClaimConflict(t *testing.T) {
 		t.Fatalf("expected ErrOAuthAccountLinkConflict, got %v", err)
 	}
 	var links int64
-	database.Model(&db.OAuthAccount{}).Count(&links)
+	database.Model(&gormstore.OAuthAccount{}).Count(&links)
 	if links != 0 {
 		t.Fatalf("expected 0 oauth links, got %d", links)
 	}
@@ -294,7 +294,7 @@ func TestSecurity_Microsoft_nOauth_UntrustedTenantTakeover(t *testing.T) {
 	}
 
 	var count int64
-	if err := database.Model(&db.OAuthAccount{}).Count(&count).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&count).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if count != 0 {
@@ -379,7 +379,7 @@ func TestSecurity_UntrustedTenantNotLinkedForActiveSession(t *testing.T) {
 		t.Fatalf("expected ErrOAuthTenantInvalid (403), got %v", err)
 	}
 	var links int64
-	if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&links).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if links != 0 {
@@ -404,7 +404,7 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 	if err := database.Create(&owner).Error; err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "microsoft",
+	link := gormstore.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "microsoft",
 		ProviderTenantID: oauthmock.MicrosoftTenantID,
 		ProviderUserID:   "ms-untrusted-linked-sub", Email: owner.Email, Verified: true}
 	if err := database.Create(&link).Error; err != nil {
@@ -438,7 +438,7 @@ func TestSecurity_UntrustedTenantEvictsAndGatesExistingLink(t *testing.T) {
 	}
 
 	var remainingLinks int64
-	if err := database.Model(&db.OAuthAccount{}).Where("provider_id = ? AND provider_user_id = ?", "microsoft", "ms-untrusted-linked-sub").Count(&remainingLinks).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Where("provider_id = ? AND provider_user_id = ?", "microsoft", "ms-untrusted-linked-sub").Count(&remainingLinks).Error; err != nil {
 		t.Fatalf("count oauth links: %v", err)
 	}
 	if remainingLinks != 0 {
@@ -622,7 +622,7 @@ func TestSecurity_AntiEnumerationDummyHashRunsOnce(t *testing.T) {
 	// lookup-miss branch must burn the configured dummy Argon2id work.
 	var loginErr error
 	alloc := allocDelta(func() {
-		_, loginErr = authSvc.Login(context.Background(), db.LoginRequest{
+		_, loginErr = authSvc.Login(context.Background(), auth.LoginRequest{
 			Email:    "no-such-user@example.com",
 			Password: "AttemptedPassword#123",
 		})

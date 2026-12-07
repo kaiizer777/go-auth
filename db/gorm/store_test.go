@@ -2059,7 +2059,7 @@ func TestReleaseLinkClaimLocksTheOwnerRow(t *testing.T) {
 	owner := seedClaimUsers(t, store, "lock-owner@example.com")[0]
 	link := db.OAuthAccount{ID: uuid.New(), UserID: owner.ID, ProviderID: "google",
 		ProviderUserID: "sub-lock-probe", Email: "lock-link@example.com"}
-	if err := database.Create(&link).Error; err != nil {
+	if err := database.Create(oauthAccountFromDomain(&link)).Error; err != nil {
 		t.Fatalf("seed link: %v", err)
 	}
 	if err := store.ClaimedEmails().Claim(ctx, link.Email, owner.ID, true); err != nil {

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/kaiizer777/go-auth/autherr"
-	"github.com/kaiizer777/go-auth/db"
 )
 
 // TestService_Signup_DBErrors covers the DB-error and transaction-failure branches
@@ -22,7 +21,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 
 		faults.failUserGetByEmail = true
 
-		_, err = svc.Signup(context.Background(), db.SignupRequest{
+		_, err = svc.Signup(context.Background(), SignupRequest{
 			Email:    "dberr@example.com",
 			Password: "SecureAlpha#2026!",
 		})
@@ -45,7 +44,7 @@ func TestService_Signup_DBErrors(t *testing.T) {
 
 		faults.failVerifyCreate = true
 
-		_, err = svc.Signup(context.Background(), db.SignupRequest{
+		_, err = svc.Signup(context.Background(), SignupRequest{
 			Email:    "txerr@example.com",
 			Password: "SecureAlpha#2026!",
 		})

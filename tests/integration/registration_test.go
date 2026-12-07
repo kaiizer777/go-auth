@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/email"
@@ -47,7 +48,7 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Successful Signup
-	user, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "tester@example.com",
 		Password: "SuperSecurePassword123!",
 	})
@@ -127,7 +128,7 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	ctx := context.Background()
 
 	// 1. Initial signup
-	user1, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user1, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "Alice@Example.COM",
 		Password: "Password12345!",
 	})
@@ -144,7 +145,7 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 
 	// 2. Duplicate signup with different casing -> triggers LOWER(email) unique index
 	// Must return (nil, nil) anti-enumeration silent success
-	user2, err := authInst.Auth.Signup(ctx, db.SignupRequest{
+	user2, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
 		Email:    "alice@example.com",
 		Password: "Password12345!",
 	})
@@ -206,7 +207,7 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 				emailVariant = "RACEUSER@example.com"
 			}
 
-			user, err := authInst.Auth.Signup(context.Background(), db.SignupRequest{
+			user, err := authInst.Auth.Signup(context.Background(), auth.SignupRequest{
 				Email:    emailVariant,
 				Password: "RacePassword123!",
 			})

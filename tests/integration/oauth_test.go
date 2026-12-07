@@ -178,7 +178,7 @@ func oauthCounts(t *testing.T, database *gorm.DB) (users, links, sessions int64)
 	if err := database.Model(&db.User{}).Count(&users).Error; err != nil {
 		t.Fatalf("count users: %v", err)
 	}
-	if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&links).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if err := database.Model(&db.Session{}).Count(&sessions).Error; err != nil {
@@ -312,7 +312,7 @@ func TestOAuthE2E_AllProviders(t *testing.T) {
 			if !user.EmailVerified || user.PasswordHash != "" {
 				t.Fatalf("oauth user verified=%v hash=%q; want true/empty", user.EmailVerified, user.PasswordHash)
 			}
-			var link db.OAuthAccount
+			var link gormstore.OAuthAccount
 			if err := database.Where("provider_id = ? AND provider_user_id = ?", tc.provider, tc.sub).First(&link).Error; err != nil {
 				t.Fatalf("link row: %v", err)
 			}
@@ -362,7 +362,7 @@ func TestOAuthE2E_MultiProviderOneUser(t *testing.T) {
 	if got := sessionUserID(t, h, database, sidH); got != first {
 		t.Fatalf("github session user = %v; want google user %v", got, first)
 	}
-	var links []db.OAuthAccount
+	var links []gormstore.OAuthAccount
 	if err := database.Where("user_id = ?", first).Find(&links).Error; err != nil {
 		t.Fatalf("links: %v", err)
 	}

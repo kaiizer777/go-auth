@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
@@ -127,7 +128,7 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 
 func signupUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, err := app.Auth.Signup(context.Background(), db.SignupRequest{
+	u, err := app.Auth.Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -161,7 +162,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// 1. Login with cookie
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	loginPair, loginToken := fetchCSRFPair(t, app.Handler)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(loginPair)
@@ -257,7 +258,7 @@ func TestLoginBearerFlow(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// 1. Login with Bearer
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
@@ -327,7 +328,7 @@ func TestSessionFixationPrevention(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// First login
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req1.AddCookie(csrfCookie)
@@ -372,7 +373,7 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// Device 1 login
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
 	loginReq1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq1.AddCookie(csrfCookie)
@@ -399,13 +400,13 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	}
 
 	// Initiate password reset
-	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email}); err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
 	tok := <-resetCh
 
 	// Complete password reset
-	_, err := app.Auth.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+	_, err := app.Auth.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
 	})
@@ -448,18 +449,18 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// Credential check happens before the reset: capture old version.
-	user, err := app.Auth.Login(context.Background(), db.LoginRequest{Email: email, Password: pass})
+	user, err := app.Auth.Login(context.Background(), auth.LoginRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
 	oldVersion := user.CredentialVersion
 
 	// Reset completes in between, bumping credential version and purging sessions.
-	if err := app.Auth.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: email}); err != nil {
+	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
 	tok := <-resetCh
-	if _, err := app.Auth.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+	if _, err := app.Auth.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
 	}); err != nil {
@@ -482,7 +483,7 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	}
 
 	// Positive control: mint with the fresh post-reset version succeeds.
-	freshUser, err := app.Auth.Login(context.Background(), db.LoginRequest{Email: email, Password: newPass})
+	freshUser, err := app.Auth.Login(context.Background(), auth.LoginRequest{Email: email, Password: newPass})
 	if err != nil {
 		t.Fatalf("fresh Login failed: %v", err)
 	}
@@ -505,7 +506,7 @@ func TestListSessions_MultipleDevices(t *testing.T) {
 	pass := "Pass123456789!"
 	signupUser(t, app, email, pass)
 
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	newLoginReq := func() *http.Request {
@@ -575,7 +576,7 @@ func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 	pass := "Pass123456789!"
 	signupUser(t, app, email, pass)
 
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
@@ -609,7 +610,7 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	pass := "Pass123456789!"
 	userID := signupUser(t, app, email, pass)
 
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
@@ -678,7 +679,7 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	pass := "SecurePassword123!"
 	signupUser(t, app, email, pass)
 
-	loginBody, _ := json.Marshal(db.LoginRequest{Email: email, Password: pass})
+	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(pair)

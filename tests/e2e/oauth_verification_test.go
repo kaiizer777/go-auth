@@ -117,7 +117,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	if user.EmailVerified {
 		t.Fatal("an unverified provider address must not verify the account")
 	}
-	var link db.OAuthAccount
+	var link gormstore.OAuthAccount
 	if err := database.Where("user_id = ? AND provider_id = ?", user.ID, "facebook").First(&link).Error; err != nil {
 		t.Fatalf("load unverified link: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	if err != nil {
 		t.Fatalf("auth.NewWithStore: %v", err)
 	}
-	if _, err := authSvc.Signup(context.Background(), db.SignupRequest{
+	if _, err := authSvc.Signup(context.Background(), auth.SignupRequest{
 		Email:    "pending-pg@example.com",
 		Password: "CorrectHorseBattery9!",
 	}); err != nil {
@@ -160,20 +160,20 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 
 	// The reset token is delivered to the mailbox, so consuming it proves the
 	// address: the account is claimed and email verified.
-	if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: "pending-pg@example.com"}); err != nil {
+	if err := authSvc.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: "pending-pg@example.com"}); err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
 	dispatcher.mu.Lock()
 	resetToken := dispatcher.resetToken
 	dispatcher.mu.Unlock()
-	if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+	if _, err := authSvc.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token: resetToken, NewPassword: "OwnerPassword#2026!",
 	}); err != nil {
 		t.Fatalf("ResetPassword: %v", err)
 	}
 
 	var linkCount int64
-	if err := database.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
+	if err := database.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
 		t.Fatalf("expected the spent link to be deleted, got count=%d err=%v", linkCount, err)
 	}
 

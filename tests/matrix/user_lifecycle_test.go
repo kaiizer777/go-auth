@@ -104,7 +104,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore failed: %v", err)
 		}
-		user, err := authSvc.Signup(ctx, db.SignupRequest{
+		user, err := authSvc.Signup(ctx, auth.SignupRequest{
 			Email:    emailAddr,
 			Password: password,
 		})
@@ -138,7 +138,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 2. Email Verification
-		_, err = app.Auth.VerifyEmail(ctx, db.VerifyEmailRequest{
+		_, err = app.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{
 			Token: rawToken,
 		})
 		if err != nil {
@@ -161,7 +161,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 3. Login
-		loggedInUser, err := app.Auth.Login(ctx, db.LoginRequest{
+		loggedInUser, err := app.Auth.Login(ctx, auth.LoginRequest{
 			Email:    emailAddr,
 			Password: password,
 		})
@@ -173,7 +173,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// Invalid password returns ErrInvalidCredentials
-		_, err = app.Auth.Login(ctx, db.LoginRequest{
+		_, err = app.Auth.Login(ctx, auth.LoginRequest{
 			Email:    emailAddr,
 			Password: "WrongPassword123!",
 		})

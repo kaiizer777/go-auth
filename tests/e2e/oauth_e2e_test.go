@@ -329,7 +329,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if !user.EmailVerified {
 			t.Fatal("created user must inherit the verified tenant's email_verified")
 		}
-		var link db.OAuthAccount
+		var link gormstore.OAuthAccount
 		if err := dbConn.Where("provider_id = ? AND user_id = ?", "microsoft", user.ID).First(&link).Error; err != nil {
 			t.Fatalf("link record not found: %v", err)
 		}
@@ -426,10 +426,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatalf("expected the discord identity to attach to the existing user, got user count=%d err=%v", userCount, err)
 		}
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 2 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 2 {
 			t.Fatalf("expected 2 linked identities, got count=%d err=%v", linkCount, err)
 		}
-		var links []db.OAuthAccount
+		var links []gormstore.OAuthAccount
 		if err := dbConn.Where("user_id = ?", sessionUser.ID).Find(&links).Error; err != nil {
 			t.Fatalf("query links: %v", err)
 		}
@@ -531,7 +531,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 			assertErrorCode(t, linkRec, "OAUTH_ACCOUNT_LINK_CONFLICT")
 
-			var discordLinks []db.OAuthAccount
+			var discordLinks []gormstore.OAuthAccount
 			if err := dbConn.Where("provider_id = ?", "discord").Find(&discordLinks).Error; err != nil {
 				t.Fatalf("query discord links: %v", err)
 			}
@@ -539,7 +539,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				t.Fatalf("expected no discord link after the refusal, got %d", len(discordLinks))
 			}
 
-			var sessionLinks []db.OAuthAccount
+			var sessionLinks []gormstore.OAuthAccount
 			if err := dbConn.Where("user_id = ?", sessionUser.ID).Find(&sessionLinks).Error; err != nil {
 				t.Fatalf("query session user links: %v", err)
 			}
@@ -553,7 +553,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			}
 
 			var ownerLinkCount int64
-			if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&ownerLinkCount).Error; err != nil || ownerLinkCount != 0 {
+			if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&ownerLinkCount).Error; err != nil || ownerLinkCount != 0 {
 				t.Fatalf("expected no link for the address owner, got count=%d err=%v", ownerLinkCount, err)
 			}
 			var gotOwner db.User
@@ -636,7 +636,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			if err := dbConn.Create(&owner).Error; err != nil {
 				t.Fatalf("seed identity owner: %v", err)
 			}
-			if err := dbConn.Create(&db.OAuthAccount{
+			if err := dbConn.Create(&gormstore.OAuthAccount{
 				ID:             uuid.New(),
 				UserID:         owner.ID,
 				ProviderID:     "discord",
@@ -656,11 +656,11 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			assertErrorCode(t, linkRec, "OAUTH_ACCOUNT_ALREADY_LINKED")
 
 			var ownerLinkCount int64
-			if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&ownerLinkCount).Error; err != nil || ownerLinkCount != 1 {
+			if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&ownerLinkCount).Error; err != nil || ownerLinkCount != 1 {
 				t.Fatalf("expected the identity owner to keep 1 link, got count=%d err=%v", ownerLinkCount, err)
 			}
 			var sessionDiscordLinks int64
-			if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ? AND provider_id = ?", sessionUser.ID, "discord").Count(&sessionDiscordLinks).Error; err != nil || sessionDiscordLinks != 0 {
+			if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ? AND provider_id = ?", sessionUser.ID, "discord").Count(&sessionDiscordLinks).Error; err != nil || sessionDiscordLinks != 0 {
 				t.Fatalf("expected no discord link for the session user, got count=%d err=%v", sessionDiscordLinks, err)
 			}
 			var sessCount int64
@@ -712,7 +712,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
 			t.Fatalf("expected no users after failed registration, got count=%d err=%v", userCount, err)
 		}
-		if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no links after failed registration, got count=%d err=%v", linkCount, err)
 		}
 
@@ -725,7 +725,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err := dbConn.Create(&seededUser).Error; err != nil {
 			t.Fatalf("seed user: %v", err)
 		}
-		if err := dbConn.Create(&db.OAuthAccount{
+		if err := dbConn.Create(&gormstore.OAuthAccount{
 			ID:             uuid.New(),
 			UserID:         seededUser.ID,
 			ProviderID:     "x",
@@ -747,7 +747,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// The login stores sealed envelopes, not provider plaintext, and the
 		// access envelope names the keyring's active key.
-		var link db.OAuthAccount
+		var link gormstore.OAuthAccount
 		if err := dbConn.Where("provider_id = ? AND user_id = ?", "x", seededUser.ID).First(&link).Error; err != nil {
 			t.Fatalf("load x link: %v", err)
 		}
@@ -777,7 +777,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// Force expiry: the next accessor call must renew exactly once and
 		// rewrite the stored pair with the rotated grant.
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("id = ?", link.ID).
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("id = ?", link.ID).
 			Update("token_expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
 			t.Fatalf("expire x link: %v", err)
 		}
@@ -814,7 +814,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatalf("refreshed access token rejected by the provider: %v", err)
 		}
 
-		var rotated db.OAuthAccount
+		var rotated gormstore.OAuthAccount
 		if err := dbConn.Where("id = ?", link.ID).First(&rotated).Error; err != nil {
 			t.Fatalf("reload x link: %v", err)
 		}
@@ -893,10 +893,10 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			t.Fatal("an unverified Graph email must not create a verified user")
 		}
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("provider_id = ?", "facebook").Count(&linkCount).Error; err != nil || linkCount != 1 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("provider_id = ?", "facebook").Count(&linkCount).Error; err != nil || linkCount != 1 {
 			t.Fatalf("expected 1 unverified facebook link for the first signup, got count=%d err=%v", linkCount, err)
 		}
-		var fbLink db.OAuthAccount
+		var fbLink gormstore.OAuthAccount
 		if err := dbConn.Where("provider_id = ?", "facebook").First(&fbLink).Error; err != nil {
 			t.Fatalf("load facebook link: %v", err)
 		}
@@ -953,7 +953,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		assertErrorCode(t, cbRec, "OAUTH_EMAIL_UNVERIFIED")
 
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("provider_id = ?", "facebook").Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("provider_id = ?", "facebook").Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no facebook link after unverified merge, got count=%d err=%v", linkCount, err)
 		}
 		var got db.User
@@ -1027,7 +1027,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		assertErrorCode(t, cbRec, "OAUTH_TENANT_INVALID")
 
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("provider_id = ?", "microsoft").Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("provider_id = ?", "microsoft").Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no microsoft link for untrusted tenant, got count=%d err=%v", linkCount, err)
 		}
 		var got db.User
@@ -1078,7 +1078,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 
 		var count int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 1 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 1 {
 			t.Fatalf("expected 1 link row, got count=%d, err=%v", count, err)
 		}
 		if err := dbConn.Model(&db.Session{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 1 {
@@ -1093,7 +1093,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if _, err := store.Users().GetByID(ctx, u.ID); !errors.Is(err, autherr.ErrNotFound) {
 			t.Fatalf("expected user to be gone, got err=%v", err)
 		}
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 0 {
 			t.Fatalf("expected 0 link rows after cascade delete, got count=%d, err=%v", count, err)
 		}
 		if err := dbConn.Model(&db.Session{}).Where("user_id = ?", u.ID).Count(&count).Error; err != nil || count != 0 {
@@ -1156,7 +1156,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		}
 		assertErrorCode(t, cbRec, "OAUTH_EMAIL_UNVERIFIED")
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", owner.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no link on the squatted account, got count=%d err=%v", linkCount, err)
 		}
 
@@ -1178,7 +1178,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if fresh.EmailVerified {
 			t.Fatal("an unattested login must not verify the address")
 		}
-		var link db.OAuthAccount
+		var link gormstore.OAuthAccount
 		if err := dbConn.Where("provider_id = ? AND user_id = ?", "microsoft", fresh.ID).First(&link).Error; err != nil {
 			t.Fatalf("load unattested link: %v", err)
 		}
@@ -1226,7 +1226,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
 			t.Fatalf("expected no user for the rejected userinfo login, got count=%d err=%v", userCount, err)
 		}
-		if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no link for the rejected userinfo login, got count=%d err=%v", linkCount, err)
 		}
 	})
@@ -1288,7 +1288,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if user.EmailVerified {
 			t.Fatal("userinfo-only login must not verify the address")
 		}
-		var link db.OAuthAccount
+		var link gormstore.OAuthAccount
 		if err := dbConn.Where("provider_id = ? AND user_id = ?", "microsoft", user.ID).First(&link).Error; err != nil {
 			t.Fatalf("load pinned userinfo link: %v", err)
 		}
@@ -1336,7 +1336,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
 			t.Fatalf("expected no user for the rejected userinfo login, got count=%d err=%v", userCount, err)
 		}
-		if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected no link for the rejected userinfo login, got count=%d err=%v", linkCount, err)
 		}
 	})
@@ -1378,7 +1378,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
 					t.Fatalf("expected no user, got count=%d err=%v", userCount, err)
 				}
-				if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
+				if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
 					t.Fatalf("expected no link, got count=%d err=%v", linkCount, err)
 				}
 			})
@@ -1432,7 +1432,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 				if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
 					t.Fatalf("expected no user, got count=%d err=%v", userCount, err)
 				}
-				if err := dbConn.Model(&db.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
+				if err := dbConn.Model(&gormstore.OAuthAccount{}).Count(&linkCount).Error; err != nil || linkCount != 0 {
 					t.Fatalf("expected no link, got count=%d err=%v", linkCount, err)
 				}
 			})
@@ -1503,12 +1503,12 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auth.NewWithStore: %v", err)
 		}
-		if _, err := authSvc.Signup(context.Background(), db.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
+		if _, err := authSvc.Signup(context.Background(), auth.SignupRequest{Email: addr, Password: "CorrectHorseBattery9!"}); err != nil {
 			t.Fatalf("password signup: %v", err)
 		}
 
 		var linkCount int64
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 1 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 1 {
 			t.Fatalf("expected the unverified link to survive password signup, got count=%d err=%v", linkCount, err)
 		}
 
@@ -1522,16 +1522,16 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// The reset token is delivered to the mailbox, so consuming it proves the
 		// address: the account is claimed and the unverified link is deleted.
-		if err := authSvc.RequestPasswordReset(context.Background(), db.PasswordResetRequest{Email: addr}); err != nil {
+		if err := authSvc.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: addr}); err != nil {
 			t.Fatalf("RequestPasswordReset: %v", err)
 		}
-		if _, err := authSvc.ResetPassword(context.Background(), db.PasswordResetConfirmRequest{
+		if _, err := authSvc.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 			Token: resetToken, NewPassword: "OwnerPassword#2026!",
 		}); err != nil {
 			t.Fatalf("ResetPassword: %v", err)
 		}
 
-		if err := dbConn.Model(&db.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
+		if err := dbConn.Model(&gormstore.OAuthAccount{}).Where("user_id = ?", user.ID).Count(&linkCount).Error; err != nil || linkCount != 0 {
 			t.Fatalf("expected the spent link to be deleted, got count=%d err=%v", linkCount, err)
 		}
 

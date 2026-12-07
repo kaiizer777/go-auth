@@ -9,11 +9,11 @@ import (
 
 // User represents an authenticated account record in the database.
 type User struct {
-	ID                uuid.UUID `gorm:"primaryKey"`
-	Email             string    `gorm:"type:varchar(255);not null"`
-	PasswordHash      string    `gorm:"type:text;not null" json:"-"`
-	CredentialVersion int       `gorm:"not null;default:0"`
-	EmailVerified     bool      `gorm:"default:false;not null"`
+	ID                uuid.UUID
+	Email             string
+	PasswordHash      string `json:"-"`
+	CredentialVersion int
+	EmailVerified     bool
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -30,9 +30,6 @@ func (u User) LogValue() slog.Value {
 		slog.Time("updated_at", u.UpdatedAt),
 	)
 }
-
-// TableName returns the table name for User.
-func (User) TableName() string { return "users" }
 
 // UserView is the secret-free user projection returned by service boundaries.
 type UserView struct {
@@ -69,10 +66,10 @@ type ClaimKeyValue string
 // transaction. Email is NormalizeEmail output and is compared byte for byte:
 // the key never depends on a database collation.
 //
-// The byte comparison is a property of the deployed column, not of this tag: the
-// migrations define a binary-collation key (PostgreSQL PRIMARY KEY on a plain
-// varchar, MySQL utf8mb4_bin), and ClaimKeyValue makes an AutoMigrate-created
-// column match on MySQL.
+// The byte comparison is a property of the deployed column, not of a struct tag
+// here: the migrations define a binary-collation key (PostgreSQL PRIMARY KEY on
+// a plain varchar, MySQL utf8mb4_bin), and ClaimKeyValue makes an AutoMigrate-created
+// column match on MySQL (GORM persistence tags live in db/gorm/models.go).
 //
 // A claim does not imply users.email. A provider-attested address is claimed by
 // the account that linked it even when that is not the account's own address.
@@ -83,15 +80,12 @@ type ClaimKeyValue string
 // attests the address may take the account over; a verified claim cannot be
 // taken over and keeps reporting a conflict.
 type ClaimedEmail struct {
-	Email       ClaimKeyValue `gorm:"primaryKey;type:varchar(255)"`
-	OwnerUserID uuid.UUID     `gorm:"column:owner_user_id;not null;index:idx_claimed_emails_owner_user_id"`
-	Verified    bool          `gorm:"not null;default:false"`
-	CreatedAt   time.Time     `gorm:"not null"`
-	UpdatedAt   time.Time     `gorm:"not null"`
+	Email       ClaimKeyValue
+	OwnerUserID uuid.UUID
+	Verified    bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
-
-// TableName returns the table name for ClaimedEmail.
-func (ClaimedEmail) TableName() string { return "claimed_emails" }
 
 // SessionType represents the session transport type enum.
 type SessionType string
@@ -104,20 +98,17 @@ const (
 
 // Session represents an active authenticated user session.
 type Session struct {
-	ID                uuid.UUID   `gorm:"primaryKey"`
-	UserID            uuid.UUID   `gorm:"not null;index:idx_sessions_user_id"`
-	IDHash            string      `gorm:"column:id_hash;type:char(64);uniqueIndex;not null" json:"-"`
-	SessionType       SessionType `gorm:"type:varchar(10);not null;default:'cookie'"`
-	IPAddress         string      `gorm:"type:varchar(45);not null;default:''"`
-	UserAgent         string      `gorm:"type:text;not null"`
-	CredentialVersion int         `gorm:"not null;default:0"`
-	LastActiveAt      time.Time   `gorm:"not null"`
-	AbsoluteExpiresAt time.Time   `gorm:"not null"`
-	CreatedAt         time.Time   `gorm:"autoCreateTime"`
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	IDHash            string `json:"-"`
+	SessionType       SessionType
+	IPAddress         string
+	UserAgent         string
+	CredentialVersion int
+	LastActiveAt      time.Time
+	AbsoluteExpiresAt time.Time
+	CreatedAt         time.Time
 }
-
-// TableName returns the table name for Session.
-func (Session) TableName() string { return "sessions" }
 
 // LogValue implements slog.LogValuer to prevent session hash leakage in logs.
 func (s Session) LogValue() slog.Value {
@@ -137,14 +128,11 @@ func (s Session) LogValue() slog.Value {
 
 // VerificationToken represents an email verification token record.
 type VerificationToken struct {
-	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
-	UserID    uuid.UUID `gorm:"not null;index:idx_verification_tokens_user_id"`
-	ExpiresAt time.Time `gorm:"not null"`
+	TokenHash []byte `json:"-"`
+	UserID    uuid.UUID
+	ExpiresAt time.Time
 	CreatedAt time.Time
 }
-
-// TableName returns the table name for VerificationToken.
-func (VerificationToken) TableName() string { return "verification_tokens" }
 
 // LogValue implements slog.LogValuer to prevent token hash leakage in logs.
 func (v VerificationToken) LogValue() slog.Value {
@@ -158,14 +146,11 @@ func (v VerificationToken) LogValue() slog.Value {
 
 // PasswordResetToken represents a single-use password reset token record.
 type PasswordResetToken struct {
-	TokenHash []byte    `gorm:"primaryKey;column:token_hash;size:32" json:"-"`
-	UserID    uuid.UUID `gorm:"not null;index:idx_password_reset_tokens_user_id"`
-	ExpiresAt time.Time `gorm:"not null"`
+	TokenHash []byte `json:"-"`
+	UserID    uuid.UUID
+	ExpiresAt time.Time
 	CreatedAt time.Time
 }
-
-// TableName returns the table name for PasswordResetToken.
-func (PasswordResetToken) TableName() string { return "password_reset_tokens" }
 
 // LogValue implements slog.LogValuer to prevent token hash leakage in logs.
 func (p PasswordResetToken) LogValue() slog.Value {
@@ -195,24 +180,21 @@ func (p PasswordResetToken) LogValue() slog.Value {
 // the hex SHA-256 fingerprint of the stored refresh token, and TokenExpiresAt is
 // nil while no token is stored.
 type OAuthAccount struct {
-	ID                      uuid.UUID `gorm:"primaryKey"`
-	UserID                  uuid.UUID `gorm:"not null;index"`
-	ProviderID              string    `gorm:"type:varchar(32);not null"`
-	ProviderTenantID        string    `gorm:"type:varchar(64);not null"`
-	ProviderUserID          string    `gorm:"type:varchar(255);not null"`
-	Email                   string    `gorm:"type:varchar(255);not null;index"`
-	Verified                bool      `gorm:"not null;default:false"`
-	AccessTokenCiphertext   string    `gorm:"type:text;not null" json:"-"`
-	RefreshTokenCiphertext  string    `gorm:"type:text;not null" json:"-"`
-	RefreshTokenFingerprint string    `gorm:"type:varchar(64);not null;default:''" json:"-"`
+	ID                      uuid.UUID
+	UserID                  uuid.UUID
+	ProviderID              string
+	ProviderTenantID        string
+	ProviderUserID          string `json:"-"`
+	Email                   string
+	Verified                bool
+	AccessTokenCiphertext   string `json:"-"`
+	RefreshTokenCiphertext  string `json:"-"`
+	RefreshTokenFingerprint string `json:"-"`
 	TokenExpiresAt          *time.Time
-	TokenScope              string `gorm:"type:text;not null"`
+	TokenScope              string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 }
-
-// TableName returns the table name for OAuthAccount.
-func (OAuthAccount) TableName() string { return "oauth_accounts" }
 
 // LogValue implements slog.LogValuer to prevent federated identifier and token
 // leakage in logs.
@@ -243,18 +225,15 @@ func (o OAuthAccount) LogValue() slog.Value {
 
 // TOTPSecret represents an enrolled TOTP two-factor configuration for a user.
 type TOTPSecret struct {
-	ID              uuid.UUID `gorm:"primaryKey"`
-	UserID          uuid.UUID `gorm:"not null;uniqueIndex:uq_totp_secrets_user_id"`
-	EncryptedSecret []byte    `gorm:"not null" json:"-"`
-	BackupCodes     []byte    `gorm:"not null" json:"-"`
-	SecretKid       string    `gorm:"column:secret_kid;type:varchar(32);not null;default:''" json:"-"`
-	Enabled         bool      `gorm:"not null;default:false"`
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	EncryptedSecret []byte `json:"-"`
+	BackupCodes     []byte `json:"-"`
+	SecretKid       string
+	Enabled         bool
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
-
-// TableName returns the table name for TOTPSecret.
-func (TOTPSecret) TableName() string { return "totp_secrets" }
 
 // LogValue implements slog.LogValuer to prevent TOTP secret and backup code leakage in logs.
 func (t TOTPSecret) LogValue() slog.Value {
@@ -272,14 +251,11 @@ func (t TOTPSecret) LogValue() slog.Value {
 
 // TOTPUsedCode tracks consumed TOTP verification codes to enforce single-use replay protection.
 type TOTPUsedCode struct {
-	ID       uuid.UUID `gorm:"primaryKey"`
-	UserID   uuid.UUID `gorm:"not null;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code"`
-	CodeHash []byte    `gorm:"not null;size:32;uniqueIndex:uq_totp_used_codes_user_code,composite:user_code" json:"-"`
-	UsedAt   time.Time `gorm:"not null;index:idx_totp_used_codes_user_used_at"`
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	CodeHash []byte `json:"-"`
+	UsedAt   time.Time
 }
-
-// TableName returns the table name for TOTPUsedCode.
-func (TOTPUsedCode) TableName() string { return "totp_used_codes" }
 
 // LogValue implements slog.LogValuer to prevent code hash leakage in logs.
 func (c TOTPUsedCode) LogValue() slog.Value {
@@ -294,15 +270,12 @@ func (c TOTPUsedCode) LogValue() slog.Value {
 // TwoFactorToken represents an ephemeral challenge token issued pending 2FA completion.
 // INVARIANT: Soft deletes are strictly banned on security tokens; hard delete only.
 type TwoFactorToken struct {
-	ID        uuid.UUID `gorm:"primaryKey"`
-	UserID    uuid.UUID `gorm:"not null;index:idx_two_factor_tokens_user_id"`
-	TokenHash []byte    `gorm:"uniqueIndex:uq_two_factor_tokens_token_hash;size:32;not null" json:"-"`
-	ExpiresAt time.Time `gorm:"not null;index:idx_two_factor_tokens_expires_at"`
-	Attempts  int       `gorm:"not null;default:0"`
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	TokenHash []byte `json:"-"`
+	ExpiresAt time.Time
+	Attempts  int
 }
-
-// TableName returns the table name for TwoFactorToken.
-func (TwoFactorToken) TableName() string { return "two_factor_tokens" }
 
 // LogValue implements slog.LogValuer to prevent challenge token hash leakage in logs.
 func (t TwoFactorToken) LogValue() slog.Value {
