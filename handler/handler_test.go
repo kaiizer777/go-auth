@@ -8,7 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"fmt"
 	"testing"
+
+	"github.com/dop251/goja"
 	"time"
 
 	"github.com/kaiizer777/go-auth/auth"
@@ -552,6 +555,179 @@ func TestEmailLinkScript(t *testing.T) {
 	if strings.Contains(body, "token=") {
 		t.Error("script must never hardcode a token")
 	}
+}
+
+func TestEmailLinkScriptExecution(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/email-link.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	script := rec.Body.String()
+
+	runScenario := func(t *testing.T, flow, pathname, hash, fetchHarness string) *goja.Runtime {
+		t.Helper()
+		vm := goja.New()
+		harness := fmt.Sprintf(`
+			var __replacedURL = null;
+			var __fetchCalls = [];
+			var __listeners = {};
+			var __elements = {
+				"action": {
+					disabled: false,
+					addEventListener: function(ev, fn) { __listeners["action:" + ev] = fn; }
+				},
+				"reset-form": {
+					addEventListener: function(ev, fn) { __listeners["reset-form:" + ev] = fn; }
+				},
+				"new-password": { value: "NewStrongPass#2026" },
+				"status": { textContent: "" },
+				"reset-submit": { disabled: false }
+			};
+			var history = {
+				replaceState: function(_state, _title, url) { __replacedURL = url; }
+			};
+			var window = {
+				location: { pathname: %q, hash: %q },
+				history: history
+			};
+			var document = {
+				readyState: "complete",
+				body: {
+					getAttribute: function(k) { return k === "data-flow" ? %q : null; }
+				},
+				addEventListener: function(ev, fn) { if (ev === "DOMContentLoaded") fn(); },
+				getElementById: function(id) { return __elements[id] || null; }
+			};
+			function URLSearchParams(query) {
+				var map = {};
+				var s = (query || "").replace(/^[?#]/, "");
+				if (s) {
+					var parts = s.split("&");
+					for (var i = 0; i < parts.length; i++) {
+						var kv = parts[i].split("=");
+						map[decodeURIComponent(kv[0])] = kv.length > 1 ? decodeURIComponent(kv[1]) : "";
+					}
+				}
+				this.get = function(k) { return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; };
+			}
+			function makePromise(val, isReject) {
+				return {
+					then: function(onFulfilled, onRejected) {
+						try {
+							if (isReject) {
+								if (onRejected) return makePromise(onRejected(val), false);
+								return makePromise(val, true);
+							}
+							var res = onFulfilled ? onFulfilled(val) : val;
+							if (res && typeof res.then === "function") return res;
+							return makePromise(res, false);
+						} catch (e) {
+							return makePromise(e, true);
+						}
+					},
+					"catch": function(onRejected) {
+						if (isReject && onRejected) {
+							try {
+								return makePromise(onRejected(val), false);
+							} catch (e) {
+								return makePromise(e, true);
+							}
+						}
+						return makePromise(val, isReject);
+					}
+				};
+			}
+			%s
+		`, pathname, hash, flow, fetchHarness)
+
+		if _, err := vm.RunString(harness); err != nil {
+			t.Fatalf("harness setup failed: %v", err)
+		}
+		if _, err := vm.RunString(script); err != nil {
+			t.Fatalf("email-link.js execution failed: %v", err)
+		}
+		return vm
+	}
+
+	t.Run("verify click flow", func(t *testing.T) {
+		vm := runScenario(t, "verify", "/auth/verify/email", "#token=verify-tok", `
+			function fetch(url, opts) {
+				__fetchCalls.push({ url: url, opts: opts || {} });
+				if (url === "/auth/csrf") {
+					return makePromise({
+						ok: true,
+						json: function() { return makePromise({ csrf_token: "csrf-123" }, false); }
+					}, false);
+				}
+				return makePromise({
+					ok: true,
+					json: function() { return makePromise({ ok: true }, false); }
+				}, false);
+			}
+		`)
+		if got := vm.Get("__replacedURL").String(); got != "/auth/verify/email" {
+			t.Fatalf("replaceState url = %q, want /auth/verify/email", got)
+		}
+		if _, err := vm.RunString(`__listeners["action:click"]()`); err != nil {
+			t.Fatalf("verify click failed: %v", err)
+		}
+		res, err := vm.RunString(`JSON.stringify({ calls: __fetchCalls, status: __elements["status"].textContent })`)
+		if err != nil {
+			t.Fatalf("inspect failed: %v", err)
+		}
+		got := res.String()
+		if !strings.Contains(got, `"/auth/csrf"`) || !strings.Contains(got, `"/auth/verify"`) || !strings.Contains(got, `csrf-123`) {
+			t.Fatalf("unexpected verify result: %s", got)
+		}
+	})
+
+	t.Run("password reset rejection flow", func(t *testing.T) {
+		vm := runScenario(t, "reset", "/auth/password/reset", "#token=reset-tok", `
+			function fetch(url, opts) {
+				__fetchCalls.push({ url: url, opts: opts || {} });
+				if (url === "/auth/csrf") {
+					return makePromise({
+						ok: true,
+						json: function() { return makePromise({ csrf_token: "csrf-456" }, false); }
+					}, false);
+				}
+				return makePromise({
+					ok: false,
+					json: function() { return makePromise({ code: "PASSWORD_TOO_SHORT" }, false); }
+				}, false);
+			}
+		`)
+		if got := vm.Get("__replacedURL").String(); got != "/auth/password/reset" {
+			t.Fatalf("replaceState url = %q, want /auth/password/reset", got)
+		}
+		if _, err := vm.RunString(`__listeners["reset-form:submit"]({ preventDefault: function() {} })`); err != nil {
+			t.Fatalf("reset submit failed: %v", err)
+		}
+		res, err := vm.RunString(`__elements["status"].textContent`)
+		if err != nil {
+			t.Fatalf("inspect failed: %v", err)
+		}
+		if res.String() != "Your password does not meet the requirements." {
+			t.Fatalf("status = %q, want password rejection message", res.String())
+		}
+	})
+
+	t.Run("missing fragment", func(t *testing.T) {
+		vm := runScenario(t, "verify", "/auth/verify/email", "", `
+			function fetch() { throw new Error("fetch should not be called"); }
+		`)
+		res, err := vm.RunString(`__elements["status"].textContent`)
+		if err != nil {
+			t.Fatalf("inspect failed: %v", err)
+		}
+		if res.String() == "" {
+			t.Fatal("expected non-empty error status for missing token")
+		}
+	})
 }
 
 func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {
