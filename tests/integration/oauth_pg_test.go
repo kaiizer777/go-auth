@@ -24,7 +24,6 @@ import (
 
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/config"
-	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/oauth"
@@ -124,13 +123,13 @@ func pgStateVerifier(t *testing.T, cookie *http.Cookie) string {
 
 func pgCounts(t *testing.T, database *gorm.DB) (users, links, sessions int64) {
 	t.Helper()
-	if err := database.Model(&db.User{}).Count(&users).Error; err != nil {
+	if err := database.Model(&gormstore.User{}).Count(&users).Error; err != nil {
 		t.Fatalf("count users: %v", err)
 	}
-	if err := database.Model(&db.OAuthAccount{}).Count(&links).Error; err != nil {
+	if err := database.Model(&gormstore.OAuthAccount{}).Count(&links).Error; err != nil {
 		t.Fatalf("count links: %v", err)
 	}
-	if err := database.Model(&db.Session{}).Count(&sessions).Error; err != nil {
+	if err := database.Model(&gormstore.Session{}).Count(&sessions).Error; err != nil {
 		t.Fatalf("count sessions: %v", err)
 	}
 	return users, links, sessions
@@ -191,7 +190,7 @@ func pgSessionUserID(t *testing.T, h http.Handler, database *gorm.DB, sid *http.
 	if len(body.Session.SessionID) != 64 || body.Session.SessionID == sid.Value {
 		t.Fatalf("session_id = %q; want 64-char hash distinct from raw cookie", body.Session.SessionID)
 	}
-	var sess db.Session
+	var sess gormstore.Session
 	if err := database.Where("id_hash = ?", body.Session.SessionID).First(&sess).Error; err != nil {
 		t.Fatalf("session row: %v", err)
 	}
@@ -245,14 +244,14 @@ func TestOAuthPG_E2E_AllProviders(t *testing.T) {
 			}
 
 			userID := pgSessionUserID(t, h, database, sid)
-			var user db.User
+			var user gormstore.User
 			if err := database.Where("id = ?", userID).First(&user).Error; err != nil {
 				t.Fatalf("load user: %v", err)
 			}
 			if !user.EmailVerified || user.PasswordHash != "" {
 				t.Fatalf("oauth user verified=%v hash=%q; want true/empty", user.EmailVerified, user.PasswordHash)
 			}
-			var link db.OAuthAccount
+			var link gormstore.OAuthAccount
 			if err := database.Where("provider_id = ? AND provider_user_id = ?", tc.provider, tc.sub).First(&link).Error; err != nil {
 				t.Fatalf("link row: %v", err)
 			}
@@ -273,7 +272,7 @@ func TestOAuthPG_AutoLinkVerifiedEmail(t *testing.T) {
 	m := oauthmock.New("google", "pg-sub-link-1", "pg-linked@example.com", true)
 	h, database, cfg := pgSetupOAuth(t, map[string]*oauthmock.Mock{"google": m})
 
-	existing := db.User{ID: uuid.New(), Email: "pg-linked@example.com", PasswordHash: "hash", EmailVerified: true}
+	existing := gormstore.User{ID: uuid.New(), Email: "pg-linked@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := database.Create(&existing).Error; err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -302,7 +301,7 @@ func TestOAuthPG_MultiProviderOneUser(t *testing.T) {
 	if got := pgSessionUserID(t, h, database, sidH); got != first {
 		t.Fatalf("github session user = %v; want google user %v", got, first)
 	}
-	var links []db.OAuthAccount
+	var links []gormstore.OAuthAccount
 	if err := database.Where("user_id = ?", first).Find(&links).Error; err != nil {
 		t.Fatalf("links: %v", err)
 	}
@@ -366,11 +365,11 @@ func TestOAuthPG_ConcurrentCallbacksConverge(t *testing.T) {
 func TestOAuthPG_CaseInsensitiveEmailUnique(t *testing.T) {
 	database, _ := setupDB(t)
 
-	first := db.User{ID: uuid.New(), Email: "Case-A@example.com", PasswordHash: "hash", EmailVerified: true}
+	first := gormstore.User{ID: uuid.New(), Email: "Case-A@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := database.Create(&first).Error; err != nil {
 		t.Fatalf("seed first user: %v", err)
 	}
-	second := db.User{ID: uuid.New(), Email: "case-a@example.com", PasswordHash: "hash", EmailVerified: true}
+	second := gormstore.User{ID: uuid.New(), Email: "case-a@example.com", PasswordHash: "hash", EmailVerified: true}
 	if err := database.Create(&second).Error; err == nil {
 		t.Fatal("case-variant duplicate email accepted; want idx_users_email_lower violation")
 	}
