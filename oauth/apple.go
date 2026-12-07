@@ -121,13 +121,17 @@ func (p *AppleProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce str
 		return nil, err
 	}
 	if nonce != "" && subtle.ConstantTimeCompare([]byte(claims.nonce), []byte(nonce)) != 1 {
-		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth id token nonce mismatch", nil)
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "oauth id token nonce mismatch", nil)
 	}
 	return &IDTokenClaims{
 		Subject:       claims.sub,
 		Email:         claims.email,
 		EmailVerified: claims.verified,
 		Nonce:         claims.nonce,
+		Issuer:        claims.iss,
+		Audience:      claims.aud,
+		Expiration:    claims.exp,
+		IssuedAt:      claims.iat,
 	}, nil
 }
 
@@ -211,6 +215,10 @@ type appleClaims struct {
 	sub      string
 	email    string
 	nonce    string
+	iss      string
+	aud      string
+	exp      int64
+	iat      int64
 	verified bool
 }
 
@@ -271,9 +279,22 @@ func (p *AppleProvider) verifyIDToken(ctx context.Context, idToken string) (*app
 	if !ok || int64(exp) <= time.Now().Unix() {
 		return fail(nil)
 	}
+	var iat int64
+	if iatVal, ok := claims["iat"].(float64); ok && iatVal > 0 {
+		iat = int64(iatVal)
+	}
 	email, _ := claims["email"].(string)
 	nonce, _ := claims["nonce"].(string)
-	return &appleClaims{sub: sub, email: email, nonce: nonce, verified: appleVerifiedFlag(claims["email_verified"])}, nil
+	return &appleClaims{
+		sub:      sub,
+		email:    email,
+		nonce:    nonce,
+		iss:      appleIssuer,
+		aud:      p.cfg.ClientID,
+		exp:      int64(exp),
+		iat:      iat,
+		verified: appleVerifiedFlag(claims["email_verified"]),
+	}, nil
 }
 
 // appleAudMatches accepts a string aud or a string-array aud containing clientID.

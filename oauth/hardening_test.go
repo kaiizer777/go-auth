@@ -2,9 +2,12 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 var _ OIDCProvider = (*AppleProvider)(nil)
@@ -50,21 +53,34 @@ func TestConsumeStateTokenHardCap(t *testing.T) {
 			t.Fatalf("expected token %s to be accepted", tok)
 		}
 	}
-	if consumeStateTokenWithCap("tok-overflow", future, capLimit) {
-		t.Fatal("expected overflow token to fail closed at hard cap")
+	if !consumeStateTokenWithCap("tok-overflow", future, capLimit) {
+		t.Fatal("expected overflow token to evict oldest entry instead of failing closed")
+	}
+	consumedStates.Lock()
+	n := len(consumedStates.seen)
+	consumedStates.Unlock()
+	if n != capLimit {
+		t.Fatalf("len(consumedStates.seen) = %d, want %d", n, capLimit)
 	}
 }
 
-func TestValidateReplicaPolicy(t *testing.T) {
-	t.Parallel()
-	if err := ValidateReplicaPolicy(true, false); err == nil {
-		t.Fatal("expected error when multiReplica=true and hasSharedStore=false")
+func TestConsumeStateTokenWithCapEvictsOldest(t *testing.T) {
+	consumedStates.Lock()
+	consumedStates.seen = map[string]time.Time{}
+	consumedStates.Unlock()
+
+	now := time.Now()
+	if !consumeStateTokenWithCap("tok-1", now.Add(time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-1) = false, want true")
 	}
-	if err := ValidateReplicaPolicy(true, true); err != nil {
-		t.Fatalf("unexpected error with shared store: %v", err)
+	if !consumeStateTokenWithCap("tok-2", now.Add(2*time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-2) = false, want true")
 	}
-	if err := ValidateReplicaPolicy(false, false); err != nil {
-		t.Fatalf("unexpected error for single replica: %v", err)
+	if !consumeStateTokenWithCap("tok-3", now.Add(3*time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-3) = false, want true (evict oldest)")
+	}
+	if consumeStateTokenWithCap("tok-2", now.Add(2*time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-2 replay) = true, want false")
 	}
 }
 
@@ -73,6 +89,7 @@ func TestAppleVerifyIDToken(t *testing.T) {
 	key := mustRSAKey(t)
 	claims := appleFixtureClaims(true)
 	claims["nonce"] = "nonce-ok"
+	claims["iat"] = time.Now().Add(-time.Minute).Unix()
 	idToken := mintAppleIDToken(t, key, "kid-1", claims)
 	_, jwksSrv := appleMockStack(t, key, "kid-1", idToken, nil)
 	defer jwksSrv.Close()
@@ -84,12 +101,17 @@ func TestAppleVerifyIDToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyIDToken(matching nonce) = %v", err)
 	}
-	if got.Nonce != "nonce-ok" || got.Subject == "" {
+	if got.Nonce != "nonce-ok" || got.Subject == "" || got.Issuer != appleIssuer || got.Audience != appleTestConfig().ClientID || got.Expiration == 0 || got.IssuedAt == 0 {
 		t.Fatalf("unexpected claims: %+v", got)
 	}
 
 	if _, err := p.VerifyIDToken(context.Background(), idToken, "nonce-wrong"); err == nil {
 		t.Fatal("VerifyIDToken(mismatched nonce) = nil, want error")
+	} else {
+		var ae *autherr.Error
+		if !errors.As(err, &ae) || ae.Code() != autherr.CodeOAuthIDTokenInvalid {
+			t.Fatalf("VerifyIDToken(mismatched nonce) = %v, want %s", err, autherr.CodeOAuthIDTokenInvalid)
+		}
 	}
 
 	if _, err := p.VerifyIDToken(context.Background(), "", "nonce-ok"); err == nil {

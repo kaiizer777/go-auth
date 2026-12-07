@@ -397,13 +397,19 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.sessionSvc != nil && sessionID != "" {
-		if sg, ok := h.sessionSvc.(SessionGetter); ok {
-			if sess, err := sg.GetSession(r.Context(), sessionID); err == nil && sess != nil {
-				if (isBearer && sess.Type != db.SessionTypeBearer) || (!isBearer && sess.Type != db.SessionTypeCookie) {
-					autherr.WriteJSON(w, autherr.ErrSessionInvalid)
-					return
-				}
-			}
+		sg, ok := h.sessionSvc.(SessionGetter)
+		if !ok {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
+		}
+		sess, err := sg.GetSession(r.Context(), sessionID)
+		if err != nil || sess == nil {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
+		}
+		if (isBearer && sess.Type != db.SessionTypeBearer) || (!isBearer && sess.Type != db.SessionTypeCookie) {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
 		}
 		if err := h.sessionSvc.InvalidateSession(r.Context(), sessionID); err != nil {
 			autherr.WriteJSON(w, err)

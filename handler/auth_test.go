@@ -1216,6 +1216,13 @@ func (m *mockFailingSessionService) CreateSession(ctx context.Context, userID uu
 	return nil, "", nil
 }
 
+func (m *mockFailingSessionService) GetSession(ctx context.Context, rawID string) (*session.Session, error) {
+	if rawID == "0123456789abcdef0123456789abcde0" {
+		return &session.Session{Type: db.SessionTypeBearer}, nil
+	}
+	return &session.Session{Type: db.SessionTypeCookie}, nil
+}
+
 func (m *mockFailingSessionService) InvalidateSession(ctx context.Context, rawID string) error {
 	return m.invalidateErr
 }
@@ -1248,7 +1255,7 @@ func TestAuthHandler_Logout_InvalidateSessionError(t *testing.T) {
 
 	// Also test bearer token invalidation failure
 	reqBearer := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-	reqBearer.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+	reqBearer.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcde0")
 	recBearer := httptest.NewRecorder()
 
 	authH.Logout(recBearer, reqBearer)
@@ -1264,7 +1271,11 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 	cfg.CSRFCookieName = "csrf_token"
 
 	mockSvc := &mockAuthService{}
-	mockSess := &mockSessionService{}
+	mockSess := &mockSessionService{
+		getSessionFn: func(ctx context.Context, rawID string) (*session.Session, error) {
+			return &session.Session{Type: db.SessionTypeCookie}, nil
+		},
+	}
 	authH := NewAuthHandler(mockSvc,
 		WithAuthConfig(&cfg),
 		WithAuthSessionService(mockSess),

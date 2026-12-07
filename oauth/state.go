@@ -71,18 +71,8 @@ const consumedStateSweepThreshold = 1024
 // retained in memory to prevent unbounded growth under mint-and-burn floods.
 const consumedStateHardCap = 65536
 
-// ValidateReplicaPolicy enforces that multi-replica deployments do not rely on
-// the process-local replay map without a shared store.
-func ValidateReplicaPolicy(multiReplica, hasSharedStore bool) error {
-	if multiReplica && !hasSharedStore {
-		return autherr.New(autherr.CodeInvalidConfig, "oauth state replay protection requires a shared store in multi-replica deployments", nil)
-	}
-	return nil
-}
-
 // consumeStateToken records token as used through exp. False means the token
-// completed validation before and has not expired: the callback is a replay,
-// or the in-memory replay store is at capacity (fail-closed).
+// completed validation before and has not expired (replay).
 func consumeStateToken(token string, exp time.Time) bool {
 	return consumeStateTokenWithCap(token, exp, consumedStateHardCap)
 }
@@ -101,8 +91,21 @@ func consumeStateTokenWithCap(token string, exp time.Time, maxEntries int) bool 
 			}
 		}
 	}
-	if len(consumedStates.seen) >= maxEntries {
-		return false
+	if len(consumedStates.seen) >= maxEntries && maxEntries > 0 {
+		// Evict the earliest-expiring entry so a flood of valid states cannot DoS unrelated callbacks.
+		var earliestTok string
+		var earliestExp time.Time
+		first := true
+		for tok, tokExp := range consumedStates.seen {
+			if first || tokExp.Before(earliestExp) {
+				earliestTok = tok
+				earliestExp = tokExp
+				first = false
+			}
+		}
+		if !first {
+			delete(consumedStates.seen, earliestTok)
+		}
 	}
 	consumedStates.seen[token] = exp
 	return true
