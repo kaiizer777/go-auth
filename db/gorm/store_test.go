@@ -2253,3 +2253,142 @@ func TestExclusiveRead_ConcurrentSerialization(t *testing.T) {
 		}
 	})
 }
+
+func TestTokenStores_DeleteExpired(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("verification_tokens", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			offsets     []time.Duration
+			wantDeleted int64
+			wantRemain  int
+		}{
+			{name: "empty table", offsets: nil, wantDeleted: 0, wantRemain: 0},
+			{name: "expired and boundary deleted, future preserved", offsets: []time.Duration{-time.Minute, 0, time.Minute}, wantDeleted: 2, wantRemain: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				_, store := setupTestDB(t)
+				userID := uuid.New()
+				for i, off := range tc.offsets {
+					err := store.VerificationTokens().Create(ctx, &db.VerificationToken{
+						TokenHash: []byte(fmt.Sprintf("vtoken-%025d", i)),
+						UserID:    userID,
+						ExpiresAt: now.Add(off),
+						CreatedAt: now.Add(-time.Hour),
+					})
+					if err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+				}
+
+				deleted, err := store.VerificationTokens().DeleteExpired(ctx, now)
+				if err != nil {
+					t.Fatalf("DeleteExpired: %v", err)
+				}
+				if deleted != tc.wantDeleted {
+					t.Fatalf("deleted = %d, want %d", deleted, tc.wantDeleted)
+				}
+
+				if tc.wantRemain > 0 {
+					kept, err := store.VerificationTokens().GetByTokenHash(ctx, []byte(fmt.Sprintf("vtoken-%025d", len(tc.offsets)-1)))
+					if err != nil || kept == nil {
+						t.Fatalf("expected non-expired token to remain, got (%v, %v)", kept, err)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("password_reset_tokens", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			offsets     []time.Duration
+			wantDeleted int64
+			wantRemain  int
+		}{
+			{name: "empty table", offsets: nil, wantDeleted: 0, wantRemain: 0},
+			{name: "expired and boundary deleted, future preserved", offsets: []time.Duration{-time.Minute, 0, time.Minute}, wantDeleted: 2, wantRemain: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				_, store := setupTestDB(t)
+				userID := uuid.New()
+				for i, off := range tc.offsets {
+					err := store.PasswordResetTokens().Create(ctx, &db.PasswordResetToken{
+						TokenHash: []byte(fmt.Sprintf("rtoken-%025d", i)),
+						UserID:    userID,
+						ExpiresAt: now.Add(off),
+						CreatedAt: now.Add(-time.Hour),
+					})
+					if err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+				}
+
+				deleted, err := store.PasswordResetTokens().DeleteExpired(ctx, now)
+				if err != nil {
+					t.Fatalf("DeleteExpired: %v", err)
+				}
+				if deleted != tc.wantDeleted {
+					t.Fatalf("deleted = %d, want %d", deleted, tc.wantDeleted)
+				}
+
+				if tc.wantRemain > 0 {
+					kept, err := store.PasswordResetTokens().GetByTokenHash(ctx, []byte(fmt.Sprintf("rtoken-%025d", len(tc.offsets)-1)))
+					if err != nil || kept == nil {
+						t.Fatalf("expected non-expired token to remain, got (%v, %v)", kept, err)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("two_factor_tokens", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			offsets     []time.Duration
+			wantDeleted int64
+			wantRemain  int
+		}{
+			{name: "empty table", offsets: nil, wantDeleted: 0, wantRemain: 0},
+			{name: "expired and boundary deleted, future preserved", offsets: []time.Duration{-time.Minute, 0, time.Minute}, wantDeleted: 2, wantRemain: 1},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				_, store := setupTestDB(t)
+				userID := uuid.New()
+				for i, off := range tc.offsets {
+					err := store.TOTP().CreateTwoFactorToken(ctx, &db.TwoFactorToken{
+						TokenHash: []byte(fmt.Sprintf("ttoken-%025d", i)),
+						UserID:    userID,
+						ExpiresAt: now.Add(off),
+					})
+					if err != nil {
+						t.Fatalf("CreateTwoFactorToken: %v", err)
+					}
+				}
+
+				deleted, err := store.TOTP().DeleteExpiredTwoFactorTokens(ctx, now)
+				if err != nil {
+					t.Fatalf("DeleteExpiredTwoFactorTokens: %v", err)
+				}
+				if deleted != tc.wantDeleted {
+					t.Fatalf("deleted = %d, want %d", deleted, tc.wantDeleted)
+				}
+
+				if tc.wantRemain > 0 {
+					kept, err := store.TOTP().GetTwoFactorToken(ctx, []byte(fmt.Sprintf("ttoken-%025d", len(tc.offsets)-1)))
+					if err != nil || kept == nil {
+						t.Fatalf("expected non-expired token to remain, got (%v, %v)", kept, err)
+					}
+				}
+			})
+		}
+	})
+}
