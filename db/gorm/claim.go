@@ -235,6 +235,13 @@ func applyDialectColumnTypes(database *gorm.DB, models []any) error {
 					field.DataType = schema.DataType("json")
 				}
 			}
+			if stmt.Schema.Table == "totp_secrets" && field.DBName == "encrypted_secret" {
+				if isPostgres {
+					field.DataType = schema.DataType("bytea")
+				} else {
+					field.DataType = schema.DataType("longblob")
+				}
+			}
 		}
 	}
 	return nil
