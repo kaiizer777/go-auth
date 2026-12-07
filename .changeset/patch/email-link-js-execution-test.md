@@ -1,0 +1,1 @@
+Add executable JavaScript proof for `/auth/email-link.js` using `goja` in `handler/handler_test.go`, covering fragment stripping, verification click, password-reset rejection, and missing-token handling.

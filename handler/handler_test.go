@@ -3,13 +3,17 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dop251/goja"
 
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
@@ -552,6 +556,231 @@ func TestEmailLinkScript(t *testing.T) {
 	if strings.Contains(body, "token=") {
 		t.Error("script must never hardcode a token")
 	}
+}
+
+func TestEmailLinkScriptExecution(t *testing.T) {
+	cfg := config.DefaultConfig()
+	h := New(cfg, &mockAuthService{})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/email-link.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	script := rec.Body.String()
+
+	runScenario := func(t *testing.T, flow, pathname, hash, fetchHarness string) *goja.Runtime {
+		t.Helper()
+		vm := goja.New()
+		harness := fmt.Sprintf(`
+			var __replacedURL = null;
+			var __fetchCalls = [];
+			var __listeners = {};
+			var __elements = {
+				"action": {
+					disabled: false,
+					addEventListener: function(ev, fn) { __listeners["action:" + ev] = fn; }
+				},
+				"reset-form": {
+					addEventListener: function(ev, fn) { __listeners["reset-form:" + ev] = fn; }
+				},
+				"new-password": { value: "NewStrongPass#2026" },
+				"status": { textContent: "" },
+				"reset-submit": { disabled: false }
+			};
+			var history = {
+				replaceState: function(_state, _title, url) { __replacedURL = url; }
+			};
+			var window = {
+				location: { pathname: %q, hash: %q },
+				history: history
+			};
+			var document = {
+				readyState: "complete",
+				body: {
+					getAttribute: function(k) { return k === "data-flow" ? %q : null; }
+				},
+				addEventListener: function(ev, fn) { if (ev === "DOMContentLoaded") fn(); },
+				getElementById: function(id) { return __elements[id] || null; }
+			};
+			function URLSearchParams(query) {
+				var map = {};
+				var s = (query || "").replace(/^[?#]/, "");
+				if (s) {
+					var parts = s.split("&");
+					for (var i = 0; i < parts.length; i++) {
+						var kv = parts[i].split("=");
+						map[decodeURIComponent(kv[0])] = kv.length > 1 ? decodeURIComponent(kv[1]) : "";
+					}
+				}
+				this.get = function(k) { return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; };
+			}
+			function makePromise(val, isReject) {
+				return {
+					then: function(onFulfilled, onRejected) {
+						try {
+							if (isReject) {
+								if (onRejected) return makePromise(onRejected(val), false);
+								return makePromise(val, true);
+							}
+							var res = onFulfilled ? onFulfilled(val) : val;
+							if (res && typeof res.then === "function") return res;
+							return makePromise(res, false);
+						} catch (e) {
+							return makePromise(e, true);
+						}
+					},
+					"catch": function(onRejected) {
+						if (isReject && onRejected) {
+							try {
+								return makePromise(onRejected(val), false);
+							} catch (e) {
+								return makePromise(e, true);
+							}
+						}
+						return makePromise(val, isReject);
+					}
+				};
+			}
+			%s
+		`, pathname, hash, flow, fetchHarness)
+
+		if _, err := vm.RunString(harness); err != nil {
+			t.Fatalf("harness setup failed: %v", err)
+		}
+		if _, err := vm.RunString(script); err != nil {
+			t.Fatalf("email-link.js execution failed: %v", err)
+		}
+		return vm
+	}
+
+	type fetchCall struct {
+		URL  string `json:"url"`
+		Opts struct {
+			Method  string            `json:"method"`
+			Headers map[string]string `json:"headers"`
+			Body    string            `json:"body"`
+		} `json:"opts"`
+	}
+
+	buildFetchHarness := func(csrfToken, exchangeURL string, exchangeOK bool, exchangeBodyJSON string) string {
+		return fmt.Sprintf(`
+			function fetch(url, opts) {
+				__fetchCalls.push({ url: url, opts: opts || {} });
+				if (url === "/auth/csrf") {
+					return makePromise({
+						ok: true,
+						json: function() { return makePromise({ csrf_token: %q }, false); }
+					}, false);
+				}
+				if (url === %q) {
+					return makePromise({
+						ok: %t,
+						json: function() { return makePromise(%s, false); }
+					}, false);
+				}
+				throw new Error("unexpected fetch url: " + url);
+			}
+		`, csrfToken, exchangeURL, exchangeOK, exchangeBodyJSON)
+	}
+
+	assertExchange := func(t *testing.T, vm *goja.Runtime, wantURL, wantCSRF, wantStatus string, wantBody map[string]string) {
+		t.Helper()
+		res, err := vm.RunString(`JSON.stringify({ calls: __fetchCalls, status: __elements["status"].textContent })`)
+		if err != nil {
+			t.Fatalf("inspect failed: %v", err)
+		}
+		var out struct {
+			Calls  []fetchCall `json:"calls"`
+			Status string      `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(res.String()), &out); err != nil {
+			t.Fatalf("unmarshal inspection result: %v (raw: %s)", err, res.String())
+		}
+		if len(out.Calls) != 2 {
+			t.Fatalf("fetch call count = %d, want 2 (calls: %+v)", len(out.Calls), out.Calls)
+		}
+		if out.Calls[0].URL != "/auth/csrf" {
+			t.Fatalf("first fetch url = %q, want /auth/csrf", out.Calls[0].URL)
+		}
+		exchange := out.Calls[1]
+		if exchange.URL != wantURL {
+			t.Fatalf("exchange fetch url = %q, want %q", exchange.URL, wantURL)
+		}
+		if exchange.Opts.Method != http.MethodPost {
+			t.Fatalf("exchange method = %q, want %q", exchange.Opts.Method, http.MethodPost)
+		}
+		if gotCSRF := exchange.Opts.Headers[cfg.CSRFHeaderName]; gotCSRF != wantCSRF {
+			t.Fatalf("exchange header %q = %q, want %q", cfg.CSRFHeaderName, gotCSRF, wantCSRF)
+		}
+		var body map[string]string
+		if err := json.Unmarshal([]byte(exchange.Opts.Body), &body); err != nil {
+			t.Fatalf("unmarshal exchange body: %v (raw: %q)", err, exchange.Opts.Body)
+		}
+		if len(body) != len(wantBody) {
+			t.Fatalf("exchange body = %v, want %v", body, wantBody)
+		}
+		for k, wantVal := range wantBody {
+			if body[k] != wantVal {
+				t.Fatalf("exchange body[%q] = %q, want %q", k, body[k], wantVal)
+			}
+		}
+		if out.Status != wantStatus {
+			t.Fatalf("status = %q, want %q", out.Status, wantStatus)
+		}
+	}
+
+	t.Run("verify click flow", func(t *testing.T) {
+		vm := runScenario(
+			t,
+			"verify",
+			"/auth/verify/email",
+			"#token=verify-tok",
+			buildFetchHarness("csrf-123", "/auth/verify", true, `{ ok: true }`),
+		)
+		if got := vm.Get("__replacedURL").String(); got != "/auth/verify/email" {
+			t.Fatalf("replaceState url = %q, want /auth/verify/email", got)
+		}
+		if _, err := vm.RunString(`__listeners["action:click"]()`); err != nil {
+			t.Fatalf("verify click failed: %v", err)
+		}
+		assertExchange(t, vm, "/auth/verify", "csrf-123", "Your email has been verified.", map[string]string{
+			"token": "verify-tok",
+		})
+	})
+
+	t.Run("password reset rejection flow", func(t *testing.T) {
+		vm := runScenario(
+			t,
+			"reset",
+			"/auth/password/reset",
+			"#token=reset-tok",
+			buildFetchHarness("csrf-456", "/auth/password/reset", false, `{ code: "PASSWORD_TOO_SHORT" }`),
+		)
+		if got := vm.Get("__replacedURL").String(); got != "/auth/password/reset" {
+			t.Fatalf("replaceState url = %q, want /auth/password/reset", got)
+		}
+		if _, err := vm.RunString(`__listeners["reset-form:submit"]({ preventDefault: function() {} })`); err != nil {
+			t.Fatalf("reset submit failed: %v", err)
+		}
+		assertExchange(t, vm, "/auth/password/reset", "csrf-456", "Your password does not meet the requirements.", map[string]string{
+			"token":        "reset-tok",
+			"new_password": "NewStrongPass#2026",
+		})
+	})
+
+	t.Run("missing fragment", func(t *testing.T) {
+		vm := runScenario(t, "verify", "/auth/verify/email", "", `
+			function fetch() { throw new Error("fetch should not be called"); }
+		`)
+		res, err := vm.RunString(`__elements["status"].textContent`)
+		if err != nil {
+			t.Fatalf("inspect failed: %v", err)
+		}
+		if res.String() == "" {
+			t.Fatal("expected non-empty error status for missing token")
+		}
+	})
 }
 
 func TestEmailResetLink_PolicyRejectionIsNotTokenFailure(t *testing.T) {

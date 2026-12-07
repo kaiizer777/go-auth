@@ -78,6 +78,21 @@ func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher)
 	}, nil
 }
 
+const signupEqualizeFloor = 100 * time.Millisecond
+
+func waitRemaining(ctx context.Context, start time.Time, target time.Duration) {
+	remaining := target - time.Since(start)
+	if remaining <= 0 {
+		return
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
+
 // Signup registers a new user, hashes credentials with Argon2id, creates a verification
 // token, and dispatches a verification email. Registering an address that already exists
 // is a silent no-op: it performs the same Argon2id work and returns the same generic
@@ -91,12 +106,11 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		return nil, err
 	}
 
+	start := time.Now()
 	existing, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err == nil && existing != nil {
-		// The discard derivation matches only the Argon2id work of account
-		// creation. The branch performs no token, transaction, claim, or mail
-		// work, so total cost is not equalized.
 		_, _ = crypto.HashPassword(req.Password, s.hashParams)
+		waitRemaining(ctx, start, signupEqualizeFloor)
 		return nil, nil
 	}
 	if err != nil && !errors.Is(err, autherr.ErrNotFound) {
@@ -147,7 +161,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		// re-query below only recognises a loser that has a users row, and a claim
 		// held by another account's link has none.
 		if errors.Is(err, autherr.ErrEmailClaimed) {
-			_, _ = crypto.HashPassword(req.Password, s.hashParams)
+			waitRemaining(ctx, start, signupEqualizeFloor)
 			return nil, nil
 		}
 		// An address the claim key cannot represent is a request error, not a
@@ -157,7 +171,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		}
 		if existingUser, queryErr := s.store.Users().GetByEmail(ctx, req.Email); queryErr == nil && existingUser != nil {
 			// Anti-enumeration parity: concurrent signup succeeded
-			_, _ = crypto.HashPassword(req.Password, s.hashParams)
+			waitRemaining(ctx, start, signupEqualizeFloor)
 			return nil, nil
 		}
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
@@ -170,6 +184,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		ExpiresAt: tok.ExpiresAt,
 	})
 
+	waitRemaining(ctx, start, signupEqualizeFloor)
 	return user.View(), nil
 }
 
