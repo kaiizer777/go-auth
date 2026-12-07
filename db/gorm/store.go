@@ -171,17 +171,19 @@ func (s *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHa
 func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
 	var newVersion uint32
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var u User
-		if err := lockForUpdate(tx).Select("credential_version").Where("id = ?", userID).First(&u).Error; err != nil {
+		var row struct {
+			CredentialVersion int64
+		}
+		if err := lockForUpdate(tx).Model(&User{}).Select("credential_version").Where("id = ?", userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			return err
 		}
-		if u.CredentialVersion >= math.MaxInt32 {
+		if row.CredentialVersion < 0 || row.CredentialVersion >= math.MaxInt32 {
 			return autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 		}
-		newVersion = u.CredentialVersion + 1
+		newVersion = uint32(row.CredentialVersion) + 1
 		return tx.Model(&User{}).Where("id = ?", userID).Update("credential_version", newVersion).Error
 	})
 	if err != nil {
