@@ -1,7 +1,5 @@
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-
 CREATE TABLE users (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY,
     email           VARCHAR(255) NOT NULL,
     password_hash   TEXT NOT NULL,
     email_verified  BOOLEAN NOT NULL DEFAULT FALSE,
