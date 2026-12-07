@@ -159,9 +159,9 @@ func TestHashID_Deterministic(t *testing.T) {
 	id1 := "0123456789abcdef0123456789abcdef"
 	id2 := "fedcba9876543210fedcba9876543210"
 
-	h1 := hashID(id1)
-	h1Repeat := hashID(id1)
-	h2 := hashID(id2)
+	h1 := HashID(id1)
+	h1Repeat := HashID(id1)
+	h2 := HashID(id2)
 
 	if h1 != h1Repeat {
 		t.Fatalf("expected deterministic hash, got %q != %q", h1, h1Repeat)
@@ -177,6 +177,17 @@ func TestHashID_Deterministic(t *testing.T) {
 
 	if _, err := hex.DecodeString(h1); err != nil {
 		t.Fatalf("expected valid hex hash, got %v", err)
+	}
+}
+
+func TestHashID_PreimageSeparation(t *testing.T) {
+	t.Parallel()
+	rawBytes := []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}
+	hexStr := "0123456789abcdef0123456789abcdef"
+
+	// Session HashID hashes the hex string, not the raw bytes.
+	if HashID(hexStr) == HashID(string(rawBytes)) {
+		t.Fatal("expected distinct digests for hex-string preimage vs raw-byte preimage")
 	}
 }
 
@@ -243,7 +254,7 @@ func TestCreateSession_StoresHash(t *testing.T) {
 		t.Fatalf("expected rawID len 32, got %d", len(rawID))
 	}
 
-	expectedHash := hashID(rawID)
+	expectedHash := HashID(rawID)
 	if sess.IDHash != expectedHash {
 		t.Fatalf("expected domain IDHash %q, got %q", expectedHash, sess.IDHash)
 	}
@@ -368,7 +379,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            orphanID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
@@ -386,7 +397,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), HashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
@@ -405,7 +416,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            orphanID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
@@ -423,7 +434,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), HashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected orphan session purged, err = %v", err)
 	}
 }
@@ -459,7 +470,7 @@ func TestRotateSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(oldRawID)); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), HashID(oldRawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 
@@ -503,7 +514,7 @@ func TestGetSession_CredentialMismatch(t *testing.T) {
 		t.Fatalf("expected ErrSessionInvalid, got %v", err)
 	}
 
-	if _, err := store.Sessions().GetByIDHash(context.Background(), hashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
+	if _, err := store.Sessions().GetByIDHash(context.Background(), HashID(rawID)); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected stale session row purged, err = %v", err)
 	}
 }
@@ -520,7 +531,7 @@ func TestGetSession_IdleTimeout(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
@@ -564,7 +575,7 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
@@ -601,7 +612,7 @@ func TestGetSession_AbsoluteTimeout(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(-2 * time.Second),
@@ -641,7 +652,7 @@ func TestGetSession_Valid(t *testing.T) {
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
@@ -701,7 +712,7 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
@@ -746,7 +757,7 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
@@ -988,8 +999,8 @@ func TestRotateSession_Transaction(t *testing.T) {
 	if err != nil || validSess == nil {
 		t.Fatalf("expected newRawID to be valid, got err=%v", err)
 	}
-	if validSess.IDHash != hashID(newRawID) {
-		t.Fatalf("expected IDHash %q, got %q", hashID(newRawID), validSess.IDHash)
+	if validSess.IDHash != HashID(newRawID) {
+		t.Fatalf("expected IDHash %q, got %q", HashID(newRawID), validSess.IDHash)
 	}
 }
 
@@ -1005,7 +1016,7 @@ func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
 		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
@@ -1049,7 +1060,7 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent-old",
@@ -1082,7 +1093,7 @@ func TestRotateSession_Expired_AbsoluteTimeout(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(-2 * time.Second),
@@ -1161,7 +1172,7 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: initialAbsoluteExpiry,
@@ -1183,7 +1194,7 @@ func TestRotateSession_PreservesAbsoluteExpiresAt(t *testing.T) {
 		t.Fatalf("expected preserved AbsoluteExpiresAt %v, got %v", initialAbsoluteExpiry, newSess.AbsoluteExpiresAt)
 	}
 
-	dbRow, err := store.Sessions().GetByIDHash(context.Background(), hashID(newRawID))
+	dbRow, err := store.Sessions().GetByIDHash(context.Background(), HashID(newRawID))
 	if err != nil {
 		t.Fatalf("failed to query new session: %v", err)
 	}
@@ -1205,7 +1216,7 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 	row := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1224,7 +1235,7 @@ func TestRotateSession_PreservesCreatedAt(t *testing.T) {
 		t.Fatalf("expected preserved domain CreatedAt %v, got %v", initialCreatedAt, newSess.CreatedAt)
 	}
 
-	dbRow, err := store.Sessions().GetByIDHash(context.Background(), hashID(newRawID))
+	dbRow, err := store.Sessions().GetByIDHash(context.Background(), HashID(newRawID))
 	if err != nil {
 		t.Fatalf("failed to query new session: %v", err)
 	}
@@ -1246,7 +1257,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 		row := &db.Session{
 			ID:                uuid.New(),
 			UserID:            userID,
-			IDHash:            hashID(rawID),
+			IDHash:            HashID(rawID),
 			SessionType:       db.SessionTypeCookie,
 			LastActiveAt:      now,
 			AbsoluteExpiresAt: now.Add(1 * time.Millisecond),
@@ -1275,7 +1286,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 		row := &db.Session{
 			ID:                uuid.New(),
 			UserID:            userID,
-			IDHash:            hashID(rawID),
+			IDHash:            HashID(rawID),
 			SessionType:       db.SessionTypeCookie,
 			LastActiveAt:      now.Add(-cfg.SessionIdleTimeout).Add(1 * time.Millisecond),
 			AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1316,7 +1327,7 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 	expiredRow1 := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawIDExp1),
+		IDHash:            HashID(rawIDExp1),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      time.Now().UTC().Add(-2 * time.Hour),
 		AbsoluteExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
@@ -1331,7 +1342,7 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 	expiredRow2 := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawIDExp2),
+		IDHash:            HashID(rawIDExp2),
 		SessionType:       db.SessionTypeBearer,
 		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.SessionIdleTimeout),
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
@@ -1451,7 +1462,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 	expiredRow1 := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawIDExp1),
+		IDHash:            HashID(rawIDExp1),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      time.Now().UTC().Add(-2 * time.Hour),
 		AbsoluteExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
@@ -1465,7 +1476,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 	expiredRow2 := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawIDExp2),
+		IDHash:            HashID(rawIDExp2),
 		SessionType:       db.SessionTypeBearer,
 		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.SessionIdleTimeout),
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
@@ -1537,7 +1548,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 	if err := store.Sessions().Create(context.Background(), &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
@@ -1583,7 +1594,7 @@ func TestService_ListSessions_Limit50(t *testing.T) {
 		row := &db.Session{
 			ID:                uuid.New(),
 			UserID:            userID,
-			IDHash:            hashID(rawID),
+			IDHash:            HashID(rawID),
 			SessionType:       db.SessionTypeCookie,
 			LastActiveAt:      now.Add(time.Duration(i) * time.Minute),
 			AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1618,7 +1629,7 @@ func TestService_PurgeExpired(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userA,
-		IDHash:            hashID(rawActive),
+		IDHash:            HashID(rawActive),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1630,7 +1641,7 @@ func TestService_PurgeExpired(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userA,
-		IDHash:            hashID(rawIdleExpired),
+		IDHash:            HashID(rawIdleExpired),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now.Add(-2 * cfg.SessionIdleTimeout),
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1642,7 +1653,7 @@ func TestService_PurgeExpired(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userB,
-		IDHash:            hashID(rawAbsExpired),
+		IDHash:            HashID(rawAbsExpired),
 		SessionType:       db.SessionTypeBearer,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(-1 * time.Hour),
@@ -1662,7 +1673,7 @@ func TestService_PurgeExpired(t *testing.T) {
 	if len(remainingA) != 1 || len(remainingB) != 0 {
 		t.Fatalf("expected 1 remaining session for userA and 0 for userB, got %d and %d", len(remainingA), len(remainingB))
 	}
-	if remainingA[0].IDHash != hashID(rawActive) {
+	if remainingA[0].IDHash != HashID(rawActive) {
 		t.Fatalf("expected active session to remain, got %s", remainingA[0].IDHash)
 	}
 }
@@ -1680,7 +1691,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawActive),
+		IDHash:            HashID(rawActive),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1692,7 +1703,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawIdle),
+		IDHash:            HashID(rawIdle),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now.Add(-2 * cfg.SessionIdleTimeout),
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
@@ -1704,7 +1715,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 	_ = store.Sessions().Create(ctx, &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawAbs),
+		IDHash:            HashID(rawAbs),
 		SessionType:       db.SessionTypeCookie,
 		LastActiveAt:      now,
 		AbsoluteExpiresAt: now.Add(-1 * time.Hour),
@@ -1718,7 +1729,7 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 	if len(sessions) != 1 {
 		t.Fatalf("expected exactly 1 active session in list, got %d", len(sessions))
 	}
-	if sessions[0].IDHash != hashID(rawActive) {
+	if sessions[0].IDHash != HashID(rawActive) {
 		t.Fatalf("expected active session in list, got %s", sessions[0].IDHash)
 	}
 }
