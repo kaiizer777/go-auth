@@ -5,28 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- Removed `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` and
-  `DEFAULT uuid_generate_v4()` from `db/gorm/migrations/000001_create_users.up.sql`
-  since Go always supplies `users.id`. Safe for new deployments on managed
-  PostgreSQL (RDS, Cloud SQL, Neon) where the application role lacks
-  `CREATE EXTENSION` privileges; no-op for existing deployments that already ran
-  `000001_create_users.up.sql`.
-- `gormstore.Connect` now fails loudly with `autherr.CodeInvalidConfig` when
-  given `config.DatabaseTypeMongo` or any unsupported `config.DatabaseType`
-  instead of falling through to PostgreSQL.
-
-### Changed
-
-- Aligned the Go toolchain directive to `go 1.26.0` across `go.mod`,
-  `db/gorm/go.mod`, `db/mongo/go.mod`, `tests/go.mod`, and CI.
-- Pinned `golangci/golangci-lint-action` by commit SHA, pinned `golangci-lint`
-  (`v2.1.6`) and `govulncheck` (`v1.1.4`), and passed explicit root
-  `.golangci.yml` paths for submodule lint runs in `.github/workflows/ci.yml`.
-
 ## [0.3.0] - 2026-12-04
 
 ### Breaking Changes

@@ -488,26 +488,26 @@ jobs:
       - name: Golangci-lint (root)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.1.6
 
       - name: Golangci-lint (db/gorm)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.1.6
           working-directory: db/gorm
           args: --config=../../.golangci.yml
 
       - name: Golangci-lint (db/mongo)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.1.6
           working-directory: db/mongo
           args: --config=../../.golangci.yml
 
       - name: Golangci-lint (tests)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.1.6
           working-directory: tests
           args: --config=../.golangci.yml
 
