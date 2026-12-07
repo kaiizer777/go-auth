@@ -57,8 +57,8 @@ func TestMySQLDefaultMigrationsEmbedded(t *testing.T) {
 		current = next
 	}
 
-	if count != 14 {
-		t.Fatalf("expected 14 mysql migration versions, found %d", count)
+	if count != 15 {
+		t.Fatalf("expected 15 mysql migration versions, found %d", count)
 	}
 }
 
