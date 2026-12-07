@@ -2,12 +2,9 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func medianDuration(samples []time.Duration) time.Duration {
@@ -51,8 +48,6 @@ func TestRequestPasswordResetTimingParity(t *testing.T) {
 
 	resetKnown := make([]time.Duration, samples)
 	resetUnknown := make([]time.Duration, samples)
-	loginKnown := make([]time.Duration, samples)
-	loginUnknown := make([]time.Duration, samples)
 
 	for i := range samples {
 		start := time.Now()
@@ -68,37 +63,20 @@ func TestRequestPasswordResetTimingParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RequestPasswordReset(unknown) error: %v", err)
 		}
-
-		start = time.Now()
-		_, err = svc.Login(ctx, LoginRequest{Email: knownEmail, Password: "wrong"})
-		loginKnown[i] = time.Since(start)
-		if !errors.Is(err, autherr.ErrInvalidCredentials) {
-			t.Fatalf("Login(known, wrong) error = %v, want ErrInvalidCredentials", err)
-		}
-
-		start = time.Now()
-		_, err = svc.Login(ctx, LoginRequest{Email: unknownEmail, Password: "wrong"})
-		loginUnknown[i] = time.Since(start)
-		if !errors.Is(err, autherr.ErrInvalidCredentials) {
-			t.Fatalf("Login(unknown) error = %v, want ErrInvalidCredentials", err)
-		}
 	}
 
 	medResetKnown := medianDuration(resetKnown)
 	medResetUnknown := medianDuration(resetUnknown)
-	medLoginKnown := medianDuration(loginKnown)
-	medLoginUnknown := medianDuration(loginUnknown)
 
 	t.Logf("RequestPasswordReset median: known=%v unknown=%v", medResetKnown, medResetUnknown)
-	t.Logf("Login baseline median:       known=%v unknown=%v", medLoginKnown, medLoginUnknown)
 
-	// In-memory store operations complete in microseconds; allow a 2ms absolute
+	// In-memory store operations complete in microseconds; allow a 50us absolute
 	// floor for OS scheduler jitter, otherwise enforce a 3x median ratio bound.
 	resetDelta := medResetKnown - medResetUnknown
 	if resetDelta < 0 {
 		resetDelta = -resetDelta
 	}
-	if resetDelta > 2*time.Millisecond {
+	if resetDelta > 50*time.Microsecond {
 		minMed := min(medResetKnown, medResetUnknown)
 		maxMed := max(medResetKnown, medResetUnknown)
 		if minMed == 0 || float64(maxMed)/float64(minMed) > 3.0 {

@@ -420,7 +420,7 @@ func WriteJSON(w http.ResponseWriter, err error) {
 			msg = "CSRF token is missing"
 		case CodeCSRFTokenInvalid:
 			msg = "CSRF token is invalid"
-		case CodeRateLimitExceeded, CodeTwoFactorMaxAttemptsExceeded, CodeTOTPRateLimitExceeded:
+		case CodeRateLimitExceeded, CodeTwoFactorMaxAttemptsExceeded, CodeTOTPRateLimitExceeded, CodeOAuthRateLimitExceeded:
 			msg = "Too many requests, try again later"
 		default:
 			if status == http.StatusInternalServerError {

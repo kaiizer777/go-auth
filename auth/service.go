@@ -329,9 +329,10 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 			// Anti-enumeration timing parity: mirror the known-email transaction
 			// (lock + delete + token gen + index lookup). Residual delta from
 			// token insert (FK-constrained) and email dispatch is accepted.
+			sentinelID := uuid.New()
 			_ = s.store.Transaction(ctx, func(txStore db.Store) error {
-				_, _ = txStore.Users().GetByIDExclusive(ctx, uuid.Nil)
-				_ = txStore.PasswordResetTokens().DeleteByUserID(ctx, uuid.Nil)
+				_, _ = txStore.Users().GetByIDExclusive(ctx, sentinelID)
+				_ = txStore.PasswordResetTokens().DeleteByUserID(ctx, sentinelID)
 				_, tokenHash, _ := crypto.GenerateToken()
 				_, _ = txStore.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
 				return nil
