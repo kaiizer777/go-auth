@@ -41,10 +41,6 @@ const (
 	CodeEmailAlreadyExists Code = "EMAIL_ALREADY_EXISTS"
 	CodeUserNotFound       Code = "USER_NOT_FOUND"
 
-	// Multi-Factor Authentication (MFA) error codes.
-	CodeMFARequired    Code = "MFA_REQUIRED"
-	CodeMFAInvalidCode Code = "MFA_INVALID_CODE"
-
 	// OAuth2 and OIDC error codes.
 	CodeOAuthStateInvalid         Code = "OAUTH_STATE_INVALID"
 	CodeOAuthCallbackFailed       Code = "OAUTH_CALLBACK_FAILED"
@@ -90,7 +86,7 @@ const (
 	CodeTOTPRateLimitExceeded        Code = "TOTP_RATE_LIMIT_EXCEEDED"         // 429
 
 	// Multi-Database Storage Abstraction error codes.
-	CodeDatabaseUnsupported    Code = "DATABASE_UNSUPPORTED"    // 400
+	CodeDatabaseUnsupported    Code = "DATABASE_UNSUPPORTED"    // 500
 	CodeTransactionUnsupported Code = "TRANSACTION_UNSUPPORTED" // 501
 	CodeDatabaseAdapterFailed  Code = "DATABASE_ADAPTER_FAILED" // 500
 )
@@ -102,16 +98,14 @@ func (c Code) HTTPStatus() int {
 		CodeInvalidEmail, CodeValidationError, CodeInvalidToken, CodeTokenExpired,
 		CodeOAuthCallbackFailed, CodeOAuthCodeInvalid, CodeOAuthEmailUnverified,
 		CodeOAuthEmailRequired, CodeOAuthTenantInvalid,
-		CodeTOTPNotEnrolled, CodeTOTPCodeInvalid, CodeTOTPCodeReplayed, CodeTOTPBackupCodeInvalid,
-		CodeDatabaseUnsupported:
+		CodeTOTPNotEnrolled, CodeTOTPCodeInvalid, CodeTOTPCodeReplayed, CodeTOTPBackupCodeInvalid:
 		return http.StatusBadRequest
 	case CodeTransactionUnsupported, CodeOAuthRefreshUnsupported:
 		return http.StatusNotImplemented
-	case CodeDatabaseAdapterFailed, CodeOAuthTokenDecryptionFailed:
+	case CodeDatabaseAdapterFailed, CodeDatabaseUnsupported, CodeOAuthTokenDecryptionFailed:
 		return http.StatusInternalServerError
 	case CodeInvalidCredentials, CodeUnauthenticated,
 		CodeSessionNotFound, CodeSessionExpired, CodeSessionInvalid,
-		CodeMFARequired, CodeMFAInvalidCode,
 		CodeTwoFactorTokenInvalid, CodeTwoFactorTokenExpired,
 		CodeOAuthIDTokenInvalid, CodeOAuthReauthRequired:
 		return http.StatusUnauthorized
@@ -349,10 +343,6 @@ var (
 	ErrInvalidEmail      = New(CodeInvalidEmail, "invalid email address", nil)
 	ErrValidationError   = New(CodeValidationError, "validation failed", nil)
 
-	// Predefined sentinel errors for Multi-Factor Authentication (MFA).
-	ErrMFARequired    = New(CodeMFARequired, "mfa verification required", nil)
-	ErrMFAInvalidCode = New(CodeMFAInvalidCode, "invalid mfa code", nil)
-
 	// Predefined sentinel errors for OAuth2 and OIDC.
 	ErrOAuthStateInvalid         = New(CodeOAuthStateInvalid, "invalid oauth state", nil)
 	ErrOAuthCallbackFailed       = New(CodeOAuthCallbackFailed, "oauth callback failed", nil)
@@ -422,23 +412,21 @@ func WriteJSON(w http.ResponseWriter, err error) {
 		if code == CodeSessionNotFound || code == CodeSessionExpired {
 			code = CodeSessionInvalid
 		}
-		msg := appErr.message
-		if msg == "" {
-			switch appErr.code {
-			case CodeSessionNotFound, CodeSessionExpired, CodeSessionInvalid:
-				msg = "Session is invalid or has expired"
-			case CodeCSRFTokenMissing:
-				msg = "CSRF token is missing"
-			case CodeCSRFTokenInvalid:
-				msg = "CSRF token is invalid"
-			case CodeRateLimitExceeded, CodeTwoFactorMaxAttemptsExceeded, CodeTOTPRateLimitExceeded:
-				msg = "Too many requests, try again later"
-			default:
-				if status == http.StatusInternalServerError {
-					msg = "internal server error"
-				} else {
-					msg = strings.ToLower(http.StatusText(status))
-				}
+		var msg string
+		switch appErr.code {
+		case CodeSessionNotFound, CodeSessionExpired, CodeSessionInvalid:
+			msg = "Session is invalid or has expired"
+		case CodeCSRFTokenMissing:
+			msg = "CSRF token is missing"
+		case CodeCSRFTokenInvalid:
+			msg = "CSRF token is invalid"
+		case CodeRateLimitExceeded, CodeTwoFactorMaxAttemptsExceeded, CodeTOTPRateLimitExceeded, CodeOAuthRateLimitExceeded:
+			msg = "Too many requests, try again later"
+		default:
+			if status == http.StatusInternalServerError {
+				msg = "internal server error"
+			} else {
+				msg = strings.ToLower(http.StatusText(status))
 			}
 		}
 		resp = Response{
@@ -447,13 +435,6 @@ func WriteJSON(w http.ResponseWriter, err error) {
 		}
 	} else {
 		status = http.StatusInternalServerError
-		resp = Response{
-			Code:    CodeInternalError,
-			Message: "internal server error",
-		}
-	}
-
-	if status == http.StatusInternalServerError {
 		resp = Response{
 			Code:    CodeInternalError,
 			Message: "internal server error",

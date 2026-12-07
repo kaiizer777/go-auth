@@ -107,8 +107,8 @@ func TestGetCSRFToken_CookieNameCollisionRejected(t *testing.T) {
 		t.Fatalf("expected 500 collision reject, got %d", rec.Code)
 	}
 	// Prod masking collapses 500s to INTERNAL_ERROR; status is the contract.
-	if code := decodeErrCode(t, rec); code != autherr.CodeInternalError {
-		t.Fatalf("expected INTERNAL_ERROR, got %s", code)
+	if code := decodeErrCode(t, rec); code != autherr.CodeInvalidConfig {
+		t.Fatalf("expected INVALID_CONFIG, got %s", code)
 	}
 	if strings.Contains(rec.Body.String(), sidVal) {
 		t.Fatal("response must not echo session credential")

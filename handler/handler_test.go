@@ -73,7 +73,7 @@ func TestNewHandler_HealthEndpoint_UnhealthyDB(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("expected Content-Type application/json, got %q", got)
 	}
-	wantBody := `{"code":"DATABASE_UNAVAILABLE","message":"database unavailable"}`
+	wantBody := `{"code":"DATABASE_UNAVAILABLE","message":"service unavailable"}`
 	if body := strings.TrimSpace(rec.Body.String()); body != wantBody {
 		t.Errorf("expected body %q, got %q", wantBody, body)
 	}
@@ -94,7 +94,7 @@ func TestNewHandler_HealthEndpoint_NilDB(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("expected Content-Type application/json, got %q", got)
 	}
-	wantBody := `{"code":"DATABASE_UNAVAILABLE","message":"database unavailable"}`
+	wantBody := `{"code":"DATABASE_UNAVAILABLE","message":"service unavailable"}`
 	if body := strings.TrimSpace(rec.Body.String()); body != wantBody {
 		t.Errorf("expected body %q, got %q", wantBody, body)
 	}

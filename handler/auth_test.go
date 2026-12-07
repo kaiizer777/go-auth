@@ -1337,8 +1337,8 @@ func TestDecodeJSON_NilBody(t *testing.T) {
 			if errResp.Code != autherr.CodeValidationError {
 				t.Errorf("expected code %s, got %s", autherr.CodeValidationError, errResp.Code)
 			}
-			if errResp.Message != "invalid request body" {
-				t.Errorf("expected message 'invalid request body', got %q", errResp.Message)
+			if errResp.Message != "bad request" {
+				t.Errorf("expected message 'bad request', got %q", errResp.Message)
 			}
 		})
 	}

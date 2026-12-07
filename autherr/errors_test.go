@@ -190,8 +190,8 @@ func TestWriteJSON(t *testing.T) {
 		if resp.Code != CodeDatabaseUnavailable {
 			t.Errorf("got code %q, want %q", resp.Code, CodeDatabaseUnavailable)
 		}
-		if resp.Message != "database unavailable" {
-			t.Errorf("got message %q, want %q", resp.Message, "database unavailable")
+		if resp.Message != "service unavailable" {
+			t.Errorf("got message %q, want %q", resp.Message, "service unavailable")
 		}
 	})
 
@@ -275,11 +275,36 @@ func TestWriteJSON(t *testing.T) {
 		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 			t.Fatalf("failed to decode response: %v", err)
 		}
-		if resp.Code != CodeInternalError {
-			t.Errorf("got code %q, want %q", resp.Code, CodeInternalError)
+		if resp.Code != CodeDatabaseError {
+			t.Errorf("got code %q, want %q", resp.Code, CodeDatabaseError)
 		}
 		if resp.Message != "internal server error" {
 			t.Errorf("got message %q, want %q", resp.Message, "internal server error")
+		}
+	})
+
+	t.Run("501 transaction unsupported hides driver hostname cause", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		cause := errors.New("dial tcp mongo-prod-01.internal:27017: standalone")
+		err := Wrap(cause, CodeTransactionUnsupported, "transactions are not supported")
+
+		WriteJSON(rec, err)
+
+		if rec.Code != http.StatusNotImplemented {
+			t.Fatalf("expected status %d, got %d", http.StatusNotImplemented, rec.Code)
+		}
+		var resp Response
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatalf("failed to decode response: %v", err)
+		}
+		if resp.Code != CodeTransactionUnsupported {
+			t.Errorf("got code %q, want %q", resp.Code, CodeTransactionUnsupported)
+		}
+		if resp.Message != "not implemented" {
+			t.Errorf("got message %q, want %q", resp.Message, "not implemented")
+		}
+		if strings.Contains(rec.Body.String(), "mongo-prod-01.internal") {
+			t.Errorf("response body leaked driver hostname: %s", rec.Body.String())
 		}
 	})
 
@@ -784,8 +809,6 @@ func TestSentinels_MFAAndOAuth(t *testing.T) {
 		wantMessage string
 		wantStatus  int
 	}{
-		{ErrMFARequired, CodeMFARequired, "mfa verification required", http.StatusUnauthorized},
-		{ErrMFAInvalidCode, CodeMFAInvalidCode, "invalid mfa code", http.StatusUnauthorized},
 		{ErrOAuthStateInvalid, CodeOAuthStateInvalid, "invalid oauth state", http.StatusForbidden},
 		{ErrOAuthCallbackFailed, CodeOAuthCallbackFailed, "oauth callback failed", http.StatusBadRequest},
 		{ErrOAuthProviderError, CodeOAuthProviderError, "oauth provider error", http.StatusBadGateway},
