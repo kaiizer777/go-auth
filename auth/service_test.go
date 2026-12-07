@@ -2215,3 +2215,48 @@ func TestService_SecretFreeReturnSurface(t *testing.T) {
 		t.Fatal("UserView formatted output contains raw verification token")
 	}
 }
+
+func TestSignupTimingEqualized(t *testing.T) {
+	store := setupTestStore(t)
+	cfg := testConfig()
+	svc, err := NewWithStore(cfg, store, &fakeEmailDispatcher{})
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+	ctx := context.Background()
+
+	startNew := time.Now()
+	view, err := svc.Signup(ctx, SignupRequest{
+		Email:    "timing-test@example.com",
+		Password: "SecureAlpha#2026!",
+	})
+	newDur := time.Since(startNew)
+	if err != nil || view == nil {
+		t.Fatalf("new signup failed: view=%v err=%v", view, err)
+	}
+
+	startExisting := time.Now()
+	view2, err := svc.Signup(ctx, SignupRequest{
+		Email:    "timing-test@example.com",
+		Password: "SecureAlpha#2026!",
+	})
+	existingDur := time.Since(startExisting)
+	if err != nil || view2 != nil {
+		t.Fatalf("existing signup = (%v, %v), want (nil, nil)", view2, err)
+	}
+
+	if newDur < signupEqualizeFloor || existingDur < signupEqualizeFloor {
+		t.Fatalf("expected both paths >= %v, got new=%v existing=%v", signupEqualizeFloor, newDur, existingDur)
+	}
+}
+
+func TestSignupWaitRespectsContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	start := time.Now()
+	waitRemaining(ctx, start, 5*time.Second)
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("waitRemaining ignored cancelled context, elapsed=%v", elapsed)
+	}
+}
