@@ -11,7 +11,7 @@ import (
 type User struct {
 	ID                uuid.UUID
 	Email             string
-	PasswordHash      string
+	PasswordHash      string    `json:"-"`
 	CredentialVersion int
 	EmailVerified     bool
 	CreatedAt         time.Time
@@ -66,10 +66,10 @@ type ClaimKeyValue string
 // transaction. Email is NormalizeEmail output and is compared byte for byte:
 // the key never depends on a database collation.
 //
-// The byte comparison is a property of the deployed column, not of this tag: the
-// migrations define a binary-collation key (PostgreSQL PRIMARY KEY on a plain
-// varchar, MySQL utf8mb4_bin), and ClaimKeyValue makes an AutoMigrate-created
-// column match on MySQL.
+// The byte comparison is a property of the deployed column, not of a struct tag
+// here: the migrations define a binary-collation key (PostgreSQL PRIMARY KEY on
+// a plain varchar, MySQL utf8mb4_bin), and ClaimKeyValue makes an AutoMigrate-created
+// column match on MySQL (GORM persistence tags live in db/gorm/models.go).
 //
 // A claim does not imply users.email. A provider-attested address is claimed by
 // the account that linked it even when that is not the account's own address.
@@ -100,7 +100,7 @@ const (
 type Session struct {
 	ID                uuid.UUID
 	UserID            uuid.UUID
-	IDHash            string
+	IDHash            string      `json:"-"`
 	SessionType       SessionType
 	IPAddress         string
 	UserAgent         string
@@ -128,7 +128,7 @@ func (s Session) LogValue() slog.Value {
 
 // VerificationToken represents an email verification token record.
 type VerificationToken struct {
-	TokenHash []byte
+	TokenHash []byte    `json:"-"`
 	UserID    uuid.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
@@ -146,7 +146,7 @@ func (v VerificationToken) LogValue() slog.Value {
 
 // PasswordResetToken represents a single-use password reset token record.
 type PasswordResetToken struct {
-	TokenHash []byte
+	TokenHash []byte    `json:"-"`
 	UserID    uuid.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
@@ -184,12 +184,12 @@ type OAuthAccount struct {
 	UserID                  uuid.UUID
 	ProviderID              string
 	ProviderTenantID        string
-	ProviderUserID          string
+	ProviderUserID          string     `json:"-"`
 	Email                   string
 	Verified                bool
-	AccessTokenCiphertext   string
-	RefreshTokenCiphertext  string
-	RefreshTokenFingerprint string
+	AccessTokenCiphertext   string     `json:"-"`
+	RefreshTokenCiphertext  string     `json:"-"`
+	RefreshTokenFingerprint string     `json:"-"`
 	TokenExpiresAt          *time.Time
 	TokenScope              string
 	CreatedAt               time.Time
@@ -227,8 +227,8 @@ func (o OAuthAccount) LogValue() slog.Value {
 type TOTPSecret struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID
-	EncryptedSecret []byte
-	BackupCodes     []byte
+	EncryptedSecret []byte    `json:"-"`
+	BackupCodes     []byte    `json:"-"`
 	SecretKid       string
 	Enabled         bool
 	CreatedAt       time.Time
@@ -253,7 +253,7 @@ func (t TOTPSecret) LogValue() slog.Value {
 type TOTPUsedCode struct {
 	ID       uuid.UUID
 	UserID   uuid.UUID
-	CodeHash []byte
+	CodeHash []byte    `json:"-"`
 	UsedAt   time.Time
 }
 
@@ -272,7 +272,7 @@ func (c TOTPUsedCode) LogValue() slog.Value {
 type TwoFactorToken struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
-	TokenHash []byte
+	TokenHash []byte    `json:"-"`
 	ExpiresAt time.Time
 	Attempts  int
 }
