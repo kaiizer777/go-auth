@@ -326,10 +326,16 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 	user, err := s.store.Users().GetByEmail(ctx, req.Email)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
-			_, _, _ = crypto.GenerateToken()
-			// Anti-enumeration timing parity: perform a simulated DB query to equalize latency with found branch
-			var dummyToken []byte
-			_, _ = s.store.PasswordResetTokens().GetByTokenHash(ctx, dummyToken)
+			// Anti-enumeration timing parity: mirror the known-email transaction
+			// (lock + delete + token gen + index lookup). Residual delta from
+			// token insert (FK-constrained) and email dispatch is accepted.
+			_ = s.store.Transaction(ctx, func(txStore db.Store) error {
+				_, _ = txStore.Users().GetByIDExclusive(ctx, uuid.Nil)
+				_ = txStore.PasswordResetTokens().DeleteByUserID(ctx, uuid.Nil)
+				_, tokenHash, _ := crypto.GenerateToken()
+				_, _ = txStore.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
+				return nil
+			})
 			return nil
 		}
 		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
