@@ -760,7 +760,7 @@ func (s *service) InitiateFlow(w http.ResponseWriter, r *http.Request, providerI
 	ip, ua := s.ipResolver.Resolve(r), ""
 	var activeUserID string
 	if r != nil {
-		redirect = r.URL.Query().Get("redirect_url")
+		redirect = SafeRedirect(r.URL.Query().Get("redirect_url"))
 		logCtx = r.Context()
 		ua = r.UserAgent()
 
@@ -785,6 +785,20 @@ func (s *service) InitiateFlow(w http.ResponseWriter, r *http.Request, providerI
 		return oidcAuthURL(p, state, pkce.Challenge, nonce)
 	}
 	return p.AuthURL(state, pkce.Challenge), nil
+}
+
+// SafeRedirect allows only same-origin relative redirect targets, falling back to "/".
+func SafeRedirect(target string) string {
+	if target == "" || target[0] != '/' {
+		return "/"
+	}
+	if len(target) > 1 && (target[1] == '/' || target[1] == '\\') {
+		return "/"
+	}
+	if strings.ContainsAny(target, "\\ \t\r\n") {
+		return "/"
+	}
+	return target
 }
 
 // oidcAuthURL binds the login nonce into the authorization request. A provider
@@ -951,12 +965,7 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 	// post-issuance so no success path can leave it behind.
 	ClearStateCookie(w, s.cfg, providerID)
 
-	// Empty redirect defaults to "/". The handler applies safeOAuthRedirect
-	// to both the 302 and JSON branches, so no absolute URL may pass through.
-	redirect := payload.RedirectURL
-	if redirect == "" {
-		redirect = "/"
-	}
+	redirect := SafeRedirect(payload.RedirectURL)
 
 	// Spec 2g explicitly requires session_id_hash: log ONLY the SHA-256 hex
 	// (IDHash), never the raw session token. The hash is non-reversible, so
