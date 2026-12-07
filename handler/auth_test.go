@@ -1304,6 +1304,66 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 	}
 }
 
+func TestAuthHandler_Logout_TransportPrecedence(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SessionCookieName = "sid"
+	cfg.CSRFCookieName = "csrf_token"
+
+	t.Run("Authorization header takes precedence over session cookie", func(t *testing.T) {
+		var checkedID string
+		mockSess := &mockSessionService{
+			getSessionFn: func(_ context.Context, id string) (*session.Session, error) {
+				checkedID = id
+				return &session.Session{Type: db.SessionTypeBearer}, nil
+			},
+		}
+		authH := NewAuthHandler(&mockAuthService{},
+			WithAuthConfig(&cfg),
+			WithAuthSessionService(mockSess),
+		)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+		req.AddCookie(&http.Cookie{Name: "sid", Value: "cookie-tok-456"})
+		rec := httptest.NewRecorder()
+
+		authH.Logout(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		if checkedID != "0123456789abcdef0123456789abcdef" {
+			t.Fatalf("expected bearer token to be used, got %q", checkedID)
+		}
+	})
+
+	t.Run("malformed Authorization header does not fall back to cookie", func(t *testing.T) {
+		called := false
+		mockSess := &mockSessionService{
+			getSessionFn: func(_ context.Context, _ string) (*session.Session, error) {
+				called = true
+				return nil, nil
+			},
+		}
+		authH := NewAuthHandler(&mockAuthService{},
+			WithAuthConfig(&cfg),
+			WithAuthSessionService(mockSess),
+		)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+		req.AddCookie(&http.Cookie{Name: "sid", Value: "cookie-tok-456"})
+		rec := httptest.NewRecorder()
+
+		authH.Logout(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 Unauthorized, got %d", rec.Code)
+		}
+		if called {
+			t.Fatal("expected session service not to be called on malformed Authorization header")
+		}
+	})
+}
+
 func TestDecodeJSON_NilBody(t *testing.T) {
 	mockSvc := &mockAuthService{}
 	authH := NewAuthHandler(mockSvc)
