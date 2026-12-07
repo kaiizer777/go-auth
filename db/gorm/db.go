@@ -57,11 +57,13 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 			DSN:                       cfg.DatabaseURL,
 			SkipInitializeWithVersion: true,
 		})
-	default:
+	case config.DatabaseTypePostgres, "":
 		if err := runMigrationsFn(cfg.DatabaseURL, cfg.MigrationsPath); err != nil {
 			return nil, err
 		}
 		dialector = postgres.Open(cfg.DatabaseURL)
+	default:
+		return nil, autherr.New(autherr.CodeInvalidConfig, "unsupported database type for gorm store: "+string(cfg.DatabaseType), nil)
 	}
 
 	// 2. Open GORM
