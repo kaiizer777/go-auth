@@ -51,6 +51,10 @@ linters:
         linters:
           - gosec
         text: "G101|G104|G115|G117|G120|G124|G404"
+      - path: (^|/)oauthmock/.*\.go$
+        linters:
+          - gosec
+        text: "G120"
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
