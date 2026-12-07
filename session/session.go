@@ -20,7 +20,7 @@ import (
 // Service defines session management operations.
 type Service interface {
 	// CreateSession creates a new session and returns the record and raw session token.
-	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ip, userAgent string) (*Session, string, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion uint32, sessionType db.SessionType, ip, userAgent string) (*Session, string, error)
 	// GetSession validates a raw session token and returns the active session.
 	GetSession(ctx context.Context, rawID string) (*Session, error)
 	// InvalidateSession revokes the session identified by rawID.
@@ -83,7 +83,7 @@ func hashID(rawID string) string {
 func (s *service) CreateSession(
 	ctx context.Context,
 	userID uuid.UUID,
-	credentialVersion int,
+	credentialVersion uint32,
 	sessionType db.SessionType,
 	ip, userAgent string,
 ) (*Session, string, error) {

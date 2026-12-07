@@ -551,10 +551,10 @@ func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 		}
 		return 0, err
 	}
-	if updated.CredentialVersion < 0 || int64(updated.CredentialVersion) > math.MaxInt32 {
+	if updated.CredentialVersion > math.MaxInt32 {
 		return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 	}
-	return uint32(updated.CredentialVersion), nil
+	return updated.CredentialVersion, nil
 }
 
 func (s *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {

@@ -12,7 +12,7 @@ type UserDoc struct {
 	ID                string    `bson:"_id"`
 	Email             string    `bson:"email"`
 	PasswordHash      string    `bson:"password_hash"`
-	CredentialVersion int       `bson:"credential_version"`
+	CredentialVersion uint32    `bson:"credential_version"`
 	EmailVerified     bool      `bson:"email_verified"`
 	CreatedAt         time.Time `bson:"created_at"`
 	UpdatedAt         time.Time `bson:"updated_at"`
@@ -72,7 +72,7 @@ type SessionDoc struct {
 	SessionType       db.SessionType `bson:"session_type"`
 	IPAddress         string         `bson:"ip_address"`
 	UserAgent         string         `bson:"user_agent"`
-	CredentialVersion int            `bson:"credential_version"`
+	CredentialVersion uint32         `bson:"credential_version"`
 	LastActiveAt      time.Time      `bson:"last_active_at"`
 	AbsoluteExpiresAt time.Time      `bson:"absolute_expires_at"`
 	CreatedAt         time.Time      `bson:"created_at"`

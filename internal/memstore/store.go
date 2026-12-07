@@ -399,12 +399,12 @@ func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 	if !ok {
 		return 0, nil
 	}
-	if user.CredentialVersion < 0 || int64(user.CredentialVersion) >= math.MaxInt32 {
+	if user.CredentialVersion >= math.MaxInt32 {
 		return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 	}
 	user.CredentialVersion++
 	user.UpdatedAt = time.Now().UTC()
-	return uint32(user.CredentialVersion), nil
+	return user.CredentialVersion, nil
 }
 
 func (u *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
