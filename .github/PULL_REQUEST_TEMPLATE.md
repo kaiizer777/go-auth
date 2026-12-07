@@ -1,15 +1,7 @@
-## Description
+## Summary
 
-<!-- Provide a brief description of the changes introduced by this pull request. -->
+<!-- One paragraph: what changed and why. Lead with the effect, not a file list. -->
 
-## Related Issue
+## Changes
 
-<!-- Link to relevant issue (e.g., Closes #123, Fixes #456) -->
-
-## Checklist
-
-- [ ] Tests pass (`go test -v -race ./...`)
-- [ ] Code formatted with gofmt (`gofmt -s -w .`)
-- [ ] Linter clean (`golangci-lint run`)
-- [ ] Documentation updated (if applicable)
-- [ ] Architectural boundary preserved (no domain logic in root facade)
+<!-- One bullet per distinct change, naming the concrete types, packages or files touched. Add further sections only when the content cannot fit these two. -->
