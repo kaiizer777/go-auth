@@ -206,7 +206,6 @@ func TestAutoMigrate_DefaultModels(t *testing.T) {
 }
 
 func TestIndexedByteColumns_DialectTypes(t *testing.T) {
-	t.Parallel()
 	models := []struct {
 		name          string
 		model         any
