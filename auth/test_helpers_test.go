@@ -291,6 +291,10 @@ func (v *faultVerifyTokenStore) DeleteByUserID(ctx context.Context, userID uuid.
 	return v.tokens.DeleteByUserID(ctx, userID)
 }
 
+func (v *faultVerifyTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	return v.tokens.DeleteExpired(ctx, now)
+}
+
 type faultResetTokenStore struct {
 	tokens db.PasswordResetTokenStore
 	cfg    *faultConfig
@@ -316,6 +320,10 @@ func (p *faultResetTokenStore) Delete(ctx context.Context, tokenHash []byte) (in
 
 func (p *faultResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
 	return p.tokens.DeleteByUserID(ctx, userID)
+}
+
+func (p *faultResetTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	return p.tokens.DeleteExpired(ctx, now)
 }
 
 func (p *faultResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {

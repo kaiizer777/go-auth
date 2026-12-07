@@ -795,6 +795,14 @@ func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid
 	return err
 }
 
+func (s *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"expires_at": bson.M{"$lte": now.UTC()}})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
+}
+
 // ==========================================
 // PasswordResetTokenStore implementation
 // ==========================================
@@ -853,6 +861,14 @@ func (s *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []
 		return false, err
 	}
 	return res.DeletedCount > 0, nil
+}
+
+func (s *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"expires_at": bson.M{"$lte": now.UTC()}})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 // ==========================================
@@ -1434,6 +1450,14 @@ func (s *totpStore) DeleteTwoFactorToken(ctx context.Context, id uuid.UUID) (int
 func (s *totpStore) DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error {
 	_, err := s.twoFactorTokens().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
 	return err
+}
+
+func (s *totpStore) DeleteExpiredTwoFactorTokens(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.twoFactorTokens().DeleteMany(s.store.resolveCtx(ctx), bson.M{"expires_at": bson.M{"$lte": now.UTC()}})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 // ==========================================

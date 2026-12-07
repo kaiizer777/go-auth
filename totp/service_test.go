@@ -1305,6 +1305,10 @@ func (m *mockTotpStoreWrapper) DeleteTwoFactorTokensByUserID(ctx context.Context
 	return m.inner.DeleteTwoFactorTokensByUserID(ctx, userID)
 }
 
+func (m *mockTotpStoreWrapper) DeleteExpiredTwoFactorTokens(ctx context.Context, now time.Time) (int64, error) {
+	return m.inner.DeleteExpiredTwoFactorTokens(ctx, now)
+}
+
 type mockStoreWrapper struct {
 	inner       db.Store
 	totpWrapper *mockTotpStoreWrapper
