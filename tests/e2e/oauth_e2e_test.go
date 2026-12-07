@@ -1204,8 +1204,9 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// The default authority is common. /oidc/userinfo is unsigned and names
 		// no tenant, so no tenant-qualified key can be formed: the adapter fails
 		// before the request instead of storing a tenant-blind identity. The
-		// envelope masks CodeInvalidConfig to INTERNAL_ERROR, so the 500 plus the
-		// zero rows below are the observable fail-closed signal.
+		// envelope masks the error message to "internal server error" while
+		// preserving INVALID_CONFIG, so the 500 plus the zero rows below are
+		// the observable fail-closed signal.
 		provider := oauth.NewMicrosoftProvider(config.MicrosoftConfig{
 			ClientID:     idp.ClientID,
 			ClientSecret: idp.ClientSecret,
@@ -1220,7 +1221,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if cbRec.Code != http.StatusInternalServerError {
 			t.Fatalf("userinfo-only callback = %d (%s); want 500", cbRec.Code, cbRec.Body.String())
 		}
-		assertErrorCode(t, cbRec, "INTERNAL_ERROR")
+		assertErrorCode(t, cbRec, "INVALID_CONFIG")
 
 		var userCount, linkCount int64
 		if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
@@ -1323,14 +1324,15 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 		// Fails if the adapter starts trusting an unsigned /userinfo payload
 		// under a deployment that restricts tenants. The envelope masks the
-		// CodeInvalidConfig detail to INTERNAL_ERROR, so the 500 plus the zero
-		// rows below are the observable fail-closed signal.
+		// error message to "internal server error" while preserving
+		// INVALID_CONFIG, so the 500 plus the zero rows below are the
+		// observable fail-closed signal.
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
 		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
 		if cbRec.Code != http.StatusInternalServerError {
 			t.Fatalf("tenant-scoped userinfo-only callback = %d (%s); want 500", cbRec.Code, cbRec.Body.String())
 		}
-		assertErrorCode(t, cbRec, "INTERNAL_ERROR")
+		assertErrorCode(t, cbRec, "INVALID_CONFIG")
 
 		var userCount, linkCount int64
 		if err := dbConn.Model(&db.User{}).Count(&userCount).Error; err != nil || userCount != 0 {
