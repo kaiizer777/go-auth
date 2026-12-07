@@ -307,7 +307,8 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /auth/signup", wrap(authH.Signup))
 		h.mux.Handle("POST /auth/login", wrap(authH.Login))
 		if h.sessHandler == nil || h.sessionSvc == nil {
-			h.mux.Handle("POST /auth/logout", wrap(authH.Logout))
+			logoutWrap := csrf.Middleware(&h.cfg)
+			h.mux.Handle("POST /auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
 		}
 		h.mux.Handle("POST /auth/verify", wrap(authH.VerifyEmail))
 		h.mux.Handle("POST /auth/password/reset-request", wrap(authH.RequestPasswordReset))
@@ -324,7 +325,8 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /api/auth/signup", wrap(authH.Signup))
 		h.mux.Handle("POST /api/auth/login", wrap(authH.Login))
 		if h.sessHandler == nil || h.sessionSvc == nil {
-			h.mux.Handle("POST /api/auth/logout", wrap(authH.Logout))
+			logoutWrap := csrf.Middleware(&h.cfg)
+			h.mux.Handle("POST /api/auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
 		}
 		h.mux.Handle("POST /api/auth/verify-email", wrap(authH.VerifyEmail))
 		h.mux.Handle("POST /api/auth/request-password-reset", wrap(authH.RequestPasswordReset))

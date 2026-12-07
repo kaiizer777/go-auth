@@ -315,7 +315,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	if h.sessionSvc != nil {
 		sessType := db.SessionTypeCookie
-		if r.Header.Get("X-Auth-Type") == "bearer" || r.URL.Query().Get("type") == "bearer" {
+		if r.Header.Get("X-Auth-Type") == "bearer" {
 			sessType = db.SessionTypeBearer
 		}
 
@@ -383,13 +383,34 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 // Logout terminates the current session.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var sessionID string
-	if rawID, err := session.ReadSessionCookie(r, h.cfg); err == nil {
+	var isBearer bool
+	if r.Header.Get("Authorization") != "" {
+		isBearer = true
+		rawID, err := session.ReadBearerToken(r)
+		if err != nil {
+			autherr.WriteJSON(w, err)
+			return
+		}
 		sessionID = rawID
-	} else if rawID, err := session.ReadBearerToken(r); err == nil {
+	} else if rawID, err := session.ReadSessionCookie(r, h.cfg); err == nil {
 		sessionID = rawID
 	}
 
 	if h.sessionSvc != nil && sessionID != "" {
+		sg, ok := h.sessionSvc.(SessionGetter)
+		if !ok {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
+		}
+		sess, err := sg.GetSession(r.Context(), sessionID)
+		if err != nil || sess == nil {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
+		}
+		if (isBearer && sess.Type != db.SessionTypeBearer) || (!isBearer && sess.Type != db.SessionTypeCookie) {
+			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
+			return
+		}
 		if err := h.sessionSvc.InvalidateSession(r.Context(), sessionID); err != nil {
 			autherr.WriteJSON(w, err)
 			return

@@ -554,3 +554,66 @@ func TestCSRF_EntropyFailure(t *testing.T) {
 		t.Fatalf("expected status 500 when token generation fails, got %d", rec.Code)
 	}
 }
+
+func TestCSRF_TransportDecisionTable(t *testing.T) {
+	cfg := testConfig()
+	validSession := "0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name          string
+		preAuth       bool
+		method        string
+		target        string
+		authHeader    string
+		authType      string
+		sessionCookie string
+		wantStatus    int
+	}{
+		// Safe methods always pass
+		{name: "standard GET cookie-only", method: http.MethodGet, target: "/res", sessionCookie: validSession, wantStatus: http.StatusOK},
+		{name: "standard GET header-only", method: http.MethodGet, target: "/res", authHeader: "Bearer tok", wantStatus: http.StatusOK},
+		{name: "standard GET both", method: http.MethodGet, target: "/res", authHeader: "Bearer tok", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusOK},
+		{name: "pre-auth GET both", preAuth: true, method: http.MethodGet, target: "/login", authHeader: "Bearer tok", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusOK},
+
+		// Unsafe methods on standard Middleware
+		{name: "standard POST cookie-only without CSRF", method: http.MethodPost, target: "/res", sessionCookie: validSession, wantStatus: http.StatusForbidden},
+		{name: "standard POST Authorization bearer-only", method: http.MethodPost, target: "/res", authHeader: "Bearer tok", wantStatus: http.StatusOK},
+		{name: "standard POST X-Auth-Type bearer-only", method: http.MethodPost, target: "/res", authType: "bearer", wantStatus: http.StatusOK},
+		{name: "standard POST X-Auth-Type bearer + cookie", method: http.MethodPost, target: "/res", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
+		{name: "standard POST Authorization + X-Auth-Type + cookie", method: http.MethodPost, target: "/res", authHeader: "Bearer tok", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
+		{name: "standard POST query type=bearer never exempts", method: http.MethodPost, target: "/res?type=bearer", wantStatus: http.StatusForbidden},
+
+		// Unsafe methods on PreAuthMiddleware
+		{name: "pre-auth POST cookie-only without CSRF", preAuth: true, method: http.MethodPost, target: "/login", sessionCookie: validSession, wantStatus: http.StatusForbidden},
+		{name: "pre-auth POST Authorization bearer not exempt", preAuth: true, method: http.MethodPost, target: "/login", authHeader: "Bearer tok", wantStatus: http.StatusForbidden},
+		{name: "pre-auth POST X-Auth-Type bearer-only", preAuth: true, method: http.MethodPost, target: "/login", authType: "bearer", wantStatus: http.StatusOK},
+		{name: "pre-auth POST X-Auth-Type bearer + cookie", preAuth: true, method: http.MethodPost, target: "/login", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
+		{name: "pre-auth POST query type=bearer never exempts", preAuth: true, method: http.MethodPost, target: "/login?type=bearer", wantStatus: http.StatusForbidden},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mw := Middleware(cfg)(dummyHandler())
+			if tc.preAuth {
+				mw = PreAuthMiddleware(cfg)(dummyHandler())
+			}
+
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			if tc.authHeader != "" {
+				req.Header.Set("Authorization", tc.authHeader)
+			}
+			if tc.authType != "" {
+				req.Header.Set("X-Auth-Type", tc.authType)
+			}
+			if tc.sessionCookie != "" {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: tc.sessionCookie})
+			}
+
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("got status %d, want %d", rec.Code, tc.wantStatus)
+			}
+		})
+	}
+}

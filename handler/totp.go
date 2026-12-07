@@ -363,7 +363,7 @@ func (h *Handler) issueTotpSession(w http.ResponseWriter, r *http.Request, user 
 	ip := h.clientIP(r)
 	if h.sessionSvc != nil {
 		sessType := db.SessionTypeCookie
-		if r.Header.Get("X-Auth-Type") == "bearer" || r.URL.Query().Get("type") == "bearer" {
+		if r.Header.Get("X-Auth-Type") == "bearer" {
 			sessType = db.SessionTypeBearer
 		}
 

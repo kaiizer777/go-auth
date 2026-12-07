@@ -67,23 +67,45 @@ var consumedStates = struct {
 // the map is small enough that a full scan per callback buys nothing.
 const consumedStateSweepThreshold = 1024
 
+// consumedStateHardCap bounds the maximum number of unexpired state tokens
+// retained in memory to prevent unbounded growth under mint-and-burn floods.
+const consumedStateHardCap = 65536
+
 // consumeStateToken records token as used through exp. False means the token
-// completed validation before and has not expired: the callback is a replay.
+// completed validation before and has not expired (replay).
 func consumeStateToken(token string, exp time.Time) bool {
+	return consumeStateTokenWithCap(token, exp, consumedStateHardCap)
+}
+
+func consumeStateTokenWithCap(token string, exp time.Time, maxEntries int) bool {
 	now := time.Now()
 	consumedStates.Lock()
 	defer consumedStates.Unlock()
-	if len(consumedStates.seen) >= consumedStateSweepThreshold {
+	if prev, ok := consumedStates.seen[token]; ok && now.Before(prev) {
+		return false
+	}
+	if len(consumedStates.seen) >= consumedStateSweepThreshold || len(consumedStates.seen) >= maxEntries {
 		for tok, tokExp := range consumedStates.seen {
 			if !now.Before(tokExp) {
 				delete(consumedStates.seen, tok)
 			}
 		}
 	}
-	// The current token is always evaluated even when the sweep was skipped,
-	// so an expired entry is never a replay.
-	if prev, ok := consumedStates.seen[token]; ok && now.Before(prev) {
-		return false
+	if len(consumedStates.seen) >= maxEntries && maxEntries > 0 {
+		// Evict the earliest-expiring entry so a flood of valid states cannot DoS unrelated callbacks.
+		var earliestTok string
+		var earliestExp time.Time
+		first := true
+		for tok, tokExp := range consumedStates.seen {
+			if first || tokExp.Before(earliestExp) {
+				earliestTok = tok
+				earliestExp = tokExp
+				first = false
+			}
+		}
+		if !first {
+			delete(consumedStates.seen, earliestTok)
+		}
 	}
 	consumedStates.seen[token] = exp
 	return true

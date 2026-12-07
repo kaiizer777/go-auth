@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
@@ -110,6 +111,30 @@ func (p *AppleProvider) ExchangeCode(ctx context.Context, code, codeVerifier str
 	return postTokenForm(ctx, p.client, p.tokenURL, form.Encode())
 }
 
+// VerifyIDToken validates the Apple ID token signature, claims, and nonce.
+func (p *AppleProvider) VerifyIDToken(ctx context.Context, rawIDToken, nonce string) (*IDTokenClaims, error) {
+	if rawIDToken == "" {
+		return nil, autherr.New(autherr.CodeOAuthProviderError, "oauth provider returned empty id token", nil)
+	}
+	claims, err := p.verifyIDToken(ctx, rawIDToken)
+	if err != nil {
+		return nil, err
+	}
+	if nonce != "" && subtle.ConstantTimeCompare([]byte(claims.nonce), []byte(nonce)) != 1 {
+		return nil, autherr.New(autherr.CodeOAuthIDTokenInvalid, "oauth id token nonce mismatch", nil)
+	}
+	return &IDTokenClaims{
+		Subject:       claims.sub,
+		Email:         claims.email,
+		EmailVerified: claims.verified,
+		Nonce:         claims.nonce,
+		Issuer:        claims.iss,
+		Audience:      claims.aud,
+		Expiration:    claims.exp,
+		IssuedAt:      claims.iat,
+	}, nil
+}
+
 // FetchUserInfo verifies the id_token signature and claims, then normalizes them.
 func (p *AppleProvider) FetchUserInfo(ctx context.Context, tokens *OAuthToken) (*OAuthUser, error) {
 	if tokens == nil || tokens.IDToken == "" {
@@ -189,6 +214,11 @@ func appleClientSecretJWT(teamID, keyID, clientID, privateKeyPEM string, now tim
 type appleClaims struct {
 	sub      string
 	email    string
+	nonce    string
+	iss      string
+	aud      string
+	exp      int64
+	iat      int64
 	verified bool
 }
 
@@ -249,8 +279,22 @@ func (p *AppleProvider) verifyIDToken(ctx context.Context, idToken string) (*app
 	if !ok || int64(exp) <= time.Now().Unix() {
 		return fail(nil)
 	}
+	var iat int64
+	if iatVal, ok := claims["iat"].(float64); ok && iatVal > 0 {
+		iat = int64(iatVal)
+	}
 	email, _ := claims["email"].(string)
-	return &appleClaims{sub: sub, email: email, verified: appleVerifiedFlag(claims["email_verified"])}, nil
+	nonce, _ := claims["nonce"].(string)
+	return &appleClaims{
+		sub:      sub,
+		email:    email,
+		nonce:    nonce,
+		iss:      appleIssuer,
+		aud:      p.cfg.ClientID,
+		exp:      int64(exp),
+		iat:      iat,
+		verified: appleVerifiedFlag(claims["email_verified"]),
+	}, nil
 }
 
 // appleAudMatches accepts a string aud or a string-array aud containing clientID.

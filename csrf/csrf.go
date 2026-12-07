@@ -75,6 +75,16 @@ func PreAuthMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 	return middleware(cfg, false)
 }
 
+func hasBearerAuth(r *http.Request) bool {
+	trimmed := strings.TrimSpace(r.Header.Get("Authorization"))
+	return len(trimmed) > 7 && strings.EqualFold(trimmed[:7], "bearer ") && strings.TrimSpace(trimmed[7:]) != ""
+}
+
+func hasSessionCookie(r *http.Request, name string) bool {
+	c, err := r.Cookie(name)
+	return err == nil && c.Value != ""
+}
+
 func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) http.Handler {
 	cfg = ensureConfig(cfg)
 	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
@@ -84,56 +94,35 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Bearer token requests are inherently immune to CSRF — skip only if a non-empty token is present.
-			// Pre-auth routes never see this block; see PreAuthMiddleware.
-			if bearerExemption {
-				authHeader := r.Header.Get("Authorization")
-				if authHeader != "" {
-					trimmed := strings.TrimSpace(authHeader)
-					if len(trimmed) > 7 && strings.EqualFold(trimmed[:7], "bearer ") {
-						token := strings.TrimSpace(trimmed[7:])
-						if token != "" {
-							// Declared bearer transport plus a session cookie is
-							// ambiguous and never rides the Authorization exemption.
-							// Exact "bearer" mirrors Login's transport check.
-							if !safeMethods[r.Method] && r.Header.Get("X-Auth-Type") == "bearer" {
-								if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
-									logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-									autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
-									return
-								}
-							}
-							next.ServeHTTP(w, r)
+			bearerAuth := bearerExemption && hasBearerAuth(r)
+
+			// Safe methods ensure a valid 64-char hex cookie exists unless
+			// authenticated via Authorization: Bearer.
+			if safeMethods[r.Method] {
+				if !bearerAuth {
+					csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
+					if err != nil || !isValidHexToken(csrfCookie.Value) {
+						token, genErr := generateCSRFToken()
+						if genErr != nil {
+							autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", genErr))
 							return
 						}
+						setCSRFCookie(w, token, cfg)
 					}
-				}
-			}
-
-			csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
-
-			// Safe methods ensure a valid 64-char hex cookie exists, generating one if absent or invalid.
-			if safeMethods[r.Method] {
-				if err != nil || !isValidHexToken(csrfCookie.Value) {
-					token, genErr := generateCSRFToken()
-					if genErr != nil {
-						autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", genErr))
-						return
-					}
-					setCSRFCookie(w, token, cfg)
 				}
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			// Pre-auth bearer flows declare cookie-free transport via header only.
-			// Query parameters never confer exemption. A session cookie alongside
-			// the declaration is ambiguous transport and is rejected outright.
-			// Below the safe-method skip: safe methods never 403 here.
-			// Exact "bearer" mirrors Login's transport check: the exemption
-			// applies only when the handler treats the request as bearer.
+			// Bearer transport exemption contract (unsafe methods):
+			// 1. X-Auth-Type: bearer with a non-empty session cookie is ambiguous
+			//    transport and is rejected outright.
+			// 2. X-Auth-Type: bearer without a session cookie is exempt (query
+			//    parameters never confer exemption).
+			// 3. Otherwise, Authorization: Bearer <token> is exempt when
+			//    bearerExemption is enabled (disabled on pre-auth routes).
 			if r.Header.Get("X-Auth-Type") == "bearer" {
-				if c, cookieErr := r.Cookie(cfg.SessionCookieName); cookieErr == nil && c.Value != "" {
+				if hasSessionCookie(r, cfg.SessionCookieName) {
 					logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 					autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 					return
@@ -141,6 +130,12 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 				next.ServeHTTP(w, r)
 				return
 			}
+			if bearerAuth {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
 
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
 			if err != nil || csrfCookie.Value == "" {

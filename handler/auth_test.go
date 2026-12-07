@@ -1216,6 +1216,13 @@ func (m *mockFailingSessionService) CreateSession(ctx context.Context, userID uu
 	return nil, "", nil
 }
 
+func (m *mockFailingSessionService) GetSession(ctx context.Context, rawID string) (*session.Session, error) {
+	if rawID == "0123456789abcdef0123456789abcde0" {
+		return &session.Session{Type: db.SessionTypeBearer}, nil
+	}
+	return &session.Session{Type: db.SessionTypeCookie}, nil
+}
+
 func (m *mockFailingSessionService) InvalidateSession(ctx context.Context, rawID string) error {
 	return m.invalidateErr
 }
@@ -1248,7 +1255,7 @@ func TestAuthHandler_Logout_InvalidateSessionError(t *testing.T) {
 
 	// Also test bearer token invalidation failure
 	reqBearer := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-	reqBearer.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+	reqBearer.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcde0")
 	recBearer := httptest.NewRecorder()
 
 	authH.Logout(recBearer, reqBearer)
@@ -1264,7 +1271,11 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 	cfg.CSRFCookieName = "csrf_token"
 
 	mockSvc := &mockAuthService{}
-	mockSess := &mockSessionService{}
+	mockSess := &mockSessionService{
+		getSessionFn: func(ctx context.Context, rawID string) (*session.Session, error) {
+			return &session.Session{Type: db.SessionTypeCookie}, nil
+		},
+	}
 	authH := NewAuthHandler(mockSvc,
 		WithAuthConfig(&cfg),
 		WithAuthSessionService(mockSess),
@@ -1302,6 +1313,66 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 	if clearedCSRF.MaxAge != -1 {
 		t.Fatalf("expected CSRF cookie MaxAge -1, got %d", clearedCSRF.MaxAge)
 	}
+}
+
+func TestAuthHandler_Logout_TransportPrecedence(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SessionCookieName = "sid"
+	cfg.CSRFCookieName = "csrf_token"
+
+	t.Run("Authorization header takes precedence over session cookie", func(t *testing.T) {
+		var checkedID string
+		mockSess := &mockSessionService{
+			getSessionFn: func(_ context.Context, id string) (*session.Session, error) {
+				checkedID = id
+				return &session.Session{Type: db.SessionTypeBearer}, nil
+			},
+		}
+		authH := NewAuthHandler(&mockAuthService{},
+			WithAuthConfig(&cfg),
+			WithAuthSessionService(mockSess),
+		)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set("Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+		req.AddCookie(&http.Cookie{Name: "sid", Value: "cookie-tok-456"})
+		rec := httptest.NewRecorder()
+
+		authH.Logout(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		if checkedID != "0123456789abcdef0123456789abcdef" {
+			t.Fatalf("expected bearer token to be used, got %q", checkedID)
+		}
+	})
+
+	t.Run("malformed Authorization header does not fall back to cookie", func(t *testing.T) {
+		called := false
+		mockSess := &mockSessionService{
+			getSessionFn: func(_ context.Context, _ string) (*session.Session, error) {
+				called = true
+				return nil, nil
+			},
+		}
+		authH := NewAuthHandler(&mockAuthService{},
+			WithAuthConfig(&cfg),
+			WithAuthSessionService(mockSess),
+		)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+		req.AddCookie(&http.Cookie{Name: "sid", Value: "cookie-tok-456"})
+		rec := httptest.NewRecorder()
+
+		authH.Logout(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 Unauthorized, got %d", rec.Code)
+		}
+		if called {
+			t.Fatal("expected session service not to be called on malformed Authorization header")
+		}
+	})
 }
 
 func TestDecodeJSON_NilBody(t *testing.T) {
