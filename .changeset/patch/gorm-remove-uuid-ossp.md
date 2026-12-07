@@ -1,0 +1,1 @@
+Remove `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` and `DEFAULT uuid_generate_v4()` from `db/gorm/migrations/000001_create_users.up.sql` so managed PostgreSQL deployments without `CREATE EXTENSION` privileges can boot cleanly.

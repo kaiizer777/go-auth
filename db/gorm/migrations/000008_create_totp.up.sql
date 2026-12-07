@@ -1,7 +1,5 @@
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-
 CREATE TABLE IF NOT EXISTS totp_secrets (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     encrypted_secret BYTEA NOT NULL,
     backup_codes JSONB NOT NULL DEFAULT '[]',
@@ -13,7 +11,7 @@ CREATE TABLE IF NOT EXISTS totp_secrets (
 
 
 CREATE TABLE IF NOT EXISTS totp_used_codes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     code_hash BYTEA NOT NULL,
     used_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -23,7 +21,7 @@ CREATE TABLE IF NOT EXISTS totp_used_codes (
 CREATE INDEX IF NOT EXISTS idx_totp_used_codes_user_used_at ON totp_used_codes(user_id, used_at);
 
 CREATE TABLE IF NOT EXISTS two_factor_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash BYTEA NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,

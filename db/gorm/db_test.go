@@ -285,6 +285,41 @@ func TestConnect_MigrationFailure(t *testing.T) {
 	}
 }
 
+func TestConnect_UnsupportedDatabaseType(t *testing.T) {
+	tests := []struct {
+		name   string
+		dbType config.DatabaseType
+	}{
+		{name: "mongodb", dbType: config.DatabaseTypeMongo},
+		{name: "unknown", dbType: config.DatabaseType("sqlite")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := config.Config{
+				DatabaseType: tt.dbType,
+				DatabaseURL:  "postgres://user:pass@127.0.0.1:54329/testdb?sslmode=disable",
+			}
+
+			gormDB, err := Connect(cfg)
+			if err == nil {
+				if gormDB != nil {
+					if sqlDB, errDB := gormDB.DB(); errDB == nil {
+						_ = sqlDB.Close()
+					}
+				}
+				t.Fatalf("Connect(%q) expected error, got nil", tt.dbType)
+			}
+
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+				t.Fatalf("Connect(%q) error = %v; want code %v", tt.dbType, err, autherr.CodeInvalidConfig)
+			}
+		})
+	}
+}
+
 func TestCustomMigrationsFS_InvalidDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 	nonExistent := filepath.Join(tmpDir, "does-not-exist")
