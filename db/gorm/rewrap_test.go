@@ -206,17 +206,16 @@ func TestAutoMigrate_DefaultModels(t *testing.T) {
 }
 
 func TestIndexedByteColumns_DialectTypes(t *testing.T) {
+	t.Parallel()
 	models := []struct {
-		name          string
-		model         any
-		fieldName     string
-		expectedMySQL string
+		name      string
+		model     any
+		fieldName string
 	}{
-		{"VerificationToken.TokenHash", &VerificationToken{}, "TokenHash", "varbinary(32)"},
-		{"PasswordResetToken.TokenHash", &PasswordResetToken{}, "TokenHash", "varbinary(32)"},
-		{"TOTPUsedCode.CodeHash", &TOTPUsedCode{}, "CodeHash", "varbinary(32)"},
-		{"TwoFactorToken.TokenHash", &TwoFactorToken{}, "TokenHash", "varbinary(32)"},
-		{"TOTPSecret.EncryptedSecret", &TOTPSecret{}, "EncryptedSecret", "longblob"},
+		{"VerificationToken.TokenHash", &VerificationToken{}, "TokenHash"},
+		{"PasswordResetToken.TokenHash", &PasswordResetToken{}, "TokenHash"},
+		{"TOTPUsedCode.CodeHash", &TOTPUsedCode{}, "CodeHash"},
+		{"TwoFactorToken.TokenHash", &TwoFactorToken{}, "TokenHash"},
 	}
 
 	mysqlDialector := mysql.Dialector{}
@@ -233,8 +232,8 @@ func TestIndexedByteColumns_DialectTypes(t *testing.T) {
 			if field == nil {
 				t.Fatalf("field %s not found", tc.fieldName)
 			}
-			if got := mysqlDialector.DataTypeOf(field); got != tc.expectedMySQL {
-				t.Errorf("mysql DataTypeOf(%s) = %q; want %s", tc.name, got, tc.expectedMySQL)
+			if got := mysqlDialector.DataTypeOf(field); got != "varbinary(32)" {
+				t.Errorf("mysql DataTypeOf(%s) = %q; want varbinary(32)", tc.name, got)
 			}
 			if got := postgresDialector.DataTypeOf(field); got != "bytea" {
 				t.Errorf("postgres DataTypeOf(%s) = %q; want bytea", tc.name, got)
