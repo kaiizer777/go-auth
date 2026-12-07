@@ -354,7 +354,7 @@ type jsonObjectOrArray interface {
 // failures share the provider-wide messages.
 func executeJSON[T jsonObjectOrArray](req *http.Request, client *http.Client, failMsg string) (T, error) {
 	var out T
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // G704: callers construct requests to configured OAuth provider endpoints
 	if err != nil {
 		return out, autherr.New(autherr.CodeOAuthProviderError, failMsg, err)
 	}
