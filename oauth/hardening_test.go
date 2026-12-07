@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -64,5 +65,34 @@ func TestValidateReplicaPolicy(t *testing.T) {
 	}
 	if err := ValidateReplicaPolicy(false, false); err != nil {
 		t.Fatalf("unexpected error for single replica: %v", err)
+	}
+}
+
+func TestAppleVerifyIDToken(t *testing.T) {
+	t.Parallel()
+	key := mustRSAKey(t)
+	claims := appleFixtureClaims(true)
+	claims["nonce"] = "nonce-ok"
+	idToken := mintAppleIDToken(t, key, "kid-1", claims)
+	_, jwksSrv := appleMockStack(t, key, "kid-1", idToken, nil)
+	defer jwksSrv.Close()
+
+	p := NewAppleProvider(appleTestConfig())
+	p.jwksURL = jwksSrv.URL
+
+	got, err := p.VerifyIDToken(context.Background(), idToken, "nonce-ok")
+	if err != nil {
+		t.Fatalf("VerifyIDToken(matching nonce) = %v", err)
+	}
+	if got.Nonce != "nonce-ok" || got.Subject == "" {
+		t.Fatalf("unexpected claims: %+v", got)
+	}
+
+	if _, err := p.VerifyIDToken(context.Background(), idToken, "nonce-wrong"); err == nil {
+		t.Fatal("VerifyIDToken(mismatched nonce) = nil, want error")
+	}
+
+	if _, err := p.VerifyIDToken(context.Background(), "", "nonce-ok"); err == nil {
+		t.Fatal("VerifyIDToken(empty token) = nil, want error")
 	}
 }
