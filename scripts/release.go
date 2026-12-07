@@ -260,24 +260,35 @@ func bullet(text string) string {
 }
 
 // insertSection puts the new section above the newest existing version section,
-// refusing to duplicate a version already present.
+// or after the header when none exists, refusing to duplicate an existing version.
 func insertSection(doc, version, section string) (string, error) {
-	lines := strings.Split(doc, "\n")
+	normalized := strings.ReplaceAll(doc, "\r\n", "\n")
+	if strings.TrimSpace(normalized) == "" {
+		return "", errors.New("changelog is empty; expected a header or version section")
+	}
+
+	lines := strings.Split(normalized, "\n")
+	versionPrefix := "## [" + version + "]"
 	for _, line := range lines {
-		if strings.HasPrefix(line, "## ["+version+"]") {
+		if strings.HasPrefix(line, versionPrefix) {
 			return "", fmt.Errorf("version %s already exists", version)
 		}
 	}
+
 	for i, line := range lines {
 		if !strings.HasPrefix(line, "## [") {
 			continue
 		}
-		head := strings.TrimRight(strings.Join(lines[:i], "\n"), "\n")
 		tail := strings.Join(lines[i:], "\n")
+		head := strings.TrimRight(strings.Join(lines[:i], "\n"), " \t\n")
+		if head == "" {
+			return section + "\n\n" + tail, nil
+		}
 		return head + "\n\n" + section + "\n\n" + tail, nil
 	}
 
-	return "", errors.New("no version section found; expected a line starting with \"## [\"")
+	head := strings.TrimRight(normalized, " \t\n")
+	return head + "\n\n" + section + "\n", nil
 }
 
 // writeFileAtomic writes to a temp file in the target directory and renames it
