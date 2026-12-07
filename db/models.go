@@ -12,7 +12,7 @@ type User struct {
 	ID                uuid.UUID
 	Email             string
 	PasswordHash      string `json:"-"`
-	CredentialVersion int
+	CredentialVersion uint32
 	EmailVerified     bool
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -24,7 +24,7 @@ func (u User) LogValue() slog.Value {
 		slog.String("id", u.ID.String()),
 		slog.String("email", u.Email),
 		slog.String("password_hash", "[REDACTED]"),
-		slog.Int("credential_version", u.CredentialVersion),
+		slog.Uint64("credential_version", uint64(u.CredentialVersion)),
 		slog.Bool("email_verified", u.EmailVerified),
 		slog.Time("created_at", u.CreatedAt),
 		slog.Time("updated_at", u.UpdatedAt),
@@ -35,7 +35,7 @@ func (u User) LogValue() slog.Value {
 type UserView struct {
 	ID                uuid.UUID
 	Email             string
-	CredentialVersion int
+	CredentialVersion uint32
 	EmailVerified     bool
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -104,7 +104,7 @@ type Session struct {
 	SessionType       SessionType
 	IPAddress         string
 	UserAgent         string
-	CredentialVersion int
+	CredentialVersion uint32
 	LastActiveAt      time.Time
 	AbsoluteExpiresAt time.Time
 	CreatedAt         time.Time
@@ -119,7 +119,7 @@ func (s Session) LogValue() slog.Value {
 		slog.String("session_type", string(s.SessionType)),
 		slog.String("ip_address", s.IPAddress),
 		slog.String("user_agent", s.UserAgent),
-		slog.Int("credential_version", s.CredentialVersion),
+		slog.Uint64("credential_version", uint64(s.CredentialVersion)),
 		slog.Time("last_active_at", s.LastActiveAt),
 		slog.Time("absolute_expires_at", s.AbsoluteExpiresAt),
 		slog.Time("created_at", s.CreatedAt),

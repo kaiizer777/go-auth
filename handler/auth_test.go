@@ -1212,7 +1212,7 @@ type mockFailingSessionService struct {
 
 var _ AuthSessionService = (*mockFailingSessionService)(nil)
 
-func (m *mockFailingSessionService) CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ipAddress, userAgent string) (*session.Session, string, error) {
+func (m *mockFailingSessionService) CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion uint32, sessionType db.SessionType, ipAddress, userAgent string) (*session.Session, string, error) {
 	return nil, "", nil
 }
 
@@ -1895,7 +1895,7 @@ func TestAuthHandler_LoginStaleMintReturns401(t *testing.T) {
 				},
 			}
 			mockSess := &mockSessionService{
-				createSessFn: func(ctx context.Context, uid uuid.UUID, cv int, st db.SessionType, ip, ua string) (*session.Session, string, error) {
+				createSessFn: func(ctx context.Context, uid uuid.UUID, cv uint32, st db.SessionType, ip, ua string) (*session.Session, string, error) {
 					return nil, "", tc.mintErr
 				},
 			}

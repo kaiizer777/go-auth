@@ -73,7 +73,7 @@ func RetryAfterFromError(err error) (int, bool) {
 
 type sessionService interface {
 	GetSession(ctx context.Context, rawID string) (*session.Session, error)
-	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ip, userAgent string) (*session.Session, string, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion uint32, sessionType db.SessionType, ip, userAgent string) (*session.Session, string, error)
 }
 
 type oauthAccountCreator interface {
@@ -1374,7 +1374,7 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 		return autherr.New(autherr.CodeInternalError, "failed to mark takeover account verified", err)
 	}
 	owner.EmailVerified = true
-	owner.CredentialVersion = int(version)
+	owner.CredentialVersion = version
 	return nil
 }
 

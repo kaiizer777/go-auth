@@ -171,17 +171,19 @@ func (s *userStore) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHa
 func (s *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error) {
 	var newVersion uint32
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var u User
-		if err := lockForUpdate(tx).Select("credential_version").Where("id = ?", userID).First(&u).Error; err != nil {
+		var row struct {
+			CredentialVersion int64
+		}
+		if err := lockForUpdate(tx).Model(&User{}).Select("credential_version").Where("id = ?", userID).First(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			return err
 		}
-		if u.CredentialVersion < 0 || int64(u.CredentialVersion) >= math.MaxInt32 {
+		if row.CredentialVersion < 0 || row.CredentialVersion >= math.MaxInt32 {
 			return autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 		}
-		newVersion = uint32(u.CredentialVersion + 1)
+		newVersion = uint32(row.CredentialVersion) + 1
 		return tx.Model(&User{}).Where("id = ?", userID).Update("credential_version", newVersion).Error
 	})
 	if err != nil {
@@ -322,6 +324,11 @@ func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid
 	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&VerificationToken{}).Error
 }
 
+func (s *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res := s.db.WithContext(ctx).Where("expires_at <= ?", now.UTC()).Delete(&VerificationToken{})
+	return res.RowsAffected, res.Error
+}
+
 type passwordResetTokenStore struct {
 	db *gorm.DB
 }
@@ -357,6 +364,11 @@ func (s *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uui
 func (s *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {
 	res := s.db.WithContext(ctx).Where("token_hash = ? AND expires_at > ?", tokenHash, now).Delete(&PasswordResetToken{})
 	return res.RowsAffected > 0, res.Error
+}
+
+func (s *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res := s.db.WithContext(ctx).Where("expires_at <= ?", now.UTC()).Delete(&PasswordResetToken{})
+	return res.RowsAffected, res.Error
 }
 
 type oauthAccountStore struct {
@@ -842,6 +854,11 @@ func (s *totpStore) DeleteTwoFactorToken(ctx context.Context, id uuid.UUID) (int
 
 func (s *totpStore) DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error {
 	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&TwoFactorToken{}).Error
+}
+
+func (s *totpStore) DeleteExpiredTwoFactorTokens(ctx context.Context, now time.Time) (int64, error) {
+	res := s.db.WithContext(ctx).Where("expires_at <= ?", now.UTC()).Delete(&TwoFactorToken{})
+	return res.RowsAffected, res.Error
 }
 
 type claimedEmailStore struct {

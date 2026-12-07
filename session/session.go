@@ -20,7 +20,7 @@ import (
 // Service defines session management operations.
 type Service interface {
 	// CreateSession creates a new session and returns the record and raw session token.
-	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion int, sessionType db.SessionType, ip, userAgent string) (*Session, string, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, credentialVersion uint32, sessionType db.SessionType, ip, userAgent string) (*Session, string, error)
 	// GetSession validates a raw session token and returns the active session.
 	GetSession(ctx context.Context, rawID string) (*Session, error)
 	// InvalidateSession revokes the session identified by rawID.
@@ -73,9 +73,9 @@ func validateRawID(rawID string) error {
 	return nil
 }
 
-// hashID returns the SHA-256 hex digest of rawID.
+// HashID returns the SHA-256 hex digest of rawID.
 // Output is always exactly 64 hex characters.
-func hashID(rawID string) string {
+func HashID(rawID string) string {
 	sum := sha256.Sum256([]byte(rawID))
 	return hex.EncodeToString(sum[:])
 }
@@ -83,7 +83,7 @@ func hashID(rawID string) string {
 func (s *service) CreateSession(
 	ctx context.Context,
 	userID uuid.UUID,
-	credentialVersion int,
+	credentialVersion uint32,
 	sessionType db.SessionType,
 	ip, userAgent string,
 ) (*Session, string, error) {
@@ -100,7 +100,7 @@ func (s *service) CreateSession(
 	record := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
-		IDHash:            hashID(rawID),
+		IDHash:            HashID(rawID),
 		SessionType:       sessionType,
 		IPAddress:         ip,
 		UserAgent:         userAgent,
@@ -159,7 +159,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 		return nil, err
 	}
 
-	idHash := hashID(rawID)
+	idHash := HashID(rawID)
 
 	record, err := s.store.Sessions().GetByIDHash(ctx, idHash)
 	if err != nil {
@@ -273,7 +273,7 @@ func (s *service) InvalidateSession(ctx context.Context, rawID string) error {
 		return err
 	}
 
-	idHash := hashID(rawID)
+	idHash := HashID(rawID)
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to invalidate session", err)
 	}
@@ -306,7 +306,7 @@ func (s *service) RotateSession(
 		return nil, "", err
 	}
 
-	oldHash := hashID(oldRawID)
+	oldHash := HashID(oldRawID)
 	oldRecord, err := s.store.Sessions().GetByIDHash(ctx, oldHash)
 	if err != nil {
 		if errors.Is(err, autherr.ErrNotFound) {
@@ -419,7 +419,7 @@ func (s *service) RotateSession(
 		newRecord = &db.Session{
 			ID:                uuid.New(),
 			UserID:            oldRecord.UserID,
-			IDHash:            hashID(rawID),
+			IDHash:            HashID(rawID),
 			SessionType:       oldRecord.SessionType,
 			IPAddress:         ip,
 			UserAgent:         userAgent,

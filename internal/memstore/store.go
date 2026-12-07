@@ -399,12 +399,12 @@ func (u *userStore) IncrementCredentialVersion(ctx context.Context, userID uuid.
 	if !ok {
 		return 0, nil
 	}
-	if user.CredentialVersion < 0 || int64(user.CredentialVersion) >= math.MaxInt32 {
+	if user.CredentialVersion >= math.MaxInt32 {
 		return 0, autherr.New(autherr.CodeDatabaseError, "credential version out of range", nil)
 	}
 	user.CredentialVersion++
 	user.UpdatedAt = time.Now().UTC()
-	return uint32(user.CredentialVersion), nil
+	return user.CredentialVersion, nil
 }
 
 func (u *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
@@ -718,6 +718,25 @@ func (v *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid
 	return nil
 }
 
+func (v *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+
+	cutoff := now.UTC()
+	var count int64
+	maps.DeleteFunc(v.s.data.verificationTokens, func(_ string, tok *db.VerificationToken) bool {
+		if !tok.ExpiresAt.After(cutoff) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
+}
+
 // --- PasswordResetTokenStore ---
 
 type passwordResetTokenStore struct{ s *Store }
@@ -796,6 +815,25 @@ func (p *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []
 	}
 	delete(p.s.data.passwordResetTokens, key)
 	return true, nil
+}
+
+func (p *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+
+	cutoff := now.UTC()
+	var count int64
+	maps.DeleteFunc(p.s.data.passwordResetTokens, func(_ string, tok *db.PasswordResetToken) bool {
+		if !tok.ExpiresAt.After(cutoff) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
 }
 
 // --- OAuthAccountStore ---
@@ -1420,6 +1458,25 @@ func (t *totpStore) DeleteTwoFactorTokensByUserID(ctx context.Context, userID uu
 		return tok.UserID == userID
 	})
 	return nil
+}
+
+func (t *totpStore) DeleteExpiredTwoFactorTokens(ctx context.Context, now time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+
+	cutoff := now.UTC()
+	var count int64
+	maps.DeleteFunc(t.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
+		if !tok.ExpiresAt.After(cutoff) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
 }
 
 // --- ClaimedEmailStore ---

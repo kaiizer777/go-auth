@@ -12,7 +12,7 @@ type User struct {
 	ID                uuid.UUID `gorm:"type:uuid;primaryKey"`
 	Email             string    `gorm:"type:varchar(255);not null"`
 	PasswordHash      string    `gorm:"type:varchar(255);not null"`
-	CredentialVersion int       `gorm:"not null;default:0"`
+	CredentialVersion uint32    `gorm:"not null;default:0"`
 	EmailVerified     bool      `gorm:"not null;default:false"`
 	CreatedAt         time.Time `gorm:"not null"`
 	UpdatedAt         time.Time `gorm:"not null"`
@@ -84,7 +84,7 @@ type Session struct {
 	SessionType       db.SessionType `gorm:"column:session_type;type:varchar(16);not null;default:cookie"`
 	IPAddress         string         `gorm:"column:ip_address;type:varchar(45);not null;default:''"`
 	UserAgent         string         `gorm:"column:user_agent;type:text;not null"`
-	CredentialVersion int            `gorm:"not null;default:0"`
+	CredentialVersion uint32         `gorm:"not null;default:0"`
 	LastActiveAt      time.Time      `gorm:"not null"`
 	AbsoluteExpiresAt time.Time      `gorm:"not null"`
 	CreatedAt         time.Time      `gorm:"not null"`
@@ -133,7 +133,7 @@ func (s *Session) toDomain() *db.Session {
 type VerificationToken struct {
 	TokenHash []byte    `gorm:"size:32;primaryKey"`
 	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_verification_tokens_user_id"`
-	ExpiresAt time.Time `gorm:"not null"`
+	ExpiresAt time.Time `gorm:"not null;index:idx_verification_tokens_expires_at"`
 	CreatedAt time.Time `gorm:"not null"`
 }
 
@@ -168,7 +168,7 @@ func (v *VerificationToken) toDomain() *db.VerificationToken {
 type PasswordResetToken struct {
 	TokenHash []byte    `gorm:"size:32;primaryKey"`
 	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_password_reset_tokens_user_id"`
-	ExpiresAt time.Time `gorm:"not null"`
+	ExpiresAt time.Time `gorm:"not null;index:idx_password_reset_tokens_expires_at"`
 	CreatedAt time.Time `gorm:"not null"`
 }
 

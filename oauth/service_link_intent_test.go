@@ -22,7 +22,7 @@ type failGetSessionSvc struct {
 
 var _ session.Service = (*failGetSessionSvc)(nil)
 
-func (f *failGetSessionSvc) CreateSession(_ context.Context, _ uuid.UUID, _ int, _ db.SessionType, _, _ string) (*session.Session, string, error) {
+func (f *failGetSessionSvc) CreateSession(_ context.Context, _ uuid.UUID, _ uint32, _ db.SessionType, _, _ string) (*session.Session, string, error) {
 	return nil, "", f.err
 }
 

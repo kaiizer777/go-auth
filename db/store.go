@@ -71,6 +71,8 @@ type VerificationTokenStore interface {
 	Delete(ctx context.Context, tokenHash []byte) (int64, error)
 	// DeleteByUserID removes all verification tokens belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteExpired removes expired verification tokens and returns the affected row count.
+	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 }
 
 // PasswordResetTokenStore defines storage operations for password reset tokens.
@@ -87,6 +89,8 @@ type PasswordResetTokenStore interface {
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
 	// ConsumeToken atomically marks a valid, unexpired reset token as consumed.
 	ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error)
+	// DeleteExpired removes expired password reset tokens and returns the affected row count.
+	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 }
 
 // OAuthTokenRecord is the opaque token payload written by OAuthAccountStore.
@@ -245,6 +249,8 @@ type TOTPChallengeStore interface {
 	DeleteTwoFactorToken(ctx context.Context, id uuid.UUID) (int64, error)
 	// DeleteTwoFactorTokensByUserID removes all challenge tokens belonging to userID.
 	DeleteTwoFactorTokensByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteExpiredTwoFactorTokens removes expired challenge tokens and returns the affected row count.
+	DeleteExpiredTwoFactorTokens(ctx context.Context, now time.Time) (int64, error)
 }
 
 // TOTPStore defines storage operations for RFC 6238 TOTP two-factor authentication.

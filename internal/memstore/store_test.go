@@ -371,10 +371,10 @@ func TestIncrementCredentialVersion_Bounds(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		initial int
+		initial uint32
 	}{
-		{name: "negative", initial: -1},
 		{name: "max int32", initial: math.MaxInt32},
+		{name: "max uint32", initial: math.MaxUint32},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

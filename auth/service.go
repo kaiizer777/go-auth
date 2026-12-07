@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"time"
 
@@ -14,6 +12,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/session"
 )
 
 // Service defines the business operations for core user authentication.
@@ -211,8 +210,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(sessionID))
-	idHash := hex.EncodeToString(sum[:])
+	idHash := session.HashID(sessionID)
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to delete session")
 	}

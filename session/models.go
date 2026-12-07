@@ -17,7 +17,7 @@ type Session struct {
 	Type              db.SessionType
 	IPAddress         string
 	UserAgent         string
-	CredentialVersion int
+	CredentialVersion uint32
 	LastActiveAt      time.Time
 	AbsoluteExpiresAt time.Time
 	CreatedAt         time.Time
