@@ -1,0 +1,1 @@
+Equalize `Signup` response timing across existing-user, claimed-email, concurrent-signup, and new-user paths to prevent email-enumeration timing side-channels, and remove redundant `HashPassword` calls on post-hash failure paths.
