@@ -1,1 +1,0 @@
-Unify the CSRF bearer/cookie transport exemption contract across `csrf` and `handler`, require `X-Auth-Type: bearer` header (not query parameter) for bearer session creation in `Login` and TOTP flows, and enforce `Authorization`-first transport binding in `AuthHandler.Logout`.
