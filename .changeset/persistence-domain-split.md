@@ -1,5 +1,5 @@
 ---
-"github.com/kaiizer777/go-auth": minor
+"github.com/kaiizer777/go-auth": major
 ---
 
-Separate domain models (`db`), request/response DTOs (`auth`, `handler`), and GORM persistence models (`db/gorm`).
+Split persistence models into `db/gorm` and request/response DTOs into `auth` and `handler`, leaving `db` with pure domain types.
