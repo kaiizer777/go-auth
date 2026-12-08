@@ -1,1 +1,0 @@
-Pin `golangci/golangci-lint-action` by commit SHA, pin `golangci-lint` (`v2.1.6`) and `govulncheck` (`v1.1.4`), and pass explicit root `.golangci.yml` paths for submodule lint runs in `.github/workflows/ci.yml`.

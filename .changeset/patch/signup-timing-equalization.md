@@ -1,1 +1,0 @@
-Add a 100 ms minimum response-time floor in `Signup` (unless context cancellation ends the wait) across existing-user, claimed-email, concurrent-signup, and new-user paths to mitigate response-timing differences, and remove redundant `HashPassword` calls on post-hash failure paths (`ErrEmailClaimed` and concurrent signup).
