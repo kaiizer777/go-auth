@@ -45,6 +45,6 @@
 ## 🚀 Install
 
 ```bash
-go get github.com/kaiizer777/go-auth@v0.3.0
-go get github.com/kaiizer777/go-auth/db/gorm@v0.3.0
+go get github.com/kaiizer777/go-auth@v0.4.0
+go get github.com/kaiizer777/go-auth/db/gorm@v0.4.0
 ```
