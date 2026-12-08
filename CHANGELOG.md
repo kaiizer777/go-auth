@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Signup against an already-registered address is a silent no-op: it returns the same generic response as a new registration and never modifies the existing account.
 
+- Change `CredentialVersion` from `int` to `uint32` on `db.User`, `db.UserView`, `db.Session`, `session.Session`, `session.Service.CreateSession`, and `handler.AuthSessionService.CreateSession` across domain, session, and storage adapters.
+
 ### Added
 
 - Add proxy-aware `IPResolver` in `ratelimit` and wire `TrustedProxies` into HTTP handlers for client IP extraction.
@@ -53,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `DeleteExpired` / `DeleteExpiredTwoFactorTokens` methods to `VerificationTokenStore`, `PasswordResetTokenStore`, and `TOTPChallengeStore` across all store adapters, along with `expires_at` purge indexes for `verification_tokens` and `password_reset_tokens` in PostgreSQL and MySQL migrations.
 
 - Add `TrustedProxies` configuration option with IP address and CIDR range validation.
+
+- Add `ratelimit.RateLimiter` interface, `goauth` custom limiter options (`WithRateLimiters`, `WithIPRateLimiters`, `WithOAuthIPLimiter`, `WithTOTPLimiter`), and `ratelimit.RateLimiter` support across `handler` options (`WithRateLimiters`, `WithIPRateLimiters`, `WithOAuthIPLimiters`, `WithTOTPLimiter`, `WithAuthLimiters`, `WithAuthIPLimiters`) plus `handler.WithIPResolver` and `handler.WithAuthIPResolver` (`Auth.Close` closes only library-owned default limiters).
+
+- Add `TrustedProxyHeader` configuration option (`""`, `"X-Forwarded-For"`, or `"Forwarded"`) with `ratelimit.ProxyHeader` constants (`ProxyHeaderAuto`, `ProxyHeaderXForwardedFor`, `ProxyHeaderForwarded`) and `ratelimit.NewIPResolverWithHeader`.
+
+- Mount token-free email link landing and script endpoints (`GET /auth/verify/email`, `GET /auth/password/reset`, `GET /auth/email-link.js`) and expose `Handler.ServeEmailVerificationLanding`, `Handler.ServePasswordResetLanding`, and `Handler.ServeEmailLinkScript`.
+
+- Export `session.HashID`, `oauth.SafeRedirect`, and `(*oauth.AppleProvider).VerifyIDToken` (implementing `oauth.OIDCProvider`).
 
 ### Fixed
 
@@ -68,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Return `autherr.CodeInvalidConfig` from `gormstore.Connect` when `cfg.DatabaseType` is `config.DatabaseTypeMongo` or any unsupported value instead of falling through to PostgreSQL.
 
-- Remove `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` and `DEFAULT uuid_generate_v4()` from `db/gorm/migrations/000001_create_users.up.sql` so managed PostgreSQL deployments without `CREATE EXTENSION` privileges can boot cleanly.
+- Remove `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` and replace `DEFAULT uuid_generate_v4()` with `DEFAULT gen_random_uuid()` across `db/gorm/migrations/000001_create_users.up.sql`, `000002_create_sessions.up.sql`, `000007_create_oauth_accounts.up.sql`, and `000008_create_totp.up.sql` so managed PostgreSQL deployments without `CREATE EXTENSION` privileges can boot cleanly.
 
 - Move MongoDB driver error details in `MongoStore.Transaction` 501 `CodeTransactionUnsupported` responses from `Error.message` to `Error.cause`.
 
@@ -82,6 +92,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add `secret_kid` to `TOTPSecret` / `totp_secrets` for TOTP key-ID tracking and fix GORM `AutoMigrate` dialect-specific column types and unique index creation across MySQL, PostgreSQL, and SQLite.
 
-- Unify `CredentialVersion` to `uint32` across domain, session, and storage adapters, and reuse `session.HashID` in `authService.Logout`.
+- Reuse `session.HashID` in `authService.Logout`.
 
 - Documented `UserStore.Update` as a full replacement of mutable user fields (`Email`, `PasswordHash`, `CredentialVersion`, `EmailVerified`, `UpdatedAt`) where callers set `UpdatedAt` and implementations persist it as provided, leaving `ID` and `CreatedAt` unchanged across all storage adapters. Updated `db/mongo` `UserStore.Update` to preserve caller-supplied `UpdatedAt` without mutating the input struct and to return `CodeUserNotFound` (`ErrNotFound`) when `MatchedCount == 0`.
