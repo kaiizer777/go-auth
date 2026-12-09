@@ -22,22 +22,26 @@ func setupTestStore(t testing.TB) *memstore.Store {
 }
 
 type fakeEmailDispatcher struct {
-	onVerification  func(ctx context.Context, payload email.VerificationEmailPayload)
-	onPasswordReset func(ctx context.Context, payload email.PasswordResetEmailPayload)
+	onVerification   func(ctx context.Context, payload email.VerificationEmailPayload)
+	onPasswordReset  func(ctx context.Context, payload email.PasswordResetEmailPayload)
+	verificationErr  error
+	passwordResetErr error
 }
 
 var _ EmailDispatcher = (*fakeEmailDispatcher)(nil)
 
-func (f *fakeEmailDispatcher) DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload) {
+func (f *fakeEmailDispatcher) DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload) error {
 	if f.onVerification != nil {
 		f.onVerification(ctx, payload)
 	}
+	return f.verificationErr
 }
 
-func (f *fakeEmailDispatcher) DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload) {
+func (f *fakeEmailDispatcher) DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload) error {
 	if f.onPasswordReset != nil {
 		f.onPasswordReset(ctx, payload)
 	}
+	return f.passwordResetErr
 }
 
 type faultConfig struct {

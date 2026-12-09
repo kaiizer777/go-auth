@@ -32,11 +32,13 @@ type Service interface {
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
+// A non-nil error means the email was NOT queued for delivery; callers
+// must treat the send as failed instead of reporting success.
 type EmailDispatcher interface {
 	// DispatchVerification sends an email verification message asynchronously or synchronously.
-	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload)
+	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload) error
 	// DispatchPasswordReset sends a password reset message asynchronously or synchronously.
-	DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload)
+	DispatchPasswordReset(ctx context.Context, payload email.PasswordResetEmailPayload) error
 }
 
 type authService struct {
@@ -177,12 +179,14 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
 	}
 
-	s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+	if derr := s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
 		UserID:    user.ID.String(),
 		To:        user.Email,
 		Token:     rawToken,
 		ExpiresAt: tok.ExpiresAt,
-	})
+	}); derr != nil {
+		return nil, autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch verification email")
+	}
 
 	waitRemaining(ctx, start, signupEqualizeFloor)
 	return user.View(), nil
@@ -387,12 +391,14 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		return autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
 	}
 
-	s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
+	if derr := s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
 		UserID:    user.ID.String(),
 		To:        user.Email,
 		Token:     rawToken,
 		ExpiresAt: tokenExpiresAt,
-	})
+	}); derr != nil {
+		return autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch password reset email")
+	}
 
 	return nil
 }
@@ -531,22 +537,22 @@ func purgeUnverifiedLinks(ctx context.Context, store db.Store, userID uuid.UUID)
 	return nil
 }
 
-func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) {
+func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) error {
 	if nilcheck.IsNil(s.emailDispatcher) {
-		return
+		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.emailDispatcher.DispatchVerification(context.WithoutCancel(ctx), payload)
+	return s.emailDispatcher.DispatchVerification(context.WithoutCancel(ctx), payload)
 }
 
-func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) {
+func (s *authService) dispatchPasswordResetEmail(ctx context.Context, payload email.PasswordResetEmailPayload) error {
 	if nilcheck.IsNil(s.emailDispatcher) {
-		return
+		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.emailDispatcher.DispatchPasswordReset(context.WithoutCancel(ctx), payload)
+	return s.emailDispatcher.DispatchPasswordReset(context.WithoutCancel(ctx), payload)
 }

@@ -38,12 +38,14 @@ func newEmailCapture() *emailCapture {
 	}
 }
 
-func (c *emailCapture) DispatchVerification(_ context.Context, payload email.VerificationEmailPayload) {
+func (c *emailCapture) DispatchVerification(_ context.Context, payload email.VerificationEmailPayload) error {
 	c.verificationTokens <- payload.Token
+	return nil
 }
 
-func (c *emailCapture) DispatchPasswordReset(_ context.Context, payload email.PasswordResetEmailPayload) {
+func (c *emailCapture) DispatchPasswordReset(_ context.Context, payload email.PasswordResetEmailPayload) error {
 	c.resetTokens <- payload.Token
+	return nil
 }
 
 func (c *emailCapture) nextVerificationToken(t *testing.T) string {
