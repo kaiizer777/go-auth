@@ -281,6 +281,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if h.loginLimiter != nil {
 		h.loginLimiter.Reset(accountKey)
 	}
+	if h.loginIPLimiter != nil {
+		h.loginIPLimiter.Reset(ipKey)
+	}
 
 	if h.totpSvc != nil {
 		enabled, err := h.totpSvc.Status(r.Context(), user.ID)

@@ -2197,7 +2197,7 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 	}
 }
 
-func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
+func TestAuthHandler_DualTierRateLimit_ResetBothTiersOnSuccess(t *testing.T) {
 	store, svc, _, _ := setupTestEnv(t)
 	cfg := testConfig()
 	sessSvc, err := session.NewServiceWithStore(store, &cfg)
@@ -2248,15 +2248,16 @@ func TestAuthHandler_DualTierRateLimit_ResetAccountOnlyOnSuccess(t *testing.T) {
 		t.Fatalf("expected 200, got %d", recGood.Code)
 	}
 
-	// Attempt 3 from same IP: IP limiter must NOT have been reset by success, so 3rd attempt is blocked
-	reqBlocked := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
-	reqBlocked.RemoteAddr = ip
-	bBlocked, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	reqBlocked.Body = io.NopCloser(bytes.NewReader(bBlocked))
-	recBlocked := httptest.NewRecorder()
-	authH.Login(recBlocked, reqBlocked)
-	if recBlocked.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 because IP limiter was not reset, got %d", recBlocked.Code)
+	// Attempt 3 from same IP: both buckets were reset by the successful login,
+	// so the next attempt is admitted instead of 429ing on a burned IP budget.
+	reqRetry := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+	reqRetry.RemoteAddr = ip
+	bRetry, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	reqRetry.Body = io.NopCloser(bytes.NewReader(bRetry))
+	recRetry := httptest.NewRecorder()
+	authH.Login(recRetry, reqRetry)
+	if recRetry.Code != http.StatusOK {
+		t.Fatalf("expected 200 because IP and account limiters were reset on success, got %d", recRetry.Code)
 	}
 
 	// Attempt 4 from a DIFFERENT IP for the same account should succeed (account limiter was reset)
