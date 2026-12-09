@@ -110,6 +110,14 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
+	// Dispatch failures now fail signup, so a reset-hook-only setup must not
+	// leave verification hookless: discard verification mail when the caller
+	// configured a reset hook but no verification hook.
+	if cfg.EmailHooks.SendPasswordResetEmail != nil && cfg.EmailHooks.SendVerificationEmail == nil {
+		cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, _ string) error {
+			return nil
+		}
+	}
 
 	store, err := gormstore.New(database)
 	if err != nil {

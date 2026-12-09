@@ -549,6 +549,12 @@ func TestDispatch_ConcurrentDispatchAndShutdown(t *testing.T) {
 				if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{
 					To: fmt.Sprintf("user-%d-%d@example.com", callerID, j),
 				}); err != nil {
+					if errors.Is(err, ErrDispatcherClosed) {
+						// Lost the race with Shutdown: the email was not
+						// queued and the caller learns it instead of a
+						// silent drop. Any other error is a real failure.
+						return
+					}
 					t.Errorf("concurrent dispatch failed: %v", err)
 					return
 				}
