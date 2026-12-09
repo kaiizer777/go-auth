@@ -69,6 +69,10 @@ const consumedStateSweepThreshold = 1024
 
 // consumedStateHardCap bounds the maximum number of unexpired state tokens
 // retained in memory to prevent unbounded growth under mint-and-burn floods.
+// The cap fails closed: once full of unexpired records, new tokens are
+// rejected (ValidateState answers OAUTH_STATE_INVALID) rather than evicting
+// a consumed record, because any eviction re-admits a consumed token and
+// silently re-opens single-use replay within its TTL.
 const consumedStateHardCap = 65536
 
 // consumeStateToken records token as used through exp. False means the token
@@ -92,20 +96,11 @@ func consumeStateTokenWithCap(token string, exp time.Time, maxEntries int) bool 
 		}
 	}
 	if len(consumedStates.seen) >= maxEntries && maxEntries > 0 {
-		// Evict the earliest-expiring entry so a flood of valid states cannot DoS unrelated callbacks.
-		var earliestTok string
-		var earliestExp time.Time
-		first := true
-		for tok, tokExp := range consumedStates.seen {
-			if first || tokExp.Before(earliestExp) {
-				earliestTok = tok
-				earliestExp = tokExp
-				first = false
-			}
-		}
-		if !first {
-			delete(consumedStates.seen, earliestTok)
-		}
+		// Fail closed: the map holds only consumed tokens, so evicting any
+		// unexpired record would re-admit a consumed token and break the
+		// single-use guarantee. Reject the new token instead; the caller
+		// retries the login once entries expire past the state TTL.
+		return false
 	}
 	consumedStates.seen[token] = exp
 	return true
