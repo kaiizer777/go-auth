@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
 func captureLogger(buf *bytes.Buffer) *slog.Logger {
@@ -237,8 +239,13 @@ func TestDispatch_PanicRecovered(t *testing.T) {
 				t.Fatalf("panic escaped dispatcher: %v", r)
 			}
 		}()
-		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: secret}); err != nil {
-			t.Fatalf("panic-recovering dispatch returned error: %v", err)
+		err := d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: secret})
+		if err == nil {
+			t.Fatal("expected EMAIL_DISPATCH_FAILED from panic-recovering sync dispatch, got nil")
+		}
+		var dispatchErr *autherr.Error
+		if !errors.As(err, &dispatchErr) || dispatchErr.Code() != autherr.CodeEmailDispatchFailed {
+			t.Fatalf("expected EMAIL_DISPATCH_FAILED, got %v", err)
 		}
 	}()
 
@@ -415,8 +422,13 @@ func TestDispatch_PanicTypeOnly(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      time.Second,
 	}, logger)
-	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err != nil {
-		t.Fatalf("panic-recovering dispatch returned error: %v", err)
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err == nil {
+		t.Fatal("expected EMAIL_DISPATCH_FAILED from panic-recovering sync dispatch, got nil")
+	} else {
+		var dispatchErr *autherr.Error
+		if !errors.As(err, &dispatchErr) || dispatchErr.Code() != autherr.CodeEmailDispatchFailed {
+			t.Fatalf("expected EMAIL_DISPATCH_FAILED, got %v", err)
+		}
 	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
@@ -446,6 +458,11 @@ func TestDispatch_Timeout(t *testing.T) {
 	}, logger)
 	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded from timed-out dispatch, got %v", err)
+	} else {
+		var dispatchErr *autherr.Error
+		if !errors.As(err, &dispatchErr) || dispatchErr.Code() != autherr.CodeEmailDispatchTimeout {
+			t.Fatalf("expected EMAIL_DISPATCH_TIMEOUT classification, got %v", err)
+		}
 	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_TIMEOUT") {

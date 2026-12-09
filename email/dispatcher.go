@@ -283,7 +283,11 @@ func (d *AsyncDispatcher) runWithRecovery(ctx context.Context, op string, run fu
 	defer func() {
 		if r := recover(); r != nil {
 			d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
-			err = nil
+			// A panicking hook sends nothing. Synchronous callers must see
+			// the failure instead of a success; async callers already
+			// received their acceptance and discard this result. The panic
+			// value itself stays out of the error.
+			err = autherr.New(autherr.CodeEmailDispatchFailed, "email dispatch panicked", nil)
 		}
 	}()
 	return d.execute(ctx, op, run)
@@ -306,5 +310,10 @@ func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(conte
 		code = autherr.CodeEmailDispatchTimeout
 	}
 	d.logger.Error("email dispatch failed", "op", op, "code", string(code), "error_type", fmt.Sprintf("%T", err))
+	if code != autherr.CodeEmailDispatchFailed {
+		// Surface the computed classification; the cause is preserved so
+		// errors.Is against the hook error still holds.
+		return autherr.Wrap(err, code, "email dispatch failed")
+	}
 	return err
 }
