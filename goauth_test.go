@@ -189,7 +189,9 @@ func TestAuth_Close_ShutsDownEmailDispatcher(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		auth.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{To: "user@example.com"})
+		if err := auth.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{To: "user@example.com"}); err != nil {
+			t.Fatalf("dispatch %d failed: %v", i, err)
+		}
 	}
 
 	for i := 0; i < 50; i++ {
@@ -251,7 +253,9 @@ func TestAuth_Close_EmailDispatcherShutdownTimeoutBounded(t *testing.T) {
 		emailDispatcher: dispatcher,
 	}
 
-	auth.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{To: "user@example.com"})
+	if err := auth.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{To: "user@example.com"}); err != nil {
+		t.Fatalf("dispatch failed: %v", err)
+	}
 
 	for i := 0; i < 50; i++ {
 		if inFlight.Load() == 1 {
@@ -289,11 +293,13 @@ func TestAuth_EmailDispatcher(t *testing.T) {
 		t.Fatalf("got dispatcher %v, want %v", d, dispatcher)
 	}
 
-	d.DispatchVerification(context.Background(), email.VerificationEmailPayload{
+	if err := d.DispatchVerification(context.Background(), email.VerificationEmailPayload{
 		UserID: "usr_test",
 		To:     "test@example.com",
 		Token:  "token_abc",
-	})
+	}); err == nil {
+		t.Fatal("expected hook-nil error from dispatch without hooks, got nil")
+	}
 }
 
 func TestAuth_EmailDispatcher_Nil(t *testing.T) {
@@ -343,20 +349,24 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	}
 
 	// Trigger email dispatcher verification and reset to verify hook wiring
-	a.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{
+	if err := a.EmailDispatcher().DispatchVerification(context.Background(), email.VerificationEmailPayload{
 		UserID: "usr_123",
 		To:     "user@example.com",
 		Token:  "test-token",
-	})
+	}); err != nil {
+		t.Fatalf("verification dispatch failed: %v", err)
+	}
 	if verificationPayload.To != "user@example.com" {
 		t.Fatalf("verificationPayload.To = %q; want 'user@example.com'", verificationPayload.To)
 	}
 
-	a.EmailDispatcher().DispatchPasswordReset(context.Background(), email.PasswordResetEmailPayload{
+	if err := a.EmailDispatcher().DispatchPasswordReset(context.Background(), email.PasswordResetEmailPayload{
 		UserID: "usr_123",
 		To:     "user@example.com",
 		Token:  "test-token",
-	})
+	}); err != nil {
+		t.Fatalf("password-reset dispatch failed: %v", err)
+	}
 	if resetPayload.To != "user@example.com" {
 		t.Fatalf("resetPayload.To = %q; want 'user@example.com'", resetPayload.To)
 	}

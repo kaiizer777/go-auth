@@ -102,7 +102,9 @@ func TestDispatchVerification_PayloadCaptured(t *testing.T) {
 		URL:       BuildVerificationURL("https://example.com", "tok-123"),
 		ExpiresAt: expires,
 	}
-	d.DispatchVerification(context.Background(), payload)
+	if err := d.DispatchVerification(context.Background(), payload); err != nil {
+		t.Fatalf("verification dispatch failed: %v", err)
+	}
 
 	select {
 	case <-called:
@@ -154,7 +156,9 @@ func TestDispatchPasswordReset_PayloadCaptured(t *testing.T) {
 		URL:       BuildResetURL("https://example.com", "reset-456"),
 		ExpiresAt: expires,
 	}
-	d.DispatchPasswordReset(context.Background(), payload)
+	if err := d.DispatchPasswordReset(context.Background(), payload); err != nil {
+		t.Fatalf("password-reset dispatch failed: %v", err)
+	}
 
 	select {
 	case <-called:
@@ -182,7 +186,9 @@ func TestDispatch_NilHookSync(t *testing.T) {
 	var buf bytes.Buffer
 	logger := captureLogger(&buf)
 	d := NewAsyncDispatcher(DispatcherConfig{DisableAsyncEmailDispatch: true}, logger)
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err == nil {
+		t.Fatal("expected hook-nil error from sync dispatch, got nil")
+	}
 
 	if !strings.Contains(buf.String(), "EMAIL_HOOK_NIL") {
 		t.Fatalf("expected EMAIL_HOOK_NIL in log, got: %s", buf.String())
@@ -200,7 +206,9 @@ func TestDispatch_TypedErrorSync(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      time.Second,
 	}, logger)
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: "secret-token"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: "secret-token"}); err == nil {
+		t.Fatal("expected hook error from sync dispatch, got nil")
+	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
 		t.Fatalf("expected EMAIL_DISPATCH_FAILED in log, got: %s", buf.String())
@@ -229,7 +237,9 @@ func TestDispatch_PanicRecovered(t *testing.T) {
 				t.Fatalf("panic escaped dispatcher: %v", r)
 			}
 		}()
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: secret})
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: secret}); err != nil {
+			t.Fatalf("panic-recovering dispatch returned error: %v", err)
+		}
 	}()
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
@@ -254,7 +264,9 @@ func TestDispatch_AsyncDefault(t *testing.T) {
 
 	returned := make(chan struct{})
 	go func() {
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err != nil {
+			t.Errorf("async dispatch failed: %v", err)
+		}
 		close(returned)
 	}()
 	select {
@@ -287,7 +299,9 @@ func TestDispatch_AsyncNonBlocking(t *testing.T) {
 
 	returned := make(chan struct{})
 	go func() {
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err != nil {
+			t.Errorf("async dispatch failed: %v", err)
+		}
 		close(returned)
 	}()
 
@@ -322,7 +336,9 @@ func TestDispatch_VerificationBaseURLUsed(t *testing.T) {
 		SendVerificationEmail:     hook,
 		DisableAsyncEmailDispatch: true,
 	}, captureLogger(&bytes.Buffer{}))
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: "tok 123"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{Token: "tok 123"}); err != nil {
+		t.Fatalf("verification dispatch failed: %v", err)
+	}
 
 	select {
 	case <-called:
@@ -348,7 +364,9 @@ func TestDispatch_PasswordResetBaseURLUsed(t *testing.T) {
 		SendPasswordResetEmail:    hook,
 		DisableAsyncEmailDispatch: true,
 	}, captureLogger(&bytes.Buffer{}))
-	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: "tok 123"})
+	if err := d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: "tok 123"}); err != nil {
+		t.Fatalf("password-reset dispatch failed: %v", err)
+	}
 
 	select {
 	case <-called:
@@ -373,7 +391,9 @@ func TestDispatch_PasswordResetTypedErrorNoSecret(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      time.Second,
 	}, logger)
-	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: secret, URL: "https://example.com/auth/password/reset#token=" + secret})
+	if err := d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{Token: secret, URL: "https://example.com/auth/password/reset#token=" + secret}); err == nil {
+		t.Fatal("expected hook error from sync dispatch, got nil")
+	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
 		t.Fatalf("expected EMAIL_DISPATCH_FAILED in log, got: %s", buf.String())
@@ -395,7 +415,9 @@ func TestDispatch_PanicTypeOnly(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      time.Second,
 	}, logger)
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err != nil {
+		t.Fatalf("panic-recovering dispatch returned error: %v", err)
+	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_FAILED") {
 		t.Fatalf("expected EMAIL_DISPATCH_FAILED in log, got: %s", buf.String())
@@ -422,7 +444,9 @@ func TestDispatch_Timeout(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 		EmailDispatchTimeout:      50 * time.Millisecond,
 	}, logger)
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded from timed-out dispatch, got %v", err)
+	}
 
 	if !strings.Contains(buf.String(), "EMAIL_DISPATCH_TIMEOUT") {
 		t.Fatalf("expected EMAIL_DISPATCH_TIMEOUT in log, got: %s", buf.String())
@@ -434,7 +458,9 @@ func TestNewAsyncDispatcher_NilLogger(t *testing.T) {
 	if d == nil {
 		t.Fatal("nil dispatcher")
 	}
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{}); err == nil {
+		t.Fatal("expected hook-nil error from dispatch without hooks, got nil")
+	}
 }
 
 func TestDispatch_EmptyUserIDZeroExpiresAt(t *testing.T) {
@@ -451,7 +477,9 @@ func TestDispatch_EmptyUserIDZeroExpiresAt(t *testing.T) {
 		EmailDispatchTimeout:      time.Second,
 	}, captureLogger(&bytes.Buffer{}))
 	payload := VerificationEmailPayload{UserID: "", To: "a@b.com", Token: "t", URL: BuildVerificationURL("https://example.com", "t"), ExpiresAt: time.Time{}}
-	d.DispatchVerification(context.Background(), payload)
+	if err := d.DispatchVerification(context.Background(), payload); err != nil {
+		t.Fatalf("dispatch failed: %v", err)
+	}
 	select {
 	case <-called:
 	case <-time.After(2 * time.Second):
@@ -479,7 +507,9 @@ func TestDispatch_NilContext(t *testing.T) {
 
 	// Should not panic when ctx is nil (nil via var to satisfy SA1012)
 	var ctx context.Context
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "nilctx@example.com"})
+	if err := d.DispatchVerification(ctx, VerificationEmailPayload{To: "nilctx@example.com"}); err != nil {
+		t.Fatalf("dispatch with nil context failed: %v", err)
+	}
 	select {
 	case <-called:
 	case <-time.After(time.Second):

@@ -2144,10 +2144,18 @@ func TestService_DispatchEmails_DetachesCanceledAndNilContext(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"})
-	as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}) //nolint:staticcheck // intentionally testing nil context guard
-	as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"})
-	as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}) //nolint:staticcheck // intentionally testing nil context guard
+	if err := as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"}); err != nil {
+		t.Fatalf("detached verification dispatch failed: %v", err)
+	}
+	if err := as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}); err != nil { //nolint:staticcheck // intentionally testing nil context guard
+		t.Fatalf("detached verification dispatch with nil context failed: %v", err)
+	}
+	if err := as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"}); err != nil {
+		t.Fatalf("detached password-reset dispatch failed: %v", err)
+	}
+	if err := as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}); err != nil { //nolint:staticcheck // intentionally testing nil context guard
+		t.Fatalf("detached password-reset dispatch with nil context failed: %v", err)
+	}
 
 	for i := 0; i < 2; i++ {
 		select {

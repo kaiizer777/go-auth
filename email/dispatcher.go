@@ -202,7 +202,9 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			go func() {
 				defer d.wg.Done()
 				defer func() { <-d.sem }()
-				d.runWithRecovery(ctx, op, run)
+				// Async handoff: completion failures are already logged inside
+				// execute, and there is no caller waiting to receive them.
+				_ = d.runWithRecovery(ctx, op, run)
 			}()
 			return nil
 		default:
@@ -244,7 +246,9 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			go func() {
 				defer d.wg.Done()
 				defer func() { <-d.sem }()
-				d.runWithRecovery(ctx, op, run)
+				// Async handoff: completion failures are already logged inside
+				// execute, and there is no caller waiting to receive them.
+				_ = d.runWithRecovery(ctx, op, run)
 			}()
 			return nil
 		case <-waitCtx.Done():

@@ -203,7 +203,9 @@ func TestDispatch_PendingTimeoutSlotRelease(t *testing.T) {
 		return nil
 	}
 
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"}); err != nil {
+		t.Fatalf("active dispatch failed: %v", err)
+	}
 	<-activeStarted
 
 	// The waiter blocks (bounded by EmailDispatchTimeout) while the active
@@ -250,10 +252,12 @@ func TestDispatch_AsyncPanicRecovery(t *testing.T) {
 
 	const total = 12
 	for i := 0; i < total; i++ {
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{
 			To:    "panic-user@example.com",
 			Token: secret,
-		})
+		}); err != nil {
+			t.Fatalf("panic-hook dispatch %d failed: %v", i, err)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -298,7 +302,9 @@ func TestDispatch_ContextDetachedInAsyncExecution(t *testing.T) {
 	}, captureLogger(&bytes.Buffer{}))
 
 	callerCtx, cancelCaller := context.WithCancel(context.Background())
-	d.DispatchVerification(callerCtx, VerificationEmailPayload{To: "detach@example.com"})
+	if err := d.DispatchVerification(callerCtx, VerificationEmailPayload{To: "detach@example.com"}); err != nil {
+		t.Fatalf("detach dispatch failed: %v", err)
+	}
 	<-started
 	cancelCaller()
 	close(proceed)
@@ -340,7 +346,9 @@ func TestDispatch_GracefulShutdown(t *testing.T) {
 	}, captureLogger(&bytes.Buffer{}))
 
 	for i := 0; i < 5; i++ {
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"})
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"}); err != nil {
+			t.Fatalf("dispatch %d failed: %v", i, err)
+		}
 	}
 
 	// Wait briefly for jobs to start
@@ -385,7 +393,9 @@ func TestDispatch_GracefulShutdown(t *testing.T) {
 		postCalled.Store(true)
 		return nil
 	}
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "post@b.com"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "post@b.com"}); !errors.Is(err, ErrDispatcherClosed) {
+		t.Fatalf("expected ErrDispatcherClosed for post-shutdown dispatch, got %v", err)
+	}
 	if postCalled.Load() {
 		t.Fatal("expected post-shutdown dispatch to be ignored")
 	}
@@ -414,7 +424,9 @@ func TestDispatch_ShutdownTimeout(t *testing.T) {
 		EmailDispatchTimeout:  5 * time.Second,
 	}, captureLogger(&bytes.Buffer{}))
 
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"}); err != nil {
+		t.Fatalf("dispatch failed: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -450,7 +462,11 @@ func TestDispatch_RecipientCRLFInjectionRejected(t *testing.T) {
 				DisableAsyncEmailDispatch: true,
 			}, logger)
 
-			d.DispatchVerification(context.Background(), VerificationEmailPayload{To: tt.to})
+			err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: tt.to})
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+				t.Fatalf("expected INVALID_EMAIL error for %q, got %v", tt.to, err)
+			}
 
 			if called {
 				t.Fatalf("hook should not have been called for invalid recipient %q", tt.to)
@@ -466,7 +482,11 @@ func TestDispatch_RecipientCRLFInjectionRejected(t *testing.T) {
 				return nil
 			}
 			d.sendPasswordReset = resetHook
-			d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: tt.to})
+			resetErr := d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: tt.to})
+			var resetAppErr *autherr.Error
+			if !errors.As(resetErr, &resetAppErr) || resetAppErr.Code() != autherr.CodeInvalidEmail {
+				t.Fatalf("expected INVALID_EMAIL error for %q, got %v", tt.to, resetErr)
+			}
 			if resetCalled {
 				t.Fatalf("password reset hook should not have been called for %q", tt.to)
 			}
@@ -484,7 +504,9 @@ func TestDispatch_ErrorTypeLoggedWithoutSecret(t *testing.T) {
 		DisableAsyncEmailDispatch: true,
 	}, logger)
 
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@b.com"}); err == nil {
+		t.Fatal("expected hook error from sync dispatch, got nil")
+	}
 
 	logOutput := logBuf.String()
 	if !strings.Contains(logOutput, "error_type") {
@@ -524,9 +546,12 @@ func TestDispatch_ConcurrentDispatchAndShutdown(t *testing.T) {
 			defer callersWg.Done()
 			startWg.Wait()
 			for j := 0; j < dispatchesPerCaller; j++ {
-				d.DispatchVerification(context.Background(), VerificationEmailPayload{
+				if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{
 					To: fmt.Sprintf("user-%d-%d@example.com", callerID, j),
-				})
+				}); err != nil {
+					t.Errorf("concurrent dispatch failed: %v", err)
+					return
+				}
 			}
 		}(i)
 	}
@@ -564,7 +589,9 @@ func TestDispatch_ConcurrentShutdown(t *testing.T) {
 	}, captureLogger(&bytes.Buffer{}))
 
 	for i := 0; i < 10; i++ {
-		d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "concurrent@example.com"})
+		if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "concurrent@example.com"}); err != nil {
+			t.Fatalf("concurrent dispatch %d failed: %v", i, err)
+		}
 	}
 
 	const shutdownCallers = 8
@@ -612,7 +639,9 @@ func TestDispatch_PreCancelledContextAsync(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "precancelled@example.com"})
+	if err := d.DispatchVerification(ctx, VerificationEmailPayload{To: "precancelled@example.com"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for pre-cancelled dispatch, got %v", err)
+	}
 
 	if hookCalled {
 		t.Fatal("expected hook not to be called for pre-cancelled context in async mode")
@@ -647,7 +676,9 @@ func TestDispatch_PreCancelledContextSync(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "precancelled-sync@example.com"})
+	if err := d.DispatchVerification(ctx, VerificationEmailPayload{To: "precancelled-sync@example.com"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for pre-cancelled sync dispatch, got %v", err)
+	}
 
 	if hookCalled {
 		t.Fatal("expected hook not to be called for pre-cancelled context in sync mode")
@@ -678,8 +709,12 @@ func TestDispatch_NilHookShortCircuitsWithoutQueueing(t *testing.T) {
 		}
 	}()
 
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@example.com", Token: "t1"})
-	d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: "b@example.com", Token: "t2"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "a@example.com", Token: "t1"}); err == nil {
+		t.Fatal("expected hook-nil error from verification dispatch, got nil")
+	}
+	if err := d.DispatchPasswordReset(context.Background(), PasswordResetEmailPayload{To: "b@example.com", Token: "t2"}); err == nil {
+		t.Fatal("expected hook-nil error from password-reset dispatch, got nil")
+	}
 
 	logs := logBuf.String()
 	if strings.Count(logs, "email hook is nil") != 2 {
@@ -795,7 +830,9 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 		return nil
 	}
 
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
+	if err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"}); err != nil {
+		t.Fatalf("active dispatch failed: %v", err)
+	}
 	<-activeStarted
 
 	// Queue the pending waiter concurrently: with the active slot held it
