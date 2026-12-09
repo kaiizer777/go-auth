@@ -1,0 +1,2 @@
+### Breaking Changes
+`email.Dispatcher` and `auth.EmailDispatcher` dispatch methods now return an `error`: queue overflow, saturation timeout, and send failures surface to the caller instead of a silent drop. `Signup` and `RequestPasswordReset` fail with `EMAIL_DISPATCH_FAILED` or `EMAIL_DISPATCH_TIMEOUT` when the email is not queued. Under saturation, async dispatch waits up to `EmailDispatchTimeout` for a slot instead of dropping in the background.
