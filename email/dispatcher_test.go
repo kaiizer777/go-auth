@@ -11,9 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kaiizer777/go-auth/autherr"
 )
 
-func TestDispatch_NonBlockingOnSaturatedSemaphore_QueueAndDrain(t *testing.T) {
+func TestDispatch_BoundedWaitOnSaturatedSemaphore_QueueAndDrain(t *testing.T) {
 	const capacity = emailDispatchSemaphoreSize // 128
 	var startedWg sync.WaitGroup
 	var completedWg sync.WaitGroup
@@ -43,24 +45,35 @@ func TestDispatch_NonBlockingOnSaturatedSemaphore_QueueAndDrain(t *testing.T) {
 	}
 
 	for i := 0; i < capacity; i++ {
-		d.DispatchVerification(context.Background(), payload)
+		if err := d.DispatchVerification(context.Background(), payload); err != nil {
+			t.Fatalf("dispatch %d failed: %v", i, err)
+		}
 	}
 	startedWg.Wait()
 
-	// 129th dispatch must return immediately without blocking the caller.
-	dispatchDone := make(chan struct{})
+	// 129th dispatch queues in a pending slot and waits (bounded by
+	// EmailDispatchTimeout) instead of dropping: it must not return while
+	// the active slots are still held.
+	dispatchDone := make(chan error, 1)
 	go func() {
-		d.DispatchVerification(context.Background(), payload)
-		close(dispatchDone)
+		dispatchDone <- d.DispatchVerification(context.Background(), payload)
 	}()
 
 	select {
-	case <-dispatchDone:
+	case err := <-dispatchDone:
+		t.Fatalf("129th dispatch returned before release: %v", err)
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("129th dispatch blocked caller on saturated semaphore")
 	}
 
 	close(releaseHooks)
+	select {
+	case err := <-dispatchDone:
+		if err != nil {
+			t.Fatalf("129th dispatch failed after release: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("129th dispatch did not complete after release")
+	}
 	completedWg.Wait()
 	if err := d.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown failed: %v", err)
@@ -96,16 +109,29 @@ func TestDispatch_SaturationOverflowAndPendingRelease(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "active1@example.com"})
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "active2@example.com"})
+	if err := d.DispatchVerification(ctx, VerificationEmailPayload{To: "active1@example.com"}); err != nil {
+		t.Fatalf("active1 dispatch failed: %v", err)
+	}
+	if err := d.DispatchVerification(ctx, VerificationEmailPayload{To: "active2@example.com"}); err != nil {
+		t.Fatalf("active2 dispatch failed: %v", err)
+	}
 	activeStarted.Wait()
 
 	if len(d.sem) != 2 {
 		t.Fatalf("expected 2 active slots held, got %d", len(d.sem))
 	}
 
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "pending1@example.com"})
-	d.DispatchVerification(ctx, VerificationEmailPayload{To: "pending2@example.com"})
+	// Park 2 waiters in the pending slots concurrently: with both active
+	// slots held they block (bounded by EmailDispatchTimeout) holding pendingSem.
+	pendingErrs := make([]error, 2)
+	var pendingWg sync.WaitGroup
+	for i, to := range []string{"pending1@example.com", "pending2@example.com"} {
+		pendingWg.Add(1)
+		go func(i int, to string) {
+			defer pendingWg.Done()
+			pendingErrs[i] = d.DispatchVerification(ctx, VerificationEmailPayload{To: to})
+		}(i, to)
+	}
 
 	var pendingHeld bool
 	for start := time.Now(); time.Since(start) < 2*time.Second; {
@@ -119,14 +145,19 @@ func TestDispatch_SaturationOverflowAndPendingRelease(t *testing.T) {
 		t.Fatalf("expected 2 pending slots held, got %d", len(d.pendingSem))
 	}
 
-	// 5th dispatch exceeds active (2) + pending (2); must drop immediately.
+	// 5th dispatch exceeds active (2) + pending (2); must fail fast with
+	// EMAIL_DISPATCH_FAILED instead of a silent drop.
 	var droppedExecuted atomic.Bool
-	_ = d.Dispatch(ctx, "overflow", func(ctx context.Context) error {
+	err := d.Dispatch(ctx, "overflow", func(ctx context.Context) error {
 		droppedExecuted.Store(true)
 		return nil
 	})
 	if droppedExecuted.Load() {
-		t.Fatal("overflow dispatch should have been dropped immediately")
+		t.Fatal("overflow dispatch should have been rejected immediately")
+	}
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
+		t.Fatalf("expected EMAIL_DISPATCH_FAILED overflow error, got %v", err)
 	}
 	logMu.Lock()
 	overflowLogs := logBuf.String()
@@ -136,6 +167,12 @@ func TestDispatch_SaturationOverflowAndPendingRelease(t *testing.T) {
 	}
 
 	close(activeBlockCh)
+	pendingWg.Wait()
+	for i, perr := range pendingErrs {
+		if perr != nil {
+			t.Fatalf("pending dispatch %d failed after release: %v", i, perr)
+		}
+	}
 	if err := d.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown failed: %v", err)
 	}
@@ -169,8 +206,14 @@ func TestDispatch_PendingTimeoutSlotRelease(t *testing.T) {
 	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
 	<-activeStarted
 
-	// Park 1 waiter in pending slot while active slot is held.
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+	// The waiter blocks (bounded by EmailDispatchTimeout) while the active
+	// slot is held, then reports the saturation as an error to the caller
+	// instead of dropping silently.
+	err := d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchTimeout {
+		t.Fatalf("expected EMAIL_DISPATCH_TIMEOUT saturation error, got %v", err)
+	}
 
 	var pendingReleased bool
 	for start := time.Now(); time.Since(start) < 2*time.Second; {
@@ -687,11 +730,22 @@ func TestDispatch_PendingWorkerDrainsCallbackIfClosedAfterAccept(t *testing.T) {
 	}
 
 	var called atomic.Bool
-	if err := d.Dispatch(context.Background(), "pending-close-race", func(ctx context.Context) error {
-		called.Store(true)
-		return nil
-	}); err != nil {
-		t.Fatalf("dispatch failed: %v", err)
+	dispatchErrCh := make(chan error, 1)
+	go func() {
+		dispatchErrCh <- d.Dispatch(context.Background(), "pending-close-race", func(ctx context.Context) error {
+			called.Store(true)
+			return nil
+		})
+	}()
+
+	// Wait until the waiter holds the pending slot (accepted), then mark
+	// closed: the accepted waiter must still drain once d.sem opens.
+	deadline := time.Now().Add(2 * time.Second)
+	for len(d.pendingSem) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for pending waiter to hold pendingSem")
+		}
+		time.Sleep(time.Millisecond)
 	}
 
 	// Mark closed after acceptance so the pending worker still drains once d.sem opens.
@@ -700,6 +754,9 @@ func TestDispatch_PendingWorkerDrainsCallbackIfClosedAfterAccept(t *testing.T) {
 	d.mu.Unlock()
 
 	<-d.sem
+	if err := <-dispatchErrCh; err != nil {
+		t.Fatalf("accepted dispatch failed after release: %v", err)
+	}
 	d.wg.Wait()
 
 	for len(d.sem) > 0 {
@@ -741,8 +798,21 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "active@example.com"})
 	<-activeStarted
 
-	// Acquired pendingSem synchronously while active slot is held.
-	d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+	// Queue the pending waiter concurrently: with the active slot held it
+	// blocks (bounded by EmailDispatchTimeout) holding the pending slot.
+	pendingErrCh := make(chan error, 1)
+	go func() {
+		pendingErrCh <- d.DispatchVerification(context.Background(), VerificationEmailPayload{To: "pending@example.com"})
+	}()
+
+	// Wait until the waiter holds the pending slot before shutting down.
+	deadline := time.Now().Add(2 * time.Second)
+	for len(d.pendingSem) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for pending waiter to hold pendingSem")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	shutdownErrCh := make(chan error, 1)
 	go func() {
@@ -752,7 +822,7 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 	}()
 
 	// Wait until Shutdown has marked the dispatcher closed before releasing the active slot.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(2 * time.Second)
 	for {
 		d.mu.RLock()
 		closed := d.closed
@@ -774,6 +844,9 @@ func TestDispatch_PendingDrainsOnShutdown(t *testing.T) {
 
 	release()
 
+	if err := <-pendingErrCh; err != nil {
+		t.Fatalf("accepted pending dispatch failed after release: %v", err)
+	}
 	if err := <-shutdownErrCh; err != nil {
 		t.Fatalf("shutdown failed: %v", err)
 	}
