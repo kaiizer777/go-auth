@@ -20,8 +20,8 @@ import (
 
 // Argon2Config defines cryptographic parameters for Argon2id password hashing.
 type Argon2Config struct {
-	Memory      uint32 // KiB per hash. Min: 19456. Default: 65536 (64 MiB)
-	Time        uint32 // Iterations. Min: 2. Default: 3
+	Memory      uint32 // KiB per hash. Min: 19456. Max: 262144. Default: 65536 (64 MiB)
+	Time        uint32 // Iterations. Min: 2. Max: 10. Default: 3
 	Parallelism uint8  // Threads. Min: 1. Default: 4
 	SaltLength  uint32 // Bytes. Min: 16. Max: 64. Default: 16
 	KeyLength   uint32 // Output bytes. Min: 32. Max: 128. Default: 32
@@ -708,8 +708,14 @@ func (c *Config) validate(requireDB bool) error {
 	if c.Argon2.Memory < 19456 {
 		return autherr.ErrArgon2MemoryTooLow
 	}
+	if c.Argon2.Memory > crypto.MaxMemory {
+		return fmt.Errorf("%w: argon2 memory must be at most %d KiB", autherr.ErrInvalidConfig, crypto.MaxMemory)
+	}
 	if c.Argon2.Time < 2 {
 		return autherr.ErrArgon2TimeTooLow
+	}
+	if c.Argon2.Time > crypto.MaxTime {
+		return fmt.Errorf("%w: argon2 time must be at most %d", autherr.ErrInvalidConfig, crypto.MaxTime)
 	}
 	if c.Argon2.SaltLength < 16 {
 		return autherr.ErrArgon2SaltLengthTooShort

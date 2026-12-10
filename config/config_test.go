@@ -569,6 +569,60 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: autherr.ErrInvalidConfig,
 		},
 		{
+			name: "argon2 memory at maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Memory = 262144
+			},
+			wantErr: nil,
+		},
+		{
+			name: "argon2 memory above maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Memory = 262145
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 memory huge",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Memory = 1 << 20
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 time at maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Time = 10
+			},
+			wantErr: nil,
+		},
+		{
+			name: "argon2 time above maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Time = 11
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 time huge",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Time = 1 << 20
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
 			name: "password min length too short",
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"

@@ -14,10 +14,12 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 )
 
-// MaxSaltLength and MaxKeyLength bound the salt and derived-key sizes
-// HashPassword accepts. MaxKeyLength equals the largest hash VerifyPassword
-// accepts, so every hash HashPassword produces stays verifiable.
+// MaxMemory, MaxTime, MaxSaltLength, and MaxKeyLength bound the Argon2id
+// parameters HashPassword accepts. MaxKeyLength equals the largest hash
+// VerifyPassword accepts, so every hash HashPassword produces stays verifiable.
 const (
+	MaxMemory     = 262144
+	MaxTime       = 10
 	MaxSaltLength = 64
 	MaxKeyLength  = 128
 )
@@ -70,7 +72,7 @@ func HashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
 }
 
 func hashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
-	if params.Time < 1 || params.Time > 10 || params.Parallelism < 1 || params.Parallelism > 16 || params.Memory < 8*uint32(params.Parallelism) || params.Memory > 262144 {
+	if params.Time < 1 || params.Time > MaxTime || params.Parallelism < 1 || params.Parallelism > 16 || params.Memory < 8*uint32(params.Parallelism) || params.Memory > MaxMemory {
 		return "", ErrArgon2ParamsInvalid
 	}
 	if params.SaltLength < 16 || params.SaltLength > MaxSaltLength {
@@ -177,7 +179,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 		return false, ErrInvalidHashFormat
 	}
 
-	if memory > 262144 || time > 10 || parallelism > 16 || memory < 8*uint32(parallelism) {
+	if memory > MaxMemory || time > MaxTime || parallelism > 16 || memory < 8*uint32(parallelism) {
 		return false, ErrInvalidHashFormat
 	}
 
