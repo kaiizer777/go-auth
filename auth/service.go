@@ -431,11 +431,20 @@ func (s *authService) ResendVerification(ctx context.Context, req ResendVerifica
 
 	var rawToken string
 	var tokenExpiresAt time.Time
+	var alreadyVerified bool
 	// Serialize per-user via GetByIDExclusive so concurrent resends under
-	// READ COMMITTED cannot leave two live tokens.
+	// READ COMMITTED cannot leave two live tokens. The locked row is
+	// rechecked because VerifyEmail may have committed between the
+	// non-exclusive lookup above and this lock; without the recheck a
+	// resend would rotate in a fresh usable token after verification.
 	if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
-		if _, err := txStore.Users().GetByIDExclusive(ctx, user.ID); err != nil {
+		locked, err := txStore.Users().GetByIDExclusive(ctx, user.ID)
+		if err != nil {
 			return err
+		}
+		if locked != nil && locked.EmailVerified {
+			alreadyVerified = true
+			return nil
 		}
 		if err := txStore.VerificationTokens().DeleteByUserID(ctx, user.ID); err != nil {
 			return err
@@ -459,6 +468,9 @@ func (s *authService) ResendVerification(ctx context.Context, req ResendVerifica
 		return txStore.VerificationTokens().Create(ctx, &verificationToken)
 	}); terr != nil {
 		return autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create verification token")
+	}
+	if alreadyVerified {
+		return nil
 	}
 
 	if derr := s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
