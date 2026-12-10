@@ -89,6 +89,28 @@ func (r *PasswordResetRequest) Normalize() {
 	r.Email = db.NormalizeEmail(r.Email)
 }
 
+// ResendVerificationRequest represents the payload for re-sending a verification email.
+// Assumption: Validate uses db.ValidateEmail (mirroring PasswordResetRequest),
+// not ValidateClaimableEmail, so unclaimable-but-stored addresses stay silent-safe.
+type ResendVerificationRequest struct {
+	Email string `json:"email"`
+}
+
+// Validate validates the resend verification request fields.
+func (r ResendVerificationRequest) Validate() error {
+	return db.ValidateEmail(r.Email)
+}
+
+// NormalizedEmail returns the trimmed, lowercase email address.
+func (r ResendVerificationRequest) NormalizedEmail() string {
+	return db.NormalizeEmail(r.Email)
+}
+
+// Normalize trims and lowercases the email address in-place.
+func (r *ResendVerificationRequest) Normalize() {
+	r.Email = db.NormalizeEmail(r.Email)
+}
+
 // PasswordResetConfirmRequest represents the payload for confirming a password reset.
 type PasswordResetConfirmRequest struct {
 	Token       string `json:"token"`
