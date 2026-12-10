@@ -163,14 +163,33 @@ func truncateTables(t *testing.T, database *gorm.DB) {
 	}
 }
 
-// sanitizeURL removes user credentials from connection strings for safe logging.
+// sanitizeURL removes user credentials and password query params from
+// connection strings for safe logging.
 func sanitizeURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return rawURL
+		return "REDACTED"
 	}
 	if u.User != nil {
 		u.User = url.UserPassword(u.User.Username(), "REDACTED")
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "REDACTED"
+	}
+	redacted := false
+	for key, values := range query {
+		if !strings.EqualFold(key, "password") {
+			continue
+		}
+		for i := range values {
+			values[i] = "REDACTED"
+		}
+		query[key] = values
+		redacted = true
+	}
+	if redacted {
+		u.RawQuery = query.Encode()
 	}
 	return strings.ReplaceAll(u.String(), "%3A", ":")
 }
@@ -195,5 +214,92 @@ func TestResolveDatabaseURL_IgnoresGenericDatabaseURL(t *testing.T) {
 	got = resolveDatabaseURL()
 	if got != "postgres://user:pass@test-host:5432/explicit_test" {
 		t.Fatalf("expected explicit TEST_DATABASE_URL, got %q", got)
+	}
+}
+
+func TestSanitizeURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		rawURL   string
+		secrets  []string
+		contains []string
+	}{
+		{
+			name:     "userinfo only",
+			rawURL:   "postgres://user:secretpw@host:5432/goauth_test",
+			secrets:  []string{"secretpw"},
+			contains: []string{"user:REDACTED@"},
+		},
+		{
+			name:     "query only",
+			rawURL:   "postgres://postgres@db:5432/goauth_test?sslmode=disable&password=hunter2",
+			secrets:  []string{"hunter2"},
+			contains: []string{"password=REDACTED", "sslmode=disable"},
+		},
+		{
+			name:     "userinfo and query",
+			rawURL:   "postgres://user:secretpw@db:5432/goauth_test?sslmode=disable&password=hunter2",
+			secrets:  []string{"secretpw", "hunter2"},
+			contains: []string{"user:REDACTED@", "password=REDACTED", "sslmode=disable"},
+		},
+		{
+			name:     "uppercase password key",
+			rawURL:   "postgres://postgres@db:5432/goauth_test?PASSWORD=hunter2",
+			secrets:  []string{"hunter2"},
+			contains: []string{"REDACTED"},
+		},
+		{
+			name:     "percent-encoded password key",
+			rawURL:   "postgres://postgres@db:5432/goauth_test?%70assword=hunter2",
+			secrets:  []string{"hunter2"},
+			contains: []string{"password=REDACTED"},
+		},
+		{
+			name:     "repeated password params",
+			rawURL:   "postgres://postgres@db:5432/goauth_test?password=firstpw&password=secondpw",
+			secrets:  []string{"firstpw", "secondpw"},
+			contains: []string{"password=REDACTED"},
+		},
+		{
+			name:     "empty password value",
+			rawURL:   "postgres://postgres@db:5432/goauth_test?password=",
+			secrets:  nil,
+			contains: []string{"password=REDACTED"},
+		},
+		{
+			name:     "no credentials unchanged",
+			rawURL:   "postgres://host:5432/goauth_test?sslmode=disable",
+			secrets:  nil,
+			contains: []string{"postgres://host:5432/goauth_test?sslmode=disable"},
+		},
+		{
+			name:    "parse failure fail-closed",
+			rawURL:  "postgres://user:secretpw@host:5432/%zz?password=hunter2",
+			secrets: []string{"secretpw", "hunter2"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := sanitizeURL(tt.rawURL)
+			for _, secret := range tt.secrets {
+				if strings.Contains(got, secret) {
+					t.Fatalf("sanitizeURL(%q) = %q leaks %q", tt.rawURL, got, secret)
+				}
+			}
+			for _, want := range tt.contains {
+				if !strings.Contains(got, want) {
+					t.Fatalf("sanitizeURL(%q) = %q; want substring %q", tt.rawURL, got, want)
+				}
+			}
+			if tt.name == "no credentials unchanged" && got != tt.rawURL {
+				t.Fatalf("sanitizeURL(%q) = %q; want unchanged", tt.rawURL, got)
+			}
+			if tt.name == "no credentials unchanged" && strings.Contains(got, "REDACTED") {
+				t.Fatalf("sanitizeURL(%q) = %q; want no REDACTED", tt.rawURL, got)
+			}
+		})
 	}
 }
