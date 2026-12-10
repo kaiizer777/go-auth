@@ -49,37 +49,65 @@ func mongoDupMessage(err error) string {
 	if errors.As(err, &cmdErr) && cmdErr.Message != "" {
 		return strings.ToLower(cmdErr.Message)
 	}
+	var cmdErrP *mongo.CommandError
+	if errors.As(err, &cmdErrP) && cmdErrP != nil && cmdErrP.Message != "" {
+		return strings.ToLower(cmdErrP.Message)
+	}
 	var bulkErr mongo.BulkWriteException
 	if errors.As(err, &bulkErr) {
-		for _, we := range bulkErr.WriteErrors {
-			if we.Code == 11000 && we.Message != "" {
-				return strings.ToLower(we.Message)
-			}
+		if msg := dupWriteMessage(bulkWriteErrors(bulkErr)); msg != "" {
+			return msg
 		}
-		for _, we := range bulkErr.WriteErrors {
-			if we.Message != "" {
-				return strings.ToLower(we.Message)
-			}
+	}
+	var bulkErrP *mongo.BulkWriteException
+	if errors.As(err, &bulkErrP) && bulkErrP != nil {
+		if msg := dupWriteMessage(bulkWriteErrors(*bulkErrP)); msg != "" {
+			return msg
 		}
 	}
 	var writeErr mongo.WriteException
 	if errors.As(err, &writeErr) {
-		for _, we := range writeErr.WriteErrors {
-			if we.Code == 11000 && we.Message != "" {
-				return strings.ToLower(we.Message)
-			}
+		if msg := dupWriteMessage(writeErr.WriteErrors); msg != "" {
+			return msg
 		}
-		for _, we := range writeErr.WriteErrors {
-			if we.Message != "" {
-				return strings.ToLower(we.Message)
-			}
+	}
+	var writeErrP *mongo.WriteException
+	if errors.As(err, &writeErrP) && writeErrP != nil {
+		if msg := dupWriteMessage(writeErrP.WriteErrors); msg != "" {
+			return msg
 		}
 	}
 	var singleErr mongo.WriteError
 	if errors.As(err, &singleErr) && singleErr.Message != "" {
 		return strings.ToLower(singleErr.Message)
 	}
+	var singleErrP *mongo.WriteError
+	if errors.As(err, &singleErrP) && singleErrP != nil && singleErrP.Message != "" {
+		return strings.ToLower(singleErrP.Message)
+	}
 	return strings.ToLower(err.Error())
+}
+
+func bulkWriteErrors(bulkErr mongo.BulkWriteException) []mongo.WriteError {
+	writeErrs := make([]mongo.WriteError, 0, len(bulkErr.WriteErrors))
+	for _, we := range bulkErr.WriteErrors {
+		writeErrs = append(writeErrs, we.WriteError)
+	}
+	return writeErrs
+}
+
+func dupWriteMessage(writeErrs []mongo.WriteError) string {
+	for _, we := range writeErrs {
+		if we.Code == 11000 && we.Message != "" {
+			return strings.ToLower(we.Message)
+		}
+	}
+	for _, we := range writeErrs {
+		if we.Message != "" {
+			return strings.ToLower(we.Message)
+		}
+	}
+	return ""
 }
 
 // mongoDuplicateSubject extracts the collection/index portion of a

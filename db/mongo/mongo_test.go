@@ -645,6 +645,54 @@ func TestNormalizeMongoError(t *testing.T) {
 			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
 		},
 		{
+			name: "wrapped pointer command error quoting totp_secrets stays oauth duplicate",
+			err: fmt.Errorf("insert totp_secrets.user@example.com: %w", &mongo.CommandError{
+				Code:    11000,
+				Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "123" }`,
+			}),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name: "wrapped pointer write exception quoting totp_secrets stays oauth duplicate",
+			err: fmt.Errorf("insert totp_secrets.user@example.com: %w", &mongo.WriteException{
+				WriteErrors: mongo.WriteErrors{{
+					Code:    11000,
+					Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "123" }`,
+				}},
+			}),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name: "wrapped pointer bulk write exception quoting totp_secrets stays oauth duplicate",
+			err: fmt.Errorf("insert totp_secrets.user@example.com: %w", &mongo.BulkWriteException{
+				WriteErrors: []mongo.BulkWriteError{{
+					WriteError: mongo.WriteError{
+						Code:    11000,
+						Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "123" }`,
+					},
+				}},
+			}),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name: "wrapped pointer write error quoting totp_secrets stays oauth duplicate",
+			err: fmt.Errorf("insert totp_secrets.user@example.com: %w", &mongo.WriteError{
+				Code:    11000,
+				Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "123" }`,
+			}),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name: "write exception oauth duplicate whose value contains totp_secrets stays oauth duplicate",
+			err: mongo.WriteException{
+				WriteErrors: mongo.WriteErrors{{
+					Code:    11000,
+					Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "totp_secrets.user@example.com" }`,
+				}},
+			},
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
 			name:    "unmapped duplicate key error with email substring maps to ErrDuplicateKey",
 			err:     unmappedEmailErr,
 			wantErr: autherr.ErrDuplicateKey,
