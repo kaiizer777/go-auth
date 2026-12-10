@@ -697,6 +697,19 @@ func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error
 	return s.store.TOTP().IsTOTPEnabled(ctx, userID)
 }
 
+// sqlStateError is implemented by pgx's PgError; it lets the root module
+// read a structured SQLSTATE without importing a driver.
+type sqlStateError interface {
+	SQLState() string
+}
+
+// isTOTPReplayError reports whether err is a genuine used-code duplicate:
+// domain sentinels, a structured SQLSTATE 23505, or anchored driver text.
+//
+// Bare numeric substrings never classify: a quoted user value such as
+// "1062.user@example.com" in an unrelated error must not be masked as a
+// replay. String fallback therefore requires an anchored driver code
+// ("error 1062", "sqlstate 23505", "e11000") or a duplicate phrase.
 func isTOTPReplayError(err error) bool {
 	if err == nil {
 		return false
@@ -704,11 +717,37 @@ func isTOTPReplayError(err error) bool {
 	if errors.Is(err, autherr.ErrTOTPCodeReplayed) || errors.Is(err, autherr.ErrDuplicateKey) {
 		return true
 	}
+	var se sqlStateError
+	if errors.As(err, &se) && se.SQLState() == "23505" {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "1062") ||
-		strings.Contains(msg, "11000") ||
-		strings.Contains(msg, "23505") ||
-		strings.Contains(msg, "duplicate key") ||
+	return strings.Contains(msg, "duplicate key") ||
 		strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "duplicate entry")
+		strings.Contains(msg, "duplicate entry") ||
+		hasAnchoredDriverCode(msg, "error 1062") ||
+		hasAnchoredDriverCode(msg, "sqlstate 23505") ||
+		hasAnchoredDriverCode(msg, "e11000")
+}
+
+// hasAnchoredDriverCode reports whether msg (lowercased) contains needle
+// immediately followed by a driver-code delimiter. A dot (as in an embedded
+// "1062.user@example.com" value) is not a delimiter.
+func hasAnchoredDriverCode(msg, needle string) bool {
+	for i := strings.Index(msg, needle); i >= 0; {
+		rest := msg[i+len(needle):]
+		if rest == "" {
+			return true
+		}
+		switch rest[0] {
+		case ' ', '(', ')', ':', ',':
+			return true
+		}
+		next := strings.Index(msg[i+1:], needle)
+		if next < 0 {
+			return false
+		}
+		i += 1 + next
+	}
+	return false
 }
