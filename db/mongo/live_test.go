@@ -4,6 +4,7 @@ package mongostore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -974,5 +975,166 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	}
 	if won, err := oauth.SaveOAuthTokensIfUnset(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {
 		t.Fatalf("missing-account IfUnset = (%v, %v); want (false, nil)", won, err)
+	}
+}
+
+// TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing pins the contract
+// that two store instances (the two-process shape) cannot both consume the
+// same backup code from one snapshot: the fencing $inc inside
+// GetSecretByUserIDExclusive makes one transaction win and the other lose
+// (write conflict, then a retry that sees the code already consumed).
+func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
+	uri := requireMongoURI(t)
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	database := client.Database(fmt.Sprintf("goauth_test_excl_secret_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() {
+		_ = database.Drop(context.Background())
+		_ = client.Disconnect(context.Background())
+	})
+	ctx := context.Background()
+
+	storeA, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New A failed: %v", err)
+	}
+	storeB, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New B failed: %v", err)
+	}
+
+	userID := uuid.New()
+	if err := storeA.TOTP().CreateSecret(ctx, &db.TOTPSecret{
+		ID: uuid.New(), UserID: userID, EncryptedSecret: []byte("sealed"),
+		BackupCodes: []byte(`["code-one","code-two"]`), Enabled: true,
+	}); err != nil {
+		t.Fatalf("CreateSecret failed: %v", err)
+	}
+	disabledUser := uuid.New()
+	if err := storeA.TOTP().CreateSecret(ctx, &db.TOTPSecret{
+		ID: uuid.New(), UserID: disabledUser, EncryptedSecret: []byte("sealed"),
+		BackupCodes: []byte(`["code-x"]`), Enabled: false,
+	}); err != nil {
+		t.Fatalf("CreateSecret disabled failed: %v", err)
+	}
+
+	// No-session path: in-process lock plus plain read, disabled stays hidden.
+	if _, err := storeA.TOTP().GetSecretByUserIDExclusive(ctx, disabledUser); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("disabled secret exclusive = %v; want ErrNotFound", err)
+	}
+	if sec, err := storeA.TOTP().GetSecretByUserIDExclusive(ctx, userID); err != nil || sec.UserID != userID {
+		t.Fatalf("no-session exclusive = (%v, %v); want secret", sec, err)
+	}
+
+	// Transactional path fences: the $inc lands on the secret document.
+	if err := storeA.Transaction(ctx, func(txStore db.Store) error {
+		sec, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if sec.UserID != userID {
+			return fmt.Errorf("secret user = %v; want %v", sec.UserID, userID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("transactional exclusive failed: %v", err)
+	}
+	var fenced struct {
+		LockSeq int64 `bson:"_lock_seq"`
+	}
+	if err := database.Collection("totp_secrets").FindOne(ctx, bson.M{"user_id": userID.String()}).Decode(&fenced); err != nil {
+		t.Fatalf("reload fenced secret: %v", err)
+	}
+	if fenced.LockSeq < 1 {
+		t.Fatalf("_lock_seq = %d; want >= 1 after transactional exclusive read", fenced.LockSeq)
+	}
+
+	consume := func(store *MongoStore, started chan struct{}, release chan struct{}) error {
+		var once sync.Once
+		return store.Transaction(ctx, func(txStore db.Store) error {
+			sec, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
+			if err != nil {
+				return err
+			}
+			once.Do(func() { close(started) })
+			<-release
+			var current []string
+			if err := json.Unmarshal(sec.BackupCodes, &current); err != nil {
+				return err
+			}
+			updated := make([]string, 0, len(current))
+			matched := false
+			for _, code := range current {
+				if code == "code-one" {
+					matched = true
+					continue
+				}
+				updated = append(updated, code)
+			}
+			if !matched {
+				return autherr.ErrBackupCodeInvalid
+			}
+			ok, err := txStore.TOTP().UpdateBackupCodesCAS(ctx, userID, current, updated)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return autherr.ErrBackupCodeInvalid
+			}
+			return nil
+		})
+	}
+
+	aStarted, aRelease := make(chan struct{}), make(chan struct{})
+	bStarted, bRelease := make(chan struct{}), make(chan struct{})
+	close(bRelease) // B never waits on the test; only A is held open.
+	errs := make(chan error, 2)
+	go func() { errs <- consume(storeA, aStarted, aRelease) }()
+	select {
+	case <-aStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("instance A never reached its exclusive read")
+	}
+	go func() { errs <- consume(storeB, bStarted, bRelease) }()
+	// While A holds its transaction open, B's fencing write on the same
+	// document must not complete: that is the cross-instance exclusion.
+	select {
+	case <-bStarted:
+		t.Fatal("instance B passed its exclusive read while A held the transaction open")
+	case <-time.After(750 * time.Millisecond):
+	}
+	close(aRelease)
+
+	var successes, invalid int
+	for range 2 {
+		select {
+		case err := <-errs:
+			if err == nil {
+				successes++
+			} else if errors.Is(err, autherr.ErrBackupCodeInvalid) {
+				invalid++
+			} else {
+				t.Fatalf("concurrent consume returned unexpected error: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("concurrent consume deadlocked")
+		}
+	}
+	if successes != 1 || invalid != 1 {
+		t.Fatalf("successes=%d invalid=%d; want exactly one winner and one loser", successes, invalid)
+	}
+
+	final, err := storeA.TOTP().GetSecretByUserID(ctx, userID)
+	if err != nil {
+		t.Fatalf("reload secret: %v", err)
+	}
+	var remaining []string
+	if err := json.Unmarshal(final.BackupCodes, &remaining); err != nil {
+		t.Fatalf("decode final backup codes: %v", err)
+	}
+	if len(remaining) != 1 || remaining[0] != "code-two" {
+		t.Fatalf("final backup codes = %v; want [code-two]", remaining)
 	}
 }
