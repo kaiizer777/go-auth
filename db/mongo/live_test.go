@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -991,8 +992,12 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 	}
 	database := client.Database(fmt.Sprintf("goauth_test_excl_secret_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
 	t.Cleanup(func() {
-		_ = database.Drop(context.Background())
-		_ = client.Disconnect(context.Background())
+		dropCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = database.Drop(dropCtx)
+		cancel()
+		disconnectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = client.Disconnect(disconnectCtx)
+		cancel()
 	})
 	ctx := context.Background()
 
@@ -1000,7 +1005,36 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New A failed: %v", err)
 	}
-	storeB, err := New(client, database, false)
+
+	// B runs on its own client so its command monitor sees only B's commands.
+	bFencingStarted := make(chan struct{})
+	var bFencingOnce sync.Once
+	monitor := &event.CommandMonitor{
+		Started: func(_ context.Context, evt *event.CommandStartedEvent) {
+			if evt.CommandName != "findAndModify" || evt.DatabaseName != database.Name() {
+				return
+			}
+			collection, err := evt.Command.LookupErr("findAndModify")
+			if err != nil {
+				return
+			}
+			name, ok := collection.StringValueOK()
+			if !ok || name != "totp_secrets" {
+				return
+			}
+			bFencingOnce.Do(func() { close(bFencingStarted) })
+		},
+	}
+	clientB, err := mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(monitor))
+	if err != nil {
+		t.Fatalf("mongo.Connect B failed: %v", err)
+	}
+	t.Cleanup(func() {
+		disconnectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = clientB.Disconnect(disconnectCtx)
+	})
+	storeB, err := New(clientB, clientB.Database(database.Name()), false)
 	if err != nil {
 		t.Fatalf("New B failed: %v", err)
 	}
@@ -1051,7 +1085,27 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 		t.Fatalf("_lock_seq = %d; want >= 1 after transactional exclusive read", fenced.LockSeq)
 	}
 
-	consume := func(store *MongoStore, started chan struct{}, release chan struct{}) error {
+	errTestAbort := errors.New("cross-instance fencing test aborted")
+	waitGate := func(release, abort <-chan struct{}) error {
+		select {
+		case <-abort:
+			return errTestAbort
+		default:
+		}
+		select {
+		case <-abort:
+			return errTestAbort
+		case <-release:
+		}
+		select {
+		case <-abort:
+			return errTestAbort
+		default:
+			return nil
+		}
+	}
+
+	consume := func(store *MongoStore, started chan struct{}, release, abort <-chan struct{}) error {
 		var once sync.Once
 		return store.Transaction(ctx, func(txStore db.Store) error {
 			sec, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
@@ -1059,7 +1113,9 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 				return err
 			}
 			once.Do(func() { close(started) })
-			<-release
+			if err := waitGate(release, abort); err != nil {
+				return err
+			}
 			var current []string
 			if err := json.Unmarshal(sec.BackupCodes, &current); err != nil {
 				return err
@@ -1087,25 +1143,64 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 		})
 	}
 
-	aStarted, aRelease := make(chan struct{}), make(chan struct{})
-	bStarted, bRelease := make(chan struct{}), make(chan struct{})
+	aStarted, aRelease, aAbort := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	bStarted, bRelease, bAbort := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	close(bRelease) // B never waits on the test; only A is held open.
+	var releaseAOnce, abortOnce sync.Once
+	releaseA := func() { releaseAOnce.Do(func() { close(aRelease) }) }
+	abort := func() {
+		abortOnce.Do(func() {
+			close(aAbort)
+			close(bAbort)
+		})
+	}
+	var workers sync.WaitGroup
+	// Abort on every exit path (including t.Fatal) before cleanup drops the
+	// database, so no worker stays parked holding an open transaction.
+	defer func() {
+		abort()
+		done := make(chan struct{})
+		go func() {
+			workers.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+		}
+	}()
 	errs := make(chan error, 2)
-	go func() { errs <- consume(storeA, aStarted, aRelease) }()
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		errs <- consume(storeA, aStarted, aRelease, aAbort)
+	}()
 	select {
 	case <-aStarted:
 	case <-time.After(10 * time.Second):
 		t.Fatal("instance A never reached its exclusive read")
 	}
-	go func() { errs <- consume(storeB, bStarted, bRelease) }()
-	// While A holds its transaction open, B's fencing write on the same
-	// document must not complete: that is the cross-instance exclusion.
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		errs <- consume(storeB, bStarted, bRelease, bAbort)
+	}()
+	// Release A only once B's fencing findAndModify on totp_secrets has
+	// started against A's still-open transaction and B's read has not
+	// returned: that overlap is the cross-instance exclusion.
 	select {
+	case <-bFencingStarted:
+		select {
+		case <-bStarted:
+			t.Fatal("instance B passed its exclusive read while A held the transaction open")
+		default:
+		}
 	case <-bStarted:
 		t.Fatal("instance B passed its exclusive read while A held the transaction open")
-	case <-time.After(750 * time.Millisecond):
+	case <-time.After(30 * time.Second):
+		t.Fatal("instance B never attempted its fencing write")
 	}
-	close(aRelease)
+	releaseA()
 
 	var successes, invalid int
 	for range 2 {
