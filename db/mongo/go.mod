@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/kaiizer777/go-auth v0.4.0
+	github.com/kaiizer777/go-auth v0.5.0
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 )
 
