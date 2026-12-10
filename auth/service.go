@@ -220,7 +220,8 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView
 	}
 
 	if s.cfg.RequireEmailVerification && !user.EmailVerified {
-		return nil, autherr.ErrEmailNotVerified
+		_, _ = crypto.VerifyPassword(req.Password, s.dummyHash)
+		return nil, autherr.ErrInvalidCredentials
 	}
 
 	return user.View(), nil

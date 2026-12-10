@@ -9,8 +9,10 @@ records what the shipped default protects and exactly what an opt-out gives up.
 ## Email verification
 
 `RequireEmailVerification` defaults to `true`. While it is true, password login
-returns `403 EMAIL_NOT_VERIFIED` (`autherr.ErrEmailNotVerified`) until the
-account's address is verified. The field gates password login only; OAuth never
+for an unverified address fails with the same generic `401
+INVALID_CREDENTIALS` (`autherr.ErrInvalidCredentials`) as a wrong password or
+an unknown account, so no caller can distinguish a correct-but-unverified
+password from a wrong one. The field gates password login only; OAuth never
 consults it. Merging a provider identity into an existing local account, or
 explicitly linking one to a signed-in user, requires provider attestation of the
 address. Plain registration is not gated that way: an unverified provider
