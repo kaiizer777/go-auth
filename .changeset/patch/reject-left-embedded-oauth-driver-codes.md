@@ -1,1 +1,0 @@
-OAuth unique-violation checks now reject driver codes embedded at the end of a longer identifier, such as `xerror 1062:` or `xsqlstate 23505:`, so unrelated errors carrying those values no longer converge as a lost unique race.

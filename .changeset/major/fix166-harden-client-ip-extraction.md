@@ -1,1 +1,0 @@
-Client-IP extraction no longer returns an attacker-controlled forwarding-header hop when every hop in the chain is trusted; it falls back to the unspoofable socket peer instead. `Config.Validate` now rejects `0.0.0.0/0` and `::/0` in `TrustedProxies`, which previously marked every socket peer trusted and made forwarding headers globally spoofable.

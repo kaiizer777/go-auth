@@ -1,1 +1,0 @@
-Argon2id salt length is now capped at 64 bytes and key length at 128 bytes in hashing and config validation, so larger values are rejected instead of producing unverifiable hashes or unbounded allocations.

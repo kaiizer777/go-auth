@@ -1,1 +1,0 @@
-Trusted proxy entries that normalize to a catch-all, such as ::ffff:0.0.0.0/96, are now rejected at startup instead of trusting every IPv4 peer and letting clients rotate rate-limit keys via forwarding headers.

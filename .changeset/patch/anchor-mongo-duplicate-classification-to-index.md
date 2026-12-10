@@ -1,1 +1,0 @@
-MongoDB duplicate-key errors are now classified by the collection and index named in the structured driver message, so a duplicate value containing `totp_secrets` or `provider_user_id` no longer selects the wrong sentinel error.
