@@ -29,6 +29,8 @@ import (
 type emailCapture struct {
 	verificationTokens chan string
 	resetTokens        chan string
+	verificationErr    error
+	passwordResetErr   error
 }
 
 func newEmailCapture() *emailCapture {
@@ -39,11 +41,17 @@ func newEmailCapture() *emailCapture {
 }
 
 func (c *emailCapture) DispatchVerification(_ context.Context, payload email.VerificationEmailPayload) error {
+	if c.verificationErr != nil {
+		return c.verificationErr
+	}
 	c.verificationTokens <- payload.Token
 	return nil
 }
 
 func (c *emailCapture) DispatchPasswordReset(_ context.Context, payload email.PasswordResetEmailPayload) error {
+	if c.passwordResetErr != nil {
+		return c.passwordResetErr
+	}
 	c.resetTokens <- payload.Token
 	return nil
 }
@@ -637,26 +645,61 @@ func TestAuthHandler_ResendVerification_RateLimits(t *testing.T) {
 	}
 }
 
-func TestResendVerification_DispatchFailureSurfaces(t *testing.T) {
+func TestAuthHandler_DispatchFailureMatchesGenericSuccess(t *testing.T) {
+	store := setupTestStore(t)
 	cfg := testConfig()
-	mockSvc := &mockAuthService{
-		resendVerificationFn: func(ctx context.Context, req auth.ResendVerificationRequest) error {
-			return autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
-		},
+	capture := newEmailCapture()
+	svc, err := auth.NewWithStore(cfg, store, capture)
+	if err != nil {
+		t.Fatalf("failed to create auth.Service: %v", err)
 	}
-	authH := NewAuthHandler(mockSvc, WithAuthConfig(&cfg))
-	b, _ := json.Marshal(auth.ResendVerificationRequest{Email: "dispatch-fail@example.com"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/verify/resend", bytes.NewReader(b))
-	req.RemoteAddr = "192.168.30.1:12345"
-	rec := httptest.NewRecorder()
-	authH.ResendVerification(rec, req)
+	authH := NewAuthHandler(svc, WithAuthConfig(&cfg))
+	ctx := context.Background()
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d (%s)", rec.Code, rec.Body.String())
+	const seedAddr = "dispatch-seed@example.com"
+	if _, err := svc.Signup(ctx, auth.SignupRequest{Email: seedAddr, Password: "SecurePassword#2026!"}); err != nil {
+		t.Fatalf("seed signup failed: %v", err)
 	}
-	if resp := decodeResponseBody[autherr.Response](t, rec); resp.Code != autherr.CodeEmailDispatchFailed {
-		t.Fatalf("expected code %s, got %s", autherr.CodeEmailDispatchFailed, resp.Code)
+
+	capture.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
+	capture.passwordResetErr = autherr.New(autherr.CodeEmailDispatchTimeout, "saturated", nil)
+	defer func() {
+		capture.verificationErr = nil
+		capture.passwordResetErr = nil
+	}()
+
+	post := func(path string, body any, call func(http.ResponseWriter, *http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		req.RemoteAddr = "192.168.30.1:12345"
+		rec := httptest.NewRecorder()
+		call(rec, req)
+		return rec
 	}
+	assertSame := func(name string, a, b *httptest.ResponseRecorder) {
+		t.Helper()
+		if a.Code != http.StatusOK {
+			t.Fatalf("%s: dispatch-failure status = %d (%s); want 200", name, a.Code, a.Body.String())
+		}
+		if a.Code != b.Code || a.Body.String() != b.Body.String() {
+			t.Fatalf("%s: dispatch failure (%d, %q) differs from generic success (%d, %q)",
+				name, a.Code, a.Body.String(), b.Code, b.Body.String())
+		}
+	}
+
+	const newAddr = "dispatch-new@example.com"
+	signupFailed := post("/auth/signup", auth.SignupRequest{Email: newAddr, Password: "SecurePassword#2026!"}, authH.Signup)
+	signupGeneric := post("/auth/signup", auth.SignupRequest{Email: newAddr, Password: "SecurePassword#2026!"}, authH.Signup)
+	assertSame("signup", signupFailed, signupGeneric)
+
+	resetFailed := post("/auth/password/reset/request", auth.PasswordResetRequest{Email: seedAddr}, authH.RequestPasswordReset)
+	resetGeneric := post("/auth/password/reset/request", auth.PasswordResetRequest{Email: "dispatch-unknown@example.com"}, authH.RequestPasswordReset)
+	assertSame("password reset", resetFailed, resetGeneric)
+
+	resendFailed := post("/auth/verify/resend", auth.ResendVerificationRequest{Email: seedAddr}, authH.ResendVerification)
+	resendGeneric := post("/auth/verify/resend", auth.ResendVerificationRequest{Email: "dispatch-unknown@example.com"}, authH.ResendVerification)
+	assertSame("resend verification", resendFailed, resendGeneric)
 }
 
 // Test 8: Anti-Enumeration Login (wrong password vs non-existent email -> both return 401 CodeInvalidCredentials)

@@ -1,0 +1,1 @@
+Signup, password reset, and resend verification no longer return `EMAIL_DISPATCH_FAILED` when the email cannot be queued. A dispatch failure now returns the same generic success as an unknown or already-registered address, so the response cannot reveal the account state. Account and token creation are unchanged, and dispatch failures remain in the dispatcher logs.

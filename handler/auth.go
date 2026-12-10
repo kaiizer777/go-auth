@@ -588,9 +588,9 @@ func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request)
 		"user_agent", r.UserAgent(),
 		"account", db.NormalizeEmail(req.Email),
 	)
-	// Reset-style generic message for all safe outcomes: verified,
-	// nonexistent, and unverified addresses are indistinguishable. Real
-	// dispatch failures surface EMAIL_DISPATCH_* via WriteJSON above.
+	// Reset-style generic message for all outcomes: verified,
+	// nonexistent, unverified, and dispatch-failed addresses are
+	// indistinguishable.
 	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "if an account with that email exists and is unverified, a verification link has been sent",
 	})

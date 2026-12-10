@@ -181,14 +181,14 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to create user")
 	}
 
-	if derr := s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+	// Dispatch failures stay generic (dispatcher logs them); surfacing
+	// would reveal that the address was just registered.
+	_ = s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
 		UserID:    user.ID.String(),
 		To:        user.Email,
 		Token:     rawToken,
 		ExpiresAt: tok.ExpiresAt,
-	}); derr != nil {
-		return nil, autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch verification email")
-	}
+	})
 
 	waitRemaining(ctx, start, signupEqualizeFloor)
 	return user.View(), nil
@@ -393,24 +393,24 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		return autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create password reset token")
 	}
 
-	if derr := s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
+	// Dispatch failures stay generic (dispatcher logs them); surfacing
+	// would reveal that the address is registered.
+	_ = s.dispatchPasswordResetEmail(ctx, email.PasswordResetEmailPayload{
 		UserID:    user.ID.String(),
 		To:        user.Email,
 		Token:     rawToken,
 		ExpiresAt: tokenExpiresAt,
-	}); derr != nil {
-		return autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch password reset email")
-	}
+	})
 
 	return nil
 }
 
 // ResendVerification re-sends the verification email to a still-unverified
 // address. Unknown and already-verified addresses return silent success with
-// parity work and zero writes, so the outcome is indistinguishable; only a
-// real dispatch failure surfaces EMAIL_DISPATCH_FAILED. Prior unconsumed
-// verification tokens rotate (reset-style DeleteByUserID + Create), so a
-// leaked prior token dies with the resend.
+// parity work and zero writes, so the outcome is indistinguishable; a
+// dispatch failure returns the same silent success (the dispatcher logs
+// it). Prior unconsumed verification tokens rotate (reset-style
+// DeleteByUserID + Create), so a leaked prior token dies with the resend.
 func (s *authService) ResendVerification(ctx context.Context, req ResendVerificationRequest) error {
 	if err := req.Validate(); err != nil {
 		return err
@@ -473,14 +473,14 @@ func (s *authService) ResendVerification(ctx context.Context, req ResendVerifica
 		return nil
 	}
 
-	if derr := s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+	// Dispatch failures stay generic (dispatcher logs them); surfacing
+	// would reveal a registered, unverified address.
+	_ = s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
 		UserID:    user.ID.String(),
 		To:        user.Email,
 		Token:     rawToken,
 		ExpiresAt: tokenExpiresAt,
-	}); derr != nil {
-		return autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch verification email")
-	}
+	})
 
 	return nil
 }

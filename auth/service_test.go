@@ -2297,7 +2297,7 @@ func TestSignupWaitRespectsContextCancel(t *testing.T) {
 	}
 }
 
-func TestService_EmailDispatchFailureSurfaces(t *testing.T) {
+func TestService_EmailDispatchFailureStaysSilent(t *testing.T) {
 	store := setupTestStore(t)
 	cfg := testConfig()
 	dispatcher := &fakeEmailDispatcher{}
@@ -2308,32 +2308,36 @@ func TestService_EmailDispatchFailureSurfaces(t *testing.T) {
 
 	ctx := context.Background()
 
-	t.Run("signup surfaces verification dispatch failure", func(t *testing.T) {
+	t.Run("signup hides verification dispatch failure", func(t *testing.T) {
 		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
 		defer func() { dispatcher.verificationErr = nil }()
-		_, err := svc.Signup(ctx, SignupRequest{Email: "dispatch-fail@example.com", Password: "SecurePassword#2026!"})
-		if err == nil {
-			t.Fatal("expected signup to fail when verification email is not queued, got nil")
+		view, err := svc.Signup(ctx, SignupRequest{Email: "dispatch-fail@example.com", Password: "SecurePassword#2026!"})
+		if err != nil {
+			t.Fatalf("signup dispatch failure surfaced: %v", err)
 		}
-		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
-			t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
+		if view == nil {
+			t.Fatal("expected generic signup success on dispatch failure, got nil view")
+		}
+		if _, err := store.Users().GetByEmail(ctx, "dispatch-fail@example.com"); err != nil {
+			t.Fatalf("account not created on dispatch failure: %v", err)
+		}
+		// The already-registered case is also generic success (nil error).
+		if _, err := svc.Signup(ctx, SignupRequest{Email: "dispatch-fail@example.com", Password: "SecurePassword#2026!"}); err != nil {
+			t.Fatalf("duplicate signup errored: %v", err)
 		}
 	})
 
-	t.Run("request password reset surfaces dispatch failure", func(t *testing.T) {
+	t.Run("request password reset hides dispatch failure", func(t *testing.T) {
 		if _, err := svc.Signup(ctx, SignupRequest{Email: "reset-dispatch@example.com", Password: "SecurePassword#2026!"}); err != nil {
 			t.Fatalf("seed signup failed: %v", err)
 		}
 		dispatcher.passwordResetErr = autherr.New(autherr.CodeEmailDispatchTimeout, "saturated", nil)
 		defer func() { dispatcher.passwordResetErr = nil }()
-		err := svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "reset-dispatch@example.com"})
-		if err == nil {
-			t.Fatal("expected reset request to fail when reset email is not queued, got nil")
+		if err := svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "reset-dispatch@example.com"}); err != nil {
+			t.Fatalf("reset dispatch failure surfaced: %v", err)
 		}
-		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchTimeout {
-			t.Fatalf("expected CodeEmailDispatchTimeout, got %v", err)
+		if err := svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "reset-unknown@example.com"}); err != nil {
+			t.Fatalf("reset for unknown address errored: %v", err)
 		}
 	})
 }
@@ -2446,13 +2450,8 @@ func TestService_ResendVerification(t *testing.T) {
 	t.Run("dispatch-failed signup recovers via resend", func(t *testing.T) {
 		const addr = "resend-after-dispatch-fail@example.com"
 		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
-		if _, err := svc.Signup(ctx, SignupRequest{Email: addr, Password: "SecurePassword#2026!"}); err == nil {
-			t.Fatal("expected signup to fail when verification email is not queued, got nil")
-		} else {
-			var appErr *autherr.Error
-			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
-				t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
-			}
+		if _, err := svc.Signup(ctx, SignupRequest{Email: addr, Password: "SecurePassword#2026!"}); err != nil {
+			t.Fatalf("signup dispatch failure surfaced: %v", err)
 		}
 		dispatcher.verificationErr = nil
 		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: addr}); err != nil {
@@ -2471,16 +2470,15 @@ func TestService_ResendVerification(t *testing.T) {
 		}
 	})
 
-	t.Run("dispatch failure surfaces", func(t *testing.T) {
+	t.Run("dispatch failure is silent success", func(t *testing.T) {
 		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
 		defer func() { dispatcher.verificationErr = nil }()
-		err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: unverifiedAddr})
-		if err == nil {
-			t.Fatal("expected resend to fail when verification email is not queued, got nil")
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: unverifiedAddr}); err != nil {
+			t.Fatalf("resend dispatch failure surfaced: %v", err)
 		}
-		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
-			t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
+		// Same generic success as the unknown-address case above.
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: "resend-unknown@example.com"}); err != nil {
+			t.Fatalf("resend for unknown address errored: %v", err)
 		}
 	})
 
