@@ -194,7 +194,10 @@ type TOTPSecretStore interface {
 	GetSecretByUserID(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// GetSecretByUserIDExclusive returns the user's enabled TOTP secret with per-user serialization
 	// for read-modify-write workflows. Callers must invoke this inside Store.Transaction.
-	// Implementations must not mutate fields on read.
+	// Implementations must not mutate domain fields (including UpdatedAt) on read.
+	// An adapter-private fencing write that is not part of the returned
+	// TOTPSecret (such as the Mongo _lock_seq increment) is not a domain
+	// mutation and is permitted.
 	GetSecretByUserIDExclusive(ctx context.Context, userID uuid.UUID) (*TOTPSecret, error)
 	// EnableSecret activates a pending TOTP secret and stores its hashed backup codes.
 	EnableSecret(ctx context.Context, secretID uuid.UUID, backupCodesJSON []byte) error
