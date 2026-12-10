@@ -90,10 +90,12 @@ func TestResolveDatabaseURL_AllowsTestDatabaseAndDefault(t *testing.T) {
 
 func TestSanitizeURL(t *testing.T) {
 	tests := []struct {
-		name     string
-		rawURL   string
-		secrets  []string
-		contains []string
+		name      string
+		rawURL    string
+		secrets   []string
+		contains  []string
+		wantExact string
+		unchanged bool
 	}{
 		{
 			name:     "userinfo only",
@@ -138,15 +140,23 @@ func TestSanitizeURL(t *testing.T) {
 			contains: []string{"password=REDACTED"},
 		},
 		{
-			name:     "no credentials unchanged",
-			rawURL:   "postgres://host:5432/goauth_test?sslmode=disable",
-			secrets:  nil,
-			contains: []string{"postgres://host:5432/goauth_test?sslmode=disable"},
+			name:      "no credentials unchanged",
+			rawURL:    "postgres://host:5432/goauth_test?sslmode=disable",
+			secrets:   nil,
+			contains:  []string{"postgres://host:5432/goauth_test?sslmode=disable"},
+			unchanged: true,
 		},
 		{
-			name:    "parse failure fail-closed",
-			rawURL:  "postgres://user:secretpw@host:5432/%zz?password=hunter2",
-			secrets: []string{"secretpw", "hunter2"},
+			name:      "parse failure fail-closed",
+			rawURL:    "postgres://user:secretpw@host:5432/%zz?password=hunter2",
+			secrets:   []string{"secretpw", "hunter2"},
+			wantExact: "REDACTED",
+		},
+		{
+			name:      "semicolon query fail-closed",
+			rawURL:    "postgres://postgres@db:5432/goauth_test?password=hunter2;sslmode=disable",
+			secrets:   []string{"hunter2"},
+			wantExact: "REDACTED",
 		},
 	}
 
@@ -165,10 +175,13 @@ func TestSanitizeURL(t *testing.T) {
 					t.Fatalf("sanitizeURL(%q) = %q; want substring %q", tt.rawURL, got, want)
 				}
 			}
-			if tt.name == "no credentials unchanged" && got != tt.rawURL {
+			if tt.wantExact != "" && got != tt.wantExact {
+				t.Fatalf("sanitizeURL(%q) = %q; want exact %q", tt.rawURL, got, tt.wantExact)
+			}
+			if tt.unchanged && got != tt.rawURL {
 				t.Fatalf("sanitizeURL(%q) = %q; want unchanged", tt.rawURL, got)
 			}
-			if tt.name == "no credentials unchanged" && strings.Contains(got, "REDACTED") {
+			if tt.unchanged && strings.Contains(got, "REDACTED") {
 				t.Fatalf("sanitizeURL(%q) = %q; want no REDACTED", tt.rawURL, got)
 			}
 		})
