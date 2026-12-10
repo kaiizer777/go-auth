@@ -848,6 +848,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	loginIP := &stubRateLimiter{allowResp: true}
 	resetIP := &stubRateLimiter{allowResp: true}
 	signupIP := &stubRateLimiter{allowResp: true}
+	resend := &stubRateLimiter{allowResp: true}
+	resendIP := &stubRateLimiter{allowResp: true}
 	oauthIP := &stubRateLimiter{allowResp: true}
 	totpLim := &stubRateLimiter{allowResp: true}
 
@@ -856,6 +858,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		cfg,
 		WithRateLimiters(login, reset, signup),
 		WithIPRateLimiters(loginIP, resetIP, signupIP),
+		WithResendRateLimiters(resend),
+		WithResendIPRateLimiters(resendIP),
 		WithOAuthIPLimiter(oauthIP),
 		WithTOTPLimiter(totpLim),
 	)
@@ -869,6 +873,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	}
 	if a.loginIPLimiter != loginIP || a.resetIPLimiter != resetIP || a.signupIPLimiter != signupIP {
 		t.Fatal("IP-tier limiters were not injected")
+	}
+	if a.resendLimiter != resend || a.resendIPLimiter != resendIP {
+		t.Fatal("resend limiters were not injected")
 	}
 	if a.oauthIPLimiter != oauthIP {
 		t.Fatal("oauth IP limiter was not injected")
@@ -894,6 +901,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		cfg,
 		WithRateLimiters(typedNil, typedNil, typedNil),
 		WithIPRateLimiters(typedNil, typedNil, typedNil),
+		WithResendRateLimiters(typedNil),
+		WithResendIPRateLimiters(typedNil),
 		WithOAuthIPLimiter(typedNil),
 		WithTOTPLimiter(typedNil),
 	)
@@ -905,7 +914,10 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.loginLimiter == nil || a.loginIPLimiter == nil || a.oauthIPLimiter == nil {
 		t.Fatal("expected default limiters when typed-nil options are passed")
 	}
-	if len(a.ownedLimiters) != 7 {
-		t.Fatalf("ownedLimiters = %d, want 7 default limiters", len(a.ownedLimiters))
+	if a.resendLimiter == nil || a.resendIPLimiter == nil {
+		t.Fatal("expected default resend limiters when typed-nil options are passed")
+	}
+	if len(a.ownedLimiters) != 9 {
+		t.Fatalf("ownedLimiters = %d, want 9 default limiters", len(a.ownedLimiters))
 	}
 }

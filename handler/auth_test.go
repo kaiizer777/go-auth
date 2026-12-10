@@ -497,6 +497,168 @@ func TestAntiEnumeration_Signup(t *testing.T) {
 	}
 }
 
+// ResendVerification: verified, nonexistent, and unverified addresses return
+// byte-identical 200s; only the unverified address rotates its token and gets
+// mail. Recovers the dispatch-failure stranding (new mail verifies the account).
+func TestResendVerification_EnumerationAndRecovery(t *testing.T) {
+	store, svc, h, capture := setupTestEnv(t)
+	ctx := context.Background()
+
+	const (
+		unverifiedAddr = "resend-target@example.com"
+		verifiedAddr   = "resend-verified@example.com"
+		unknownAddr    = "resend-unknown@example.com"
+		password       = "originalpassword123"
+	)
+
+	signup := func(addr string) {
+		t.Helper()
+		rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{Email: addr, Password: password})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("signup %s: expected 200, got %d (%s)", addr, rec.Code, rec.Body.String())
+		}
+	}
+	signup(unverifiedAddr)
+	originalToken := capture.nextVerificationToken(t)
+	originalHash, err := crypto.HashToken(originalToken)
+	if err != nil {
+		t.Fatalf("hash original token: %v", err)
+	}
+	signup(verifiedAddr)
+	verifiedToken := capture.nextVerificationToken(t)
+	if _, err := svc.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifiedToken}); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
+	unverifiedUser, err := store.Users().GetByEmail(ctx, unverifiedAddr)
+	if err != nil {
+		t.Fatalf("load unverified user: %v", err)
+	}
+
+	resend := func(addr string) *httptest.ResponseRecorder {
+		t.Helper()
+		return executeRequest(t, h, http.MethodPost, "/auth/verify/resend", auth.ResendVerificationRequest{Email: addr})
+	}
+	unverifiedResp := resend(unverifiedAddr)
+	verifiedResp := resend(verifiedAddr)
+	unknownResp := resend(unknownAddr)
+
+	wantBody := unverifiedResp.Body.String()
+	wantContentType := unverifiedResp.Header().Get("Content-Type")
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"unverified": unverifiedResp,
+		"verified":   verifiedResp,
+		"unknown":    unknownResp,
+	} {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s resend: expected 200, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+		if rec.Body.String() != wantBody {
+			t.Fatalf("%s resend body %q; want %q", name, rec.Body.String(), wantBody)
+		}
+		if rec.Header().Get("Content-Type") != wantContentType {
+			t.Fatalf("%s resend content type %q; want %q", name, rec.Header().Get("Content-Type"), wantContentType)
+		}
+	}
+
+	// The unverified address rotated exactly one token and got exactly one mail.
+	if got := store.CountVerificationTokensByUserID(unverifiedUser.ID); got != 1 {
+		t.Fatalf("token count = %d; want 1", got)
+	}
+	if _, err := store.VerificationTokens().GetByTokenHash(ctx, originalHash[:]); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("original token still live: %v", err)
+	}
+	rotated := capture.nextVerificationToken(t)
+	if rotated == originalToken {
+		t.Fatal("resend re-sent the original token instead of rotating")
+	}
+	select {
+	case tok := <-capture.verificationTokens:
+		t.Fatalf("expected one resend email, got a second with token %q", tok)
+	default:
+	}
+
+	// Verified and unknown addresses caused zero writes and zero mail, and the
+	// recovered token actually verifies the stranded account.
+	verifiedUser, err := store.Users().GetByEmail(ctx, verifiedAddr)
+	if err != nil {
+		t.Fatalf("load verified user: %v", err)
+	}
+	if got := store.CountVerificationTokensByUserID(verifiedUser.ID); got != 0 {
+		t.Fatalf("verified token count = %d; want 0", got)
+	}
+	if _, err := svc.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: rotated}); err != nil {
+		t.Fatalf("rotated token does not verify: %v", err)
+	}
+
+	// Validation precedes lookup for unknown and unverified alike.
+	badUnverified := executeRequest(t, h, http.MethodPost, "/auth/verify/resend", auth.ResendVerificationRequest{Email: "not-an-email"})
+	badUnknown := executeRequest(t, h, http.MethodPost, "/auth/verify/resend", auth.ResendVerificationRequest{Email: "also-bad"})
+	if badUnverified.Code != http.StatusBadRequest || badUnknown.Code != http.StatusBadRequest {
+		t.Fatalf("invalid email codes = %d/%d; want 400/400", badUnverified.Code, badUnknown.Code)
+	}
+	if badUnverified.Body.String() != badUnknown.Body.String() {
+		t.Fatalf("invalid email bodies differ: %q vs %q", badUnverified.Body.String(), badUnknown.Body.String())
+	}
+}
+
+func TestAuthHandler_ResendVerification_RateLimits(t *testing.T) {
+	_, svc, _, _ := setupTestEnv(t)
+	cfg := testConfig()
+	authH := NewAuthHandler(svc,
+		WithAuthConfig(&cfg),
+		WithAuthResendLimiters(ratelimit.NewLimiter(15*time.Minute, 1)),
+		WithAuthResendIPLimiters(ratelimit.NewLimiter(15*time.Minute, 2)),
+	)
+	post := func(addr, remote string) *httptest.ResponseRecorder {
+		t.Helper()
+		b, _ := json.Marshal(auth.ResendVerificationRequest{Email: addr})
+		req := httptest.NewRequest(http.MethodPost, "/auth/verify/resend", bytes.NewReader(b))
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		authH.ResendVerification(rec, req)
+		return rec
+	}
+
+	if rec := post("rl-one@example.com", "192.168.20.1:12345"); rec.Code != http.StatusOK {
+		t.Fatalf("attempt 1: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	// Same account from another IP still hits the account tier.
+	if rec := post("rl-one@example.com", "192.168.20.2:12345"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("account tier: expected 429, got %d", rec.Code)
+	}
+	if rec := post("rl-two@example.com", "192.168.20.1:12345"); rec.Code != http.StatusOK {
+		t.Fatalf("different account: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	// Third request from the first IP hits the IP tier.
+	if rec := post("rl-three@example.com", "192.168.20.1:12345"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("IP tier: expected 429, got %d", rec.Code)
+	} else if retryAfter := rec.Header().Get("Retry-After"); retryAfter == "" {
+		t.Error("expected Retry-After header on 429 response")
+	}
+}
+
+func TestResendVerification_DispatchFailureSurfaces(t *testing.T) {
+	cfg := testConfig()
+	mockSvc := &mockAuthService{
+		resendVerificationFn: func(ctx context.Context, req auth.ResendVerificationRequest) error {
+			return autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
+		},
+	}
+	authH := NewAuthHandler(mockSvc, WithAuthConfig(&cfg))
+	b, _ := json.Marshal(auth.ResendVerificationRequest{Email: "dispatch-fail@example.com"})
+	req := httptest.NewRequest(http.MethodPost, "/auth/verify/resend", bytes.NewReader(b))
+	req.RemoteAddr = "192.168.30.1:12345"
+	rec := httptest.NewRecorder()
+	authH.ResendVerification(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if resp := decodeResponseBody[autherr.Response](t, rec); resp.Code != autherr.CodeEmailDispatchFailed {
+		t.Fatalf("expected code %s, got %s", autherr.CodeEmailDispatchFailed, resp.Code)
+	}
+}
+
 // Test 8: Anti-Enumeration Login (wrong password vs non-existent email -> both return 401 CodeInvalidCredentials)
 func TestAntiEnumeration_Login(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)

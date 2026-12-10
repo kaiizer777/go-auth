@@ -177,9 +177,10 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	app, _, cfg := setupSecurityApp(t)
 
 	routes := []string{
-		"/auth/signup", "/auth/login", "/auth/verify",
+		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
 		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
+		"/api/auth/verify-email/resend",
 		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {
