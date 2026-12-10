@@ -1,6 +1,7 @@
 package mongostore
 
 import (
+	"errors"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -17,24 +18,88 @@ func NormalizeMongoError(err error) error {
 	if !mongo.IsDuplicateKeyError(err) {
 		return err
 	}
-	msg := strings.ToLower(err.Error())
+	// Classify on the collection/index subject only, never the whole
+	// message: the dup-key payload quotes user values, so a value such as
+	// "totp_secrets.user@example.com" on an email or oauth duplicate must
+	// not select another sentinel. The claim namespace stays first: it
+	// must never collapse into ErrEmailAlreadyExists.
+	subject := mongoDuplicateSubject(mongoDupMessage(err))
 	switch {
-	case strings.Contains(msg, ".claimed_emails index:"):
-		// Match the claim collection's index namespace, not the whole message: a
-		// users.email duplicate whose value happens to contain "claimed_emails"
-		// must still normalise to ErrEmailAlreadyExists. The claim key must never
-		// collapse into that sentinel either, because the signup and link paths
-		// classify the two differently.
+	case strings.Contains(subject, ".claimed_emails index:"):
 		return autherr.ErrEmailClaimed
-	case strings.Contains(msg, "uq_users_email") || strings.Contains(msg, "email_1"):
+	case strings.Contains(subject, "uq_users_email") || strings.Contains(subject, "email_1"):
 		return autherr.ErrEmailAlreadyExists
-	case strings.Contains(msg, "uq_totp_used_codes_user_code") || strings.Contains(msg, "code_hash_1") || strings.Contains(msg, "code_hash"):
+	case strings.Contains(subject, "uq_totp_used_codes_user_code") || strings.Contains(subject, "code_hash_1") || strings.Contains(subject, "code_hash"):
 		return autherr.ErrTOTPCodeReplayed
-	case strings.Contains(msg, "uq_totp_secrets_user_id") || strings.Contains(msg, "totp_secrets"):
+	case strings.Contains(subject, "uq_totp_secrets_user_id") || strings.Contains(subject, "totp_secrets"):
 		return autherr.ErrTOTPAlreadyEnabled
-	case strings.Contains(msg, "uq_oauth_accounts_provider_tenant_uid") || strings.Contains(msg, "uq_oauth_accounts_provider_uid") || strings.Contains(msg, "provider_user_id"):
+	case strings.Contains(subject, "uq_oauth_accounts_provider_tenant_uid") || strings.Contains(subject, "uq_oauth_accounts_provider_uid") || strings.Contains(subject, "provider_user_id"):
 		return autherr.ErrOAuthAccountAlreadyLinked
 	default:
 		return autherr.ErrDuplicateKey
 	}
+}
+
+// mongoDupMessage returns the structured driver message when one is
+// available (lowercased), so a fmt wrapper quoting a user value cannot
+// leak into classification. The driver exposes no index field on its
+// error types, so the index must still be parsed from this message.
+func mongoDupMessage(err error) string {
+	var cmdErr mongo.CommandError
+	if errors.As(err, &cmdErr) && cmdErr.Message != "" {
+		return strings.ToLower(cmdErr.Message)
+	}
+	var bulkErr mongo.BulkWriteException
+	if errors.As(err, &bulkErr) {
+		for _, we := range bulkErr.WriteErrors {
+			if we.Code == 11000 && we.Message != "" {
+				return strings.ToLower(we.Message)
+			}
+		}
+		for _, we := range bulkErr.WriteErrors {
+			if we.Message != "" {
+				return strings.ToLower(we.Message)
+			}
+		}
+	}
+	var writeErr mongo.WriteException
+	if errors.As(err, &writeErr) {
+		for _, we := range writeErr.WriteErrors {
+			if we.Code == 11000 && we.Message != "" {
+				return strings.ToLower(we.Message)
+			}
+		}
+		for _, we := range writeErr.WriteErrors {
+			if we.Message != "" {
+				return strings.ToLower(we.Message)
+			}
+		}
+	}
+	var singleErr mongo.WriteError
+	if errors.As(err, &singleErr) && singleErr.Message != "" {
+		return strings.ToLower(singleErr.Message)
+	}
+	return strings.ToLower(err.Error())
+}
+
+// mongoDuplicateSubject extracts the collection/index portion of a
+// duplicate-key message (msg already lowercased), excluding the dup-key
+// payload that follows it. Returns "" when no index can be located.
+func mongoDuplicateSubject(msg string) string {
+	if i := strings.Index(msg, " dup key:"); i >= 0 {
+		return msg[:i]
+	}
+	i := strings.Index(msg, " index: ")
+	if i < 0 {
+		return ""
+	}
+	rest := msg[i+len(" index: "):]
+	if j := strings.Index(rest, " "); j >= 0 {
+		rest = rest[:j]
+	}
+	if c := strings.LastIndex(msg[:i], "collection: "); c >= 0 {
+		ns := strings.TrimSpace(msg[c+len("collection: ") : i])
+		return ns + " index: " + rest
+	}
+	return rest
 }

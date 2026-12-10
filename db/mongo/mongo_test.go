@@ -582,6 +582,69 @@ func TestNormalizeMongoError(t *testing.T) {
 			wantErr: autherr.ErrEmailAlreadyExists,
 		},
 		{
+			name:    "oauth duplicate whose value contains totp_secrets stays oauth duplicate",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "totp_secrets.user@example.com" }`),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name:    "totp secrets duplicate whose value contains provider_user_id stays totp duplicate",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.totp_secrets index: uq_totp_secrets_user_id dup key: { user_id: "provider_user_id-123" }`),
+			wantErr: autherr.ErrTOTPAlreadyEnabled,
+		},
+		{
+			name:    "users duplicate whose value contains totp_secrets stays email duplicate",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.users index: uq_users_email dup key: { email: "totp_secrets.user@example.com" }`),
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "users duplicate whose value contains provider_user_id stays email duplicate",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.users index: uq_users_email dup key: { email: "provider_user_id.user@example.com" }`),
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "unmapped duplicate whose value contains totp_secrets maps to ErrDuplicateKey",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.newsletter index: newsletter_subscribers dup key: { email: "totp_secrets.user@example.com" }`),
+			wantErr: autherr.ErrDuplicateKey,
+		},
+		{
+			name:    "unmapped duplicate whose value contains provider_user_id maps to ErrDuplicateKey",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.newsletter index: newsletter_subscribers dup key: { email: "provider_user_id.user@example.com" }`),
+			wantErr: autherr.ErrDuplicateKey,
+		},
+		{
+			name:    "claim duplicate whose value contains provider_user_id stays claim duplicate",
+			err:     makeDupErr(`E11000 duplicate key error collection: test.claimed_emails index: _id_ dup key: { _id: "provider_user_id.user@example.com" }`),
+			wantErr: autherr.ErrEmailClaimed,
+		},
+		{
+			name: "wrapped command error quoting totp_secrets stays oauth duplicate",
+			err: fmt.Errorf("insert totp_secrets.user@example.com: %w", mongo.CommandError{
+				Code:    11000,
+				Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "123" }`,
+			}),
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name: "write error totp duplicate whose value contains provider_user_id stays totp duplicate",
+			err: mongo.WriteError{
+				Code:    11000,
+				Message: `E11000 duplicate key error collection: test.totp_secrets index: uq_totp_secrets_user_id dup key: { user_id: "provider_user_id-123" }`,
+			},
+			wantErr: autherr.ErrTOTPAlreadyEnabled,
+		},
+		{
+			name: "bulk write oauth duplicate whose value contains totp_secrets stays oauth duplicate",
+			err: mongo.BulkWriteException{
+				WriteErrors: []mongo.BulkWriteError{{
+					WriteError: mongo.WriteError{
+						Code:    11000,
+						Message: `E11000 duplicate key error collection: test.oauth_accounts index: uq_oauth_accounts_provider_tenant_uid dup key: { provider_id: "google", provider_tenant_id: "", provider_user_id: "totp_secrets.user@example.com" }`,
+					},
+				}},
+			},
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
 			name:    "unmapped duplicate key error with email substring maps to ErrDuplicateKey",
 			err:     unmappedEmailErr,
 			wantErr: autherr.ErrDuplicateKey,
