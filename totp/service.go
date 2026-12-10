@@ -76,9 +76,6 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
-	if nilcheck.IsNil(limiter) {
-		limiter = nil
-	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -93,6 +90,9 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 	}
 	if cfg.AttemptWindow <= 0 {
 		cfg.AttemptWindow = 5 * time.Minute
+	}
+	if nilcheck.IsNil(limiter) {
+		limiter = ratelimit.NewLimiter(cfg.AttemptWindow, cfg.MaxAttemptsPerWindow)
 	}
 
 	crypt, err := NewCrypto(cfg)
@@ -574,6 +574,9 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 	if userID == uuid.Nil {
 		return autherr.ErrUserNotFound
 	}
+	if !s.limiter.Allow(ratelimit.TOTPUserKey(userID.String())) {
+		return autherr.ErrTOTPRateLimitExceeded
+	}
 
 	user, err := s.store.Users().GetByID(ctx, userID)
 	if err != nil {
@@ -662,6 +665,8 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 	if err != nil {
 		return err
 	}
+
+	s.limiter.Reset(ratelimit.TOTPUserKey(userID.String()))
 
 	s.logger.InfoContext(ctx, "totp disabled", slog.String("event", "totp_disabled"), slog.String("user_id", userID.String()))
 
