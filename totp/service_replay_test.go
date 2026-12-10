@@ -126,6 +126,16 @@ func TestIsTOTPReplayError(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "embedded e11000 digit identifier",
+			err:  errors.New("session 9e11000: expired"),
+			want: false,
+		},
+		{
+			name: "embedded e11000 underscore identifier",
+			err:  errors.New("session _e11000: expired"),
+			want: false,
+		},
+		{
 			name: "embedded error 1062 x identifier",
 			err:  errors.New("xerror 1062: unrelated failure"),
 			want: false,
