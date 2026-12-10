@@ -1000,12 +1000,21 @@ func logLinkAudit(ctx context.Context, providerID string, user db.User, linked, 
 	}
 }
 
+// sqlStateError is implemented by pgx's PgError; it lets the root module
+// read a structured SQLSTATE without importing a driver.
+type sqlStateError interface {
+	SQLState() string
+}
+
 // isUniqueViolation reports driver-agnostic unique-constraint conflicts:
-// autherr.ErrDuplicateKey where the store translates, sqlite's
-// "UNIQUE constraint failed", postgres "duplicate key"/SQLSTATE 23505,
-// and MySQL error 1062 / "duplicate entry".
-// Substring matching is deliberate: sqlite, pgx, and mysql word these differently,
-// and a missed match would turn every convergence path into a 500.
+// domain sentinels where the store translates, a structured SQLSTATE 23505,
+// sqlite's "UNIQUE constraint failed", postgres "duplicate key", and
+// MySQL "duplicate entry".
+//
+// Bare numeric substrings never classify: a quoted user value such as
+// "1062.user@example.com" in an unrelated error must not converge as a
+// lost unique race. String fallback therefore requires either an anchored
+// driver code ("error 1062", "sqlstate 23505") or a duplicate phrase.
 func isUniqueViolation(err error) bool {
 	if err == nil {
 		return false
@@ -1016,13 +1025,38 @@ func isUniqueViolation(err error) bool {
 		errors.Is(err, autherr.ErrUserAlreadyExists) {
 		return true
 	}
+	var se sqlStateError
+	if errors.As(err, &se) && se.SQLState() == "23505" {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique constraint") ||
 		strings.Contains(msg, "duplicate key") ||
-		strings.Contains(msg, "23505") ||
-		strings.Contains(msg, "1062") ||
 		strings.Contains(msg, "duplicate entry") ||
-		strings.Contains(msg, "already exists")
+		hasAnchoredDriverCode(msg, "error 1062") ||
+		hasAnchoredDriverCode(msg, "sqlstate 23505")
+}
+
+// hasAnchoredDriverCode reports whether msg (lowercased) contains needle
+// immediately followed by a driver-code delimiter. A dot (as in an embedded
+// "1062.user@example.com" value) is not a delimiter.
+func hasAnchoredDriverCode(msg, needle string) bool {
+	for i := strings.Index(msg, needle); i >= 0; {
+		rest := msg[i+len(needle):]
+		if rest == "" {
+			return true
+		}
+		switch rest[0] {
+		case ' ', '(', ')', ':', ',':
+			return true
+		}
+		next := strings.Index(msg[i+1:], needle)
+		if next < 0 {
+			return false
+		}
+		i += 1 + next
+	}
+	return false
 }
 
 // errLinkConflict reports a unique-constraint loss on the oauth_accounts insert.
