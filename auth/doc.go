@@ -10,5 +10,8 @@
 // unauthenticated paths that prove the address locally, from the mailbox; a
 // provider-attested identity can still take over an unclaimed placeholder (see
 // package oauth). Refusing unauthenticated signup writes to an existing account
-// keeps the smallest attack surface.
+// keeps the smallest attack surface. ResendVerification is the single recovery
+// path when the signup verification mail never arrives (dispatch failure or
+// lost mail): it rotates the token and re-sends to a still-unverified address,
+// staying silent for unknown and already-verified addresses.
 package auth
