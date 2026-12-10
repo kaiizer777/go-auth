@@ -94,6 +94,7 @@ func TestPrepareAdaptersDropsRootReplaceAndPreservesRequire(t *testing.T) {
 		"db/gorm/go.mod":  gormMod,
 		"db/mongo/go.mod": mongoMod,
 	} {
+		// #nosec G304 -- test reads back its own fixture files (db/gorm|db/mongo go.mod) under t.TempDir().
 		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatalf("read source %s: %v", name, err)

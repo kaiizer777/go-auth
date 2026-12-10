@@ -226,6 +226,7 @@ func prepareAdapter(root, tempBase, dir, rootModule, expected string) (
 	srcDir := filepath.Join(root, filepath.FromSlash(dir))
 	srcModPath := filepath.Join(srcDir, "go.mod")
 
+	// #nosec G304 -- path is repoRoot()-validated root joined with hardcoded adapter dir (db/gorm|db/mongo); no user input reaches it.
 	srcMod, err := os.ReadFile(srcModPath)
 	if err != nil {
 		return none, fmt.Errorf("read %s: %w", srcModPath, err)
@@ -262,7 +263,7 @@ func prepareAdapter(root, tempBase, dir, rootModule, expected string) (
 	}
 
 	copyModPath := filepath.Join(copyDir, "go.mod")
-	if err := os.WriteFile(copyModPath, []byte(stripped), 0o644); err != nil {
+	if err := os.WriteFile(copyModPath, []byte(stripped), 0o600); err != nil {
 		return none, fmt.Errorf("write %s: %w", copyModPath, err)
 	}
 
@@ -313,6 +314,7 @@ func envWithout(env []string, keys ...string) []string {
 
 func readRootModule(root string) (string, error) {
 	path := filepath.Join(root, "go.mod")
+	// #nosec G304 -- root is repoRoot()-validated (or a test temp dir); filename is the fixed literal go.mod.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", path, err)
@@ -339,6 +341,9 @@ func copyTree(src, dst string) error {
 			return err
 		}
 		target := filepath.Join(dst, rel)
+		if !isWithin(dst, target) {
+			return fmt.Errorf("refusing to copy %q outside destination %q", path, dst)
+		}
 
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return fmt.Errorf("refusing to copy symlink %q", path)
@@ -356,6 +361,7 @@ func copyTree(src, dst string) error {
 			return fmt.Errorf("refusing to copy non-regular file %q", path)
 		}
 
+		// #nosec G304 G122 -- path comes from WalkDir rooted at the validated adapter source dir; symlinks and non-regular files are refused above.
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -363,6 +369,7 @@ func copyTree(src, dst string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 			return err
 		}
+		// #nosec G703 -- target is dst joined with a WalkDir-relative path and containment-checked with isWithin above; dst is a fresh MkdirTemp tree.
 		return os.WriteFile(target, data, info.Mode().Perm())
 	})
 }
