@@ -283,18 +283,12 @@ func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := h.clientIP(r)
-	var ipKey, userKey string
+	var ipKey string
 	if h.totpLimiter != nil {
 		ipKey = ratelimit.TOTPIPKey(ip)
 		if !h.totpLimiter.Allow(ipKey) {
 			slog.WarnContext(r.Context(), "rate_limit_exceeded", "ip", ip, "endpoint", r.URL.Path, "key_type", "ip")
 			ratelimit.WriteRateLimitError(w, h.totpLimiter.RetryAfter(ipKey))
-			return
-		}
-		userKey = ratelimit.TOTPUserKey(userID.String())
-		if !h.totpLimiter.Allow(userKey) {
-			slog.WarnContext(r.Context(), "rate_limit_exceeded", "user_id", userID.String(), "endpoint", r.URL.Path, "key_type", "user")
-			ratelimit.WriteRateLimitError(w, h.totpLimiter.RetryAfter(userKey))
 			return
 		}
 	}
@@ -322,7 +316,6 @@ func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 
 	if h.totpLimiter != nil {
 		h.totpLimiter.Reset(ipKey)
-		h.totpLimiter.Reset(userKey)
 	}
 
 	slog.InfoContext(r.Context(), "totp_disabled",

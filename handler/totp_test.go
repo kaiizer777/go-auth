@@ -178,7 +178,7 @@ func TestHandleTotpConfirm_RateLimitResetOnSuccess(t *testing.T) {
 	}
 }
 
-func TestHandleTotpDisable_RateLimiting_IPAndUser(t *testing.T) {
+func TestHandleTotpDisable_RateLimiting_IP(t *testing.T) {
 	t.Parallel()
 
 	userID := uuid.New()
@@ -221,13 +221,6 @@ func TestHandleTotpDisable_RateLimiting_IPAndUser(t *testing.T) {
 	rec3 := callDisable("192.168.10.1", userID, "wrong3")
 	if rec3.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 on IP rate limit exceed, got %d", rec3.Code)
-	}
-
-	// 2. User rate limiting test: different IP, same user ID
-	// Even from a new IP, user should already be throttled
-	recUser := callDisable("192.168.10.99", userID, "wrong4")
-	if recUser.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 on User rate limit exceed, got %d", recUser.Code)
 	}
 }
 
