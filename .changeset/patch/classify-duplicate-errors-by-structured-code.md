@@ -1,0 +1,1 @@
+Duplicate database errors are now classified by structured driver codes and the violated constraint name, so a duplicate value containing a foreign-key code no longer maps to the wrong sentinel error.

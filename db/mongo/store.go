@@ -1184,8 +1184,28 @@ func (s *totpStore) GetSecretByUserIDExclusive(ctx context.Context, userID uuid.
 	if unlock != nil {
 		defer unlock()
 	}
+	filter := bson.M{"user_id": userID.String(), "enabled": true}
+	if s.store.session != nil {
+		// Fencing write, mirroring GetByIDExclusive: inside a transaction the
+		// $inc touches the secret document, so concurrent transactions on
+		// other instances cannot both commit on the same snapshot.
+		var doc TOTPSecretDoc
+		err := s.secrets().FindOneAndUpdate(
+			s.store.resolveCtx(ctx),
+			filter,
+			bson.M{"$inc": bson.M{"_lock_seq": 1}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After),
+		).Decode(&doc)
+		if err != nil {
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				return nil, autherr.ErrNotFound
+			}
+			return nil, err
+		}
+		return doc.toDomain(), nil
+	}
 	var doc TOTPSecretDoc
-	err = s.secrets().FindOne(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String(), "enabled": true}).Decode(&doc)
+	err = s.secrets().FindOne(s.store.resolveCtx(ctx), filter).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, autherr.ErrNotFound

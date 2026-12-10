@@ -357,6 +357,36 @@ func TestNormalizeMySQLError(t *testing.T) {
 			wantErr: autherr.ErrUserNotFound,
 		},
 		{
+			name:    "mysql duplicate whose value embeds 1452 is email duplicate",
+			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry '1452.user@example.com' for key 'users.idx_users_email_lower'"},
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "postgres duplicate whose detail embeds 23503 is email duplicate",
+			err:     &pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint \"idx_users_email_lower\"", ConstraintName: "idx_users_email_lower", Detail: "Key (email)=(23503.user@example.com) already exists."},
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "mysql duplicate string whose value embeds 1452 is email duplicate",
+			err:     errors.New("Error 1062 (23000): Duplicate entry '1452.user@example.com' for key 'idx_users_email_lower'"),
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "postgres duplicate string whose detail embeds 23503 is email duplicate",
+			err:     errors.New("ERROR: duplicate key value violates unique constraint \"idx_users_email_lower\" DETAIL: Key (email)=(23503.user@example.com) already exists. (SQLSTATE 23505)"),
+			wantErr: autherr.ErrEmailAlreadyExists,
+		},
+		{
+			name:    "mysql duplicate whose value embeds users and 1452 is oauth duplicate",
+			err:     &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'users-1452' for key 'oauth_accounts.uq_oauth_accounts_provider_tenant_uid'"},
+			wantErr: autherr.ErrOAuthAccountAlreadyLinked,
+		},
+		{
+			name:    "mysql foreign key string embedding 1062 value is user not found",
+			err:     errors.New("Error 1452 (23000): Cannot add or update a child row: a foreign key constraint fails (CONSTRAINT `fk_x` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE, entry '1062')"),
+			wantErr: autherr.ErrUserNotFound,
+		},
+		{
 			name:    "unmapped 1062 key returns ErrDuplicateKey",
 			err:     errors.New("Error 1062 (23000): Duplicate entry 'foo' for key 'other_table.idx_foo'"),
 			wantErr: autherr.ErrDuplicateKey,

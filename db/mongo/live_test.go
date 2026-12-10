@@ -4,6 +4,7 @@ package mongostore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -974,5 +976,260 @@ func TestOAuthAccountStore_SaveOAuthTokens(t *testing.T) {
 	}
 	if won, err := oauth.SaveOAuthTokensIfUnset(ctx, uuid.New(), db.OAuthTokenRecord{AccessTokenCiphertext: "ghost"}); err != nil || won {
 		t.Fatalf("missing-account IfUnset = (%v, %v); want (false, nil)", won, err)
+	}
+}
+
+// TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing pins the contract
+// that two store instances (the two-process shape) cannot both consume the
+// same backup code from one snapshot: the fencing $inc inside
+// GetSecretByUserIDExclusive makes one transaction win and the other lose
+// (write conflict, then a retry that sees the code already consumed).
+func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
+	uri := requireMongoURI(t)
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	database := client.Database(fmt.Sprintf("goauth_test_excl_secret_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() {
+		dropCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = database.Drop(dropCtx)
+		cancel()
+		disconnectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = client.Disconnect(disconnectCtx)
+		cancel()
+	})
+	ctx := context.Background()
+
+	storeA, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New A failed: %v", err)
+	}
+
+	// B runs on its own client so its command monitor sees only B's commands.
+	bFencingStarted := make(chan struct{})
+	var bFencingOnce sync.Once
+	monitor := &event.CommandMonitor{
+		Started: func(_ context.Context, evt *event.CommandStartedEvent) {
+			if evt.CommandName != "findAndModify" || evt.DatabaseName != database.Name() {
+				return
+			}
+			collection, err := evt.Command.LookupErr("findAndModify")
+			if err != nil {
+				return
+			}
+			name, ok := collection.StringValueOK()
+			if !ok || name != "totp_secrets" {
+				return
+			}
+			bFencingOnce.Do(func() { close(bFencingStarted) })
+		},
+	}
+	clientB, err := mongo.Connect(options.Client().ApplyURI(uri).SetMonitor(monitor))
+	if err != nil {
+		t.Fatalf("mongo.Connect B failed: %v", err)
+	}
+	t.Cleanup(func() {
+		disconnectCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = clientB.Disconnect(disconnectCtx)
+	})
+	storeB, err := New(clientB, clientB.Database(database.Name()), false)
+	if err != nil {
+		t.Fatalf("New B failed: %v", err)
+	}
+
+	userID := uuid.New()
+	if err := storeA.TOTP().CreateSecret(ctx, &db.TOTPSecret{
+		ID: uuid.New(), UserID: userID, EncryptedSecret: []byte("sealed"),
+		BackupCodes: []byte(`["code-one","code-two"]`), Enabled: true,
+	}); err != nil {
+		t.Fatalf("CreateSecret failed: %v", err)
+	}
+	disabledUser := uuid.New()
+	if err := storeA.TOTP().CreateSecret(ctx, &db.TOTPSecret{
+		ID: uuid.New(), UserID: disabledUser, EncryptedSecret: []byte("sealed"),
+		BackupCodes: []byte(`["code-x"]`), Enabled: false,
+	}); err != nil {
+		t.Fatalf("CreateSecret disabled failed: %v", err)
+	}
+
+	// No-session path: in-process lock plus plain read, disabled stays hidden.
+	if _, err := storeA.TOTP().GetSecretByUserIDExclusive(ctx, disabledUser); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("disabled secret exclusive = %v; want ErrNotFound", err)
+	}
+	if sec, err := storeA.TOTP().GetSecretByUserIDExclusive(ctx, userID); err != nil || sec.UserID != userID {
+		t.Fatalf("no-session exclusive = (%v, %v); want secret", sec, err)
+	}
+
+	// Transactional path fences: the $inc lands on the secret document.
+	if err := storeA.Transaction(ctx, func(txStore db.Store) error {
+		sec, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if sec.UserID != userID {
+			return fmt.Errorf("secret user = %v; want %v", sec.UserID, userID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("transactional exclusive failed: %v", err)
+	}
+	var fenced struct {
+		LockSeq int64 `bson:"_lock_seq"`
+	}
+	if err := database.Collection("totp_secrets").FindOne(ctx, bson.M{"user_id": userID.String()}).Decode(&fenced); err != nil {
+		t.Fatalf("reload fenced secret: %v", err)
+	}
+	if fenced.LockSeq < 1 {
+		t.Fatalf("_lock_seq = %d; want >= 1 after transactional exclusive read", fenced.LockSeq)
+	}
+
+	errTestAbort := errors.New("cross-instance fencing test aborted")
+	waitGate := func(release, abort <-chan struct{}) error {
+		select {
+		case <-abort:
+			return errTestAbort
+		default:
+		}
+		select {
+		case <-abort:
+			return errTestAbort
+		case <-release:
+		}
+		select {
+		case <-abort:
+			return errTestAbort
+		default:
+			return nil
+		}
+	}
+
+	consume := func(store *MongoStore, started chan struct{}, release, abort <-chan struct{}) error {
+		var once sync.Once
+		return store.Transaction(ctx, func(txStore db.Store) error {
+			sec, err := txStore.TOTP().GetSecretByUserIDExclusive(ctx, userID)
+			if err != nil {
+				return err
+			}
+			once.Do(func() { close(started) })
+			if err := waitGate(release, abort); err != nil {
+				return err
+			}
+			var current []string
+			if err := json.Unmarshal(sec.BackupCodes, &current); err != nil {
+				return err
+			}
+			updated := make([]string, 0, len(current))
+			matched := false
+			for _, code := range current {
+				if code == "code-one" {
+					matched = true
+					continue
+				}
+				updated = append(updated, code)
+			}
+			if !matched {
+				return autherr.ErrBackupCodeInvalid
+			}
+			ok, err := txStore.TOTP().UpdateBackupCodesCAS(ctx, userID, current, updated)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return autherr.ErrBackupCodeInvalid
+			}
+			return nil
+		})
+	}
+
+	aStarted, aRelease, aAbort := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	bStarted, bRelease, bAbort := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	close(bRelease) // B never waits on the test; only A is held open.
+	var releaseAOnce, abortOnce sync.Once
+	releaseA := func() { releaseAOnce.Do(func() { close(aRelease) }) }
+	abort := func() {
+		abortOnce.Do(func() {
+			close(aAbort)
+			close(bAbort)
+		})
+	}
+	var workers sync.WaitGroup
+	// Abort on every exit path (including t.Fatal) before cleanup drops the
+	// database, so no worker stays parked holding an open transaction.
+	defer func() {
+		abort()
+		done := make(chan struct{})
+		go func() {
+			workers.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+		}
+	}()
+	errs := make(chan error, 2)
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		errs <- consume(storeA, aStarted, aRelease, aAbort)
+	}()
+	select {
+	case <-aStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("instance A never reached its exclusive read")
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		errs <- consume(storeB, bStarted, bRelease, bAbort)
+	}()
+	// Release A only once B's fencing findAndModify on totp_secrets has
+	// started against A's still-open transaction and B's read has not
+	// returned: that overlap is the cross-instance exclusion.
+	select {
+	case <-bFencingStarted:
+		select {
+		case <-bStarted:
+			t.Fatal("instance B passed its exclusive read while A held the transaction open")
+		default:
+		}
+	case <-bStarted:
+		t.Fatal("instance B passed its exclusive read while A held the transaction open")
+	case <-time.After(30 * time.Second):
+		t.Fatal("instance B never attempted its fencing write")
+	}
+	releaseA()
+
+	var successes, invalid int
+	for range 2 {
+		select {
+		case err := <-errs:
+			if err == nil {
+				successes++
+			} else if errors.Is(err, autherr.ErrBackupCodeInvalid) {
+				invalid++
+			} else {
+				t.Fatalf("concurrent consume returned unexpected error: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("concurrent consume deadlocked")
+		}
+	}
+	if successes != 1 || invalid != 1 {
+		t.Fatalf("successes=%d invalid=%d; want exactly one winner and one loser", successes, invalid)
+	}
+
+	final, err := storeA.TOTP().GetSecretByUserID(ctx, userID)
+	if err != nil {
+		t.Fatalf("reload secret: %v", err)
+	}
+	var remaining []string
+	if err := json.Unmarshal(final.BackupCodes, &remaining); err != nil {
+		t.Fatalf("decode final backup codes: %v", err)
+	}
+	if len(remaining) != 1 || remaining[0] != "code-two" {
+		t.Fatalf("final backup codes = %v; want [code-two]", remaining)
 	}
 }
