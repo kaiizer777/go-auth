@@ -300,44 +300,78 @@ func NormalizeMySQLError(err error) error {
 	}
 
 	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "1452") || strings.Contains(msg, "23503") ||
-		strings.Contains(msg, "foreign key constraint fails") ||
-		strings.Contains(msg, "violates foreign key constraint") ||
-		strings.Contains(msg, "foreign key constraint") {
-		return autherr.ErrUserNotFound
-	}
 
-	is1062 := errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &myErr) && myErr.Number == 1062)
-	isDup := is1062 || (errors.As(err, &pgErr) && pgErr.Code == "23505") ||
-		strings.Contains(msg, "1062") || strings.Contains(msg, "duplicate entry") ||
-		strings.Contains(msg, "duplicate key") || strings.Contains(msg, "23505") ||
+	// Duplicate classification precedes the string foreign-key fallback: a
+	// duplicate value can embed the FK codes (1452/23503), so bare numeric
+	// substrings must never classify an error. Only structured codes above
+	// and anchored duplicate phrases below may mark a duplicate.
+	isDup := errors.Is(err, gorm.ErrDuplicatedKey) ||
+		(errors.As(err, &myErr) && myErr.Number == 1062) ||
+		(errors.As(err, &pgErr) && pgErr.Code == "23505") ||
+		strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "duplicate key") ||
 		strings.Contains(msg, "unique constraint")
 	if !isDup {
+		if strings.Contains(msg, "foreign key constraint fails") ||
+			strings.Contains(msg, "violates foreign key constraint") ||
+			strings.Contains(msg, "foreign key constraint failed") {
+			return autherr.ErrUserNotFound
+		}
 		return err
 	}
 
+	// Match the constraint/key token, not the whole message: a duplicate
+	// whose value happens to contain another key's table name must still
+	// fall through to its own case. The claim key is checked first and must
+	// never normalise to ErrEmailAlreadyExists.
+	token := duplicateConstraintToken(msg, pgErr)
+	subject := token
+	if subject == "" {
+		subject = msg
+	}
 	switch {
-	case strings.Contains(msg, "for key 'claimed_emails.") ||
-		strings.Contains(msg, "uq_claimed_emails_email") ||
-		strings.Contains(msg, "claimed_emails_pkey") ||
-		strings.Contains(msg, "unique constraint failed: claimed_emails"):
-		// Match the claim key's constraint name, not the whole message: a users or
-		// oauth_accounts duplicate whose value happens to contain "claimed_emails"
-		// must still fall through to its own case, and a foreign-key failure on the
-		// claim table is not a lost claim race (signup would swallow it as silent
-		// success). The claim key must never normalise to ErrEmailAlreadyExists.
+	case strings.Contains(subject, "claimed_emails"):
 		return autherr.ErrEmailClaimed
-	case strings.Contains(msg, "idx_users_email") || strings.Contains(msg, "users"):
+	case strings.Contains(subject, "idx_users_email") ||
+		strings.Contains(subject, "uq_users_email") ||
+		strings.Contains(subject, "users_email") ||
+		strings.Contains(subject, "users.email"):
 		return autherr.ErrEmailAlreadyExists
-	case strings.Contains(msg, "totp_used_codes") || strings.Contains(msg, "uq_totp_used_codes"):
+	case strings.Contains(subject, "totp_used_codes"):
 		return autherr.ErrTOTPCodeReplayed
-	case strings.Contains(msg, "totp_secrets") || strings.Contains(msg, "uq_totp_secrets"):
+	case strings.Contains(subject, "totp_secrets"):
 		return autherr.ErrTOTPAlreadyEnabled
-	case strings.Contains(msg, "oauth_accounts") || strings.Contains(msg, "uq_oauth_accounts"):
+	case strings.Contains(subject, "oauth_accounts"):
 		return autherr.ErrOAuthAccountAlreadyLinked
 	default:
 		return autherr.ErrDuplicateKey
 	}
+}
+
+// duplicateConstraintToken extracts the violated key/constraint name from a
+// duplicate error message (msg already lowercased), or "" if none is present.
+func duplicateConstraintToken(msg string, pgErr *pgconn.PgError) string {
+	if pgErr != nil && pgErr.ConstraintName != "" {
+		return strings.ToLower(pgErr.ConstraintName)
+	}
+	if i := strings.LastIndex(msg, "for key '"); i >= 0 {
+		rest := msg[i+len("for key '"):]
+		if j := strings.Index(rest, "'"); j >= 0 {
+			return rest[:j]
+		}
+		return rest
+	}
+	if i := strings.Index(msg, "violates unique constraint \""); i >= 0 {
+		rest := msg[i+len("violates unique constraint \""):]
+		if j := strings.Index(rest, "\""); j >= 0 {
+			return rest[:j]
+		}
+		return rest
+	}
+	if i := strings.Index(msg, "unique constraint failed: "); i >= 0 {
+		return strings.TrimSpace(msg[i+len("unique constraint failed: "):])
+	}
+	return ""
 }
 
 // MigrationsFS returns the embedded migration filesystem.
