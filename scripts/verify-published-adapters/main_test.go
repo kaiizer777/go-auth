@@ -427,6 +427,47 @@ func TestStripRootReplace(t *testing.T) {
 			contains: []string{"example.com/other => ../other"},
 			excludes: []string{testRootModule + " =>"},
 		},
+		{
+			name: "single-line quoted root dropped",
+			content: "replace \"" + testRootModule + "\" => ../..\n" +
+				"replace example.com/other => ../other\n",
+			contains: []string{"replace example.com/other => ../other"},
+			excludes: []string{"\"" + testRootModule + "\""},
+		},
+		{
+			name: "block quoted root dropped, other kept",
+			content: "replace (\n" +
+				"\t\"" + testRootModule + "\" => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{"\"" + testRootModule + "\""},
+		},
+		{
+			name:     "quoted versioned root dropped",
+			content:  "replace \"" + testRootModule + "\" v1.2.3 => ../..\n",
+			excludes: []string{"\"" + testRootModule + "\""},
+		},
+		{
+			name:     "quoted prefixed module kept",
+			content:  "replace \"" + testRootModule + "/db/gorm\" => ../gorm\n",
+			contains: []string{"\"" + testRootModule + "/db/gorm\" => ../gorm"},
+		},
+		{
+			name:     "quoted RHS with space root dropped",
+			content:  "replace " + testRootModule + " => \"./some dir\"\n",
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name:     "quoted RHS with space other kept",
+			content:  "replace example.com/other => \"./some dir\"\n",
+			contains: []string{"example.com/other => \"./some dir\""},
+		},
+		{
+			name:     "escaped quoted root dropped",
+			content:  "replace \"github.com/kaiizer777/go-\\x61uth\" => ../..\n",
+			excludes: []string{"\"github.com/kaiizer777/go-\\x61uth\""},
+		},
 	}
 
 	for _, tt := range tests {
@@ -465,6 +506,18 @@ func TestParseRootRequire(t *testing.T) {
 	if version, err := parseRootRequire(single, testRootModule); err != nil ||
 		version != "v1.2.3" {
 		t.Fatalf("single form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	quotedSingle := "require \"" + testRootModule + "\" v1.2.3\n"
+	if version, err := parseRootRequire(quotedSingle, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("quoted single form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	quotedBlock := "require (\n\t\"" + testRootModule + "\" v1.2.3\n)\n"
+	if version, err := parseRootRequire(quotedBlock, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("quoted block form = (%q, %v), want v1.2.3", version, err)
 	}
 
 	if _, err := parseRootRequire("require example.com/other v1.0.0\n",
@@ -584,6 +637,37 @@ func TestHasRootReplace(t *testing.T) {
 			content: "replace ( // )\n\t" + testRootModule +
 				" => ../..\n)\n",
 			want: true,
+		},
+		{
+			name:    "single-line quoted root",
+			content: "replace \"" + testRootModule + "\" => ../..\n",
+			want:    true,
+		},
+		{
+			name: "block quoted root",
+			content: "replace (\n\t\"" + testRootModule +
+				"\" => ../..\n)\n",
+			want: true,
+		},
+		{
+			name:    "quoted versioned root",
+			content: "replace \"" + testRootModule + "\" v1.2.3 => ../..\n",
+			want:    true,
+		},
+		{
+			name:    "escaped quoted root",
+			content: "replace \"github.com/kaiizer777/go-\\x61uth\" => ../..\n",
+			want:    true,
+		},
+		{
+			name:    "quoted prefixed module is not the root",
+			content: "replace \"" + testRootModule + "/db/gorm\" => ../gorm\n",
+			want:    false,
+		},
+		{
+			name:    "quoted RHS with space other module",
+			content: "replace example.com/other => \"./some dir\"\n",
+			want:    false,
 		},
 	}
 
@@ -742,6 +826,70 @@ func TestCopyTreeRefusesSymlink(t *testing.T) {
 	err := copyTree(src, dst)
 	if err == nil || !strings.Contains(err.Error(), "refusing to copy symlink") {
 		t.Fatalf("copyTree() error = %v, want symlink refusal", err)
+	}
+}
+
+func TestChildProcessEnv(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "hostile inherited values",
+			env: []string{
+				"GOFLAGS=-modfile=/x.mod",
+				"GOFLAGS=-modfile=/y.mod",
+				"GOWORK=/ws/go.work",
+				"UNRELATED=keep",
+			},
+		},
+		{
+			name: "unset keys",
+			env:  []string{"UNRELATED=keep"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := childProcessEnv(tt.env)
+
+			goflags, gowork, unrelated := 0, 0, 0
+			for _, entry := range got {
+				switch {
+				case entry == "GOFLAGS= ":
+					goflags++
+				case strings.HasPrefix(entry, "GOFLAGS="):
+					t.Fatalf("env %v has %q, want only GOFLAGS= (space)", got, entry)
+				case entry == "GOWORK=off":
+					gowork++
+				case strings.HasPrefix(entry, "GOWORK="):
+					t.Fatalf("env %v has %q, want only GOWORK=off", got, entry)
+				case entry == "UNRELATED=keep":
+					unrelated++
+				}
+				if strings.Contains(entry, "-modfile") {
+					t.Fatalf("env %v leaks %q", got, entry)
+				}
+			}
+			if goflags != 1 || gowork != 1 || unrelated != 1 {
+				t.Fatalf("env = %v, want one GOFLAGS= , one GOWORK=off, unrelated kept", got)
+			}
+		})
+	}
+}
+
+func TestReadRootModuleQuoted(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeFixture(t, filepath.Join(root, "go.mod"),
+		"module \""+testRootModule+"\"\n\ngo 1.26.0\n")
+
+	got, err := readRootModule(root)
+	if err != nil || got != testRootModule {
+		t.Fatalf("readRootModule() = (%q, %v), want %q", got, err, testRootModule)
 	}
 }
 
