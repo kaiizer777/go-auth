@@ -1073,8 +1073,12 @@ func (c *Config) validate(requireDB bool) error {
 
 	for _, entry := range c.TrustedProxies {
 		if strings.Contains(entry, "/") {
-			if _, err := netip.ParsePrefix(entry); err != nil {
+			prefix, err := netip.ParsePrefix(entry)
+			if err != nil {
 				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+			}
+			if prefix.Bits() == 0 {
+				return fmt.Errorf("%w: overly broad trusted proxy %q matches every address", autherr.ErrInvalidConfig, entry)
 			}
 		} else {
 			if _, err := netip.ParseAddr(entry); err != nil {

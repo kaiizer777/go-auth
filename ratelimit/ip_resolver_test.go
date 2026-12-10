@@ -78,11 +78,11 @@ func TestIPResolver_Resolve(t *testing.T) {
 			want:       "198.51.100.42",
 		},
 		{
-			name:       "trusted peer all hops trusted returns leftmost",
+			name:       "trusted peer all hops trusted falls back to socket peer",
 			resolver:   trusted,
 			remoteAddr: "127.0.0.1:8080",
 			headers:    map[string]string{"X-Forwarded-For": "10.0.0.1, 10.0.0.2"},
-			want:       "10.0.0.1",
+			want:       "127.0.0.1",
 		},
 		{
 			name:       "XFF takes precedence over Forwarded",
@@ -119,6 +119,23 @@ func TestIPResolver_Resolve(t *testing.T) {
 				t.Fatalf("Resolve() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestIPResolver_AllTrustedChainIgnoresHeaderRotation(t *testing.T) {
+	t.Parallel()
+
+	resolver, err := NewIPResolver([]string{"10.0.0.0/8", "127.0.0.1"})
+	if err != nil {
+		t.Fatalf("NewIPResolver: %v", err)
+	}
+	for _, leftmost := range []string{"10.9.9.1", "10.9.9.2", "10.9.9.3"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "127.0.0.1:8080"
+		req.Header.Set("X-Forwarded-For", leftmost+", 10.0.0.2")
+		if got := resolver.Resolve(req); got != "127.0.0.1" {
+			t.Fatalf("Resolve() with rotated leftmost %q = %q, want socket peer", leftmost, got)
+		}
 	}
 }
 
