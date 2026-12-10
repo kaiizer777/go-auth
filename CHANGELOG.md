@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.0] - 2026-12-11
+
+### Breaking Changes
+
+- Argon2id memory is now capped at 262144 KiB and time at 10 in config validation, matching the limits hashing enforces, so larger values are rejected at startup instead of failing on the first password hash.
+
+- Argon2id parallelism is now capped at 16 in config validation, matching the limit hashing enforces, so larger values are rejected at startup instead of failing on the first password hash.
+
+- Argon2id salt length is now capped at 64 bytes and key length at 128 bytes in hashing and config validation, so larger values are rejected instead of producing unverifiable hashes or unbounded allocations.
+
+- Signup, password reset, and resend verification no longer return `EMAIL_DISPATCH_FAILED` when the email cannot be queued. A dispatch failure now returns the same generic success as an unknown or already-registered address, so the response cannot reveal the account state. Account and token creation are unchanged, and dispatch failures remain in the dispatcher logs.
+
+- `email.Dispatcher` and `auth.EmailDispatcher` dispatch methods now return an `error`: queue overflow, saturation timeout, and send failures surface to the caller instead of a silent drop. Dispatch on a closed dispatcher reports `INTERNAL_ERROR` and dispatch with no hook configured reports `EMAIL_HOOK_NIL`. Under saturation, async dispatch waits up to `EmailDispatchTimeout` for a slot instead of dropping in the background.
+
+- Client-IP extraction no longer returns an attacker-controlled forwarding-header hop when every hop in the chain is trusted; it falls back to the unspoofable socket peer instead. `Config.Validate` now rejects `0.0.0.0/0` and `::/0` in `TrustedProxies`, which previously marked every socket peer trusted and made forwarding headers globally spoofable.
+
+- Removed the deprecated MongoDB compatibility layer: `config.MongoConfig`, the `Config.Mongo` field, the `DatabaseTypeMongo` constant, the `"mongo"` database-type string, and the `c.Mongo` fallback block in validation. Removed the deprecated `Config.SendVerificationEmail` and `Config.SendPasswordResetEmail` fields; configure `Config.EmailHooks` instead. Set `MongoDB`, `DatabaseTypeMongoDB`, and `EmailHooks` only.
+
+- Password login for an unverified address now fails with the same generic `401 INVALID_CREDENTIALS` as a wrong password or an unknown account, instead of `403 EMAIL_NOT_VERIFIED`. Callers can no longer distinguish a correct-but-unverified password from a wrong one by status, code, or message.
+
+- `crypto.SecretSealer.Open`, and therefore `totp.Crypto.Decrypt`, no longer accept pre-envelope `nonce||ciphertext||tag` TOTP secrets: a blob that is not a well-formed envelope now fails authentication for every owner, even when it was sealed with a key still present in the ring. Stored TOTP secrets must be envelopes; non-envelope rows no longer verify codes, confirm enrolment, or rewrap, and affected users must re-enrol. `totp.RewrapSecrets` remains for rotating envelopes between ring keys and aborts on any row it cannot open.
+
+- `totp.NewServiceWithStore` no longer accepts a nil rate limiter as unlimited attempts: a nil limiter now falls back to a limiter built from the configured attempt window and maximum attempts (`AttemptWindow` / `MaxAttemptsPerWindow`, with their existing defaults). Embedders that passed a nil limiter expecting no throttling will now be rate-limited. `DisableTOTP` is now also throttled per user before any password or code check, and a rate-limited disable attempt no longer reaches credential verification or deletes the TOTP secret.
+
+### Added
+
+- Adds a self-service resend-verification endpoint for still-unverified addresses, recovering accounts stranded when signup mail fails to dispatch. `POST /auth/verify/resend` (plus alias `POST /api/auth/verify-email/resend`) rotates the verification token and re-sends the email; verified, nonexistent, and unverified addresses return the same generic 200 response. The endpoint carries dedicated account- and IP-tier rate limiters sized from the reset window so resend traffic cannot exhaust reset quota or vice versa.
+
+### Fixed
+
+- MongoDB duplicate-key errors are now classified by the collection and index named in the structured driver message, so a duplicate value containing `totp_secrets` or `provider_user_id` no longer selects the wrong sentinel error.
+
+- Duplicate database errors are now classified by structured driver codes and the violated constraint name, so a duplicate value containing a foreign-key code no longer maps to the wrong sentinel error.
+
+- OAuth unique-violation checks now classify by structured driver codes and anchored driver-code text, so a quoted user value containing `1062` or `23505` in an unrelated error no longer converges as a lost unique race.
+
+- TOTP replay checks now classify by domain sentinels, structured driver codes, and anchored driver-code text, so a quoted user value containing `1062`, `11000`, or `23505` in an unrelated error is no longer masked as a replayed code.
+
+- OAuth state replay protection no longer evicts consumed tokens under flood: once the consumed-state map is full of unexpired entries, new logins are rejected until entries expire instead of silently re-admitting a consumed token.
+
+- Successful login now resets both the account and IP rate-limit buckets, so a burned shared-NAT IP budget no longer locks legitimate users out after their own successful authentication.
+
+- Trusted proxy entries that normalize to a catch-all, such as ::ffff:0.0.0.0/96, are now rejected at startup instead of trusting every IPv4 peer and letting clients rotate rate-limit keys via forwarding headers.
+
+- The end-to-end and integration test harnesses now redact a `password` query parameter, in addition to userinfo passwords, from database URLs printed in failure and skip logs, so a query-carried credential no longer leaks into CI output.
+
+- The end-to-end test harness now refuses a configured database URL whose database name does not end in `_test`, so running the suite with a generic application database URL exported can no longer migrate and truncate that database.
+
+- The release command now refuses a changeset entry that begins with YAML frontmatter instead of copying it into `CHANGELOG.md`; remove the frontmatter block so the entry is description only.
+
+- OAuth unique-violation checks now reject driver codes embedded at the end of a longer identifier, such as `xerror 1062:` or `xsqlstate 23505:`, so unrelated errors carrying those values no longer converge as a lost unique race.
+
+- Exclusive TOTP secret reads inside a MongoDB transaction now fence on the secret document, so concurrent transactions from different instances serialize instead of both reading the same snapshot.
+
 ## [v0.4.0] - 2026-12-08
 
 ### Breaking Changes

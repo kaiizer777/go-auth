@@ -1,1 +1,0 @@
-OAuth unique-violation checks now classify by structured driver codes and anchored driver-code text, so a quoted user value containing `1062` or `23505` in an unrelated error no longer converges as a lost unique race.

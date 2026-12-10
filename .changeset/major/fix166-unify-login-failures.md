@@ -1,1 +1,0 @@
-Password login for an unverified address now fails with the same generic `401 INVALID_CREDENTIALS` as a wrong password or an unknown account, instead of `403 EMAIL_NOT_VERIFIED`. Callers can no longer distinguish a correct-but-unverified password from a wrong one by status, code, or message.

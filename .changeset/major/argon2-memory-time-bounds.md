@@ -1,1 +1,0 @@
-Argon2id memory is now capped at 262144 KiB and time at 10 in config validation, matching the limits hashing enforces, so larger values are rejected at startup instead of failing on the first password hash.
