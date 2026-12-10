@@ -7,6 +7,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -26,20 +28,83 @@ import (
 
 const defaultTestDBURL = "postgres://postgres:postgres@localhost:5432/goauth_test?sslmode=disable"
 
-func resolveDatabaseURL() string {
-	if u := os.Getenv("E2E_DATABASE_URL"); u != "" {
-		return u
+// resolveDatabaseURL returns the first set database URL, refusing any
+// whose database name is not a test database. The suite migrates and
+// CASCADE-truncates the target, so an ambient DATABASE_URL exported for
+// an application must never reach a connection (the integration harness
+// ignores generic DATABASE_URL outright; CI here sets it to goauth_test).
+func resolveDatabaseURL(t *testing.T) string {
+	t.Helper()
+
+	envVars := []string{
+		"E2E_DATABASE_URL",
+		"DATABASE_URL",
+		"TEST_DATABASE_URL",
+		"GOAUTH_TEST_DATABASE_URL",
 	}
-	if u := os.Getenv("DATABASE_URL"); u != "" {
-		return u
-	}
-	if u := os.Getenv("TEST_DATABASE_URL"); u != "" {
-		return u
-	}
-	if u := os.Getenv("GOAUTH_TEST_DATABASE_URL"); u != "" {
+	for _, env := range envVars {
+		u := os.Getenv(env)
+		if u == "" {
+			continue
+		}
+		if err := validateTestDatabaseURL(u); err != nil {
+			t.Fatalf("e2e: refusing database URL from %s: %v", env, err)
+		}
 		return u
 	}
 	return defaultTestDBURL
+}
+
+// validateTestDatabaseURL fails closed unless rawURL names a database
+// ending in _test. Query keys that can override the resolved database
+// (dbname/database/service/servicefile) are refused regardless of value.
+// Errors never echo rawURL: it carries credentials.
+func validateTestDatabaseURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return errors.New("database URL could not be parsed")
+	}
+	if u.Scheme == "" {
+		return errors.New("database URL has no scheme")
+	}
+	// pgx does not treat '#' as a fragment delimiter, so a fragment can
+	// hide a query override from url.Parse. Database URLs need no fragment.
+	if strings.Contains(rawURL, "#") {
+		return errors.New("database URL contains a fragment")
+	}
+	for _, pair := range strings.Split(u.RawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		rawKey, _, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			return errors.New("database URL query could not be parsed")
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		switch key {
+		case "dbname", "database", "service", "servicefile":
+			return fmt.Errorf(
+				"database URL query parameter %q can override the database name",
+				key,
+			)
+		}
+	}
+
+	name := strings.TrimPrefix(u.Path, "/")
+	if name == "" {
+		return errors.New("database URL has no database name")
+	}
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("database name %q contains a path separator", name)
+	}
+	if !strings.HasSuffix(name, "_test") {
+		return fmt.Errorf(
+			"database %q is not a test database: name must end in _test",
+			name,
+		)
+	}
+	return nil
 }
 
 func sanitizeURL(rawURL string) string {
@@ -102,7 +167,7 @@ func setupE2EServer(t *testing.T) (*httptest.Server, *http.Client, *emailCapture
 func setupE2EServerWithConfig(t *testing.T, mutate func(*config.Config)) (*httptest.Server, *http.Client, *emailCapture, *sql.DB) {
 	t.Helper()
 
-	dbURL := resolveDatabaseURL()
+	dbURL := resolveDatabaseURL(t)
 
 	// Connectivity check
 	probeDB, err := sql.Open("pgx", dbURL)

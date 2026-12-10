@@ -51,7 +51,7 @@ func (d *e2eResetDispatcher) DispatchPasswordReset(_ context.Context, p email.Pa
 
 func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.DatabaseURL = resolveDatabaseURL()
+	cfg.DatabaseURL = resolveDatabaseURL(t)
 	cfg.BaseURL = "http://127.0.0.1:8080"
 	cfg.OAuth.StateSecret = "super-secret-e2e-postgres-state-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
