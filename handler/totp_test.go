@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,9 +19,17 @@ import (
 )
 
 type mockTotpService struct {
-	confirmFn func(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
-	disableFn func(ctx context.Context, userID uuid.UUID, password, code string) error
-	enrollFn  func(ctx context.Context, userID uuid.UUID) (*totp.EnrollmentResponse, error)
+	confirmFn    func(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
+	disableFn    func(ctx context.Context, userID uuid.UUID, password, code string) error
+	enrollFn     func(ctx context.Context, userID uuid.UUID) (*totp.EnrollmentResponse, error)
+	retryAfterFn func(userID uuid.UUID) time.Duration
+}
+
+func (m *mockTotpService) RetryAfter(userID uuid.UUID) time.Duration {
+	if m.retryAfterFn != nil {
+		return m.retryAfterFn(userID)
+	}
+	return 0
 }
 
 var _ totp.Service = (*mockTotpService)(nil)
@@ -221,6 +230,53 @@ func TestHandleTotpDisable_RateLimiting_IP(t *testing.T) {
 	rec3 := callDisable("192.168.10.1", userID, "wrong3")
 	if rec3.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 on IP rate limit exceed, got %d", rec3.Code)
+	}
+}
+
+func TestHandleTotpDisable_RateLimiting_UserRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	userID := uuid.New()
+	limiter := ratelimit.NewLimiter(time.Minute, 2)
+	var retryAfterUserID uuid.UUID
+	mockSvc := &mockTotpService{
+		disableFn: func(ctx context.Context, uID uuid.UUID, password, code string) error {
+			return autherr.ErrTOTPRateLimitExceeded
+		},
+		retryAfterFn: func(uID uuid.UUID) time.Duration {
+			retryAfterUserID = uID
+			return 42 * time.Second
+		},
+	}
+
+	h := &Handler{
+		totpSvc:     mockSvc,
+		totpLimiter: limiter,
+	}
+
+	for _, ip := range []string{"192.168.11.1", "192.168.11.2"} {
+		body, _ := json.Marshal(map[string]string{"password": "any-password"})
+		req := httptest.NewRequest(http.MethodPost, "/auth/totp/disable", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = ip + ":12345"
+		ctx := context.WithValue(req.Context(), contextKeyUserID, userID)
+		req = req.WithContext(ctx)
+
+		rec := httptest.NewRecorder()
+		h.HandleTOTPDisable(rec, req)
+
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Retry-After"); got != "42" {
+			t.Fatalf("expected Retry-After 42, got %q", got)
+		}
+		if !strings.Contains(rec.Body.String(), "TOTP_RATE_LIMIT_EXCEEDED") {
+			t.Fatalf("expected TOTP_RATE_LIMIT_EXCEEDED body, got %s", rec.Body.String())
+		}
+	}
+	if retryAfterUserID != userID {
+		t.Fatalf("RetryAfter called with %v, want %v", retryAfterUserID, userID)
 	}
 }
 

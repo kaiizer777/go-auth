@@ -922,18 +922,41 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 	rawPass := "SecurePass#2026!"
 	userA := createTotpSecUser(t, dbConn, emailA, rawPass, true)
 	userB := createTotpSecUser(t, dbConn, emailB, rawPass, true)
-	_, _ = enrollAndConfirmUser(t, app, userA.ID)
-	_, _ = enrollAndConfirmUser(t, app, userB.ID)
+	secretA, _ := enrollAndConfirmUser(t, app, userA.ID)
+	secretB, _ := enrollAndConfirmUser(t, app, userB.ID)
 
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
 
-	verifyWrongCode := func(email, remoteAddr string) *httptest.ResponseRecorder {
+	verifyWrongCode := func(email, secret, remoteAddr string) *httptest.ResponseRecorder {
 		// Fresh challenge token per attempt so the per-token attempt cap
 		// can never trip; only the per-user limiter can produce a 429.
+		now := time.Now().UTC()
+		accepted := make(map[string]struct{}, 5)
+		for _, offset := range []time.Duration{
+			-60 * time.Second, -30 * time.Second, 0,
+			30 * time.Second, 60 * time.Second,
+		} {
+			code, err := ptotp.GenerateCode(secret, now.Add(offset))
+			if err != nil {
+				t.Fatalf("generate accepted code: %v", err)
+			}
+			accepted[code] = struct{}{}
+		}
+		wrongCode := ""
+		for i := 0; i < 1000000; i++ {
+			candidate := fmt.Sprintf("%06d", i)
+			if _, ok := accepted[candidate]; !ok {
+				wrongCode = candidate
+				break
+			}
+		}
+		if wrongCode == "" {
+			t.Fatal("no six-digit code outside accepted set")
+		}
 		tok := interceptLogin(t, app, email, rawPass)
 		return doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
 			"challenge_token": tok,
-			"code":            "000000",
+			"code":            wrongCode,
 		}, []*http.Cookie{csrfCookie}, map[string]string{
 			"X-CSRF-Token": csrfToken,
 			"Remote-Addr":  remoteAddr,
@@ -941,24 +964,24 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 	}
 
 	// User A attempt 1 on IP-A -> within limit, fails code check.
-	if rec := verifyWrongCode(emailA, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
+	if rec := verifyWrongCode(emailA, secretA, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("attempt 1 expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// User A attempt 2 on IP-B (rotated) -> still within the cap of 2.
-	if rec := verifyWrongCode(emailA, "198.51.100.2:12345"); rec.Code != http.StatusBadRequest {
+	if rec := verifyWrongCode(emailA, secretA, "198.51.100.2:12345"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("attempt 2 expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// User A attempt 3 on IP-C (rotated again) -> per-user limiter blocks
 	// despite the fresh IP and fresh token.
-	if rec := verifyWrongCode(emailA, "198.51.100.3:12345"); rec.Code != http.StatusTooManyRequests {
+	if rec := verifyWrongCode(emailA, secretA, "198.51.100.3:12345"); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("attempt 3 expected 429, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// User B from IP-A (which User A used on attempt 1) is NOT blocked:
 	// the limit is keyed per user, not per IP.
-	if rec := verifyWrongCode(emailB, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
+	if rec := verifyWrongCode(emailB, secretB, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("User B first attempt expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

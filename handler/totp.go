@@ -3,8 +3,11 @@ package handler
 import (
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -310,6 +313,19 @@ func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.totpSvc.DisableTOTP(r.Context(), userID, password, code); err != nil {
+		if errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
+			if raSvc, ok := h.totpSvc.(interface {
+				RetryAfter(uuid.UUID) time.Duration
+			}); ok {
+				if d := raSvc.RetryAfter(userID); d > 0 {
+					seconds := int(math.Ceil(d.Seconds()))
+					if seconds < 1 {
+						seconds = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(seconds))
+				}
+			}
+		}
 		autherr.WriteHTTP(w, err)
 		return
 	}

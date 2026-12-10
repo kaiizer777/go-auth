@@ -1627,11 +1627,11 @@ func TestNewServiceWithStore_NilLimiterDefaultsToConfiguredLimit(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		if err := svc.VerifyCode(context.Background(), user.ID, "000000", ""); !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
+		if err := svc.VerifyCode(context.Background(), user.ID, "invalid", ""); !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
 			t.Fatalf("attempt %d: err = %v, want ErrTOTPCodeInvalid", i+1, err)
 		}
 	}
-	if err := svc.VerifyCode(context.Background(), user.ID, "000000", ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
+	if err := svc.VerifyCode(context.Background(), user.ID, "invalid", ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("attempt 3: err = %v, want ErrTOTPRateLimitExceeded", err)
 	}
 }
@@ -1679,6 +1679,16 @@ func TestDisableTOTP_RateLimitExceeded(t *testing.T) {
 	// Correct password must not be reached once the limiter is exceeded.
 	if err := svc.DisableTOTP(context.Background(), user.ID, plainPassword, ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("attempt 3: err = %v, want ErrTOTPRateLimitExceeded", err)
+	}
+	concrete := svc.(*totpService)
+	if d := concrete.RetryAfter(user.ID); d <= 0 || d > time.Minute {
+		t.Fatalf("RetryAfter(exhausted user) = %v, want 0 < d <= 1m", d)
+	}
+	if d := concrete.RetryAfter(uuid.New()); d != 0 {
+		t.Fatalf("RetryAfter(fresh user) = %v, want 0", d)
+	}
+	if d := concrete.RetryAfter(uuid.Nil); d != 0 {
+		t.Fatalf("RetryAfter(nil user) = %v, want 0", d)
 	}
 	if _, err := store.TOTP().GetSecretByUserID(context.Background(), user.ID); err != nil {
 		t.Fatalf("secret deleted despite rate limit: %v", err)

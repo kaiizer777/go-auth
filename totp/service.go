@@ -673,6 +673,21 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 	return nil
 }
 
+// RetryAfter returns the duration until userID may retry after a
+// rate-limit rejection, or 0 when the limiter cannot report one.
+func (s *totpService) RetryAfter(userID uuid.UUID) time.Duration {
+	if userID == uuid.Nil || nilcheck.IsNil(s.limiter) {
+		return 0
+	}
+	ra, ok := s.limiter.(interface {
+		RetryAfter(string) time.Duration
+	})
+	if !ok {
+		return 0
+	}
+	return ra.RetryAfter(ratelimit.TOTPUserKey(userID.String()))
+}
+
 // Status checks whether TOTP is enabled for a user.
 func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error) {
 	if userID == uuid.Nil {
