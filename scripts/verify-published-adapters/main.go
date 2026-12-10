@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -319,6 +320,16 @@ func envWithout(env []string, keys ...string) []string {
 	return out
 }
 
+// unquoteModToken mirrors the go.mod parser: a double-quoted token
+// (incl. escape forms) compares equal to its unquoted value. Tokens
+// that fail Unquote pass through raw.
+func unquoteModToken(tok string) string {
+	if unquoted, err := strconv.Unquote(tok); err == nil {
+		return unquoted
+	}
+	return tok
+}
+
 func readRootModule(root string) (string, error) {
 	path := filepath.Join(root, "go.mod")
 	// #nosec G304 -- root is repoRoot()-validated (or a test temp dir); filename is the fixed literal go.mod.
@@ -330,7 +341,7 @@ func readRootModule(root string) (string, error) {
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "module" {
-			return fields[1], nil
+			return unquoteModToken(fields[1]), nil
 		}
 	}
 
@@ -417,7 +428,7 @@ func parseRootRequire(content, rootModule string) (string, error) {
 				continue
 			}
 			fields := strings.Fields(trimmed)
-			if len(fields) >= 2 && fields[0] == rootModule {
+			if len(fields) >= 2 && unquoteModToken(fields[0]) == rootModule {
 				if err := record(fields[1]); err != nil {
 					return "", err
 				}
@@ -434,7 +445,7 @@ func parseRootRequire(content, rootModule string) (string, error) {
 
 		fields := strings.Fields(trimmed)
 		if len(fields) >= 3 && fields[0] == "require" &&
-			fields[1] == rootModule {
+			unquoteModToken(fields[1]) == rootModule {
 			if err := record(fields[2]); err != nil {
 				return "", err
 			}
@@ -460,7 +471,7 @@ func hasRootReplace(content, rootModule string) bool {
 				continue
 			}
 			fields := strings.Fields(trimmed)
-			if len(fields) > 0 && fields[0] == rootModule {
+			if len(fields) > 0 && unquoteModToken(fields[0]) == rootModule {
 				return true
 			}
 			continue
@@ -475,7 +486,7 @@ func hasRootReplace(content, rootModule string) bool {
 
 		fields := strings.Fields(trimmed)
 		if len(fields) >= 2 && fields[0] == "replace" &&
-			fields[1] == rootModule {
+			unquoteModToken(fields[1]) == rootModule {
 			return true
 		}
 	}
@@ -515,7 +526,7 @@ func stripRootReplace(content, rootModule string) string {
 				continue
 			}
 			fields := strings.Fields(trimmed)
-			if len(fields) > 0 && fields[0] == rootModule {
+			if len(fields) > 0 && unquoteModToken(fields[0]) == rootModule {
 				continue
 			}
 			replaceBuffer = append(replaceBuffer, line)
@@ -559,7 +570,7 @@ func stripRootReplace(content, rootModule string) string {
 
 		fields := strings.Fields(trimmed)
 		if len(fields) >= 2 && fields[0] == "replace" &&
-			fields[1] == rootModule {
+			unquoteModToken(fields[1]) == rootModule {
 			continue
 		}
 
