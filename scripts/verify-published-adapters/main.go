@@ -279,8 +279,7 @@ func prepareAdapter(root, tempBase, dir, rootModule, expected string) (
 func buildAdapter(adapter preparedAdapter) error {
 	cmd := exec.Command("go", "build", "-mod=mod", "./...")
 	cmd.Dir = adapter.copyDir
-	cmd.Env = envWithout(os.Environ(), "GOWORK", "GOFLAGS")
-	cmd.Env = append(cmd.Env, "GOWORK=off")
+	cmd.Env = childProcessEnv(os.Environ())
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -292,6 +291,14 @@ func buildAdapter(adapter preparedAdapter) error {
 	}
 
 	return nil
+}
+
+// A single space, not empty: the go tool falls through to the
+// persisted go/env file on empty values, so removal or "" would
+// let a persisted GOFLAGS (e.g. -modfile) reload in the child.
+func childProcessEnv(env []string) []string {
+	out := envWithout(env, "GOWORK", "GOFLAGS")
+	return append(out, "GOWORK=off", "GOFLAGS= ")
 }
 
 func envWithout(env []string, keys ...string) []string {
