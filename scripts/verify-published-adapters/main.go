@@ -398,7 +398,7 @@ func parseRootRequire(content, rootModule string) (string, error) {
 		trimmed := strings.TrimSpace(line)
 
 		if inBlock {
-			if trimmed == ")" {
+			if isBlockCloser(trimmed) {
 				inBlock = false
 				continue
 			}
@@ -439,7 +439,7 @@ func hasRootReplace(content, rootModule string) bool {
 		trimmed := strings.TrimSpace(line)
 
 		if inBlock {
-			if trimmed == ")" {
+			if isBlockCloser(trimmed) {
 				inBlock = false
 				continue
 			}
@@ -490,7 +490,7 @@ func stripRootReplace(content, rootModule string) string {
 		trimmed := strings.TrimSpace(line)
 
 		if inBlock && blockKind == "replace" {
-			if trimmed == ")" {
+			if isBlockCloser(trimmed) {
 				flushReplace(line)
 				inBlock = false
 				blockKind = ""
@@ -507,7 +507,7 @@ func stripRootReplace(content, rootModule string) string {
 
 		if inBlock {
 			out = append(out, line)
-			if trimmed == ")" {
+			if isBlockCloser(trimmed) {
 				inBlock = false
 				blockKind = ""
 			}
@@ -550,7 +550,25 @@ func stripRootReplace(content, rootModule string) string {
 	return strings.Join(out, "\n")
 }
 
+// isBlockOpener and isBlockCloser are the only block-boundary checks.
+// All three go.mod scanners use them so opener/closer recognition
+// cannot diverge between stripping, guarding, and require parsing.
+// Fields tokenisation covers `replace (`, `replace(`, tab-separated
+// openers, trailing comments, and attached-comment forms such as
+// `)// comment`, all accepted by `go mod edit`.
 func isBlockOpener(trimmed, directive string) bool {
-	return trimmed == directive+" (" ||
-		strings.HasPrefix(trimmed, directive+" (")
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	if fields[0] == directive {
+		return len(fields) >= 2 &&
+			strings.HasPrefix(fields[1], "(")
+	}
+	return strings.HasPrefix(fields[0], directive+"(")
+}
+
+func isBlockCloser(trimmed string) bool {
+	fields := strings.Fields(trimmed)
+	return len(fields) > 0 && strings.HasPrefix(fields[0], ")")
 }

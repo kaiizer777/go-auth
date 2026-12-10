@@ -261,6 +261,101 @@ func TestStripRootReplace(t *testing.T) {
 				")\n",
 			contains: []string{testRootModule + " v1.2.3"},
 		},
+		{
+			name: "no-space opener keeps other",
+			content: "replace(\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "tab opener keeps other",
+			content: "replace\t(\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "opener trailing comment keeps other",
+			content: "replace ( // comment\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "no-space opener attached comment keeps other",
+			content: "replace(// comment\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "only-root closer comment before require",
+			content: "replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				") // trailing\n" +
+				"require (\n" +
+				"\t" + testRootModule + " v1.2.3\n" +
+				")\n",
+			contains: []string{testRootModule + " v1.2.3"},
+			excludes: []string{testRootModule + " =>", "replace ("},
+		},
+		{
+			name: "kept block closer comment before require",
+			content: "replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				") // trailing\n" +
+				"require (\n" +
+				"\t" + testRootModule + " v1.2.3\n" +
+				")\n",
+			contains: []string{
+				"example.com/other => ../other",
+				testRootModule + " v1.2.3",
+			},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "closer attached comment before require",
+			content: "replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				")// trailing\n" +
+				"require (\n" +
+				"\t" + testRootModule + " v1.2.3\n" +
+				")\n",
+			contains: []string{testRootModule + " v1.2.3"},
+			excludes: []string{testRootModule + " =>", "replace ("},
+		},
+		{
+			name: "other block closer comment before replace",
+			content: "exclude (\n" +
+				"\texample.com/other v1.0.0\n" +
+				") // trailing\n" +
+				"replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{
+				"example.com/other v1.0.0",
+				"example.com/other => ../other",
+			},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "single-line tab replace dropped",
+			content: "replace\t" + testRootModule + "\t=>\t../..\n" +
+				"replace example.com/other => ../other\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -309,6 +404,189 @@ func TestParseRootRequire(t *testing.T) {
 	dup := single + single
 	if _, err := parseRootRequire(dup, testRootModule); err == nil {
 		t.Fatal("duplicate require = nil error, want error")
+	}
+}
+
+func TestHasRootReplace(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{
+			name: "no-space opener",
+			content: "replace(\n\t" + testRootModule +
+				" => ../..\n)\n",
+			want: true,
+		},
+		{
+			name: "tab opener absolute path",
+			content: "replace\t(\n\t" + testRootModule +
+				" => /tmp/root\n) // trailing\n",
+			want: true,
+		},
+		{
+			name: "opener trailing comment",
+			content: "replace( // comment\n\t" + testRootModule +
+				" => ../..\n)\n",
+			want: true,
+		},
+		{
+			name: "single-line tab",
+			content: "replace\t" + testRootModule +
+				"\t=>\t../..\n",
+			want: true,
+		},
+		{
+			name: "other block closer comment before require",
+			content: "replace (\n" +
+				"\texample.com/other => ../other\n" +
+				") // trailing\n" +
+				"require (\n\t" + testRootModule + " v1.2.3\n)\n",
+			want: false,
+		},
+		{
+			name: "closer attached comment before require",
+			content: "replace(\n" +
+				"\texample.com/other => ../other\n" +
+				")// trailing\n" +
+				"require (\n\t" + testRootModule + " v1.2.3\n)\n",
+			want: false,
+		},
+		{
+			name:    "prefixed module is not the root",
+			content: "replace " + testRootModule + "/db/gorm => ../gorm\n",
+			want:    false,
+		},
+		{
+			name: "require block only",
+			content: "require (\n\t" + testRootModule +
+				" v1.2.3\n) // trailing\n",
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := hasRootReplace(tt.content, testRootModule); got != tt.want {
+				t.Fatalf("hasRootReplace() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseRootRequireBlockForms(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{
+			name: "no-space opener",
+			content: "require(\n\t" + testRootModule +
+				" v1.2.3\n)\n",
+		},
+		{
+			name: "tab opener",
+			content: "require\t(\n\t" + testRootModule +
+				" v1.2.3\n)\n",
+		},
+		{
+			name: "opener trailing comment",
+			content: "require ( // comment\n\t" + testRootModule +
+				" v1.2.3\n)\n",
+		},
+		{
+			name: "closer comment before replace block",
+			content: "require (\n\t" + testRootModule + " v1.2.3\n" +
+				") // trailing\n" +
+				"replace (\n\t" + testRootModule + " => ../..\n)\n",
+		},
+		{
+			name: "closer attached comment before replace block",
+			content: "require (\n\t" + testRootModule + " v1.2.3\n" +
+				")// trailing\n" +
+				"replace(\n\t" + testRootModule + " => ../..\n)\n",
+		},
+		{
+			name: "no-space replace block before require",
+			content: "replace(\n\t" + testRootModule + " => ../..\n" +
+				") // trailing\n" +
+				"require (\n\t" + testRootModule + " v1.2.3\n)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			version, err := parseRootRequire(tt.content, testRootModule)
+			if err != nil || version != "v1.2.3" {
+				t.Fatalf("parseRootRequire() = (%q, %v), want v1.2.3",
+					version, err)
+			}
+		})
+	}
+}
+
+func TestPrepareAdaptersCleansTempOnFailure(t *testing.T) {
+	root := t.TempDir()
+	tmpControl := t.TempDir()
+
+	writeFixture(t, filepath.Join(root, "go.mod"),
+		"module "+testRootModule+"\n\ngo 1.26.0\n")
+	for _, dir := range adapterDirs {
+		version := "v1.2.3"
+		if dir == "db/mongo" {
+			version = "v0.4.0"
+		}
+		mod := "module example.com/x\n\n" +
+			"require " + testRootModule + " " + version + "\n\n" +
+			"replace " + testRootModule + " => ../..\n"
+		writeFixture(t,
+			filepath.Join(root, filepath.FromSlash(dir), "go.mod"), mod)
+		writeFixture(t,
+			filepath.Join(root, filepath.FromSlash(dir), "adapter.go"),
+			"package x\n")
+	}
+
+	t.Setenv("TMPDIR", tmpControl)
+
+	if _, _, err := prepareAdapters(root, "v1.2.3"); err == nil {
+		t.Fatal("prepareAdapters() = nil error, want mismatch error")
+	}
+
+	entries, err := os.ReadDir(tmpControl)
+	if err != nil {
+		t.Fatalf("ReadDir(TMPDIR) error: %v", err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("temp dir not cleaned up on failure: %v", names)
+	}
+}
+
+func TestCopyTreeRefusesSymlink(t *testing.T) {
+	t.Parallel()
+
+	src := t.TempDir()
+	writeFixture(t, filepath.Join(src, "go.mod"),
+		"module example.com/x\n")
+	link := filepath.Join(src, "link.go")
+	if err := os.Symlink(filepath.Join(src, "go.mod"), link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "out")
+	err := copyTree(src, dst)
+	if err == nil || !strings.Contains(err.Error(), "refusing to copy symlink") {
+		t.Fatalf("copyTree() error = %v, want symlink refusal", err)
 	}
 }
 
