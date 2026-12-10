@@ -14,7 +14,7 @@ At release time the entries are compiled into a dated section of `CHANGELOG.md`
 and the processed files are deleted:
 
 ```bash
-go run scripts/release.go v0.4.0
+go run scripts/release.go v0.5.0
 ```
 
 Do not edit `CHANGELOG.md` by hand for unreleased work.
