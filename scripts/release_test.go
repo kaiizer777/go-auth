@@ -261,6 +261,87 @@ func TestCollectEntries(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects frontmatter entry", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		writeFixtureFile(
+			t,
+			filepath.Join(root, ".changeset", "patch", "frontmatter.md"),
+			[]byte("---\ntitle: x\n---\nFix the thing."),
+		)
+
+		_, _, err := collectEntries(root)
+		if err == nil {
+			t.Fatal("collectEntries() error = nil, want frontmatter error")
+		}
+		if !strings.Contains(err.Error(), "frontmatter") ||
+			!strings.Contains(err.Error(), "frontmatter.md") {
+			t.Fatalf("collectEntries() error = %q, want path and frontmatter", err.Error())
+		}
+	})
+
+	t.Run("rejects BOM-prefixed frontmatter entry", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		writeFixtureFile(
+			t,
+			filepath.Join(root, ".changeset", "patch", "bom.md"),
+			[]byte("\uFEFF---\ntitle: x\n---\nFix the thing."),
+		)
+
+		_, _, err := collectEntries(root)
+		if err == nil {
+			t.Fatal("collectEntries() error = nil, want frontmatter error")
+		}
+		if !strings.Contains(err.Error(), "frontmatter") {
+			t.Fatalf("collectEntries() error = %q, want frontmatter error", err.Error())
+		}
+	})
+
+	t.Run("rejects unclosed leading delimiter", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		writeFixtureFile(
+			t,
+			filepath.Join(root, ".changeset", "patch", "unclosed.md"),
+			[]byte("---\nFix the thing."),
+		)
+
+		_, _, err := collectEntries(root)
+		if err == nil {
+			t.Fatal("collectEntries() error = nil, want frontmatter error")
+		}
+		if !strings.Contains(err.Error(), "frontmatter") {
+			t.Fatalf("collectEntries() error = %q, want frontmatter error", err.Error())
+		}
+	})
+
+	t.Run("accepts delimiter mid-body", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		body := "Fix the thing.\n---\nMore detail."
+		writeFixtureFile(
+			t,
+			filepath.Join(root, ".changeset", "patch", "mid.md"),
+			[]byte(body),
+		)
+
+		entries, sources, err := collectEntries(root)
+		if err != nil {
+			t.Fatalf("collectEntries() unexpected error: %v", err)
+		}
+		if got := entries["patch"]; len(got) != 1 || got[0] != body {
+			t.Fatalf("entries[patch] = %#v, want %q", got, body)
+		}
+		if len(sources) != 1 || sources[0] != "patch/mid.md" {
+			t.Fatalf("sources = %#v, want patch/mid.md", sources)
+		}
+	})
+
 	t.Run("rejects invalid UTF-8 entry", func(t *testing.T) {
 		t.Parallel()
 
@@ -369,6 +450,30 @@ func TestRunErrorsPreserveState(t *testing.T) {
 
 		if got := readChangelog(t, root); got != cleanedChangelogHeader {
 			t.Fatalf("changelog modified on error: %q", got)
+		}
+	})
+
+	t.Run("frontmatter entry preserves changelog and entry", func(t *testing.T) {
+		root := t.TempDir()
+		entryPath := filepath.Join(root, ".changeset", "patch", "fix.md")
+		writeFixtureFile(t, filepath.Join(root, changelogName), []byte(cleanedChangelogHeader))
+		writeFixtureFile(
+			t,
+			entryPath,
+			[]byte("---\ntitle: x\n---\nShould remain"),
+		)
+		t.Chdir(root)
+
+		err := run([]string{"v0.4.0"}, now)
+		if err == nil || !strings.Contains(err.Error(), "frontmatter") {
+			t.Fatalf("run() error = %v, want frontmatter error", err)
+		}
+
+		if got := readChangelog(t, root); got != cleanedChangelogHeader {
+			t.Fatalf("changelog modified on frontmatter error: %q", got)
+		}
+		if _, statErr := os.Stat(entryPath); statErr != nil {
+			t.Fatalf("changeset entry deleted despite frontmatter error: %v", statErr)
 		}
 	})
 

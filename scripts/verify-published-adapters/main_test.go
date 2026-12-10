@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -38,6 +39,14 @@ func TestPrepareAdaptersDropsRootReplaceAndPreservesRequire(t *testing.T) {
 	writeFixture(t, filepath.Join(root, "db", "mongo", "go.mod"), mongoMod)
 	writeFixture(t, filepath.Join(root, "db", "mongo", "adapter.go"),
 		"package mongo\n")
+
+	for _, dir := range adapterDirs {
+		modPath := filepath.Join(root, filepath.FromSlash(dir), "go.mod")
+		// #nosec G302 -- fault injection: make temp-dir fixture world-readable to prove production downgrades it to owner-only; content is non-sensitive test data.
+		if err := os.Chmod(modPath, 0o644); err != nil {
+			t.Fatalf("Chmod(%s) error: %v", modPath, err)
+		}
+	}
 
 	prepared, cleanup, err := prepareAdapters(root, "v1.2.3")
 	if err != nil {
@@ -76,6 +85,15 @@ func TestPrepareAdaptersDropsRootReplaceAndPreservesRequire(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(adapter.copyDir, "adapter.go")); err != nil {
 			t.Fatalf("%s copy is missing adapter.go: %v", adapter.name, err)
+		}
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(filepath.Join(adapter.copyDir, "go.mod"))
+			if err != nil {
+				t.Fatalf("stat prepared go.mod: %v", err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Fatalf("%s prepared go.mod mode = %v, want 0600", adapter.name, got)
+			}
 		}
 	}
 
@@ -898,6 +916,38 @@ func TestCopyTreeRefusesSymlink(t *testing.T) {
 	err := copyTree(src, dst)
 	if err == nil || !strings.Contains(err.Error(), "refusing to copy symlink") {
 		t.Fatalf("copyTree() error = %v, want symlink refusal", err)
+	}
+}
+
+func TestCopyTreeCopiesFilesOwnerOnly(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are coarse on Windows")
+	}
+
+	src := t.TempDir()
+	writeFixture(t, filepath.Join(src, "go.mod"), "module example.com/x\n")
+	writeFixture(t, filepath.Join(src, "sub", "adapter.go"), "package x\n")
+	for _, rel := range []string{"go.mod", filepath.Join("sub", "adapter.go")} {
+		// #nosec G302 -- fault injection: make temp-dir fixture world-readable to prove copyTree downgrades it to owner-only; content is non-sensitive test data.
+		if err := os.Chmod(filepath.Join(src, rel), 0o644); err != nil {
+			t.Fatalf("Chmod(%s) error: %v", rel, err)
+		}
+	}
+
+	dst := filepath.Join(t.TempDir(), "out")
+	if err := copyTree(src, dst); err != nil {
+		t.Fatalf("copyTree() error: %v", err)
+	}
+	for _, rel := range []string{"go.mod", filepath.Join("sub", "adapter.go")} {
+		info, err := os.Stat(filepath.Join(dst, rel))
+		if err != nil {
+			t.Fatalf("stat copied %s: %v", rel, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("copied %s mode = %v, want 0600", rel, got)
+		}
 	}
 }
 

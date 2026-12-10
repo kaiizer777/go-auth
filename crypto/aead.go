@@ -62,9 +62,9 @@ type envelopeSealer struct {
 	kind         string
 	maxPlaintext int
 	maxEnvelope  int
-	// maxBlob bounds how much input is inspected for an envelope. It equals
-	// maxEnvelope for a column that only ever holds envelopes and sits above it
-	// for a column that still holds legacy blobs, which were never size-capped.
+	// maxBlob bounds how much input is inspected for an envelope. Both
+	// sealers set it equal to maxEnvelope (token maxTokenEnvelope,
+	// secret maxSecretEnvelope): every column holds envelopes only.
 	maxBlob int
 }
 
@@ -191,10 +191,9 @@ func (e *envelopeSealer) open(components []string, envelope []byte) ([]byte, err
 		return nil, err
 	}
 	// maxBlob is the parsing budget, checked before parseEnvelope so no
-	// unbounded input is unmarshalled. It is not an envelope judgement: a column
-	// that still holds legacy blobs sits far above maxEnvelope, so a blob
-	// between the two limits is parsed and, when it is not an envelope, reaches
-	// the caller's legacy path.
+	// unbounded input is unmarshalled. It equals maxEnvelope, so an
+	// oversized blob is refused here; there is no legacy fallback: a
+	// blob that is not an envelope fails as malformed below.
 	if len(envelope) > e.maxBlob {
 		return nil, e.tooLarge(e.maxBlob)
 	}

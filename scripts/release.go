@@ -184,6 +184,9 @@ func collectEntries(root string) (entries map[string][]string, sources []string,
 			if text == "" {
 				continue
 			}
+			if firstLine, _, _ := strings.Cut(text, "\n"); strings.TrimSpace(firstLine) == "---" {
+				return nil, nil, fmt.Errorf("%s: starts with YAML frontmatter (---); changeset entries must be description only, remove the frontmatter block", path)
+			}
 			entries[b.dir] = append(entries[b.dir], text)
 			sources = append(sources, rel)
 		}
