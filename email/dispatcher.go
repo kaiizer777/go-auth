@@ -12,10 +12,13 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 )
 
-// Dispatcher defines the email dispatch contract.
+// Dispatcher defines the email dispatch contract. Dispatch methods report
+// whether the email was accepted for delivery: a nil error means the hook
+// ran (synchronous mode) or was queued to run (async mode); a non-nil error
+// means the email was NOT queued and the caller must treat the send as failed.
 type Dispatcher interface {
-	DispatchVerification(ctx context.Context, payload VerificationEmailPayload)
-	DispatchPasswordReset(ctx context.Context, payload PasswordResetEmailPayload)
+	DispatchVerification(ctx context.Context, payload VerificationEmailPayload) error
+	DispatchPasswordReset(ctx context.Context, payload PasswordResetEmailPayload) error
 	Shutdown(ctx context.Context) error
 }
 
@@ -85,54 +88,60 @@ func containsControl(s string) bool {
 	return false
 }
 
-// DispatchVerification dispatches a verification email hook.
-func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload VerificationEmailPayload) {
+// DispatchVerification dispatches a verification email hook. It returns nil
+// once the hook ran or was queued, and a non-nil error when the email was
+// not queued (closed dispatcher, invalid recipient, nil hook, queue
+// overflow, or saturation timeout).
+func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload VerificationEmailPayload) error {
 	d.mu.RLock()
 	closed := d.closed
 	d.mu.RUnlock()
 	if closed {
 		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", "verification")
-		return
+		return ErrDispatcherClosed
 	}
 
 	if containsControl(payload.To) {
 		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "verification", "code", string(autherr.CodeInvalidEmail))
-		return
+		return autherr.New(autherr.CodeInvalidEmail, "email dispatch rejected: invalid recipient address", nil)
 	}
 
 	if d.sendVerification == nil {
 		d.logger.Warn("email hook is nil", "op", "verification", "code", string(autherr.CodeEmailHookNil))
-		return
+		return autherr.New(autherr.CodeEmailHookNil, "email hook is nil", nil)
 	}
 
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
-	_ = d.dispatch(ctx, "verification", func(c context.Context) error {
+	return d.dispatch(ctx, "verification", func(c context.Context) error {
 		return d.sendVerification(c, payload)
 	})
 }
 
-// DispatchPasswordReset dispatches a password reset email hook.
-func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload PasswordResetEmailPayload) {
+// DispatchPasswordReset dispatches a password reset email hook. It returns nil
+// once the hook ran or was queued, and a non-nil error when the email was
+// not queued (closed dispatcher, invalid recipient, nil hook, queue
+// overflow, or saturation timeout).
+func (d *AsyncDispatcher) DispatchPasswordReset(ctx context.Context, payload PasswordResetEmailPayload) error {
 	d.mu.RLock()
 	closed := d.closed
 	d.mu.RUnlock()
 	if closed {
 		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", "password_reset")
-		return
+		return ErrDispatcherClosed
 	}
 
 	if containsControl(payload.To) {
 		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "password_reset", "code", string(autherr.CodeInvalidEmail))
-		return
+		return autherr.New(autherr.CodeInvalidEmail, "email dispatch rejected: invalid recipient address", nil)
 	}
 
 	if d.sendPasswordReset == nil {
 		d.logger.Warn("email hook is nil", "op", "password_reset", "code", string(autherr.CodeEmailHookNil))
-		return
+		return autherr.New(autherr.CodeEmailHookNil, "email hook is nil", nil)
 	}
 
 	payload.URL = BuildResetURL(d.baseURL, payload.Token)
-	_ = d.dispatch(ctx, "password_reset", func(c context.Context) error {
+	return d.dispatch(ctx, "password_reset", func(c context.Context) error {
 		return d.sendPasswordReset(c, payload)
 	})
 }
@@ -193,18 +202,23 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 			go func() {
 				defer d.wg.Done()
 				defer func() { <-d.sem }()
-				d.runWithRecovery(ctx, op, run)
+				// Async handoff: completion failures are already logged inside
+				// execute, and there is no caller waiting to receive them.
+				_ = d.runWithRecovery(ctx, op, run)
 			}()
 			return nil
 		default:
 		}
 
-		// Bound pending dispatch waiters so callers never block and memory stays capped.
+		// Bound pending dispatch waiters so a burst queues briefly instead of
+		// spawning unbounded goroutines. The caller waits below for at most
+		// EmailDispatchTimeout, so saturation surfaces as an error to the
+		// caller instead of a silent drop.
 		select {
 		case d.pendingSem <- struct{}{}:
 		default:
 			d.logger.Warn("email dispatch queue overflow, dropping", "op", op, "code", string(autherr.CodeEmailDispatchFailed))
-			return nil
+			return autherr.New(autherr.CodeEmailDispatchFailed, "email dispatch queue overflow, dropping", nil)
 		}
 
 		d.mu.RLock()
@@ -217,30 +231,32 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 		d.wg.Add(1)
 		d.mu.RUnlock()
 
-		go func() {
-			defer d.wg.Done()
-			pendingReleased := false
-			releasePending := func() {
-				if !pendingReleased {
-					<-d.pendingSem
-					pendingReleased = true
-				}
-			}
-			defer releasePending()
+		// Synchronous bounded wait for an active slot: the caller blocks for
+		// at most EmailDispatchTimeout, then either hands the send off or
+		// learns the email was not queued.
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.dispatchTimeout())
+		defer cancel()
 
-			waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.dispatchTimeout())
-			defer cancel()
-
-			select {
-			case d.sem <- struct{}{}:
-				releasePending()
+		select {
+		case d.sem <- struct{}{}:
+			// Accepted before any close: drain even if Shutdown raced us.
+			// Shutdown's wg.Wait already covers this waiter, so dropping
+			// here would lose an accepted email while shutdown still waits.
+			<-d.pendingSem
+			go func() {
+				defer d.wg.Done()
 				defer func() { <-d.sem }()
-				d.runWithRecovery(ctx, op, run)
-			case <-waitCtx.Done():
-				d.logger.Warn("email dispatch queue saturated, giving up", "op", op, "code", string(autherr.CodeEmailDispatchTimeout))
-			}
-		}()
-		return nil
+				// Async handoff: completion failures are already logged inside
+				// execute, and there is no caller waiting to receive them.
+				_ = d.runWithRecovery(ctx, op, run)
+			}()
+			return nil
+		case <-waitCtx.Done():
+			<-d.pendingSem
+			d.wg.Done()
+			d.logger.Warn("email dispatch queue saturated, giving up", "op", op, "code", string(autherr.CodeEmailDispatchTimeout))
+			return autherr.New(autherr.CodeEmailDispatchTimeout, "email dispatch queue saturated, giving up", waitCtx.Err())
+		}
 	}
 
 	d.mu.RLock()
@@ -253,8 +269,7 @@ func (d *AsyncDispatcher) dispatch(ctx context.Context, op string, run func(cont
 	d.mu.RUnlock()
 
 	defer d.wg.Done()
-	d.runWithRecovery(ctx, op, run)
-	return nil
+	return d.runWithRecovery(ctx, op, run)
 }
 
 func (d *AsyncDispatcher) dispatchTimeout() time.Duration {
@@ -264,16 +279,21 @@ func (d *AsyncDispatcher) dispatchTimeout() time.Duration {
 	return d.timeout
 }
 
-func (d *AsyncDispatcher) runWithRecovery(ctx context.Context, op string, run func(context.Context) error) {
+func (d *AsyncDispatcher) runWithRecovery(ctx context.Context, op string, run func(context.Context) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			d.logger.Error("email dispatch panicked", "op", op, "panic", fmt.Sprintf("%T", r), "code", string(autherr.CodeEmailDispatchFailed))
+			// A panicking hook sends nothing. Synchronous callers must see
+			// the failure instead of a success; async callers already
+			// received their acceptance and discard this result. The panic
+			// value itself stays out of the error.
+			err = autherr.New(autherr.CodeEmailDispatchFailed, "email dispatch panicked", nil)
 		}
 	}()
-	d.execute(ctx, op, run)
+	return d.execute(ctx, op, run)
 }
 
-func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(context.Context) error) {
+func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(context.Context) error) error {
 	timeout := d.dispatchTimeout()
 	if ctx == nil {
 		ctx = context.Background()
@@ -283,11 +303,17 @@ func (d *AsyncDispatcher) execute(ctx context.Context, op string, run func(conte
 
 	err := run(cctx)
 	if err == nil {
-		return
+		return nil
 	}
 	code := autherr.CodeEmailDispatchFailed
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(cctx.Err(), context.DeadlineExceeded) {
 		code = autherr.CodeEmailDispatchTimeout
 	}
 	d.logger.Error("email dispatch failed", "op", op, "code", string(code), "error_type", fmt.Sprintf("%T", err))
+	if code != autherr.CodeEmailDispatchFailed {
+		// Surface the computed classification; the cause is preserved so
+		// errors.Is against the hook error still holds.
+		return autherr.Wrap(err, code, "email dispatch failed")
+	}
+	return err
 }

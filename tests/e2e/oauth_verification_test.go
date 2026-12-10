@@ -38,13 +38,15 @@ type e2eResetDispatcher struct {
 	resetToken string
 }
 
-func (d *e2eResetDispatcher) DispatchVerification(_ context.Context, _ email.VerificationEmailPayload) {
+func (d *e2eResetDispatcher) DispatchVerification(_ context.Context, _ email.VerificationEmailPayload) error {
+	return nil
 }
 
-func (d *e2eResetDispatcher) DispatchPasswordReset(_ context.Context, p email.PasswordResetEmailPayload) {
+func (d *e2eResetDispatcher) DispatchPasswordReset(_ context.Context, p email.PasswordResetEmailPayload) error {
 	d.mu.Lock()
 	d.resetToken = p.Token
 	d.mu.Unlock()
+	return nil
 }
 
 func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) {

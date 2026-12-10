@@ -53,8 +53,10 @@ func TestConsumeStateTokenHardCap(t *testing.T) {
 			t.Fatalf("expected token %s to be accepted", tok)
 		}
 	}
-	if !consumeStateTokenWithCap("tok-overflow", future, capLimit) {
-		t.Fatal("expected overflow token to evict oldest entry instead of failing closed")
+	// Fail closed: a full map of unexpired records rejects the new token
+	// instead of evicting a consumed one (eviction would re-admit it).
+	if consumeStateTokenWithCap("tok-overflow", future, capLimit) {
+		t.Fatal("expected overflow token to be rejected instead of evicting a consumed entry")
 	}
 	consumedStates.Lock()
 	n := len(consumedStates.seen)
@@ -62,9 +64,16 @@ func TestConsumeStateTokenHardCap(t *testing.T) {
 	if n != capLimit {
 		t.Fatalf("len(consumedStates.seen) = %d, want %d", n, capLimit)
 	}
+	// No consumed record was evicted: every previously consumed token still replays as false.
+	for i := 0; i < capLimit; i++ {
+		tok := fmt.Sprintf("tok-%d", i)
+		if consumeStateTokenWithCap(tok, future, capLimit) {
+			t.Fatalf("consumeStateTokenWithCap(%s replay) = true, want false (evicted record re-admitted)", tok)
+		}
+	}
 }
 
-func TestConsumeStateTokenWithCapEvictsOldest(t *testing.T) {
+func TestConsumeStateTokenWithCapFailsClosed(t *testing.T) {
 	consumedStates.Lock()
 	consumedStates.seen = map[string]time.Time{}
 	consumedStates.Unlock()
@@ -76,8 +85,12 @@ func TestConsumeStateTokenWithCapEvictsOldest(t *testing.T) {
 	if !consumeStateTokenWithCap("tok-2", now.Add(2*time.Minute), 2) {
 		t.Fatal("consumeStateTokenWithCap(tok-2) = false, want true")
 	}
-	if !consumeStateTokenWithCap("tok-3", now.Add(3*time.Minute), 2) {
-		t.Fatal("consumeStateTokenWithCap(tok-3) = false, want true (evict oldest)")
+	// Full of unexpired records: reject the new token instead of evicting.
+	if consumeStateTokenWithCap("tok-3", now.Add(3*time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-3) = true, want false (fail closed at cap)")
+	}
+	if consumeStateTokenWithCap("tok-1", now.Add(time.Minute), 2) {
+		t.Fatal("consumeStateTokenWithCap(tok-1 replay) = true, want false")
 	}
 	if consumeStateTokenWithCap("tok-2", now.Add(2*time.Minute), 2) {
 		t.Fatal("consumeStateTokenWithCap(tok-2 replay) = true, want false")

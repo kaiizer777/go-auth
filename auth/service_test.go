@@ -2144,10 +2144,18 @@ func TestService_DispatchEmails_DetachesCanceledAndNilContext(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"})
-	as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}) //nolint:staticcheck // intentionally testing nil context guard
-	as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"})
-	as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}) //nolint:staticcheck // intentionally testing nil context guard
+	if err := as.dispatchVerificationEmail(canceledCtx, email.VerificationEmailPayload{To: "v@example.com", Token: "t1"}); err != nil {
+		t.Fatalf("detached verification dispatch failed: %v", err)
+	}
+	if err := as.dispatchVerificationEmail(nil, email.VerificationEmailPayload{To: "v@example.com", Token: "t2"}); err != nil { //nolint:staticcheck // intentionally testing nil context guard
+		t.Fatalf("detached verification dispatch with nil context failed: %v", err)
+	}
+	if err := as.dispatchPasswordResetEmail(canceledCtx, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t3"}); err != nil {
+		t.Fatalf("detached password-reset dispatch failed: %v", err)
+	}
+	if err := as.dispatchPasswordResetEmail(nil, email.PasswordResetEmailPayload{To: "r@example.com", Token: "t4"}); err != nil { //nolint:staticcheck // intentionally testing nil context guard
+		t.Fatalf("detached password-reset dispatch with nil context failed: %v", err)
+	}
 
 	for i := 0; i < 2; i++ {
 		select {
@@ -2259,4 +2267,45 @@ func TestSignupWaitRespectsContextCancel(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
 		t.Fatalf("waitRemaining ignored cancelled context, elapsed=%v", elapsed)
 	}
+}
+
+func TestService_EmailDispatchFailureSurfaces(t *testing.T) {
+	store := setupTestStore(t)
+	cfg := testConfig()
+	dispatcher := &fakeEmailDispatcher{}
+	svc, err := NewWithStore(cfg, store, dispatcher)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+
+	ctx := context.Background()
+
+	t.Run("signup surfaces verification dispatch failure", func(t *testing.T) {
+		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
+		defer func() { dispatcher.verificationErr = nil }()
+		_, err := svc.Signup(ctx, SignupRequest{Email: "dispatch-fail@example.com", Password: "SecurePassword#2026!"})
+		if err == nil {
+			t.Fatal("expected signup to fail when verification email is not queued, got nil")
+		}
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
+			t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
+		}
+	})
+
+	t.Run("request password reset surfaces dispatch failure", func(t *testing.T) {
+		if _, err := svc.Signup(ctx, SignupRequest{Email: "reset-dispatch@example.com", Password: "SecurePassword#2026!"}); err != nil {
+			t.Fatalf("seed signup failed: %v", err)
+		}
+		dispatcher.passwordResetErr = autherr.New(autherr.CodeEmailDispatchTimeout, "saturated", nil)
+		defer func() { dispatcher.passwordResetErr = nil }()
+		err := svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "reset-dispatch@example.com"})
+		if err == nil {
+			t.Fatal("expected reset request to fail when reset email is not queued, got nil")
+		}
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchTimeout {
+			t.Fatalf("expected CodeEmailDispatchTimeout, got %v", err)
+		}
+	})
 }
