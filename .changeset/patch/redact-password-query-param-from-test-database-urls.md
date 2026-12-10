@@ -1,0 +1,1 @@
+The end-to-end and integration test harnesses now redact a `password` query parameter, in addition to userinfo passwords, from database URLs printed in failure and skip logs, so a query-carried credential no longer leaks into CI output.

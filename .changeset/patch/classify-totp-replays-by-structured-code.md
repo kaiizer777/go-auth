@@ -1,0 +1,1 @@
+TOTP replay checks now classify by domain sentinels, structured driver codes, and anchored driver-code text, so a quoted user value containing `1062`, `11000`, or `23505` in an unrelated error is no longer masked as a replayed code.
