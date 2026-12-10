@@ -34,8 +34,9 @@ type Service interface {
 }
 
 // EmailDispatcher dispatches verification and password reset emails.
-// A non-nil error means the email was NOT queued for delivery; callers
-// must treat the send as failed instead of reporting success.
+// A non-nil error means the email was NOT queued for delivery. The auth
+// layer reports generic success on dispatch failure, so implementations
+// must log failures before returning them.
 type EmailDispatcher interface {
 	// DispatchVerification sends an email verification message asynchronously or synchronously.
 	DispatchVerification(ctx context.Context, payload email.VerificationEmailPayload) error
