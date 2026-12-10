@@ -42,6 +42,7 @@ func TestPrepareAdaptersDropsRootReplaceAndPreservesRequire(t *testing.T) {
 
 	for _, dir := range adapterDirs {
 		modPath := filepath.Join(root, filepath.FromSlash(dir), "go.mod")
+		// #nosec G302 -- fault injection: make temp-dir fixture world-readable to prove production downgrades it to owner-only; content is non-sensitive test data.
 		if err := os.Chmod(modPath, 0o644); err != nil {
 			t.Fatalf("Chmod(%s) error: %v", modPath, err)
 		}
@@ -929,6 +930,7 @@ func TestCopyTreeCopiesFilesOwnerOnly(t *testing.T) {
 	writeFixture(t, filepath.Join(src, "go.mod"), "module example.com/x\n")
 	writeFixture(t, filepath.Join(src, "sub", "adapter.go"), "package x\n")
 	for _, rel := range []string{"go.mod", filepath.Join("sub", "adapter.go")} {
+		// #nosec G302 -- fault injection: make temp-dir fixture world-readable to prove copyTree downgrades it to owner-only; content is non-sensitive test data.
 		if err := os.Chmod(filepath.Join(src, rel), 0o644); err != nil {
 			t.Fatalf("Chmod(%s) error: %v", rel, err)
 		}
