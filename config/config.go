@@ -23,8 +23,8 @@ type Argon2Config struct {
 	Memory      uint32 // KiB per hash. Min: 19456. Default: 65536 (64 MiB)
 	Time        uint32 // Iterations. Min: 2. Default: 3
 	Parallelism uint8  // Threads. Min: 1. Default: 4
-	SaltLength  uint32 // Bytes. Min: 16. Default: 16
-	KeyLength   uint32 // Output bytes. Min: 32. Default: 32
+	SaltLength  uint32 // Bytes. Min: 16. Max: 64. Default: 16
+	KeyLength   uint32 // Output bytes. Min: 32. Max: 128. Default: 32
 }
 
 // ProviderConfig defines client credentials and scopes for a single OAuth provider.
@@ -714,8 +714,14 @@ func (c *Config) validate(requireDB bool) error {
 	if c.Argon2.SaltLength < 16 {
 		return autherr.ErrArgon2SaltLengthTooShort
 	}
+	if c.Argon2.SaltLength > crypto.MaxSaltLength {
+		return fmt.Errorf("%w: argon2 salt length must be at most %d bytes", autherr.ErrInvalidConfig, crypto.MaxSaltLength)
+	}
 	if c.Argon2.KeyLength < 32 {
 		return autherr.ErrArgon2KeyLengthTooShort
+	}
+	if c.Argon2.KeyLength > crypto.MaxKeyLength {
+		return fmt.Errorf("%w: argon2 key length must be at most %d bytes", autherr.ErrInvalidConfig, crypto.MaxKeyLength)
 	}
 
 	if c.PasswordMinLength == 0 {

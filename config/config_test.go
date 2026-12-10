@@ -515,6 +515,60 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: nil,
 		},
 		{
+			name: "argon2 salt length at maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.SaltLength = 64
+			},
+			wantErr: nil,
+		},
+		{
+			name: "argon2 salt length above maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.SaltLength = 65
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 salt length huge",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.SaltLength = 1 << 20
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 key length at maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.KeyLength = 128
+			},
+			wantErr: nil,
+		},
+		{
+			name: "argon2 key length above maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.KeyLength = 129
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 key length 256",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.KeyLength = 256
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
 			name: "password min length too short",
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"

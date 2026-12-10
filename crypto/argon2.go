@@ -14,6 +14,14 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 )
 
+// MaxSaltLength and MaxKeyLength bound the salt and derived-key sizes
+// HashPassword accepts. MaxKeyLength equals the largest hash VerifyPassword
+// accepts, so every hash HashPassword produces stays verifiable.
+const (
+	MaxSaltLength = 64
+	MaxKeyLength  = 128
+)
+
 // HashParams defines the parameters for Argon2id hashing.
 type HashParams struct {
 	Memory      uint32
@@ -62,8 +70,14 @@ func HashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
 }
 
 func hashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
-	if params.Time < 1 || params.Time > 10 || params.Parallelism < 1 || params.Parallelism > 16 || params.Memory < 8*uint32(params.Parallelism) || params.Memory > 262144 || params.SaltLength < 16 || params.KeyLength == 0 {
+	if params.Time < 1 || params.Time > 10 || params.Parallelism < 1 || params.Parallelism > 16 || params.Memory < 8*uint32(params.Parallelism) || params.Memory > 262144 {
 		return "", ErrArgon2ParamsInvalid
+	}
+	if params.SaltLength < 16 || params.SaltLength > MaxSaltLength {
+		return "", fmt.Errorf("%w: argon2 salt length must be between 16 and %d bytes", ErrArgon2ParamsInvalid, MaxSaltLength)
+	}
+	if params.KeyLength == 0 || params.KeyLength > MaxKeyLength {
+		return "", fmt.Errorf("%w: argon2 key length must be between 1 and %d bytes", ErrArgon2ParamsInvalid, MaxKeyLength)
 	}
 
 	salt := make([]byte, params.SaltLength)
@@ -178,7 +192,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 	}
 	defer wipeBytes(expectedHash)
 
-	if time < 1 || parallelism < 1 || parallelism > 16 || memory < 8*uint32(parallelism) || len(salt) < 16 || len(expectedHash) == 0 || len(expectedHash) > 128 {
+	if time < 1 || parallelism < 1 || parallelism > 16 || memory < 8*uint32(parallelism) || len(salt) < 16 || len(salt) > MaxSaltLength || len(expectedHash) == 0 || len(expectedHash) > MaxKeyLength {
 		return false, ErrInvalidHashFormat
 	}
 
@@ -191,7 +205,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 		time,
 		memory,
 		parallelism,
-		uint32(len(expectedHash)), // #nosec G115 -- len(expectedHash) bounded to <=128 above
+		uint32(len(expectedHash)), // #nosec G115 -- len(expectedHash) bounded to <= MaxKeyLength above
 	)
 	defer wipeBytes(computedHash)
 
