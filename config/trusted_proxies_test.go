@@ -21,6 +21,10 @@ func TestConfig_TrustedProxiesValidation(t *testing.T) {
 		{name: "invalid IP", proxies: []string{"not-an-ip"}, wantErr: true},
 		{name: "invalid CIDR", proxies: []string{"10.0.0.0/99"}, wantErr: true},
 		{name: "empty entry", proxies: []string{""}, wantErr: true},
+		{name: "IPv4 catch-all", proxies: []string{"0.0.0.0/0"}, wantErr: true},
+		{name: "IPv6 catch-all", proxies: []string{"::/0"}, wantErr: true},
+		{name: "IPv4-mapped catch-all", proxies: []string{"::ffff:0.0.0.0/96"}, wantErr: true},
+		{name: "valid IPv4-mapped CIDR", proxies: []string{"::ffff:192.168.0.0/112"}, wantErr: false},
 	}
 
 	for _, tt := range tests {

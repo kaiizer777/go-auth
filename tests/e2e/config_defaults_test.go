@@ -10,7 +10,7 @@ import (
 
 // TestConfigDefaults_UnverifiedLoginBlocked runs the shipped DefaultConfig: the
 // harness fills connection and test-speed fields but never sets the
-// verification gate, so the 403 proves the default and not an explicit opt-in.
+// verification gate, so the 401 proves the default and not an explicit opt-in.
 func TestConfigDefaults_UnverifiedLoginBlocked(t *testing.T) {
 	server, client, capture, _ := setupE2EServer(t)
 
@@ -29,11 +29,11 @@ func TestConfigDefaults_UnverifiedLoginBlocked(t *testing.T) {
 
 	resp, body = postJSON(t, client, server.URL+"/auth/login", credentials)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 before email verification, got %d: %v", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before email verification, got %d: %v", resp.StatusCode, body)
 	}
-	if body["code"] != "EMAIL_NOT_VERIFIED" {
-		t.Fatalf("expected EMAIL_NOT_VERIFIED, got %v", body)
+	if body["code"] != "INVALID_CREDENTIALS" {
+		t.Fatalf("expected INVALID_CREDENTIALS, got %v", body)
 	}
 
 	resp, body = postJSON(t, client, server.URL+"/auth/verify", map[string]string{"token": token})

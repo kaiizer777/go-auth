@@ -315,19 +315,21 @@ func TestAuth_EmailDispatcher_Nil(t *testing.T) {
 }
 
 func TestNewWithStore_SuccessAndWiring(t *testing.T) {
-	var verificationPayload email.VerificationEmailPayload
-	var resetPayload email.PasswordResetEmailPayload
+	var verificationTo, verificationToken string
+	var resetTo, resetToken string
 
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://auth.example.com"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(ctx context.Context, payload email.VerificationEmailPayload) error {
-		verificationPayload = payload
+	cfg.EmailHooks.SendVerificationEmail = func(ctx context.Context, recipient, token string) error {
+		verificationTo = recipient
+		verificationToken = token
 		return nil
 	}
-	cfg.SendPasswordResetEmail = func(ctx context.Context, payload email.PasswordResetEmailPayload) error {
-		resetPayload = payload
+	cfg.EmailHooks.SendPasswordResetEmail = func(ctx context.Context, recipient, token string) error {
+		resetTo = recipient
+		resetToken = token
 		return nil
 	}
 
@@ -356,8 +358,11 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("verification dispatch failed: %v", err)
 	}
-	if verificationPayload.To != "user@example.com" {
-		t.Fatalf("verificationPayload.To = %q; want 'user@example.com'", verificationPayload.To)
+	if verificationTo != "user@example.com" {
+		t.Fatalf("verificationTo = %q; want 'user@example.com'", verificationTo)
+	}
+	if verificationToken != "test-token" {
+		t.Fatalf("verificationToken = %q; want 'test-token'", verificationToken)
 	}
 
 	if err := a.EmailDispatcher().DispatchPasswordReset(context.Background(), email.PasswordResetEmailPayload{
@@ -367,8 +372,11 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("password-reset dispatch failed: %v", err)
 	}
-	if resetPayload.To != "user@example.com" {
-		t.Fatalf("resetPayload.To = %q; want 'user@example.com'", resetPayload.To)
+	if resetTo != "user@example.com" {
+		t.Fatalf("resetTo = %q; want 'user@example.com'", resetTo)
+	}
+	if resetToken != "test-token" {
+		t.Fatalf("resetToken = %q; want 'test-token'", resetToken)
 	}
 
 	if a.SessionService() == nil {

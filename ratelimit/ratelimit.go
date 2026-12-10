@@ -146,6 +146,12 @@ func NewIPResolverWithHeader(trustedProxies []string, header ProxyHeader) (*IPRe
 				}
 				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 			}
+			// Mirror config.Config validation: reject any entry whose
+			// normalized form matches every address, so a mapped
+			// catch-all cannot slip past this constructor.
+			if p.Bits() == 0 {
+				return nil, fmt.Errorf("ratelimit: overly broad trusted proxy %q matches every address", entry)
+			}
 			prefixes = append(prefixes, p)
 			continue
 		}
@@ -175,7 +181,7 @@ func (ipr *IPResolver) Resolve(r *http.Request) string {
 	if ipr.header != ProxyHeaderForwarded {
 		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 			if hops, valid := parseXFFHops(xff); valid && len(hops) > 0 {
-				return ipr.leftmostUntrusted(hops).String()
+				return ipr.leftmostUntrusted(hops, peer).String()
 			}
 			return peer.String()
 		}
@@ -184,7 +190,7 @@ func (ipr *IPResolver) Resolve(r *http.Request) string {
 	if ipr.header != ProxyHeaderXForwardedFor {
 		if fwd := r.Header.Values("Forwarded"); len(fwd) > 0 {
 			if hops, valid := parseForwardedHops(fwd); valid && len(hops) > 0 {
-				return ipr.leftmostUntrusted(hops).String()
+				return ipr.leftmostUntrusted(hops, peer).String()
 			}
 			return peer.String()
 		}
@@ -202,13 +208,13 @@ func (ipr *IPResolver) isTrusted(addr netip.Addr) bool {
 	return false
 }
 
-func (ipr *IPResolver) leftmostUntrusted(hops []netip.Addr) netip.Addr {
+func (ipr *IPResolver) leftmostUntrusted(hops []netip.Addr, peer netip.Addr) netip.Addr {
 	for i := len(hops) - 1; i >= 0; i-- {
 		if !ipr.isTrusted(hops[i]) {
 			return hops[i]
 		}
 	}
-	return hops[0]
+	return peer
 }
 
 func parseForwardedHops(values []string) ([]netip.Addr, bool) {

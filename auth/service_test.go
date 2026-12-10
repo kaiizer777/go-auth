@@ -343,6 +343,34 @@ func TestService_Login(t *testing.T) {
 		}
 	})
 
+	t.Run("unverified and wrong password failures are identical", func(t *testing.T) {
+		cfgGate := cfg
+		cfgGate.RequireEmailVerification = true
+		svcGate, err := NewWithStore(cfgGate, store, nil)
+		if err != nil {
+			t.Fatalf("failed to create service: %v", err)
+		}
+		const gatedEmail = "oracleprobe@example.com"
+		if _, err := svcGate.Signup(ctx, SignupRequest{Email: gatedEmail, Password: "SecretPassword#2026!"}); err != nil {
+			t.Fatalf("failed to create test user: %v", err)
+		}
+		_, correctErr := svcGate.Login(ctx, LoginRequest{Email: gatedEmail, Password: "SecretPassword#2026!"})
+		_, wrongErr := svcGate.Login(ctx, LoginRequest{Email: gatedEmail, Password: "WrongPassword#2026!"})
+		if correctErr == nil || wrongErr == nil {
+			t.Fatalf("expected both logins to fail, got correct=%v wrong=%v", correctErr, wrongErr)
+		}
+		if !errors.Is(correctErr, autherr.ErrInvalidCredentials) || !errors.Is(wrongErr, autherr.ErrInvalidCredentials) {
+			t.Fatalf("expected ErrInvalidCredentials for both, got correct=%v wrong=%v", correctErr, wrongErr)
+		}
+		var correctApp, wrongApp *autherr.Error
+		if !errors.As(correctErr, &correctApp) || !errors.As(wrongErr, &wrongApp) || correctApp.Code() != wrongApp.Code() {
+			t.Fatalf("expected identical codes, got correct=%v wrong=%v", correctErr, wrongErr)
+		}
+		if correctErr.Error() != wrongErr.Error() {
+			t.Fatalf("expected identical messages, got correct=%q wrong=%q", correctErr.Error(), wrongErr.Error())
+		}
+	})
+
 	t.Run("shipped default blocks unverified login", func(t *testing.T) {
 		cfgDefault := config.DefaultConfig()
 		if !cfgDefault.RequireEmailVerification {
@@ -360,8 +388,8 @@ func TestService_Login(t *testing.T) {
 			t.Fatalf("failed to create test user: %v", err)
 		}
 
-		if _, err := svcDefault.Login(ctx, LoginRequest{Email: email, Password: "SecretPassword#2026!"}); !errors.Is(err, autherr.ErrEmailNotVerified) {
-			t.Fatalf("Login() err = %v; want %v", err, autherr.ErrEmailNotVerified)
+		if _, err := svcDefault.Login(ctx, LoginRequest{Email: email, Password: "SecretPassword#2026!"}); !errors.Is(err, autherr.ErrInvalidCredentials) {
+			t.Fatalf("Login() err = %v; want %v", err, autherr.ErrInvalidCredentials)
 		}
 
 		created, err := store.Users().GetByEmail(ctx, email)
@@ -406,12 +434,12 @@ func TestService_Login(t *testing.T) {
 		if user != nil {
 			t.Fatalf("expected nil user, got %v", user)
 		}
-		if !errors.Is(err, autherr.ErrEmailNotVerified) {
-			t.Fatalf("expected ErrEmailNotVerified sentinel, got: %v", err)
+		if !errors.Is(err, autherr.ErrInvalidCredentials) {
+			t.Fatalf("expected ErrInvalidCredentials sentinel, got: %v", err)
 		}
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailNotVerified {
-			t.Fatalf("expected CodeEmailNotVerified, got %v", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidCredentials {
+			t.Fatalf("expected CodeInvalidCredentials, got %v", err)
 		}
 
 		// Mark verified in DB and retry

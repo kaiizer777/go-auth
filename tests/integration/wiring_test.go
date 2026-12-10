@@ -17,7 +17,6 @@ import (
 	"time"
 
 	goauth "github.com/kaiizer777/go-auth"
-	"github.com/kaiizer777/go-auth/config"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 )
 
@@ -38,11 +37,11 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 
 	cfg := baseCfg
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(ctx context.Context, p config.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(ctx context.Context, recipient, token string) error {
 		email := capturedEmail{
-			to:    p.To,
-			token: p.Token,
-			url:   p.URL,
+			to:    recipient,
+			token: token,
+			url:   fmt.Sprintf("%s/auth/verify/email#token=%s", cfg.BaseURL, token),
 		}
 		emailMu.Lock()
 		verificationEmails = append(verificationEmails, email)
@@ -53,11 +52,11 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 		}
 		return nil
 	}
-	cfg.SendPasswordResetEmail = func(ctx context.Context, p config.PasswordResetEmailPayload) error {
+	cfg.EmailHooks.SendPasswordResetEmail = func(ctx context.Context, recipient, token string) error {
 		email := capturedEmail{
-			to:    p.To,
-			token: p.Token,
-			url:   p.URL,
+			to:    recipient,
+			token: token,
+			url:   fmt.Sprintf("%s/auth/password/reset#token=%s", cfg.BaseURL, token),
 		}
 		emailMu.Lock()
 		passwordResetEmails = append(passwordResetEmails, email)

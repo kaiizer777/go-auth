@@ -683,7 +683,7 @@ func TestBackfillClaimedEmails_AbortsOnCrossAccountCollision(t *testing.T) {
 func TestUserStore_Delete_Cascade(t *testing.T) {
 	uri := requireMongoURI(t)
 	cfg := config.DefaultConfig()
-	cfg.DatabaseType = config.DatabaseTypeMongo
+	cfg.DatabaseType = config.DatabaseTypeMongoDB
 	cfg.DatabaseURL = uri
 	cfg.MongoDB.Database = fmt.Sprintf("goauth_test_cascade_%s", strings.ReplaceAll(uuid.New().String(), "-", ""))
 
