@@ -53,6 +53,8 @@ type Auth struct {
 	loginIPLimiter  ratelimit.RateLimiter
 	resetLimiter    ratelimit.RateLimiter
 	resetIPLimiter  ratelimit.RateLimiter
+	resendLimiter   ratelimit.RateLimiter
+	resendIPLimiter ratelimit.RateLimiter
 	signupLimiter   ratelimit.RateLimiter
 	signupIPLimiter ratelimit.RateLimiter
 	oauthIPLimiter  ratelimit.RateLimiter
@@ -73,6 +75,8 @@ type options struct {
 	loginIPLimiter  ratelimit.RateLimiter
 	resetLimiter    ratelimit.RateLimiter
 	resetIPLimiter  ratelimit.RateLimiter
+	resendLimiter   ratelimit.RateLimiter
+	resendIPLimiter ratelimit.RateLimiter
 	signupLimiter   ratelimit.RateLimiter
 	signupIPLimiter ratelimit.RateLimiter
 	oauthIPLimiter  ratelimit.RateLimiter
@@ -134,6 +138,28 @@ func WithOAuthIPLimiter(oauthIP ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(oauthIP) {
 			o.oauthIPLimiter = oauthIP
+		}
+	}
+}
+
+// WithResendRateLimiters supplies a custom account-tier rate limiter for the
+// resend-verification endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithResendRateLimiters(resend ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(resend) {
+			o.resendLimiter = resend
+		}
+	}
+}
+
+// WithResendIPRateLimiters supplies a custom IP-tier rate limiter for the
+// resend-verification endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithResendIPRateLimiters(resendIP ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(resendIP) {
+			o.resendIPLimiter = resendIP
 		}
 	}
 }
@@ -265,6 +291,11 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	resetIPLimiter := resolveLimiter(o.resetIPLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	signupLimiter := resolveLimiter(o.signupLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	signupIPLimiter := resolveLimiter(o.signupIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	// Dedicated resend buckets sized from the reset window: separate instances
+	// so resend traffic cannot exhaust reset quota or vice versa, with no new
+	// config surface.
+	resendLimiter := resolveLimiter(o.resendLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resendIPLimiter := resolveLimiter(o.resendIPLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
@@ -332,6 +363,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithSessionHandler(sessHandler),
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
+		handler.WithResendLimiters(resendLimiter),
+		handler.WithResendIPLimiters(resendIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
 	}
@@ -360,6 +393,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		loginIPLimiter:  loginIPLimiter,
 		resetLimiter:    resetLimiter,
 		resetIPLimiter:  resetIPLimiter,
+		resendLimiter:   resendLimiter,
+		resendIPLimiter: resendIPLimiter,
 		signupLimiter:   signupLimiter,
 		signupIPLimiter: signupIPLimiter,
 		oauthIPLimiter:  oauthIPLimiter,

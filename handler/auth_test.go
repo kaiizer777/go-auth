@@ -902,6 +902,7 @@ type mockAuthService struct {
 	logoutFn               func(ctx context.Context, sessionID string) error
 	verifyEmailFn          func(ctx context.Context, req auth.VerifyEmailRequest) (*db.UserView, error)
 	requestPasswordResetFn func(ctx context.Context, req auth.PasswordResetRequest) error
+	resendVerificationFn   func(ctx context.Context, req auth.ResendVerificationRequest) error
 	resetPasswordFn        func(ctx context.Context, req auth.PasswordResetConfirmRequest) (*db.UserView, error)
 }
 
@@ -936,6 +937,13 @@ func (m *mockAuthService) VerifyEmail(ctx context.Context, req auth.VerifyEmailR
 func (m *mockAuthService) RequestPasswordReset(ctx context.Context, req auth.PasswordResetRequest) error {
 	if m.requestPasswordResetFn != nil {
 		return m.requestPasswordResetFn(ctx, req)
+	}
+	return nil
+}
+
+func (m *mockAuthService) ResendVerification(ctx context.Context, req auth.ResendVerificationRequest) error {
+	if m.resendVerificationFn != nil {
+		return m.resendVerificationFn(ctx, req)
 	}
 	return nil
 }

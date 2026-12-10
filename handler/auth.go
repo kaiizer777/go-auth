@@ -53,6 +53,8 @@ type AuthHandler struct {
 	signupIPLimiter ratelimit.RateLimiter
 	resetLimiter    ratelimit.RateLimiter
 	resetIPLimiter  ratelimit.RateLimiter
+	resendLimiter   ratelimit.RateLimiter
+	resendIPLimiter ratelimit.RateLimiter
 	ipResolver      *ratelimit.IPResolver
 }
 
@@ -109,6 +111,23 @@ func WithAuthIPLimiters(loginIP, signupIP, resetIP ratelimit.RateLimiter) AuthOp
 	}
 }
 
+// WithAuthResendLimiters configures the dedicated account-tier rate limiter
+// for ResendVerification. Dedicated (never sharing the reset limiter) so
+// resend traffic cannot exhaust reset quota or vice versa.
+func WithAuthResendLimiters(resend ratelimit.RateLimiter) AuthOption {
+	return func(h *AuthHandler) {
+		h.resendLimiter = resend
+	}
+}
+
+// WithAuthResendIPLimiters configures the dedicated IP-tier rate limiter
+// for ResendVerification.
+func WithAuthResendIPLimiters(resendIP ratelimit.RateLimiter) AuthOption {
+	return func(h *AuthHandler) {
+		h.resendIPLimiter = resendIP
+	}
+}
+
 // NewAuthHandler constructs a new AuthHandler from injected services and optional
 // rate limiters. Nil limiters leave the corresponding endpoints unthrottled.
 func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
@@ -129,9 +148,11 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 		&h.loginLimiter,
 		&h.signupLimiter,
 		&h.resetLimiter,
+		&h.resendLimiter,
 		&h.loginIPLimiter,
 		&h.signupIPLimiter,
 		&h.resetIPLimiter,
+		&h.resendIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -518,6 +539,60 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 	)
 	writeJSON(w, http.StatusOK, MessageResponse{
 		Message: "if an account with that email exists, a password reset link has been sent",
+	})
+}
+
+// ResendVerification re-sends the verification email to a still-unverified address.
+func (h *AuthHandler) ResendVerification(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
+		return
+	}
+	req, ok := decodeJSON[auth.ResendVerificationRequest](w, r)
+	if !ok {
+		return
+	}
+	if err := req.Validate(); err != nil {
+		autherr.WriteJSON(w, err)
+		return
+	}
+
+	ip := h.clientIP(r)
+	ipKey := ratelimit.IPKey(ip)
+	if h.resendIPLimiter != nil && !h.resendIPLimiter.Allow(ipKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+		)
+		ratelimit.WriteRateLimitError(w, h.resendIPLimiter.RetryAfter(ipKey))
+		return
+	}
+
+	accountKey := ratelimit.AccountKey(db.NormalizeEmail(req.Email))
+	if h.resendLimiter != nil && !h.resendLimiter.Allow(accountKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+			"account", db.NormalizeEmail(req.Email),
+		)
+		ratelimit.WriteRateLimitError(w, h.resendLimiter.RetryAfter(accountKey))
+		return
+	}
+
+	if err := h.svc.ResendVerification(r.Context(), req); err != nil {
+		autherr.WriteJSON(w, err)
+		return
+	}
+	slog.InfoContext(r.Context(), "verification_resend_request",
+		"ip", ip,
+		"user_agent", r.UserAgent(),
+		"account", db.NormalizeEmail(req.Email),
+	)
+	// Reset-style generic message for all safe outcomes: verified,
+	// nonexistent, and unverified addresses are indistinguishable. Real
+	// dispatch failures surface EMAIL_DISPATCH_* via WriteJSON above.
+	writeJSON(w, http.StatusOK, MessageResponse{
+		Message: "if an account with that email exists and is unverified, a verification link has been sent",
 	})
 }
 
