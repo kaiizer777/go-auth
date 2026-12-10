@@ -1,0 +1,556 @@
+// Command verify-published-adapters builds the published db/gorm and
+// db/mongo adapter modules in replace-free copies outside the repository,
+// against the tagged root module version pinned in their committed
+// go.mod files.
+//
+// Run it at release time only, after the root tag exists and the
+// committed adapter requires have been bumped to that version:
+//
+//	go run ./scripts/verify-published-adapters vX.Y.Z
+//
+// --prepare-only stops after copying, dropping the root replace in the
+// copy, and asserting the committed requires. It never builds.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+var versionPattern = regexp.MustCompile(
+	`^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$`,
+)
+
+var adapterDirs = []string{"db/gorm", "db/mongo"}
+
+type preparedAdapter struct {
+	name           string
+	copyDir        string
+	requireVersion string
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "verify-published-adapters:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	prepareOnly, version, err := parseArgs(args)
+	if err != nil {
+		return err
+	}
+
+	root, err := repoRoot()
+	if err != nil {
+		return err
+	}
+
+	prepared, cleanup, err := prepareAdapters(root, version)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	if prepareOnly {
+		for _, adapter := range prepared {
+			fmt.Printf("prepared %s at %s (root require %s)\n",
+				adapter.name, adapter.copyDir, adapter.requireVersion)
+		}
+		return nil
+	}
+
+	for _, adapter := range prepared {
+		if err := buildAdapter(adapter); err != nil {
+			return err
+		}
+		fmt.Printf("built %s against root %s\n", adapter.name, version)
+	}
+
+	return nil
+}
+
+func parseArgs(args []string) (bool, string, error) {
+	prepareOnly := false
+	var positional []string
+
+	for _, arg := range args {
+		switch {
+		case arg == "--prepare-only":
+			if prepareOnly {
+				return false, "", errors.New("duplicate --prepare-only flag")
+			}
+			prepareOnly = true
+		case strings.HasPrefix(arg, "-"):
+			return false, "", fmt.Errorf("unknown flag %q: usage: "+
+				"go run ./scripts/verify-published-adapters "+
+				"[--prepare-only] vX.Y.Z", arg)
+		default:
+			positional = append(positional, arg)
+		}
+	}
+
+	if len(positional) != 1 {
+		return false, "", errors.New("usage: go run " +
+			"./scripts/verify-published-adapters [--prepare-only] vX.Y.Z")
+	}
+
+	if err := validateVersion(positional[0]); err != nil {
+		return false, "", err
+	}
+
+	return prepareOnly, positional[0], nil
+}
+
+func validateVersion(version string) error {
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("invalid version %q: expected vX.Y.Z with no "+
+			"leading zeros, pre-release, or build metadata", version)
+	}
+	return nil
+}
+
+// repoRoot mirrors scripts/release.go: walk up from the working
+// directory for CHANGELOG.md, then fall back to this source file.
+func repoRoot() (string, error) {
+	cwd, err := os.Getwd()
+	if err == nil {
+		if root, ok := findUp(cwd); ok {
+			return root, nil
+		}
+	}
+
+	if _, file, _, ok := runtime.Caller(0); ok {
+		start := filepath.Dir(filepath.Dir(file))
+		if root, ok := findUp(start); ok {
+			return root, nil
+		}
+	}
+
+	return "", fmt.Errorf("cannot find repository root: no CHANGELOG.md "+
+		"in %q or its parents", cwd)
+}
+
+func findUp(dir string) (string, bool) {
+	for {
+		path := filepath.Join(dir, "CHANGELOG.md")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			// Adapters must sit under the same root.
+			gormMod := filepath.Join(dir, "db", "gorm", "go.mod")
+			mongoMod := filepath.Join(dir, "db", "mongo", "go.mod")
+			if _, err := os.Stat(gormMod); err == nil {
+				if _, err := os.Stat(mongoMod); err == nil {
+					return dir, true
+				}
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// prepareAdapters copies every adapter into one temp directory outside
+// root, asserts each committed root require exactly, and drops only the
+// root replace in each copy. On any failure the temp directory is
+// removed and no build has run.
+func prepareAdapters(root, expectedVersion string) (
+	[]preparedAdapter, func(), error,
+) {
+	if err := validateVersion(expectedVersion); err != nil {
+		return nil, nil, err
+	}
+
+	rootModule, err := readRootModule(root)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve repository root: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
+	}
+
+	tempBase, err := os.MkdirTemp("", "verify-published-adapters-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create temp directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tempBase) }
+
+	absTemp, err := filepath.Abs(tempBase)
+	if err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("resolve temp directory: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(absTemp); err == nil {
+		absTemp = resolved
+	}
+	if isWithin(absRoot, absTemp) {
+		cleanup()
+		return nil, nil, fmt.Errorf("temp directory %q is inside "+
+			"repository %q; refusing to prepare there", absTemp, absRoot)
+	}
+
+	prepared := make([]preparedAdapter, 0, len(adapterDirs))
+	for _, dir := range adapterDirs {
+		adapter, err := prepareAdapter(
+			absRoot, tempBase, dir, rootModule, expectedVersion)
+		if err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		prepared = append(prepared, adapter)
+	}
+
+	return prepared, cleanup, nil
+}
+
+func prepareAdapter(root, tempBase, dir, rootModule, expected string) (
+	preparedAdapter, error,
+) {
+	var none preparedAdapter
+
+	srcDir := filepath.Join(root, filepath.FromSlash(dir))
+	srcModPath := filepath.Join(srcDir, "go.mod")
+
+	srcMod, err := os.ReadFile(srcModPath)
+	if err != nil {
+		return none, fmt.Errorf("read %s: %w", srcModPath, err)
+	}
+
+	requireVersion, err := parseRootRequire(string(srcMod), rootModule)
+	if err != nil {
+		return none, fmt.Errorf("%s: %w", srcModPath, err)
+	}
+	if requireVersion != expected {
+		return none, fmt.Errorf("%s requires %s %s, expected %s: bump "+
+			"the committed require to %s before verifying",
+			srcModPath, rootModule, requireVersion, expected, expected)
+	}
+
+	copyDir := filepath.Join(tempBase, filepath.Base(dir))
+	if err := copyTree(srcDir, copyDir); err != nil {
+		return none, fmt.Errorf("copy %s to %s: %w", srcDir, copyDir, err)
+	}
+
+	stripped := stripRootReplace(string(srcMod), rootModule)
+	if hasRootReplace(stripped, rootModule) {
+		return none, fmt.Errorf("%s: root replace still present in "+
+			"prepared copy; refusing to build", copyDir)
+	}
+
+	keptVersion, err := parseRootRequire(stripped, rootModule)
+	if err != nil {
+		return none, fmt.Errorf("prepared %s: %w", copyDir, err)
+	}
+	if keptVersion != expected {
+		return none, fmt.Errorf("prepared %s requires %s %s, "+
+			"expected %s", copyDir, rootModule, keptVersion, expected)
+	}
+
+	copyModPath := filepath.Join(copyDir, "go.mod")
+	if err := os.WriteFile(copyModPath, []byte(stripped), 0o644); err != nil {
+		return none, fmt.Errorf("write %s: %w", copyModPath, err)
+	}
+
+	return preparedAdapter{
+		name:           dir,
+		copyDir:        copyDir,
+		requireVersion: keptVersion,
+	}, nil
+}
+
+// buildAdapter is the release-time proof step. It runs only in full
+// mode, after every adapter has passed prepareAdapters.
+func buildAdapter(adapter preparedAdapter) error {
+	cmd := exec.Command("go", "build", "-mod=mod", "./...")
+	cmd.Dir = adapter.copyDir
+	cmd.Env = envWithout(os.Environ(), "GOWORK", "GOFLAGS")
+	cmd.Env = append(cmd.Env, "GOWORK=off")
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		text := strings.TrimSpace(string(output))
+		if text == "" {
+			return fmt.Errorf("build %s: %w", adapter.copyDir, err)
+		}
+		return fmt.Errorf("build %s: %w: %s", adapter.copyDir, err, text)
+	}
+
+	return nil
+}
+
+func envWithout(env []string, keys ...string) []string {
+	skip := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		skip[key+"="] = true
+	}
+
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if skip[key+"="] {
+			continue
+		}
+		out = append(out, entry)
+	}
+
+	return out
+}
+
+func readRootModule(root string) (string, error) {
+	path := filepath.Join(root, "go.mod")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return fields[1], nil
+		}
+	}
+
+	return "", fmt.Errorf("%s: no module directive found", path)
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to copy symlink %q", path)
+		}
+
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to copy non-regular file %q", path)
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+}
+
+func isWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// parseRootRequire returns the committed version pinned for rootModule
+// in a require directive, single-line or block form.
+func parseRootRequire(content, rootModule string) (string, error) {
+	var found string
+	seen := false
+	inBlock := false
+
+	record := func(version string) error {
+		if seen {
+			return fmt.Errorf("duplicate require for %s", rootModule)
+		}
+		seen = true
+		found = version
+		return nil
+	}
+
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		if inBlock {
+			if trimmed == ")" {
+				inBlock = false
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 2 && fields[0] == rootModule {
+				if err := record(fields[1]); err != nil {
+					return "", err
+				}
+			}
+			continue
+		}
+
+		if isBlockOpener(trimmed, "require") {
+			inBlock = true
+			continue
+		}
+
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 3 && fields[0] == "require" &&
+			fields[1] == rootModule {
+			if err := record(fields[2]); err != nil {
+				return "", err
+			}
+		}
+	}
+
+	if !seen {
+		return "", fmt.Errorf("no require for %s found", rootModule)
+	}
+
+	return found, nil
+}
+
+func hasRootReplace(content, rootModule string) bool {
+	inBlock := false
+
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+
+		if inBlock {
+			if trimmed == ")" {
+				inBlock = false
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) > 0 && fields[0] == rootModule {
+				return true
+			}
+			continue
+		}
+
+		if isBlockOpener(trimmed, "replace") {
+			inBlock = true
+			continue
+		}
+
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 2 && fields[0] == "replace" &&
+			fields[1] == rootModule {
+			return true
+		}
+	}
+
+	return false
+}
+
+// stripRootReplace removes only replace directives naming rootModule:
+// the single-line form and lines inside a replace block. A replace
+// block left empty is dropped whole; other replaces are kept verbatim.
+func stripRootReplace(content, rootModule string) string {
+	lines := strings.Split(content, "\n")
+
+	var out []string
+	inBlock := false
+	blockKind := ""
+	var replaceBuffer []string
+	replaceKept := false
+
+	flushReplace := func(closer string) {
+		if replaceKept {
+			out = append(out, replaceBuffer...)
+			out = append(out, closer)
+		}
+		replaceBuffer = nil
+		replaceKept = false
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		if inBlock && blockKind == "replace" {
+			if trimmed == ")" {
+				flushReplace(line)
+				inBlock = false
+				blockKind = ""
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) > 0 && fields[0] == rootModule {
+				continue
+			}
+			replaceBuffer = append(replaceBuffer, line)
+			replaceKept = true
+			continue
+		}
+
+		if inBlock {
+			out = append(out, line)
+			if trimmed == ")" {
+				inBlock = false
+				blockKind = ""
+			}
+			continue
+		}
+
+		if isBlockOpener(trimmed, "replace") {
+			inBlock = true
+			blockKind = "replace"
+			replaceBuffer = []string{line}
+			replaceKept = false
+			continue
+		}
+
+		for _, kind := range []string{"require", "exclude", "retract"} {
+			if isBlockOpener(trimmed, kind) {
+				inBlock = true
+				blockKind = kind
+				break
+			}
+		}
+		if inBlock {
+			out = append(out, line)
+			continue
+		}
+
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 2 && fields[0] == "replace" &&
+			fields[1] == rootModule {
+			continue
+		}
+
+		out = append(out, line)
+	}
+
+	if inBlock && blockKind == "replace" && replaceKept {
+		out = append(out, replaceBuffer...)
+	}
+
+	return strings.Join(out, "\n")
+}
+
+func isBlockOpener(trimmed, directive string) bool {
+	return trimmed == directive+" (" ||
+		strings.HasPrefix(trimmed, directive+" (")
+}

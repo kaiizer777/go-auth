@@ -1,0 +1,323 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testRootModule = "github.com/kaiizer777/go-auth"
+
+func TestPrepareAdaptersDropsRootReplaceAndPreservesRequire(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeFixture(t, filepath.Join(root, "go.mod"),
+		"module "+testRootModule+"\n\ngo 1.26.0\n")
+
+	gormMod := "module github.com/kaiizer777/go-auth/db/gorm\n\n" +
+		"go 1.26.0\n\n" +
+		"require (\n" +
+		"\tgithub.com/kaiizer777/go-auth v1.2.3\n" +
+		"\texample.com/other v1.0.0\n" +
+		")\n\n" +
+		"replace example.com/other => ../other\n\n" +
+		"replace github.com/kaiizer777/go-auth => ../..\n"
+	writeFixture(t, filepath.Join(root, "db", "gorm", "go.mod"), gormMod)
+	writeFixture(t, filepath.Join(root, "db", "gorm", "adapter.go"),
+		"package gorm\n")
+
+	mongoMod := "module github.com/kaiizer777/go-auth/db/mongo\n\n" +
+		"go 1.26.0\n\n" +
+		"require github.com/kaiizer777/go-auth v1.2.3\n\n" +
+		"replace (\n" +
+		"\tgithub.com/kaiizer777/go-auth => ../..\n" +
+		"\texample.com/other => ../other\n" +
+		")\n"
+	writeFixture(t, filepath.Join(root, "db", "mongo", "go.mod"), mongoMod)
+	writeFixture(t, filepath.Join(root, "db", "mongo", "adapter.go"),
+		"package mongo\n")
+
+	prepared, cleanup, err := prepareAdapters(root, "v1.2.3")
+	if err != nil {
+		t.Fatalf("prepareAdapters() error: %v", err)
+	}
+	if len(prepared) != 2 {
+		t.Fatalf("prepared = %d adapters, want 2", len(prepared))
+	}
+
+	for _, adapter := range prepared {
+		if adapter.requireVersion != "v1.2.3" {
+			t.Fatalf("%s require = %q, want v1.2.3",
+				adapter.name, adapter.requireVersion)
+		}
+		if isWithin(root, adapter.copyDir) {
+			t.Fatalf("%s copy %q is inside the repository",
+				adapter.name, adapter.copyDir)
+		}
+
+		data, err := os.ReadFile(filepath.Join(adapter.copyDir, "go.mod"))
+		if err != nil {
+			t.Fatalf("read prepared go.mod: %v", err)
+		}
+		if hasRootReplace(string(data), testRootModule) {
+			t.Fatalf("%s prepared go.mod still has a root replace:\n%s",
+				adapter.name, data)
+		}
+		version, err := parseRootRequire(string(data), testRootModule)
+		if err != nil || version != "v1.2.3" {
+			t.Fatalf("%s prepared require = %q, %v; want v1.2.3",
+				adapter.name, version, err)
+		}
+		if !strings.Contains(string(data), "example.com/other =>") {
+			t.Fatalf("%s prepared go.mod lost an unrelated replace:\n%s",
+				adapter.name, data)
+		}
+		if _, err := os.Stat(filepath.Join(adapter.copyDir, "adapter.go")); err != nil {
+			t.Fatalf("%s copy is missing adapter.go: %v", adapter.name, err)
+		}
+	}
+
+	copies := make([]string, 0, len(prepared))
+	for _, adapter := range prepared {
+		copies = append(copies, adapter.copyDir)
+	}
+	cleanup()
+	for _, dir := range copies {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("temp copy %q not cleaned up (stat err = %v)", dir, err)
+		}
+	}
+
+	for name, want := range map[string]string{
+		"db/gorm/go.mod":  gormMod,
+		"db/mongo/go.mod": mongoMod,
+	} {
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatalf("read source %s: %v", name, err)
+		}
+		if string(got) != want {
+			t.Fatalf("source %s mutated:\ngot:\n%s\nwant:\n%s",
+				name, got, want)
+		}
+	}
+}
+
+func TestPrepareAdaptersRejectsMismatchedRequire(t *testing.T) {
+	t.Parallel()
+
+	for _, mismatch := range []string{"db/gorm", "db/mongo"} {
+		t.Run(mismatch, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFixture(t, filepath.Join(root, "go.mod"),
+				"module "+testRootModule+"\n\ngo 1.26.0\n")
+
+			for _, dir := range adapterDirs {
+				version := "v1.2.3"
+				if dir == mismatch {
+					version = "v0.4.0"
+				}
+				mod := "module example.com/" + filepath.Base(dir) + "\n\n" +
+					"go 1.26.0\n\n" +
+					"require " + testRootModule + " " + version + "\n\n" +
+					"replace " + testRootModule + " => ../..\n"
+				writeFixture(t,
+					filepath.Join(root, filepath.FromSlash(dir), "go.mod"), mod)
+			}
+
+			prepared, _, err := prepareAdapters(root, "v1.2.3")
+			if err == nil {
+				t.Fatalf("prepareAdapters() = %v, want mismatch error", prepared)
+			}
+			if prepared != nil {
+				t.Fatalf("prepareAdapters() prepared = %v, want nil", prepared)
+			}
+			want := "requires " + testRootModule + " v0.4.0, expected v1.2.3"
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("prepareAdapters() error = %q, want %q",
+					err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestPrepareAdaptersRefusesTempInsideRepo(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(inside, 0o750); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	t.Setenv("TMPDIR", inside)
+
+	writeFixture(t, filepath.Join(root, "go.mod"),
+		"module "+testRootModule+"\n\ngo 1.26.0\n")
+	for _, dir := range adapterDirs {
+		mod := "module example.com/x\n\nrequire " +
+			testRootModule + " v1.2.3\n"
+		writeFixture(t,
+			filepath.Join(root, filepath.FromSlash(dir), "go.mod"), mod)
+	}
+
+	_, _, err := prepareAdapters(root, "v1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "inside repository") {
+		t.Fatalf("prepareAdapters() error = %v, want inside-repository refusal", err)
+	}
+}
+
+func TestValidateVersion(t *testing.T) {
+	t.Parallel()
+
+	valid := []string{"v0.4.0", "v1.2.3", "v10.20.30"}
+	for _, version := range valid {
+		if err := validateVersion(version); err != nil {
+			t.Fatalf("validateVersion(%q) error: %v", version, err)
+		}
+	}
+
+	invalid := []string{
+		"", "1.2.3", "v1.2", "v01.2.3", "v1.02.3", "v1.2.3-rc1",
+		"v1.2.3+meta", "v1.2.3; rm -rf /", "v1.2.3\nv9.9.9",
+		" v1.2.3", "v1.2.3 ",
+	}
+	for _, version := range invalid {
+		if err := validateVersion(version); err == nil {
+			t.Fatalf("validateVersion(%q) = nil, want error", version)
+		}
+	}
+}
+
+func TestParseArgs(t *testing.T) {
+	t.Parallel()
+
+	prepareOnly, version, err := parseArgs([]string{"v1.2.3"})
+	if err != nil || prepareOnly || version != "v1.2.3" {
+		t.Fatalf("parseArgs(valid) = (%v, %q, %v)", prepareOnly, version, err)
+	}
+
+	prepareOnly, version, err = parseArgs([]string{"--prepare-only", "v1.2.3"})
+	if err != nil || !prepareOnly || version != "v1.2.3" {
+		t.Fatalf("parseArgs(prepare-only) = (%v, %q, %v)", prepareOnly, version, err)
+	}
+
+	bad := [][]string{
+		nil,
+		{"v1.2.3", "extra"},
+		{"--unknown", "v1.2.3"},
+		{"--prepare-only", "--prepare-only", "v1.2.3"},
+		{"1.2.3"},
+	}
+	for _, args := range bad {
+		if _, _, err := parseArgs(args); err == nil {
+			t.Fatalf("parseArgs(%v) = nil error, want error", args)
+		}
+	}
+}
+
+func TestStripRootReplace(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		content  string
+		contains []string
+		excludes []string
+	}{
+		{
+			name: "single-line root dropped, other kept",
+			content: "replace example.com/other => ../other\n" +
+				"replace " + testRootModule + " => ../..\n",
+			contains: []string{"replace example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "block with other kept",
+			content: "replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "block with only root dropped whole",
+			content: "replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				")\n",
+			excludes: []string{"replace (", testRootModule},
+		},
+		{
+			name:     "prefixed module is not the root",
+			content:  "replace " + testRootModule + "/db/gorm => ../gorm\n",
+			contains: []string{testRootModule + "/db/gorm => ../gorm"},
+		},
+		{
+			name: "requires untouched",
+			content: "require (\n" +
+				"\t" + testRootModule + " v1.2.3\n" +
+				")\n",
+			contains: []string{testRootModule + " v1.2.3"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := stripRootReplace(tt.content, testRootModule)
+			for _, want := range tt.contains {
+				if !strings.Contains(got, want) {
+					t.Fatalf("stripped = %q, want substring %q", got, want)
+				}
+			}
+			for _, unwanted := range tt.excludes {
+				if strings.Contains(got, unwanted) {
+					t.Fatalf("stripped = %q, must not contain %q", got, unwanted)
+				}
+			}
+			if hasRootReplace(got, testRootModule) {
+				t.Fatalf("stripped = %q, still has a root replace", got)
+			}
+		})
+	}
+}
+
+func TestParseRootRequire(t *testing.T) {
+	t.Parallel()
+
+	block := "require (\n\t" + testRootModule +
+		" v1.2.3 // indirect\n)\n"
+	if version, err := parseRootRequire(block, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("block form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	single := "require " + testRootModule + " v1.2.3\n"
+	if version, err := parseRootRequire(single, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("single form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	if _, err := parseRootRequire("require example.com/other v1.0.0\n",
+		testRootModule); err == nil {
+		t.Fatal("missing require = nil error, want error")
+	}
+
+	dup := single + single
+	if _, err := parseRootRequire(dup, testRootModule); err == nil {
+		t.Fatal("duplicate require = nil error, want error")
+	}
+}
+
+func writeFixture(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatalf("MkdirAll() error: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile() error: %v", err)
+	}
+}
