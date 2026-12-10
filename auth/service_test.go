@@ -2309,3 +2309,161 @@ func TestService_EmailDispatchFailureSurfaces(t *testing.T) {
 		}
 	})
 }
+
+func TestService_ResendVerification(t *testing.T) {
+	store := setupTestStore(t)
+	cfg := testConfig()
+	mu := sync.Mutex{}
+	sent := map[string]string{}
+	dispatcher := &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
+			mu.Lock()
+			sent[p.To] = p.Token
+			mu.Unlock()
+		},
+	}
+	svc, err := NewWithStore(cfg, store, dispatcher)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+	ctx := context.Background()
+	mailFor := func(addr string) (string, bool) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		tok, ok := sent[addr]
+		return tok, ok
+	}
+
+	const unverifiedAddr = "resend-unverified@example.com"
+	if _, err := svc.Signup(ctx, SignupRequest{Email: unverifiedAddr, Password: "SecurePassword#2026!"}); err != nil {
+		t.Fatalf("seed signup failed: %v", err)
+	}
+	originalToken, ok := mailFor(unverifiedAddr)
+	if !ok {
+		t.Fatal("seed signup dispatched no verification email")
+	}
+	originalHash, err := crypto.HashToken(originalToken)
+	if err != nil {
+		t.Fatalf("hash original token: %v", err)
+	}
+	unverifiedUser, err := store.Users().GetByEmail(ctx, unverifiedAddr)
+	if err != nil {
+		t.Fatalf("load unverified user: %v", err)
+	}
+
+	const verifiedAddr = "resend-verified@example.com"
+	if _, err := svc.Signup(ctx, SignupRequest{Email: verifiedAddr, Password: "SecurePassword#2026!"}); err != nil {
+		t.Fatalf("seed verified signup failed: %v", err)
+	}
+	verifiedToken, ok := mailFor(verifiedAddr)
+	if !ok {
+		t.Fatal("verified seed signup dispatched no verification email")
+	}
+	if _, err := svc.VerifyEmail(ctx, VerifyEmailRequest{Token: verifiedToken}); err != nil {
+		t.Fatalf("seed verify failed: %v", err)
+	}
+	verifiedUser, err := store.Users().GetByEmail(ctx, verifiedAddr)
+	if err != nil {
+		t.Fatalf("load verified user: %v", err)
+	}
+
+	t.Run("unverified rotates token and re-sends", func(t *testing.T) {
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: unverifiedAddr}); err != nil {
+			t.Fatalf("resend failed: %v", err)
+		}
+		if got := store.CountVerificationTokensByUserID(unverifiedUser.ID); got != 1 {
+			t.Fatalf("token count = %d; want 1", got)
+		}
+		if _, err := store.VerificationTokens().GetByTokenHash(ctx, originalHash[:]); !errors.Is(err, autherr.ErrNotFound) {
+			t.Fatalf("original token still live: %v", err)
+		}
+		rotated, ok := mailFor(unverifiedAddr)
+		if !ok || rotated == originalToken {
+			t.Fatal("expected a fresh verification email with a rotated token")
+		}
+	})
+
+	t.Run("unknown address is silent with zero writes", func(t *testing.T) {
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: "resend-unknown@example.com"}); err != nil {
+			t.Fatalf("resend unknown failed: %v", err)
+		}
+		if _, ok := mailFor("resend-unknown@example.com"); ok {
+			t.Fatal("resend dispatched mail for unknown address")
+		}
+	})
+
+	t.Run("verified address is silent with zero writes", func(t *testing.T) {
+		mu.Lock()
+		delete(sent, verifiedAddr)
+		mu.Unlock()
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: verifiedAddr}); err != nil {
+			t.Fatalf("resend verified failed: %v", err)
+		}
+		if _, ok := mailFor(verifiedAddr); ok {
+			t.Fatal("resend dispatched mail for verified address")
+		}
+		if got := store.CountVerificationTokensByUserID(verifiedUser.ID); got != 0 {
+			t.Fatalf("token count = %d; want 0", got)
+		}
+		user, err := store.Users().GetByEmail(ctx, verifiedAddr)
+		if err != nil {
+			t.Fatalf("load verified user: %v", err)
+		}
+		if !user.EmailVerified {
+			t.Fatal("resend cleared the verified flag")
+		}
+	})
+
+	t.Run("dispatch-failed signup recovers via resend", func(t *testing.T) {
+		const addr = "resend-after-dispatch-fail@example.com"
+		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
+		if _, err := svc.Signup(ctx, SignupRequest{Email: addr, Password: "SecurePassword#2026!"}); err == nil {
+			t.Fatal("expected signup to fail when verification email is not queued, got nil")
+		} else {
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
+				t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
+			}
+		}
+		dispatcher.verificationErr = nil
+		if err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: addr}); err != nil {
+			t.Fatalf("resend after dispatch failure failed: %v", err)
+		}
+		tok, ok := mailFor(addr)
+		if !ok {
+			t.Fatal("resend dispatched no verification email")
+		}
+		user, err := svc.VerifyEmail(ctx, VerifyEmailRequest{Token: tok})
+		if err != nil {
+			t.Fatalf("rotated token does not verify: %v", err)
+		}
+		if !user.EmailVerified {
+			t.Fatal("account not verified after consuming rotated token")
+		}
+	})
+
+	t.Run("dispatch failure surfaces", func(t *testing.T) {
+		dispatcher.verificationErr = autherr.New(autherr.CodeEmailDispatchFailed, "queue overflow", nil)
+		defer func() { dispatcher.verificationErr = nil }()
+		err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: unverifiedAddr})
+		if err == nil {
+			t.Fatal("expected resend to fail when verification email is not queued, got nil")
+		}
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeEmailDispatchFailed {
+			t.Fatalf("expected CodeEmailDispatchFailed, got %v", err)
+		}
+	})
+
+	t.Run("invalid email", func(t *testing.T) {
+		err := svc.ResendVerification(ctx, ResendVerificationRequest{Email: "not-an-email"})
+		if err == nil {
+			t.Fatal("expected error for invalid email, got nil")
+		}
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+			t.Fatalf("expected CodeInvalidEmail, got %v", err)
+		}
+	})
+}

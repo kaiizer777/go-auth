@@ -93,9 +93,10 @@ func TestCSRFAuth_SignupEnforcedThenSucceeds(t *testing.T) {
 func TestCSRFAuth_AllRoutesAndAliasesEnforce(t *testing.T) {
 	app, _, _ := setupIntegrationApp(t)
 	routes := []string{
-		"/auth/signup", "/auth/login", "/auth/verify",
+		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
 		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
+		"/api/auth/verify-email/resend",
 		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {

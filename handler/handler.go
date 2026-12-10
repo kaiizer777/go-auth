@@ -58,6 +58,8 @@ type Handler struct {
 	loginIPLimiter  ratelimit.RateLimiter
 	signupIPLimiter ratelimit.RateLimiter
 	resetIPLimiter  ratelimit.RateLimiter
+	resendLimiter   ratelimit.RateLimiter
+	resendIPLimiter ratelimit.RateLimiter
 	oauthIPLimiter  ratelimit.RateLimiter
 	totpSvc         totp.Service
 	totpLimiter     ratelimit.RateLimiter
@@ -140,6 +142,23 @@ func WithOAuthIPLimiters(oauthIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithResendLimiters attaches a dedicated account-tier rate limiter for the
+// resend-verification routes. Dedicated so resend traffic cannot exhaust
+// reset quota or vice versa.
+func WithResendLimiters(resend ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.resendLimiter = resend
+	}
+}
+
+// WithResendIPLimiters attaches a dedicated IP-tier rate limiter for the
+// resend-verification routes.
+func WithResendIPLimiters(resendIP ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.resendIPLimiter = resendIP
+	}
+}
+
 // WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
@@ -195,6 +214,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.loginIPLimiter,
 		&h.signupIPLimiter,
 		&h.resetIPLimiter,
+		&h.resendLimiter,
+		&h.resendIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
 	} {
@@ -296,6 +317,8 @@ func (h *Handler) registerRoutes() {
 			WithAuthConfig(&h.cfg),
 			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
 			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
+			WithAuthResendLimiters(h.resendLimiter),
+			WithAuthResendIPLimiters(h.resendIPLimiter),
 			WithAuthIPResolver(h.ipResolver),
 		)
 		// Pre-auth handlers never consume the Authorization header, so the
@@ -311,6 +334,7 @@ func (h *Handler) registerRoutes() {
 			h.mux.Handle("POST /auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
 		}
 		h.mux.Handle("POST /auth/verify", wrap(authH.VerifyEmail))
+		h.mux.Handle("POST /auth/verify/resend", wrap(authH.ResendVerification))
 		h.mux.Handle("POST /auth/password/reset-request", wrap(authH.RequestPasswordReset))
 		h.mux.Handle("POST /auth/password/reset", wrap(authH.ResetPassword))
 
@@ -329,6 +353,7 @@ func (h *Handler) registerRoutes() {
 			h.mux.Handle("POST /api/auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
 		}
 		h.mux.Handle("POST /api/auth/verify-email", wrap(authH.VerifyEmail))
+		h.mux.Handle("POST /api/auth/verify-email/resend", wrap(authH.ResendVerification))
 		h.mux.Handle("POST /api/auth/request-password-reset", wrap(authH.RequestPasswordReset))
 		h.mux.Handle("POST /api/auth/reset-password", wrap(authH.ResetPassword))
 

@@ -189,9 +189,10 @@ func TestGetCSRFToken_InvalidCookieIssuesFresh(t *testing.T) {
 func TestStateChangingRoutes_RejectMissingCSRF(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 	routes := []string{
-		"/auth/signup", "/auth/login", "/auth/verify",
+		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
 		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
+		"/api/auth/verify-email/resend",
 		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {

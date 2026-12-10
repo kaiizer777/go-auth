@@ -27,6 +27,8 @@ type Service interface {
 	VerifyEmail(ctx context.Context, req VerifyEmailRequest) (*db.UserView, error)
 	// RequestPasswordReset issues a password reset token and dispatches a reset email.
 	RequestPasswordReset(ctx context.Context, req PasswordResetRequest) error
+	// ResendVerification re-sends a verification email to a still-unverified address.
+	ResendVerification(ctx context.Context, req ResendVerificationRequest) error
 	// ResetPassword consumes a reset token, updates the password hash, and revokes active sessions.
 	ResetPassword(ctx context.Context, req PasswordResetConfirmRequest) (*db.UserView, error)
 }
@@ -401,6 +403,100 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 	}
 
 	return nil
+}
+
+// ResendVerification re-sends the verification email to a still-unverified
+// address. Unknown and already-verified addresses return silent success with
+// parity work and zero writes, so the outcome is indistinguishable; only a
+// real dispatch failure surfaces EMAIL_DISPATCH_FAILED. Prior unconsumed
+// verification tokens rotate (reset-style DeleteByUserID + Create), so a
+// leaked prior token dies with the resend.
+func (s *authService) ResendVerification(ctx context.Context, req ResendVerificationRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+
+	user, err := s.store.Users().GetByEmail(ctx, req.Email)
+	if err != nil {
+		if errors.Is(err, autherr.ErrNotFound) {
+			s.resendParityWork(ctx)
+			return nil
+		}
+		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to query user")
+	}
+	if user.EmailVerified {
+		s.resendParityWork(ctx)
+		return nil
+	}
+
+	var rawToken string
+	var tokenExpiresAt time.Time
+	var alreadyVerified bool
+	// Serialize per-user via GetByIDExclusive so concurrent resends under
+	// READ COMMITTED cannot leave two live tokens. The locked row is
+	// rechecked because VerifyEmail may have committed between the
+	// non-exclusive lookup above and this lock; without the recheck a
+	// resend would rotate in a fresh usable token after verification.
+	if terr := s.store.Transaction(ctx, func(txStore db.Store) error {
+		locked, err := txStore.Users().GetByIDExclusive(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		if locked != nil && locked.EmailVerified {
+			alreadyVerified = true
+			return nil
+		}
+		if err := txStore.VerificationTokens().DeleteByUserID(ctx, user.ID); err != nil {
+			return err
+		}
+
+		tok, tokenHash, gerr := crypto.GenerateToken()
+		if gerr != nil {
+			return autherr.Wrap(gerr, autherr.CodeInternalError, "failed to generate verification token")
+		}
+		rawToken = tok
+
+		now := time.Now().UTC()
+		verificationToken := db.VerificationToken{
+			TokenHash: tokenHash[:],
+			UserID:    user.ID,
+			ExpiresAt: now.Add(s.cfg.VerificationTokenExpiry),
+			CreatedAt: now,
+		}
+		tokenExpiresAt = verificationToken.ExpiresAt
+
+		return txStore.VerificationTokens().Create(ctx, &verificationToken)
+	}); terr != nil {
+		return autherr.Wrap(terr, autherr.CodeDatabaseError, "failed to create verification token")
+	}
+	if alreadyVerified {
+		return nil
+	}
+
+	if derr := s.dispatchVerificationEmail(ctx, email.VerificationEmailPayload{
+		UserID:    user.ID.String(),
+		To:        user.Email,
+		Token:     rawToken,
+		ExpiresAt: tokenExpiresAt,
+	}); derr != nil {
+		return autherr.Wrap(derr, autherr.CodeEmailDispatchFailed, "failed to dispatch verification email")
+	}
+
+	return nil
+}
+
+// resendParityWork mirrors the known-unverified resend transaction (lock +
+// delete + token gen + index lookup) so unknown and verified addresses cost
+// the same shape of work and stay silent with zero writes.
+func (s *authService) resendParityWork(ctx context.Context) {
+	sentinelID := uuid.New()
+	_ = s.store.Transaction(ctx, func(txStore db.Store) error {
+		_, _ = txStore.Users().GetByIDExclusive(ctx, sentinelID)
+		_ = txStore.VerificationTokens().DeleteByUserID(ctx, sentinelID)
+		_, tokenHash, _ := crypto.GenerateToken()
+		_, _ = txStore.VerificationTokens().GetByTokenHash(ctx, tokenHash[:])
+		return nil
+	})
 }
 
 // ResetPassword consumes a reset token, updates the password hash, and purges all
