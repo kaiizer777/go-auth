@@ -152,7 +152,7 @@ func TestPrepareAdaptersRefusesTempInsideRepo(t *testing.T) {
 	if err := os.MkdirAll(inside, 0o750); err != nil {
 		t.Fatalf("MkdirAll() error: %v", err)
 	}
-	t.Setenv("TMPDIR", inside)
+	setTempDirEnv(t, inside)
 
 	writeFixture(t, filepath.Join(root, "go.mod"),
 		"module "+testRootModule+"\n\ngo 1.26.0\n")
@@ -708,7 +708,7 @@ func TestPrepareAdaptersCleansTempOnFailure(t *testing.T) {
 			"package x\n")
 	}
 
-	t.Setenv("TMPDIR", tmpControl)
+	setTempDirEnv(t, tmpControl)
 
 	if _, _, err := prepareAdapters(root, "v1.2.3"); err == nil {
 		t.Fatal("prepareAdapters() = nil error, want mismatch error")
@@ -743,6 +743,15 @@ func TestCopyTreeRefusesSymlink(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refusing to copy symlink") {
 		t.Fatalf("copyTree() error = %v, want symlink refusal", err)
 	}
+}
+
+// setTempDirEnv points os.TempDir() at dir on every platform:
+// Unix reads TMPDIR, Windows GetTempPath reads TMP then TEMP.
+func setTempDirEnv(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
 }
 
 func writeFixture(t *testing.T, path, content string) {
