@@ -18,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/dberror"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
@@ -697,12 +698,6 @@ func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error
 	return s.store.TOTP().IsTOTPEnabled(ctx, userID)
 }
 
-// sqlStateError is implemented by pgx's PgError; it lets the root module
-// read a structured SQLSTATE without importing a driver.
-type sqlStateError interface {
-	SQLState() string
-}
-
 // isTOTPReplayError reports whether err is a genuine used-code duplicate:
 // domain sentinels, a structured SQLSTATE 23505, or anchored driver text.
 //
@@ -717,48 +712,14 @@ func isTOTPReplayError(err error) bool {
 	if errors.Is(err, autherr.ErrTOTPCodeReplayed) || errors.Is(err, autherr.ErrDuplicateKey) {
 		return true
 	}
-	var se sqlStateError
-	if errors.As(err, &se) && se.SQLState() == "23505" {
+	if dberror.HasSQLState(err, "23505") {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "duplicate key") ||
 		strings.Contains(msg, "unique constraint") ||
 		strings.Contains(msg, "duplicate entry") ||
-		hasAnchoredDriverCode(msg, "error 1062") ||
-		hasAnchoredDriverCode(msg, "sqlstate 23505") ||
-		hasAnchoredDriverCode(msg, "e11000")
-}
-
-// hasAnchoredDriverCode reports whether msg (lowercased) contains needle
-// beginning a token (start-of-string or a non-word preceding byte) and
-// immediately followed by a driver-code delimiter or end-of-string.
-// A dot (as in an embedded "1062.user@example.com" value) is not a delimiter.
-func hasAnchoredDriverCode(msg, needle string) bool {
-	for i := strings.Index(msg, needle); i >= 0; {
-		hasLeftBoundary := i == 0
-		if !hasLeftBoundary {
-			c := msg[i-1]
-			hasLeftBoundary = (c < 'a' || c > 'z') &&
-				(c < 'A' || c > 'Z') &&
-				(c < '0' || c > '9') &&
-				c != '_'
-		}
-		if hasLeftBoundary {
-			rest := msg[i+len(needle):]
-			if rest == "" {
-				return true
-			}
-			switch rest[0] {
-			case ' ', '(', ')', ':', ',':
-				return true
-			}
-		}
-		next := strings.Index(msg[i+1:], needle)
-		if next < 0 {
-			return false
-		}
-		i += 1 + next
-	}
-	return false
+		dberror.HasAnchoredDriverCode(msg, "error 1062") ||
+		dberror.HasAnchoredDriverCode(msg, "sqlstate 23505") ||
+		dberror.HasAnchoredDriverCode(msg, "e11000")
 }
