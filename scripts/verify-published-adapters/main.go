@@ -328,8 +328,16 @@ func envWithout(env []string, keys ...string) []string {
 // the glued remainder is the next lexer token, not part of this one.
 // Tokens that fail Unquote pass through raw.
 func unquoteModToken(tok string) string {
+	identity, _ := unquoteModTokenRest(tok)
+	return identity
+}
+
+// unquoteModTokenRest also returns the text after the closing quote
+// (the glued remainder, "" for spaced/unquoted tokens). Callers that
+// compare module identity must use only the identity result.
+func unquoteModTokenRest(tok string) (string, string) {
 	if !strings.HasPrefix(tok, "\"") {
-		return tok
+		return tok, ""
 	}
 	for i := 1; i < len(tok); i++ {
 		switch tok[i] {
@@ -337,12 +345,34 @@ func unquoteModToken(tok string) string {
 			i++
 		case '"':
 			if unquoted, err := strconv.Unquote(tok[:i+1]); err == nil {
-				return unquoted
+				return unquoted, tok[i+1:]
 			}
-			return tok
+			return tok, ""
 		}
 	}
-	return tok
+	return tok, ""
+}
+
+// versionAfterModule recovers the version after a module token: the
+// glued remainder when present, else the spaced field at idx. A //
+// comment is never a version. A glued comment ends the remainder.
+func versionAfterModule(
+	remainder string, fields []string, idx int,
+) (string, bool) {
+	if remainder != "" {
+		if cut := strings.Index(remainder, "//"); cut >= 0 {
+			remainder = remainder[:cut]
+		}
+		return remainder, remainder != ""
+	}
+	if idx >= len(fields) {
+		return "", false
+	}
+	version := fields[idx]
+	if cut := strings.Index(version, "//"); cut >= 0 {
+		version = version[:cut]
+	}
+	return version, version != ""
 }
 
 func readRootModule(root string) (string, error) {
@@ -443,9 +473,16 @@ func parseRootRequire(content, rootModule string) (string, error) {
 				continue
 			}
 			fields := strings.Fields(trimmed)
-			if len(fields) >= 2 && unquoteModToken(fields[0]) == rootModule {
-				if err := record(fields[1]); err != nil {
-					return "", err
+			if len(fields) > 0 {
+				identity, rest := unquoteModTokenRest(fields[0])
+				if identity == rootModule {
+					if version, ok := versionAfterModule(
+						rest, fields, 1,
+					); ok {
+						if err := record(version); err != nil {
+							return "", err
+						}
+					}
 				}
 			}
 			continue
@@ -459,10 +496,16 @@ func parseRootRequire(content, rootModule string) (string, error) {
 		}
 
 		fields := strings.Fields(trimmed)
-		if len(fields) >= 3 && fields[0] == "require" &&
-			unquoteModToken(fields[1]) == rootModule {
-			if err := record(fields[2]); err != nil {
-				return "", err
+		if len(fields) >= 2 && fields[0] == "require" {
+			identity, rest := unquoteModTokenRest(fields[1])
+			if identity == rootModule {
+				if version, ok := versionAfterModule(
+					rest, fields, 2,
+				); ok {
+					if err := record(version); err != nil {
+						return "", err
+					}
+				}
 			}
 		}
 	}

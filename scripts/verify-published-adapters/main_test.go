@@ -536,6 +536,50 @@ func TestParseRootRequire(t *testing.T) {
 		t.Fatalf("quoted block form = (%q, %v), want v1.2.3", version, err)
 	}
 
+	gluedSingle := "require \"" + testRootModule + "\"v1.2.3\n"
+	if version, err := parseRootRequire(gluedSingle, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("glued single form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	gluedBlock := "require (\n\t\"" + testRootModule + "\"v1.2.3\n)\n"
+	if version, err := parseRootRequire(gluedBlock, testRootModule); err != nil ||
+		version != "v1.2.3" {
+		t.Fatalf("glued block form = (%q, %v), want v1.2.3", version, err)
+	}
+
+	gluedCommentSingle := "require \"" + testRootModule +
+		"\"v1.2.3 // indirect\n"
+	if version, err := parseRootRequire(
+		gluedCommentSingle, testRootModule,
+	); err != nil || version != "v1.2.3" {
+		t.Fatalf("glued comment single form = (%q, %v), want v1.2.3",
+			version, err)
+	}
+
+	gluedCommentBlock := "require (\n\t\"" + testRootModule +
+		"\"v1.2.3 // indirect\n)\n"
+	if version, err := parseRootRequire(
+		gluedCommentBlock, testRootModule,
+	); err != nil || version != "v1.2.3" {
+		t.Fatalf("glued comment block form = (%q, %v), want v1.2.3",
+			version, err)
+	}
+
+	gluedAttachedComment := "require \"" + testRootModule +
+		"\"v1.2.3//indirect\n"
+	if version, err := parseRootRequire(
+		gluedAttachedComment, testRootModule,
+	); err != nil || version != "v1.2.3" {
+		t.Fatalf("glued attached-comment form = (%q, %v), want v1.2.3",
+			version, err)
+	}
+
+	commentOnly := "require \"" + testRootModule + "\"// indirect\n"
+	if _, err := parseRootRequire(commentOnly, testRootModule); err == nil {
+		t.Fatal("glued comment-only require = nil error, want error")
+	}
+
 	if _, err := parseRootRequire("require example.com/other v1.0.0\n",
 		testRootModule); err == nil {
 		t.Fatal("missing require = nil error, want error")
