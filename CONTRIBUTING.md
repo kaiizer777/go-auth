@@ -63,6 +63,12 @@ Thank you for contributing to `go-auth`!
 4. **Multi-Module Release Tags**:
    - Root module releases use `vX.Y.Z`.
    - Adapter submodules use prefixed tags: `db/gorm/vX.Y.Z` and `db/mongo/vX.Y.Z`.
+   - Release sequence: after tagging the root `vX.Y.Z`, bump the committed root require in `db/gorm/go.mod` and `db/mongo/go.mod` to `vX.Y.Z` (keep the local `replace` for development), then verify the published adapters before tagging them:
+     ```bash
+     go run ./scripts/verify-published-adapters vX.Y.Z
+     ```
+   - The verifier copies each adapter outside the repository, drops only the root `replace` in the copy, asserts the committed require exactly equals `vX.Y.Z`, and only then builds with `GOWORK=off -mod=mod` against the tagged root. It never rewrites the require in the copy, so a mismatch fails before any build.
+   - This replace-free build is a release-time step only, never a PR check. Only after it passes, tag the adapters.
 
 5. **Changesets & Release Notes**:
    - Every user-visible change ships with a short entry in `.changeset/`, in the bucket matching its impact:
