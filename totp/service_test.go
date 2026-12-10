@@ -1002,7 +1002,7 @@ func TestVerifyBackupCode_ConcurrentRedemption(t *testing.T) {
 
 	store := setupTestStore(t)
 	user := createTestUser(t, store, "backup_concurrency@example.com", true)
-	svc := mustNewService(t, store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, nil, nil)
+	svc := mustNewService(t, store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, ratelimit.NewLimiter(time.Minute, 100), nil)
 
 	resp, err := svc.Enroll(context.Background(), user.ID)
 	if err != nil {
@@ -1596,5 +1596,105 @@ func TestNewServiceWithStore_TypedNilLimiter(t *testing.T) {
 	}
 	if err := svc.VerifyCode(context.Background(), user.ID, code2, "127.0.0.1"); err != nil {
 		t.Fatalf("VerifyCode with typed-nil limiter: %v", err)
+	}
+}
+
+func TestNewServiceWithStore_NilLimiterDefaultsToConfiguredLimit(t *testing.T) {
+	t.Parallel()
+
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "nil-limiter-default@example.com", true)
+	cfg := config.TOTPConfig{
+		EncryptionKey:        validTestHexKey(),
+		MaxAttemptsPerWindow: 2,
+		AttemptWindow:        time.Minute,
+	}
+	svc := mustNewService(t, store, cfg, nil, nil)
+	if concrete := svc.(*totpService); concrete.limiter == nil {
+		t.Fatal("nil limiter stored; want secure default limiter")
+	}
+
+	resp, err := svc.Enroll(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	code, err := ptotp.GenerateCode(resp.Secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
+	if _, err := svc.ConfirmEnrollment(context.Background(), user.ID, code); err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := svc.VerifyCode(context.Background(), user.ID, "invalid", ""); !errors.Is(err, autherr.ErrTOTPCodeInvalid) {
+			t.Fatalf("attempt %d: err = %v, want ErrTOTPCodeInvalid", i+1, err)
+		}
+	}
+	if err := svc.VerifyCode(context.Background(), user.ID, "invalid", ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
+		t.Fatalf("attempt 3: err = %v, want ErrTOTPRateLimitExceeded", err)
+	}
+}
+
+func TestDisableTOTP_RateLimitExceeded(t *testing.T) {
+	t.Parallel()
+
+	store := setupTestStore(t)
+	plainPassword := "SecretPass#5678"
+	hash, err := crypto.HashPassword(plainPassword, crypto.DefaultHashParams())
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	user := db.User{
+		ID:            uuid.New(),
+		Email:         "disable_ratelimit@example.com",
+		PasswordHash:  hash,
+		EmailVerified: true,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
+	}
+	if err := store.Users().Create(context.Background(), &user); err != nil {
+		t.Fatalf("Create user: %v", err)
+	}
+
+	limiter := ratelimit.NewLimiter(time.Minute, 2)
+	svc := mustNewService(t, store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, limiter, nil)
+	resp, err := svc.Enroll(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	code, err := ptotp.GenerateCode(resp.Secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
+	if _, err := svc.ConfirmEnrollment(context.Background(), user.ID, code); err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := svc.DisableTOTP(context.Background(), user.ID, "WrongPassword#9999", ""); !errors.Is(err, autherr.ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: err = %v, want ErrInvalidCredentials", i+1, err)
+		}
+	}
+	// Correct password must not be reached once the limiter is exceeded.
+	if err := svc.DisableTOTP(context.Background(), user.ID, plainPassword, ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
+		t.Fatalf("attempt 3: err = %v, want ErrTOTPRateLimitExceeded", err)
+	}
+	concrete := svc.(*totpService)
+	if d := concrete.RetryAfter(user.ID); d <= 0 || d > time.Minute {
+		t.Fatalf("RetryAfter(exhausted user) = %v, want 0 < d <= 1m", d)
+	}
+	if d := concrete.RetryAfter(uuid.New()); d != 0 {
+		t.Fatalf("RetryAfter(fresh user) = %v, want 0", d)
+	}
+	if d := concrete.RetryAfter(uuid.Nil); d != 0 {
+		t.Fatalf("RetryAfter(nil user) = %v, want 0", d)
+	}
+	if _, err := store.TOTP().GetSecretByUserID(context.Background(), user.ID); err != nil {
+		t.Fatalf("secret deleted despite rate limit: %v", err)
+	}
+	enabled, err := svc.Status(context.Background(), user.ID)
+	if err != nil || !enabled {
+		t.Fatalf("expected enabled=true, got enabled=%v err=%v", enabled, err)
 	}
 }

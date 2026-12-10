@@ -540,6 +540,69 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 	}
 }
 
+func TestTOTPHandler_DisableRateLimitSharedInstance(t *testing.T) {
+	t.Parallel()
+	app, dbConn, cfg := setupTotpTestApp(t, func(c *config.Config) {
+		c.TOTP.MaxAttemptsPerWindow = 2
+	})
+
+	email := "totp_disable_ratelimit@example.com"
+	rawPass := "SecurePass#2026!"
+	user := createVerifiedUser(t, dbConn, email, rawPass)
+
+	enrollRes, err := app.TOTPService().Enroll(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	code, _ := ptotp.GenerateCode(enrollRes.Secret, time.Now().UTC())
+	if _, err := app.TOTPService().ConfirmEnrollment(context.Background(), user.ID, code); err != nil {
+		t.Fatalf("confirm enrollment: %v", err)
+	}
+
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
+	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sidCookie := &http.Cookie{Name: cfg.SessionCookieName, Value: rawID}
+
+	wrongRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
+		"password": "wrongpassword",
+	}, csrfCookie, csrfToken, map[string]string{
+		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
+	})
+	if wrongRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong password, got %d: %s", wrongRec.Code, wrongRec.Body.String())
+	}
+
+	correctRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
+		"password": rawPass,
+	}, csrfCookie, csrfToken, map[string]string{
+		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
+	})
+	if correctRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on correct password within cap, got %d: %s", correctRec.Code, correctRec.Body.String())
+	}
+
+	statusRec := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on status, got %d", statusRec.Code)
+	}
+	var statusBody map[string]any
+	_ = json.Unmarshal(statusRec.Body.Bytes(), &statusBody)
+	if statusBody["enabled"] != false {
+		t.Fatalf("expected enabled=false after disable, got %v", statusBody["enabled"])
+	}
+
+	var secretCount int64
+	if err := dbConn.Table("totp_secrets").Where("user_id = ?", user.ID.String()).Count(&secretCount).Error; err != nil {
+		t.Fatalf("count totp secrets: %v", err)
+	}
+	if secretCount != 0 {
+		t.Fatalf("expected totp secret deleted after disable, got %d rows", secretCount)
+	}
+}
+
 func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 	t.Parallel()
 	app, dbConn, _ := setupTotpTestApp(t, func(c *config.Config) {
