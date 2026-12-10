@@ -278,13 +278,11 @@ func TestSecretOpenRejectsTampering(t *testing.T) {
 	}
 }
 
-func TestSecretOpenRejectsEnvelopeOverCapWithoutLegacyFallback(t *testing.T) {
+func TestSecretOpenRejectsEnvelopeOverCap(t *testing.T) {
 	t.Parallel()
 
 	sealer := newTestSecretSealer(t, keyringSpec("k1", 0x11))
-	// Structurally valid, so it parses as an envelope and the size cap judges it.
-	// Neither body authenticates, so reaching the legacy path would show up as a
-	// downgrade instead of the refusal.
+	// Structurally valid and over the cap: refused as oversized.
 	overCap, err := json.Marshal(storedEnvelope{
 		Version:    tokenEnvelopeVersion,
 		Alg:        tokenEnvelopeAlg,
@@ -303,11 +301,11 @@ func TestSecretOpenRejectsEnvelopeOverCapWithoutLegacyFallback(t *testing.T) {
 	}
 }
 
-func TestSecretOpenRejectsBlobOverParseBudget(t *testing.T) {
+func TestSecretOpenRejectsBlobOverEnvelopeCap(t *testing.T) {
 	t.Parallel()
 
 	sealer := newTestSecretSealer(t, keyringSpec("k1", 0x11))
-	blob := bytes.Repeat([]byte{0x5a}, maxSecretBlob+1)
+	blob := bytes.Repeat([]byte{0x5a}, maxSecretEnvelope+1)
 	if _, err := sealer.Open(testSecretSubject, testSecretField, blob); !errors.Is(err, ErrEnvelopeTooLarge) {
 		t.Fatalf("Open(%d bytes) error = %v, want ErrEnvelopeTooLarge", len(blob), err)
 	}
@@ -324,7 +322,7 @@ func TestSecretOpenRejectsGarbage(t *testing.T) {
 	}
 }
 
-func TestSecretOpenReadsLegacyBlob(t *testing.T) {
+func TestSecretOpenRejectsLegacyBlob(t *testing.T) {
 	t.Parallel()
 
 	key := testKeyBytes(t, 0x11)
@@ -332,25 +330,31 @@ func TestSecretOpenReadsLegacyBlob(t *testing.T) {
 	plaintext := []byte("JBSWY3DPEHPK3PXP")
 	legacy := legacySeal(t, key, plaintext)
 
-	got, err := sealer.Open(testSecretSubject, testSecretField, legacy)
-	if err != nil {
-		t.Fatalf("Open(legacy) error = %v", err)
-	}
-	if !bytes.Equal(got, plaintext) {
-		t.Fatalf("Open(legacy) = %q, want %q", got, plaintext)
-	}
-
-	// Legacy blobs carry no AAD, so the subject is not bound: this is the gap the
-	// rewrap closes.
-	if _, err := sealer.Open(testSecretOther, testSecretField, legacy); err != nil {
-		t.Fatalf("legacy blob is unbound by design, got %v", err)
+	// Sealed under a valid ring key, but outside the envelope: rejected for
+	// the sealing subject, another subject, and another field alike.
+	for _, tt := range []struct {
+		name    string
+		subject string
+		field   string
+	}{
+		{name: "sealing subject", subject: testSecretSubject, field: testSecretField},
+		{name: "other subject", subject: testSecretOther, field: testSecretField},
+		{name: "other field", subject: testSecretSubject, field: "backup_codes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := sealer.Open(tt.subject, tt.field, legacy)
+			if !errors.Is(err, ErrAuthenticationFailed) {
+				t.Fatalf("Open(non-envelope) = (%q, %v), want ErrAuthenticationFailed", got, err)
+			}
+			if got != nil {
+				t.Fatalf("Open(non-envelope) returned plaintext %q", got)
+			}
+		})
 	}
 }
 
-// The pre-refactor Encrypt had no size cap, so a legacy row can be larger than
-// the envelope cap. The cap must judge only blobs that parse as envelopes; a
-// legacy blob that big still has to decrypt.
-func TestSecretOpenReadsOversizedLegacyBlob(t *testing.T) {
+func TestSecretOpenRejectsOversizedLegacyBlob(t *testing.T) {
 	t.Parallel()
 
 	key := testKeyBytes(t, 0x11)
@@ -362,37 +366,35 @@ func TestSecretOpenReadsOversizedLegacyBlob(t *testing.T) {
 	}
 
 	got, err := sealer.Open(testSecretSubject, testSecretField, legacy)
-	if err != nil {
-		t.Fatalf("Open(%d-byte legacy blob) error = %v", len(legacy), err)
-	}
-	if !bytes.Equal(got, plaintext) {
-		t.Fatalf("Open(%d-byte legacy blob) returned %d bytes", len(legacy), len(got))
+	if !errors.Is(err, ErrEnvelopeTooLarge) {
+		t.Fatalf("Open(%d-byte non-envelope) = (%d bytes, %v), want ErrEnvelopeTooLarge", len(legacy), len(got), err)
 	}
 }
 
-func TestSecretOpenLegacyUnderAnyRingEntry(t *testing.T) {
+func TestSecretOpenRejectsLegacyUnderAnyRingEntry(t *testing.T) {
 	t.Parallel()
 
 	retired := testKeyBytes(t, 0x22)
-	// The operator parked the old key at the tail of the ring, not at kid "k1".
+	// The sealing key sits in the ring under a retired kid; a non-envelope
+	// blob still never opens.
 	sealer := newTestSecretSealer(t, keyringSpec("k1", 0x11)+","+keyringSpec("retired", 0x22))
 	plaintext := []byte("JBSWY3DPEHPK3PXP")
 
 	got, err := sealer.Open(testSecretSubject, testSecretField, legacySeal(t, retired, plaintext))
-	if err != nil {
-		t.Fatalf("Open(legacy under retired kid) error = %v", err)
+	if !errors.Is(err, ErrAuthenticationFailed) {
+		t.Fatalf("Open(non-envelope under retired kid) = (%q, %v), want ErrAuthenticationFailed", got, err)
 	}
-	if !bytes.Equal(got, plaintext) {
-		t.Fatalf("Open(legacy under retired kid) = %q, want %q", got, plaintext)
+	if got != nil {
+		t.Fatalf("Open(non-envelope under retired kid) returned plaintext %q", got)
 	}
 }
 
-func TestSecretOpenLegacyBlobStartingWithBrace(t *testing.T) {
+func TestSecretOpenRejectsLegacyBlobStartingWithBrace(t *testing.T) {
 	t.Parallel()
 
-	// A legacy nonce is random, so ~1/256 of legacy rows begin with '{', the first
-	// byte of a JSON envelope. Discrimination must be parse-based. This blob was
-	// captured from the AES-only implementation that wrote nonce||ct||tag.
+	// A non-envelope nonce is random, so ~1/256 of such blobs begin with '{',
+	// the first byte of a JSON envelope. This blob was captured from the
+	// AES-only implementation that wrote nonce||ct||tag under the fixture key.
 	blob, err := hex.DecodeString("7b44ad6620c6cef98029120e4f20d744137cce0925d15d1b4b1827768f9b60509cb56503510e6a5331da7cf8")
 	if err != nil {
 		t.Fatalf("decode brace fixture: %v", err)
@@ -403,11 +405,11 @@ func TestSecretOpenLegacyBlobStartingWithBrace(t *testing.T) {
 
 	sealer := newTestSecretSealer(t, "legacy:"+legacyFixtureKey(t))
 	got, err := sealer.Open(testSecretSubject, testSecretField, blob)
-	if err != nil {
-		t.Fatalf("Open(brace-prefixed legacy) error = %v", err)
+	if !errors.Is(err, ErrAuthenticationFailed) {
+		t.Fatalf("Open(brace-prefixed non-envelope) = (%q, %v), want ErrAuthenticationFailed", got, err)
 	}
-	if string(got) != "JBSWY3DPEHPK3PXP" {
-		t.Fatalf("Open(brace-prefixed legacy) = %q", got)
+	if got != nil {
+		t.Fatalf("Open(brace-prefixed non-envelope) returned plaintext %q", got)
 	}
 }
 
