@@ -71,6 +71,21 @@ func TestIsTOTPReplayError(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "anchored mongo e11000 without phrase",
+			err:  errors.New("E11000: conflict"),
+			want: true,
+		},
+		{
+			name: "separator anchored mongo e11000 without phrase",
+			err:  errors.New("wrapped: E11000: conflict"),
+			want: true,
+		},
+		{
+			name: "embedded then anchored e11000",
+			err:  errors.New("archive11000: first failure; genuine E11000: conflict"),
+			want: true,
+		},
+		{
 			name: "sqlite unique constraint",
 			err:  errors.New("UNIQUE constraint failed: totp_used_codes.user_id"),
 			want: true,
@@ -98,6 +113,26 @@ func TestIsTOTPReplayError(t *testing.T) {
 		{
 			name: "embedded e11000 value",
 			err:  errors.New("validation failed for 'e11000.user@example.com': invalid email"),
+			want: false,
+		},
+		{
+			name: "embedded e11000 archive identifier",
+			err:  errors.New("write failed: archive11000: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded e11000 x identifier",
+			err:  errors.New("session xe11000: expired"),
+			want: false,
+		},
+		{
+			name: "embedded error 1062 x identifier",
+			err:  errors.New("xerror 1062: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded sqlstate 23505 x identifier",
+			err:  errors.New("xsqlstate 23505: unrelated failure"),
 			want: false,
 		},
 		{
