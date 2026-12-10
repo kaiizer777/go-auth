@@ -433,7 +433,10 @@ func copyTree(src, dst string) error {
 			return err
 		}
 		// #nosec G703 -- target is dst joined with a WalkDir-relative path and containment-checked with isWithin above; dst is a fresh MkdirTemp tree.
-		return os.WriteFile(target, data, info.Mode().Perm())
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			return err
+		}
+		return os.Chmod(target, 0o600)
 	})
 }
 
