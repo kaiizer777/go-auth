@@ -56,7 +56,9 @@ func resolveDatabaseURL(t *testing.T) string {
 }
 
 // validateTestDatabaseURL fails closed unless rawURL names a database
-// ending in _test. Errors never echo rawURL: it carries credentials.
+// ending in _test. Query keys that can override the resolved database
+// (dbname/database/service/servicefile) are refused regardless of value.
+// Errors never echo rawURL: it carries credentials.
 func validateTestDatabaseURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -64,6 +66,29 @@ func validateTestDatabaseURL(rawURL string) error {
 	}
 	if u.Scheme == "" {
 		return errors.New("database URL has no scheme")
+	}
+	// pgx does not treat '#' as a fragment delimiter, so a fragment can
+	// hide a query override from url.Parse. Database URLs need no fragment.
+	if strings.Contains(rawURL, "#") {
+		return errors.New("database URL contains a fragment")
+	}
+	for _, pair := range strings.Split(u.RawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		rawKey, _, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			return errors.New("database URL query could not be parsed")
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		switch key {
+		case "dbname", "database", "service", "servicefile":
+			return fmt.Errorf(
+				"database URL query parameter %q can override the database name",
+				key,
+			)
+		}
 	}
 
 	name := strings.TrimPrefix(u.Path, "/")

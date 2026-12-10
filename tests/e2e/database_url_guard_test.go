@@ -30,6 +30,23 @@ func TestValidateTestDatabaseURL(t *testing.T) {
 		{name: "extra path segment", rawURL: "postgres://user:pass@test-host:5432/goauth_test/extra", wantErr: true},
 		{name: "missing scheme", rawURL: "/goauth_test", wantErr: true},
 		{name: "unparseable url", rawURL: "postgres://user:secretpw@test-host:5432/%zz", wantErr: true},
+		{name: "dbname query override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?sslmode=disable&dbname=live_db", wantErr: true},
+		{name: "database query override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?database=live_db", wantErr: true},
+		{name: "empty dbname query override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?dbname=", wantErr: true},
+		{name: "dbname query override matching path", rawURL: "postgres://user:pass@test-host:5432/goauth_test?dbname=goauth_test", wantErr: true},
+		{name: "encoded dbname key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?%64bname=live_db", wantErr: true},
+		{name: "encoded database key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?datab%61se=live_db", wantErr: true},
+		{name: "uppercase dbname key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?DBName=live_db", wantErr: true},
+		{name: "encoded uppercase dbname key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?%44%42NAME=live_db", wantErr: true},
+		{name: "space padded dbname key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?%20dbname=live_db", wantErr: true},
+		{name: "service query override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?service=live", wantErr: true},
+		{name: "servicefile query override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?servicefile=/tmp/pg_service.conf", wantErr: true},
+		{name: "encoded service key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?serv%69ce=live", wantErr: true},
+		{name: "encoded servicefile key", rawURL: "postgres://user:pass@test-host:5432/goauth_test?servicef%69le=/tmp/pg_service.conf", wantErr: true},
+		{name: "uppercase service keys", rawURL: "postgres://user:pass@test-host:5432/goauth_test?Service=live&ServiceFile=/tmp/pg_service.conf", wantErr: true},
+		{name: "fragment hides dbname override", rawURL: "postgres://user:pass@test-host:5432/goauth_test#?dbname=live_db", wantErr: true},
+		{name: "fragment before dbname override", rawURL: "postgres://user:pass@test-host:5432/goauth_test?sslmode=disable&x=1#&dbname=live_db", wantErr: true},
+		{name: "plain fragment", rawURL: "postgres://user:pass@test-host:5432/goauth_test#frag", wantErr: true},
 	}
 
 	for _, tt := range tests {
