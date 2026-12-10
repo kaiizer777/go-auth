@@ -303,15 +303,17 @@ func childProcessEnv(env []string) []string {
 }
 
 func envWithout(env []string, keys ...string) []string {
-	skip := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		skip[key+"="] = true
-	}
-
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
-		if skip[key+"="] {
+		skip := false
+		for _, k := range keys {
+			if strings.EqualFold(key, k) {
+				skip = true
+				break
+			}
+		}
+		if skip {
 			continue
 		}
 		out = append(out, entry)
@@ -320,12 +322,25 @@ func envWithout(env []string, keys ...string) []string {
 	return out
 }
 
-// unquoteModToken mirrors the go.mod parser: a double-quoted token
-// (incl. escape forms) compares equal to its unquoted value. Tokens
-// that fail Unquote pass through raw.
+// unquoteModToken mirrors the go.mod parser's lexer: a double-quoted
+// span is one token even when a version is glued directly after the
+// closing quote ("root"v1.2.3), so only the quoted prefix unquotes;
+// the glued remainder is the next lexer token, not part of this one.
+// Tokens that fail Unquote pass through raw.
 func unquoteModToken(tok string) string {
-	if unquoted, err := strconv.Unquote(tok); err == nil {
-		return unquoted
+	if !strings.HasPrefix(tok, "\"") {
+		return tok
+	}
+	for i := 1; i < len(tok); i++ {
+		switch tok[i] {
+		case '\\':
+			i++
+		case '"':
+			if unquoted, err := strconv.Unquote(tok[:i+1]); err == nil {
+				return unquoted
+			}
+			return tok
+		}
 	}
 	return tok
 }

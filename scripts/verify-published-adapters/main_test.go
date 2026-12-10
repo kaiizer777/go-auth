@@ -468,6 +468,22 @@ func TestStripRootReplace(t *testing.T) {
 			content:  "replace \"github.com/kaiizer777/go-\\x61uth\" => ../..\n",
 			excludes: []string{"\"github.com/kaiizer777/go-\\x61uth\""},
 		},
+		{
+			name: "single-line glued quoted versioned root dropped",
+			content: "replace \"" + testRootModule + "\"v1.2.3 => ../..\n" +
+				"replace example.com/other => ../other\n",
+			contains: []string{"replace example.com/other => ../other"},
+			excludes: []string{"\"" + testRootModule + "\"v1.2.3"},
+		},
+		{
+			name: "block glued quoted versioned root dropped, other kept",
+			content: "replace (\n" +
+				"\t\"" + testRootModule + "\"v1.2.3 => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{"\"" + testRootModule + "\"v1.2.3"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -660,6 +676,18 @@ func TestHasRootReplace(t *testing.T) {
 			want:    true,
 		},
 		{
+			name: "single-line glued quoted versioned root",
+			content: "replace \"" + testRootModule +
+				"\"v1.2.3 => ../..\n",
+			want: true,
+		},
+		{
+			name: "block glued quoted versioned root",
+			content: "replace (\n\t\"" + testRootModule +
+				"\"v1.2.3 => ../..\n)\n",
+			want: true,
+		},
+		{
 			name:    "quoted prefixed module is not the root",
 			content: "replace \"" + testRootModule + "/db/gorm\" => ../gorm\n",
 			want:    false,
@@ -846,6 +874,14 @@ func TestChildProcessEnv(t *testing.T) {
 			},
 		},
 		{
+			name: "case-variant hostile inherited values",
+			env: []string{
+				"GoFlags=-modfile=/x.mod",
+				"gOwOrK=/ws/go.work",
+				"UNRELATED=keep",
+			},
+		},
+		{
 			name: "unset keys",
 			env:  []string{"UNRELATED=keep"},
 		},
@@ -857,15 +893,18 @@ func TestChildProcessEnv(t *testing.T) {
 
 			goflags, gowork, unrelated := 0, 0, 0
 			for _, entry := range got {
+				key, _, _ := strings.Cut(entry, "=")
 				switch {
-				case entry == "GOFLAGS= ":
+				case strings.EqualFold(key, "GOFLAGS"):
 					goflags++
-				case strings.HasPrefix(entry, "GOFLAGS="):
-					t.Fatalf("env %v has %q, want only GOFLAGS= (space)", got, entry)
-				case entry == "GOWORK=off":
+					if entry != "GOFLAGS= " {
+						t.Fatalf("env %v has %q, want only GOFLAGS= (space)", got, entry)
+					}
+				case strings.EqualFold(key, "GOWORK"):
 					gowork++
-				case strings.HasPrefix(entry, "GOWORK="):
-					t.Fatalf("env %v has %q, want only GOWORK=off", got, entry)
+					if entry != "GOWORK=off" {
+						t.Fatalf("env %v has %q, want only GOWORK=off", got, entry)
+					}
 				case entry == "UNRELATED=keep":
 					unrelated++
 				}
