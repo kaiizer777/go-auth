@@ -356,6 +356,76 @@ func TestStripRootReplace(t *testing.T) {
 			contains: []string{"example.com/other => ../other"},
 			excludes: []string{testRootModule + " =>"},
 		},
+		{
+			name: "empty replace block before single-line root after require",
+			content: "require " + testRootModule + " v1.2.3\n" +
+				"replace ()\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			contains: []string{testRootModule + " v1.2.3"},
+			excludes: []string{"replace ()", testRootModule + " =>"},
+		},
+		{
+			name: "empty replace block spaced parens before root",
+			content: "require " + testRootModule + " v1.2.3\n" +
+				"replace ( )\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			contains: []string{testRootModule + " v1.2.3"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "empty replace block no-space before root",
+			content: "replace()\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "empty replace block tab before root",
+			content: "replace\t()\n" +
+				"replace\t" + testRootModule + "\t=>\t/tmp/absroot\n",
+			excludes: []string{testRootModule},
+		},
+		{
+			name: "empty replace block trailing comment before root",
+			content: "replace () // comment\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "empty require block before replace block",
+			content: "require ()\n" +
+				"replace (\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{
+				"require ()",
+				"example.com/other => ../other",
+			},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "empty exclude block before root replace",
+			content: "exclude ()\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			contains: []string{"exclude ()"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "empty retract block before root replace",
+			content: "retract ()\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			contains: []string{"retract ()"},
+			excludes: []string{testRootModule + " =>"},
+		},
+		{
+			name: "opener comment paren does not close block",
+			content: "replace ( // )\n" +
+				"\t" + testRootModule + " => ../..\n" +
+				"\texample.com/other => ../other\n" +
+				")\n",
+			contains: []string{"example.com/other => ../other"},
+			excludes: []string{testRootModule + " =>"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -466,6 +536,54 @@ func TestHasRootReplace(t *testing.T) {
 				" v1.2.3\n) // trailing\n",
 			want: false,
 		},
+		{
+			name: "empty replace block before single-line root after require",
+			content: "require " + testRootModule + " v1.2.3\n" +
+				"replace ()\n" +
+				"replace " + testRootModule + " => /tmp/absroot\n",
+			want: true,
+		},
+		{
+			name: "empty replace block spaced parens before root",
+			content: "replace ( )\nreplace " + testRootModule +
+				" => /tmp/absroot\n",
+			want: true,
+		},
+		{
+			name: "empty replace block no-space before root",
+			content: "replace()\nreplace " + testRootModule +
+				" => /tmp/absroot\n",
+			want: true,
+		},
+		{
+			name: "empty replace block tab before root",
+			content: "replace\t()\nreplace " + testRootModule +
+				" => /tmp/absroot\n",
+			want: true,
+		},
+		{
+			name: "empty replace block trailing comment before root",
+			content: "replace () // comment\nreplace " +
+				testRootModule + " => /tmp/absroot\n",
+			want: true,
+		},
+		{
+			name: "empty require block before replace block",
+			content: "require ()\nreplace (\n\t" + testRootModule +
+				" => ../..\n)\n",
+			want: true,
+		},
+		{
+			name:    "empty replace block alone",
+			content: "replace ()\n",
+			want:    false,
+		},
+		{
+			name: "opener comment paren does not close block",
+			content: "replace ( // )\n\t" + testRootModule +
+				" => ../..\n)\n",
+			want: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -517,6 +635,42 @@ func TestParseRootRequireBlockForms(t *testing.T) {
 			content: "replace(\n\t" + testRootModule + " => ../..\n" +
 				") // trailing\n" +
 				"require (\n\t" + testRootModule + " v1.2.3\n)\n",
+		},
+		{
+			name: "empty require block before single-line require",
+			content: "require ()\nrequire " + testRootModule +
+				" v1.2.3\n",
+		},
+		{
+			name: "empty require block spaced parens before block",
+			content: "require ( )\nrequire (\n\t" +
+				testRootModule + " v1.2.3\n)\n",
+		},
+		{
+			name: "empty require block no-space before require",
+			content: "require()\nrequire " + testRootModule +
+				" v1.2.3\n",
+		},
+		{
+			name: "empty require block tab before require",
+			content: "require\t()\nrequire " + testRootModule +
+				" v1.2.3\n",
+		},
+		{
+			name: "empty require block trailing comment before require",
+			content: "require () // comment\nrequire " +
+				testRootModule + " v1.2.3\n",
+		},
+		{
+			name: "empty require block before replace block",
+			content: "require ()\nrequire " + testRootModule +
+				" v1.2.3\n" +
+				"replace (\n\t" + testRootModule + " => ../..\n)\n",
+		},
+		{
+			name: "opener comment paren does not close block",
+			content: "require ( // )\n\t" + testRootModule +
+				" v1.2.3\n)\n",
 		},
 	}
 

@@ -412,7 +412,9 @@ func parseRootRequire(content, rootModule string) (string, error) {
 		}
 
 		if isBlockOpener(trimmed, "require") {
-			inBlock = true
+			if !isSelfClosedEmptyBlock(trimmed, "require") {
+				inBlock = true
+			}
 			continue
 		}
 
@@ -451,7 +453,9 @@ func hasRootReplace(content, rootModule string) bool {
 		}
 
 		if isBlockOpener(trimmed, "replace") {
-			inBlock = true
+			if !isSelfClosedEmptyBlock(trimmed, "replace") {
+				inBlock = true
+			}
 			continue
 		}
 
@@ -514,6 +518,10 @@ func stripRootReplace(content, rootModule string) string {
 			continue
 		}
 
+		if isSelfClosedEmptyBlock(trimmed, "replace") {
+			continue
+		}
+
 		if isBlockOpener(trimmed, "replace") {
 			inBlock = true
 			blockKind = "replace"
@@ -523,7 +531,8 @@ func stripRootReplace(content, rootModule string) string {
 		}
 
 		for _, kind := range []string{"require", "exclude", "retract"} {
-			if isBlockOpener(trimmed, kind) {
+			if isBlockOpener(trimmed, kind) &&
+				!isSelfClosedEmptyBlock(trimmed, kind) {
 				inBlock = true
 				blockKind = kind
 				break
@@ -550,12 +559,13 @@ func stripRootReplace(content, rootModule string) string {
 	return strings.Join(out, "\n")
 }
 
-// isBlockOpener and isBlockCloser are the only block-boundary checks.
-// All three go.mod scanners use them so opener/closer recognition
-// cannot diverge between stripping, guarding, and require parsing.
-// Fields tokenisation covers `replace (`, `replace(`, tab-separated
-// openers, trailing comments, and attached-comment forms such as
-// `)// comment`, all accepted by `go mod edit`.
+// isBlockOpener, isBlockCloser, and isSelfClosedEmptyBlock are the
+// only block-boundary checks. All three go.mod scanners use them so
+// opener/closer recognition cannot diverge between stripping,
+// guarding, and require parsing. Fields tokenisation covers
+// `replace (`, `replace(`, tab-separated openers, trailing comments,
+// and attached-comment forms such as `)// comment`, all accepted
+// by `go mod edit`.
 func isBlockOpener(trimmed, directive string) bool {
 	fields := strings.Fields(trimmed)
 	if len(fields) == 0 {
@@ -566,6 +576,36 @@ func isBlockOpener(trimmed, directive string) bool {
 			strings.HasPrefix(fields[1], "(")
 	}
 	return strings.HasPrefix(fields[0], directive+"(")
+}
+
+// isSelfClosedEmptyBlock reports whether an opener line also closes
+// it, as in `replace ()`: a `)` after the opener and before any `//`
+// comment. A `)` inside a comment is comment text, so
+// `replace ( // )` still opens a block awaiting its closer.
+func isSelfClosedEmptyBlock(trimmed, directive string) bool {
+	if !isBlockOpener(trimmed, directive) {
+		return false
+	}
+
+	seenOpener := false
+	for _, field := range strings.Fields(trimmed) {
+		code, _, hasComment := strings.Cut(field, "//")
+		for i := 0; i < len(code); i++ {
+			switch code[i] {
+			case '(':
+				seenOpener = true
+			case ')':
+				if seenOpener {
+					return true
+				}
+			}
+		}
+		if hasComment {
+			break
+		}
+	}
+
+	return false
 }
 
 func isBlockCloser(trimmed string) bool {
