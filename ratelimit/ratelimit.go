@@ -146,6 +146,12 @@ func NewIPResolverWithHeader(trustedProxies []string, header ProxyHeader) (*IPRe
 				}
 				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 			}
+			// Mirror config.Config validation: reject any entry whose
+			// normalized form matches every address, so a mapped
+			// catch-all cannot slip past this constructor.
+			if p.Bits() == 0 {
+				return nil, fmt.Errorf("ratelimit: overly broad trusted proxy %q matches every address", entry)
+			}
 			prefixes = append(prefixes, p)
 			continue
 		}

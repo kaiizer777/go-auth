@@ -1077,6 +1077,15 @@ func (c *Config) validate(requireDB bool) error {
 			if err != nil {
 				return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
 			}
+			// Mirror ratelimit.NewIPResolverWithHeader: unmap
+			// IPv4-mapped entries before measuring length, so a
+			// mapped catch-all cannot slip past this check.
+			if prefix.Addr().Is4In6() {
+				if prefix.Bits() < 96 {
+					return fmt.Errorf("%w: invalid trusted proxy %q", autherr.ErrInvalidConfig, entry)
+				}
+				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+			}
 			if prefix.Bits() == 0 {
 				return fmt.Errorf("%w: overly broad trusted proxy %q matches every address", autherr.ErrInvalidConfig, entry)
 			}
