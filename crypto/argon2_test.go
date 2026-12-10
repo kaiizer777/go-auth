@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -123,6 +124,36 @@ func TestHashPassword_BoundaryParams(t *testing.T) {
 			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 1},
 			wantErr: false,
 		},
+		{
+			name:    "salt length exactly 64 succeeds",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 64, KeyLength: 32},
+			wantErr: false,
+		},
+		{
+			name:    "salt length 65 fails",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 65, KeyLength: 32},
+			wantErr: true,
+		},
+		{
+			name:    "huge salt length fails before allocation",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 1 << 20, KeyLength: 32},
+			wantErr: true,
+		},
+		{
+			name:    "key length exactly 128 succeeds",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 128},
+			wantErr: false,
+		},
+		{
+			name:    "key length 129 fails",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 129},
+			wantErr: true,
+		},
+		{
+			name:    "key length 256 fails",
+			params:  HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 256},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -148,6 +179,18 @@ func TestHashPassword_UpperBounds(t *testing.T) {
 			name:   "time exceeding 10 is rejected",
 			params: HashParams{Memory: 1024, Time: 11, Parallelism: 1, SaltLength: 16, KeyLength: 32},
 		},
+		{
+			name:   "salt length exceeding 64 is rejected",
+			params: HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 65, KeyLength: 32},
+		},
+		{
+			name:   "key length exceeding 128 is rejected",
+			params: HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 129},
+		},
+		{
+			name:   "key length 256 is rejected",
+			params: HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 16, KeyLength: 256},
+		},
 	}
 
 	for _, tt := range tests {
@@ -158,6 +201,54 @@ func TestHashPassword_UpperBounds(t *testing.T) {
 			}
 			if !errors.Is(err, ErrArgon2ParamsInvalid) {
 				t.Fatalf("HashPassword(%+v) err = %v; want ErrArgon2ParamsInvalid", tt.params, err)
+			}
+		})
+	}
+}
+
+func TestHashPassword_MaxLengthsVerify(t *testing.T) {
+	params := HashParams{Memory: 1024, Time: 1, Parallelism: 1, SaltLength: 64, KeyLength: 128}
+
+	phc, err := HashPassword("test-password", params)
+	if err != nil {
+		t.Fatalf("HashPassword at max lengths failed: %v", err)
+	}
+
+	match, err := VerifyPassword("test-password", phc)
+	if err != nil {
+		t.Fatalf("VerifyPassword failed: %v", err)
+	}
+	if !match {
+		t.Fatal("expected password to match hash at max lengths")
+	}
+
+	wrongMatch, err := VerifyPassword("wrong-password", phc)
+	if err != nil {
+		t.Fatalf("VerifyPassword on wrong password failed: %v", err)
+	}
+	if wrongMatch {
+		t.Fatal("expected wrong password not to match hash at max lengths")
+	}
+}
+
+func TestVerifyPassword_OversizedSaltAndHashRejected(t *testing.T) {
+	phc := func(saltLen, hashLen int) string {
+		salt := base64.RawStdEncoding.EncodeToString(make([]byte, saltLen))
+		hash := base64.RawStdEncoding.EncodeToString(make([]byte, hashLen))
+		return "$argon2id$v=19$m=1024,t=1,p=1$" + salt + "$" + hash
+	}
+
+	for _, tc := range []struct {
+		name string
+		phc  string
+	}{
+		{name: "salt 65 bytes rejected", phc: phc(65, 32)},
+		{name: "hash 129 bytes rejected", phc: phc(16, 129)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			match, err := VerifyPassword("test-password", tc.phc)
+			if match || !errors.Is(err, ErrInvalidHashFormat) {
+				t.Fatalf("VerifyPassword() = (%v, %v); want (false, ErrInvalidHashFormat)", match, err)
 			}
 		})
 	}
