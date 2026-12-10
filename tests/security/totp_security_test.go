@@ -925,41 +925,41 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, userA.ID)
 	_, _ = enrollAndConfirmUser(t, app, userB.ID)
 
-	tokA := interceptLogin(t, app, emailA, rawPass)
 	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
 
-	// User A attempt 1 on IP 1 -> allowed (fails code check)
-	_ = doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
-		"challenge_token": tokA,
-		"code":            "000000",
-	}, []*http.Cookie{csrfCookie}, map[string]string{
-		"X-CSRF-Token": csrfToken,
-		"Remote-Addr":  "198.51.100.1:12345",
-	})
-
-	// User A attempt 2 on IP 2 -> token exhausted and hard-deleted
-	recA2 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
-		"challenge_token": tokA,
-		"code":            "000000",
-	}, []*http.Cookie{csrfCookie}, map[string]string{
-		"X-CSRF-Token": csrfToken,
-		"Remote-Addr":  "198.51.100.2:12345",
-	})
-	if recA2.Code != http.StatusUnauthorized && recA2.Code != http.StatusBadRequest && recA2.Code != http.StatusTooManyRequests {
-		t.Fatalf("attempt 2 expected 401, 400, or 429, got %d", recA2.Code)
+	verifyWrongCode := func(email, remoteAddr string) *httptest.ResponseRecorder {
+		// Fresh challenge token per attempt so the per-token attempt cap
+		// can never trip; only the per-user limiter can produce a 429.
+		tok := interceptLogin(t, app, email, rawPass)
+		return doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+			"challenge_token": tok,
+			"code":            "000000",
+		}, []*http.Cookie{csrfCookie}, map[string]string{
+			"X-CSRF-Token": csrfToken,
+			"Remote-Addr":  remoteAddr,
+		})
 	}
 
-	// User B from IP 1 (which User A used on attempt 1) is NOT blocked
-	tokB := interceptLogin(t, app, emailB, rawPass)
-	recB := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
-		"challenge_token": tokB,
-		"code":            "000000",
-	}, []*http.Cookie{csrfCookie}, map[string]string{
-		"X-CSRF-Token": csrfToken,
-		"Remote-Addr":  "198.51.100.1:12345",
-	})
-	if recB.Code == http.StatusTooManyRequests {
-		t.Fatalf("User B must NOT be blocked by User A's rate limit exhaustion")
+	// User A attempt 1 on IP-A -> within limit, fails code check.
+	if rec := verifyWrongCode(emailA, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("attempt 1 expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// User A attempt 2 on IP-B (rotated) -> still within the cap of 2.
+	if rec := verifyWrongCode(emailA, "198.51.100.2:12345"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("attempt 2 expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// User A attempt 3 on IP-C (rotated again) -> per-user limiter blocks
+	// despite the fresh IP and fresh token.
+	if rec := verifyWrongCode(emailA, "198.51.100.3:12345"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("attempt 3 expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// User B from IP-A (which User A used on attempt 1) is NOT blocked:
+	// the limit is keyed per user, not per IP.
+	if rec := verifyWrongCode(emailB, "198.51.100.1:12345"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("User B first attempt expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
