@@ -22,7 +22,6 @@ import (
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/config"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 const defaultTestDBURL = "postgres://postgres:postgres@localhost:5432/goauth_test?sslmode=disable"
@@ -150,21 +149,6 @@ func setupE2EServerWithConfig(t *testing.T, mutate func(*config.Config)) (*httpt
 	cfg.EmailHooks.SendPasswordResetEmail = func(ctx context.Context, recipient, token string) error {
 		select {
 		case capture.passwordResetTokens <- token:
-		default:
-		}
-		return nil
-	}
-
-	cfg.SendVerificationEmail = func(ctx context.Context, payload email.VerificationEmailPayload) error {
-		select {
-		case capture.verificationTokens <- payload.Token:
-		default:
-		}
-		return nil
-	}
-	cfg.SendPasswordResetEmail = func(ctx context.Context, payload email.PasswordResetEmailPayload) error {
-		select {
-		case capture.passwordResetTokens <- payload.Token:
 		default:
 		}
 		return nil

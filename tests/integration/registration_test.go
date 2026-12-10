@@ -14,7 +14,6 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestRegistration_PersistenceAndDefaults(t *testing.T) {
@@ -28,9 +27,9 @@ func TestRegistration_PersistenceAndDefaults(t *testing.T) {
 	var rawToken string
 	_ = rawToken
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		mu.Unlock()
 		return nil
 	}
@@ -107,9 +106,9 @@ func TestRegistration_CaseInsensitiveUniqueEmailAndAntiEnumeration(t *testing.T)
 	var rawToken string
 	var emailCount int
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		emailCount++
 		mu.Unlock()
 		return nil
@@ -174,9 +173,9 @@ func TestRegistration_ConcurrentDuplicateRace(t *testing.T) {
 	var mu sync.Mutex
 	var rawToken string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		mu.Unlock()
 		return nil
 	}

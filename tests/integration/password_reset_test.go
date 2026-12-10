@@ -16,7 +16,6 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
@@ -31,15 +30,15 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	_ = verifToken
 	var resetTokens []string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		verifToken = p.Token
+		verifToken = token
 		mu.Unlock()
 		return nil
 	}
-	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+	cfg.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		resetTokens = append(resetTokens, p.Token)
+		resetTokens = append(resetTokens, token)
 		mu.Unlock()
 		return nil
 	}
@@ -199,15 +198,15 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	_ = verifToken
 	var resetTokens []string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		verifToken = p.Token
+		verifToken = token
 		mu.Unlock()
 		return nil
 	}
-	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+	cfg.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		resetTokens = append(resetTokens, p.Token)
+		resetTokens = append(resetTokens, token)
 		mu.Unlock()
 		return nil
 	}
@@ -289,15 +288,15 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 	_ = verifToken
 	var resetTokens []string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		verifToken = p.Token
+		verifToken = token
 		mu.Unlock()
 		return nil
 	}
-	cfg.SendPasswordResetEmail = func(_ context.Context, p email.PasswordResetEmailPayload) error {
+	cfg.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		resetTokens = append(resetTokens, p.Token)
+		resetTokens = append(resetTokens, token)
 		mu.Unlock()
 		return nil
 	}

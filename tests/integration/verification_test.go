@@ -16,7 +16,6 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
-	"github.com/kaiizer777/go-auth/email"
 )
 
 func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
@@ -29,9 +28,9 @@ func TestVerification_BYTEAPrimaryKeyAndSuccessfulFlow(t *testing.T) {
 	var mu sync.Mutex
 	var rawToken string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		mu.Unlock()
 		return nil
 	}
@@ -123,9 +122,9 @@ func TestVerification_ExpiredTokenPurgedAndRejected(t *testing.T) {
 	var mu sync.Mutex
 	var rawToken string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		mu.Unlock()
 		return nil
 	}
@@ -197,9 +196,9 @@ func TestVerification_ConcurrentReplayRace(t *testing.T) {
 	var mu sync.Mutex
 	var rawToken string
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SendVerificationEmail = func(_ context.Context, p email.VerificationEmailPayload) error {
+	cfg.EmailHooks.SendVerificationEmail = func(_ context.Context, _, token string) error {
 		mu.Lock()
-		rawToken = p.Token
+		rawToken = token
 		mu.Unlock()
 		return nil
 	}

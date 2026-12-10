@@ -297,7 +297,7 @@ func setupMySQLAdapter(t *testing.T, dsn string) (TestAdapter, error) {
 func setupMongoAdapter(t *testing.T, uri string) (TestAdapter, error) {
 	t.Helper()
 	cfg := baseConfig()
-	cfg.DatabaseType = config.DatabaseTypeMongo
+	cfg.DatabaseType = config.DatabaseTypeMongoDB
 	cfg.DatabaseURL = uri
 	dbName := fmt.Sprintf("goauth_test_%s", strings.ReplaceAll(uuid.New().String(), "-", ""))
 	cfg.MongoDB.Database = dbName

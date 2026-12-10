@@ -245,13 +245,13 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
-	sendVerification := cfg.SendVerificationEmail
+	var sendVerification email.SendVerificationEmailFunc
 	if cfg.EmailHooks.SendVerificationEmail != nil {
 		sendVerification = func(ctx context.Context, payload email.VerificationEmailPayload) error {
 			return cfg.EmailHooks.SendVerificationEmail(ctx, payload.To, payload.Token)
 		}
 	}
-	sendPasswordReset := cfg.SendPasswordResetEmail
+	var sendPasswordReset email.SendPasswordResetEmailFunc
 	if cfg.EmailHooks.SendPasswordResetEmail != nil {
 		sendPasswordReset = func(ctx context.Context, payload email.PasswordResetEmailPayload) error {
 			return cfg.EmailHooks.SendPasswordResetEmail(ctx, payload.To, payload.Token)

@@ -18,18 +18,6 @@ import (
 	"github.com/kaiizer777/go-auth/email"
 )
 
-// VerificationEmailPayload is re-exported from the email package.
-type VerificationEmailPayload = email.VerificationEmailPayload
-
-// PasswordResetEmailPayload is re-exported from the email package.
-type PasswordResetEmailPayload = email.PasswordResetEmailPayload
-
-// SendVerificationEmailFunc is re-exported from the email package.
-type SendVerificationEmailFunc = email.SendVerificationEmailFunc
-
-// SendPasswordResetEmailFunc is re-exported from the email package.
-type SendPasswordResetEmailFunc = email.SendPasswordResetEmailFunc
-
 // Argon2Config defines cryptographic parameters for Argon2id password hashing.
 type Argon2Config struct {
 	Memory      uint32 // KiB per hash. Min: 19456. Default: 65536 (64 MiB)
@@ -289,7 +277,6 @@ type DatabaseType string
 const (
 	DatabaseTypePostgres DatabaseType = "postgres"
 	DatabaseTypeMySQL    DatabaseType = "mysql"
-	DatabaseTypeMongo    DatabaseType = "mongodb"
 	DatabaseTypeMongoDB  DatabaseType = "mongodb"
 )
 
@@ -308,9 +295,6 @@ type MongoDBConfig struct {
 	AllowNonTransactionalMongo bool
 }
 
-// MongoConfig is an alias for MongoDBConfig for backward compatibility.
-type MongoConfig = MongoDBConfig
-
 // Config holds all database, CORS, connection pool, and email hook settings.
 type Config struct {
 	// DatabaseType specifies the persistence backend ("postgres", "mysql", "mongodb").
@@ -320,9 +304,6 @@ type Config struct {
 	DatabaseURL string
 	// MySQL holds configuration specific to MySQL.
 	MySQL MySQLConfig
-	// Mongo holds configuration specific to MongoDB.
-	// Deprecated: Prefer MongoDB.
-	Mongo MongoConfig
 	// MongoDB holds configuration specific to MongoDB.
 	MongoDB MongoDBConfig
 	// MigrationsPath is the path to database migration files or empty for embedded defaults.
@@ -348,11 +329,6 @@ type Config struct {
 	// Must be non-empty; Config.Validate() returns ErrBaseURLRequired if empty and
 	// ErrBaseURLInvalid if it is not a well-formed http/https URL.
 	BaseURL string
-
-	// Email delivery hooks (provided by host app)
-	// Deprecated: Prefer EmailHooks for structured transactional email hooks.
-	SendVerificationEmail  SendVerificationEmailFunc
-	SendPasswordResetEmail SendPasswordResetEmailFunc
 
 	// DisableAsyncEmailDispatch opts out of background non-blocking execution.
 	DisableAsyncEmailDispatch bool
@@ -604,7 +580,7 @@ func (c *Config) validate(requireDB bool) error {
 			if c.MaxOpenConns < 1 {
 				return autherr.ErrMaxOpenConnsNegative
 			}
-		case DatabaseTypeMongo, "mongo":
+		case DatabaseTypeMongoDB:
 			if c.DatabaseURL == "" {
 				return autherr.ErrDatabaseURLRequired
 			}
@@ -636,25 +612,9 @@ func (c *Config) validate(requireDB bool) error {
 			if c.MongoDB.Database == "" {
 				if c.MongoDB.DatabaseName != "" {
 					c.MongoDB.Database = c.MongoDB.DatabaseName
-				} else if c.Mongo.Database != "" {
-					c.MongoDB.Database = c.Mongo.Database
-				} else if c.Mongo.DatabaseName != "" {
-					c.MongoDB.Database = c.Mongo.DatabaseName
 				} else if dbName := strings.Trim(parsedURL.Path, "/"); dbName != "" {
 					c.MongoDB.Database = dbName
 				}
-			}
-			if c.MongoDB.ConnectTimeout == 0 && c.Mongo.ConnectTimeout != 0 {
-				c.MongoDB.ConnectTimeout = c.Mongo.ConnectTimeout
-			}
-			if c.MongoDB.ServerSelectionTimeout == 0 && c.Mongo.ServerSelectionTimeout != 0 {
-				c.MongoDB.ServerSelectionTimeout = c.Mongo.ServerSelectionTimeout
-			}
-			if c.MongoDB.MaxConnIdleTime == 0 && c.Mongo.MaxConnIdleTime != 0 {
-				c.MongoDB.MaxConnIdleTime = c.Mongo.MaxConnIdleTime
-			}
-			if !c.MongoDB.AllowNonTransactionalMongo && c.Mongo.AllowNonTransactionalMongo {
-				c.MongoDB.AllowNonTransactionalMongo = true
 			}
 
 			if c.MongoDB.ConnectTimeout == 0 {
@@ -680,7 +640,6 @@ func (c *Config) validate(requireDB bool) error {
 				return autherr.ErrInvalidConfig
 			}
 
-			c.Mongo = c.MongoDB
 		default:
 			return autherr.ErrDatabaseUnsupported
 		}

@@ -1823,7 +1823,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 
 	t.Run("mongodb valid uri", func(t *testing.T) {
 		cfg := Config{
-			DatabaseType: DatabaseTypeMongo,
+			DatabaseType: DatabaseTypeMongoDB,
 			DatabaseURL:  "mongodb://user:pass@localhost:27017/auth",
 			BaseURL:      "https://example.com",
 		}
@@ -1834,7 +1834,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 
 	t.Run("mongodb valid srv uri", func(t *testing.T) {
 		cfg := Config{
-			DatabaseType: DatabaseTypeMongo,
+			DatabaseType: DatabaseTypeMongoDB,
 			DatabaseURL:  "mongodb+srv://user:pass@cluster0.example.com/mydb",
 			BaseURL:      "https://example.com",
 		}
@@ -1845,7 +1845,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 
 	t.Run("mongodb missing uri", func(t *testing.T) {
 		cfg := Config{
-			DatabaseType: DatabaseTypeMongo,
+			DatabaseType: DatabaseTypeMongoDB,
 			BaseURL:      "https://example.com",
 		}
 		err := cfg.Validate()
@@ -1856,7 +1856,7 @@ func TestDatabaseType_Validation(t *testing.T) {
 
 	t.Run("mongodb invalid prefix", func(t *testing.T) {
 		cfg := Config{
-			DatabaseType: DatabaseTypeMongo,
+			DatabaseType: DatabaseTypeMongoDB,
 			DatabaseURL:  "http://localhost:27017/auth",
 			BaseURL:      "https://example.com",
 		}
@@ -2054,39 +2054,6 @@ func TestRedactURL_MySQLPasswordsWithAtSymbol(t *testing.T) {
 	}
 }
 
-func TestConfigValidate_DeprecatedMongoOverridesRespected(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.DatabaseType = DatabaseTypeMongoDB
-	cfg.DatabaseURL = "mongodb://localhost:27017/auth"
-	cfg.BaseURL = "http://localhost:8080"
-	cfg.Mongo.ConnectTimeout = 5 * time.Second
-	cfg.Mongo.ServerSelectionTimeout = 3 * time.Second
-	cfg.Mongo.MaxConnIdleTime = 15 * time.Minute
-
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected validation error: %v", err)
-	}
-
-	if cfg.MongoDB.ConnectTimeout != 5*time.Second {
-		t.Errorf("got MongoDB.ConnectTimeout %v, want 5s", cfg.MongoDB.ConnectTimeout)
-	}
-	if cfg.MongoDB.ServerSelectionTimeout != 3*time.Second {
-		t.Errorf("got MongoDB.ServerSelectionTimeout %v, want 3s", cfg.MongoDB.ServerSelectionTimeout)
-	}
-	if cfg.MongoDB.MaxConnIdleTime != 15*time.Minute {
-		t.Errorf("got MongoDB.MaxConnIdleTime %v, want 15m", cfg.MongoDB.MaxConnIdleTime)
-	}
-	if cfg.Mongo.ConnectTimeout != 5*time.Second {
-		t.Errorf("got Mongo.ConnectTimeout %v, want 5s", cfg.Mongo.ConnectTimeout)
-	}
-	if cfg.Mongo.ServerSelectionTimeout != 3*time.Second {
-		t.Errorf("got Mongo.ServerSelectionTimeout %v, want 3s", cfg.Mongo.ServerSelectionTimeout)
-	}
-	if cfg.Mongo.MaxConnIdleTime != 15*time.Minute {
-		t.Errorf("got Mongo.MaxConnIdleTime %v, want 15m", cfg.Mongo.MaxConnIdleTime)
-	}
-}
-
 func TestConfigValidate_MongoDBDefaultsAppliedWhenUnset(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseType = DatabaseTypeMongoDB
@@ -2105,9 +2072,6 @@ func TestConfigValidate_MongoDBDefaultsAppliedWhenUnset(t *testing.T) {
 	}
 	if cfg.MongoDB.MaxConnIdleTime != 30*time.Minute {
 		t.Errorf("got MongoDB.MaxConnIdleTime %v, want 30m", cfg.MongoDB.MaxConnIdleTime)
-	}
-	if cfg.Mongo.ConnectTimeout != 10*time.Second {
-		t.Errorf("got Mongo.ConnectTimeout %v, want 10s", cfg.Mongo.ConnectTimeout)
 	}
 }
 

@@ -698,7 +698,7 @@ func TestIsMissingIndex(t *testing.T) {
 
 func TestMongoConnect_InvalidURI(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.DatabaseType = config.DatabaseTypeMongo
+	cfg.DatabaseType = config.DatabaseTypeMongoDB
 	cfg.DatabaseURL = "invalid://mongodb:not_a_valid_uri"
 	cfg.MongoDB.Database = "testdb"
 	cfg.MongoDB.ConnectTimeout = 100 * time.Millisecond
@@ -720,7 +720,7 @@ func TestMongoConnect_ZeroConnectTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
-			cfg.DatabaseType = config.DatabaseTypeMongo
+			cfg.DatabaseType = config.DatabaseTypeMongoDB
 			cfg.DatabaseURL = "mongodb://127.0.0.1:27017"
 			cfg.MongoDB.Database = "testdb"
 			cfg.MongoDB.ConnectTimeout = tc.timeout

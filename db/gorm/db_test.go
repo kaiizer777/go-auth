@@ -290,7 +290,7 @@ func TestConnect_UnsupportedDatabaseType(t *testing.T) {
 		name   string
 		dbType config.DatabaseType
 	}{
-		{name: "mongodb", dbType: config.DatabaseTypeMongo},
+		{name: "mongodb", dbType: config.DatabaseTypeMongoDB},
 		{name: "unknown", dbType: config.DatabaseType("sqlite")},
 	}
 
