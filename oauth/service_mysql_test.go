@@ -93,6 +93,61 @@ func TestIsUniqueViolation_MySQL(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "embedded error 1062 x identifier",
+			err:  errors.New("xerror 1062: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded sqlstate 23505 x identifier",
+			err:  errors.New("xsqlstate 23505: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded error 1062 digit identifier",
+			err:  errors.New("9error 1062: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded sqlstate 23505 digit identifier",
+			err:  errors.New("9sqlstate 23505: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded error 1062 underscore identifier",
+			err:  errors.New("_error 1062: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "embedded sqlstate 23505 underscore identifier",
+			err:  errors.New("_sqlstate 23505: unrelated failure"),
+			want: false,
+		},
+		{
+			name: "anchored mysql 1062 at end of string",
+			err:  errors.New("Error 1062"),
+			want: true,
+		},
+		{
+			name: "anchored pg 23505 at end of string",
+			err:  errors.New("SQLSTATE 23505"),
+			want: true,
+		},
+		{
+			name: "separator anchored mysql 1062 without phrase",
+			err:  errors.New("wrapped: Error 1062 (23000): conflict"),
+			want: true,
+		},
+		{
+			name: "embedded then anchored mysql 1062",
+			err:  errors.New("xerror 1062: first failure; genuine Error 1062: conflict"),
+			want: true,
+		},
+		{
+			name: "embedded then anchored pg 23505",
+			err:  errors.New("xsqlstate 23505: first failure; genuine SQLSTATE 23505: conflict"),
+			want: true,
+		},
+		{
 			name: "structured pg 23505",
 			err:  fakeSQLStateError{code: "23505", msg: "driver reported conflict"},
 			want: true,

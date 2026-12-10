@@ -18,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/dberror"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
@@ -697,6 +698,13 @@ func (s *totpService) Status(ctx context.Context, userID uuid.UUID) (bool, error
 	return s.store.TOTP().IsTOTPEnabled(ctx, userID)
 }
 
+// isTOTPReplayError reports whether err is a genuine used-code duplicate:
+// domain sentinels, a structured SQLSTATE 23505, or anchored driver text.
+//
+// Bare numeric substrings never classify: a quoted user value such as
+// "1062.user@example.com" in an unrelated error must not be masked as a
+// replay. String fallback therefore requires an anchored driver code
+// ("error 1062", "sqlstate 23505", "e11000") or a duplicate phrase.
 func isTOTPReplayError(err error) bool {
 	if err == nil {
 		return false
@@ -704,11 +712,14 @@ func isTOTPReplayError(err error) bool {
 	if errors.Is(err, autherr.ErrTOTPCodeReplayed) || errors.Is(err, autherr.ErrDuplicateKey) {
 		return true
 	}
+	if dberror.HasSQLState(err, "23505") {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "1062") ||
-		strings.Contains(msg, "11000") ||
-		strings.Contains(msg, "23505") ||
-		strings.Contains(msg, "duplicate key") ||
+	return strings.Contains(msg, "duplicate key") ||
 		strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "duplicate entry")
+		strings.Contains(msg, "duplicate entry") ||
+		dberror.HasAnchoredDriverCode(msg, "error 1062") ||
+		dberror.HasAnchoredDriverCode(msg, "sqlstate 23505") ||
+		dberror.HasAnchoredDriverCode(msg, "e11000")
 }

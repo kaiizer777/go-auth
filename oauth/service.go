@@ -17,6 +17,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/dberror"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -1000,12 +1001,6 @@ func logLinkAudit(ctx context.Context, providerID string, user db.User, linked, 
 	}
 }
 
-// sqlStateError is implemented by pgx's PgError; it lets the root module
-// read a structured SQLSTATE without importing a driver.
-type sqlStateError interface {
-	SQLState() string
-}
-
 // isUniqueViolation reports driver-agnostic unique-constraint conflicts:
 // domain sentinels where the store translates, a structured SQLSTATE 23505,
 // sqlite's "UNIQUE constraint failed", postgres "duplicate key", and
@@ -1025,38 +1020,15 @@ func isUniqueViolation(err error) bool {
 		errors.Is(err, autherr.ErrUserAlreadyExists) {
 		return true
 	}
-	var se sqlStateError
-	if errors.As(err, &se) && se.SQLState() == "23505" {
+	if dberror.HasSQLState(err, "23505") {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique constraint") ||
 		strings.Contains(msg, "duplicate key") ||
 		strings.Contains(msg, "duplicate entry") ||
-		hasAnchoredDriverCode(msg, "error 1062") ||
-		hasAnchoredDriverCode(msg, "sqlstate 23505")
-}
-
-// hasAnchoredDriverCode reports whether msg (lowercased) contains needle
-// immediately followed by a driver-code delimiter. A dot (as in an embedded
-// "1062.user@example.com" value) is not a delimiter.
-func hasAnchoredDriverCode(msg, needle string) bool {
-	for i := strings.Index(msg, needle); i >= 0; {
-		rest := msg[i+len(needle):]
-		if rest == "" {
-			return true
-		}
-		switch rest[0] {
-		case ' ', '(', ')', ':', ',':
-			return true
-		}
-		next := strings.Index(msg[i+1:], needle)
-		if next < 0 {
-			return false
-		}
-		i += 1 + next
-	}
-	return false
+		dberror.HasAnchoredDriverCode(msg, "error 1062") ||
+		dberror.HasAnchoredDriverCode(msg, "sqlstate 23505")
 }
 
 // errLinkConflict reports a unique-constraint loss on the oauth_accounts insert.

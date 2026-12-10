@@ -110,10 +110,28 @@ func validateTestDatabaseURL(rawURL string) error {
 func sanitizeURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return rawURL
+		return "REDACTED"
 	}
 	if u.User != nil {
 		u.User = url.UserPassword(u.User.Username(), "REDACTED")
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "REDACTED"
+	}
+	redacted := false
+	for key, values := range query {
+		if !strings.EqualFold(key, "password") {
+			continue
+		}
+		for i := range values {
+			values[i] = "REDACTED"
+		}
+		query[key] = values
+		redacted = true
+	}
+	if redacted {
+		u.RawQuery = query.Encode()
 	}
 	return strings.ReplaceAll(u.String(), "%3A", ":")
 }
