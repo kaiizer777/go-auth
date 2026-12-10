@@ -727,7 +727,7 @@ func TestAntiEnumeration_Reset(t *testing.T) {
 	}
 }
 
-// Test 10: Require Verification (unverified login returns 403 CodeEmailNotVerified; verification enables 200 OK login)
+// Test 10: Require Verification (unverified login returns 401 CodeInvalidCredentials; verification enables 200 OK login)
 func TestRequireEmailVerification(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t, func(c *config.Config) {
 		c.RequireEmailVerification = true
@@ -746,17 +746,17 @@ func TestRequireEmailVerification(t *testing.T) {
 		t.Fatalf("expected 64 char token, got %q", token)
 	}
 
-	// Attempt login prior to verification -> 403 EMAIL_NOT_VERIFIED
+	// Attempt login prior to verification -> 401 INVALID_CREDENTIALS
 	recLoginPre := executeRequest(t, h, http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    "verifytest@example.com",
 		Password: "testpassword123",
 	})
-	if recLoginPre.Code != http.StatusForbidden {
-		t.Fatalf("expected status 403, got %d", recLoginPre.Code)
+	if recLoginPre.Code != http.StatusUnauthorized {
+		t.Fatalf("expected status 401, got %d", recLoginPre.Code)
 	}
 	errResp := decodeResponseBody[autherr.Response](t, recLoginPre)
-	if errResp.Code != autherr.CodeEmailNotVerified {
-		t.Errorf("expected code %s, got %s", autherr.CodeEmailNotVerified, errResp.Code)
+	if errResp.Code != autherr.CodeInvalidCredentials {
+		t.Errorf("expected code %s, got %s", autherr.CodeInvalidCredentials, errResp.Code)
 	}
 
 	// Verify email

@@ -52,14 +52,14 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 		t.Fatalf("expected 64-char hex verification token, got %q (len %d)", verificationToken, len(verificationToken))
 	}
 
-	// 4. Attempt login before verification with RequireEmailVerification: true -> 403 EMAIL_NOT_VERIFIED
+	// 4. Attempt login before verification with RequireEmailVerification: true -> 401 INVALID_CREDENTIALS
 	resp, body = postJSON(t, client, server.URL+"/auth/login", loginPayload)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 before email verification, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before email verification, got %d", resp.StatusCode)
 	}
-	if body["code"] != "EMAIL_NOT_VERIFIED" {
-		t.Fatalf("expected EMAIL_NOT_VERIFIED error code, got %v", body)
+	if body["code"] != "INVALID_CREDENTIALS" {
+		t.Fatalf("expected INVALID_CREDENTIALS error code, got %v", body)
 	}
 
 	// 5. Verify email via POST /auth/verify -> 200 OK
