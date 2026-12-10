@@ -14,14 +14,16 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 )
 
-// MaxMemory, MaxTime, MaxSaltLength, and MaxKeyLength bound the Argon2id
-// parameters HashPassword accepts. MaxKeyLength equals the largest hash
-// VerifyPassword accepts, so every hash HashPassword produces stays verifiable.
+// MaxMemory, MaxTime, MaxParallelism, MaxSaltLength, and MaxKeyLength bound
+// the Argon2id parameters HashPassword accepts. MaxKeyLength equals the
+// largest hash VerifyPassword accepts, so every hash HashPassword produces
+// stays verifiable.
 const (
-	MaxMemory     = 262144
-	MaxTime       = 10
-	MaxSaltLength = 64
-	MaxKeyLength  = 128
+	MaxMemory      = 262144
+	MaxTime        = 10
+	MaxParallelism = 16
+	MaxSaltLength  = 64
+	MaxKeyLength   = 128
 )
 
 // HashParams defines the parameters for Argon2id hashing.
@@ -72,7 +74,7 @@ func HashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
 }
 
 func hashPasswordBytes(pwdBytes []byte, params HashParams) (string, error) {
-	if params.Time < 1 || params.Time > MaxTime || params.Parallelism < 1 || params.Parallelism > 16 || params.Memory < 8*uint32(params.Parallelism) || params.Memory > MaxMemory {
+	if params.Time < 1 || params.Time > MaxTime || params.Parallelism < 1 || params.Parallelism > MaxParallelism || params.Memory < 8*uint32(params.Parallelism) || params.Memory > MaxMemory {
 		return "", ErrArgon2ParamsInvalid
 	}
 	if params.SaltLength < 16 || params.SaltLength > MaxSaltLength {
@@ -165,7 +167,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 			hasT = true
 			time = uint32(val)
 		case "p":
-			if hasP || val > 16 {
+			if hasP || val > MaxParallelism {
 				return false, ErrInvalidHashFormat
 			}
 			hasP = true
@@ -179,7 +181,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 		return false, ErrInvalidHashFormat
 	}
 
-	if memory > MaxMemory || time > MaxTime || parallelism > 16 || memory < 8*uint32(parallelism) {
+	if memory > MaxMemory || time > MaxTime || parallelism > MaxParallelism || memory < 8*uint32(parallelism) {
 		return false, ErrInvalidHashFormat
 	}
 
@@ -194,7 +196,7 @@ func VerifyPassword(password, phcHash string) (bool, error) {
 	}
 	defer wipeBytes(expectedHash)
 
-	if time < 1 || parallelism < 1 || parallelism > 16 || memory < 8*uint32(parallelism) || len(salt) < 16 || len(salt) > MaxSaltLength || len(expectedHash) == 0 || len(expectedHash) > MaxKeyLength {
+	if time < 1 || parallelism < 1 || parallelism > MaxParallelism || memory < 8*uint32(parallelism) || len(salt) < 16 || len(salt) > MaxSaltLength || len(expectedHash) == 0 || len(expectedHash) > MaxKeyLength {
 		return false, ErrInvalidHashFormat
 	}
 

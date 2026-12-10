@@ -623,6 +623,33 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: autherr.ErrInvalidConfig,
 		},
 		{
+			name: "argon2 parallelism at maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Parallelism = 16
+			},
+			wantErr: nil,
+		},
+		{
+			name: "argon2 parallelism above maximum",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Parallelism = 17
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "argon2 parallelism huge",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.Argon2.Parallelism = 255
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
 			name: "password min length too short",
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
