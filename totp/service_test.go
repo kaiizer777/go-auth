@@ -1469,9 +1469,9 @@ func TestConsumeChallengeToken_ExhaustedAndExpired(t *testing.T) {
 	}
 }
 
-// TestVerifyCode_LegacySecretRow proves the dual-read path end to end: a row
-// written by the AES-only implementation still verifies a live code.
-func TestVerifyCode_LegacySecretRow(t *testing.T) {
+// TestVerifyCode_LegacySecretRowRejected proves a row written by the AES-only
+// implementation never verifies a live code.
+func TestVerifyCode_LegacySecretRowRejected(t *testing.T) {
 	t.Parallel()
 
 	store := setupTestStore(t)
@@ -1493,14 +1493,14 @@ func TestVerifyCode_LegacySecretRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate code: %v", err)
 	}
-	if err := svc.VerifyCode(context.Background(), user.ID, code, ""); err != nil {
-		t.Fatalf("VerifyCode on a legacy row failed: %v", err)
+	if err := svc.VerifyCode(context.Background(), user.ID, code, ""); err == nil {
+		t.Fatal("VerifyCode on a non-envelope row succeeded")
 	}
 }
 
-// TestConfirmEnrollment_LegacyPendingRow proves the pending-enrolment read path
-// still opens a pre-envelope blob.
-func TestConfirmEnrollment_LegacyPendingRow(t *testing.T) {
+// TestConfirmEnrollment_LegacyPendingRowRejected proves the pending-enrolment
+// read path never opens a pre-envelope blob.
+func TestConfirmEnrollment_LegacyPendingRowRejected(t *testing.T) {
 	t.Parallel()
 
 	store := setupTestStore(t)
@@ -1523,11 +1523,8 @@ func TestConfirmEnrollment_LegacyPendingRow(t *testing.T) {
 		t.Fatalf("generate code: %v", err)
 	}
 	backupCodes, err := svc.ConfirmEnrollment(context.Background(), user.ID, code)
-	if err != nil {
-		t.Fatalf("ConfirmEnrollment on a legacy row failed: %v", err)
-	}
-	if len(backupCodes) == 0 {
-		t.Fatal("expected backup codes")
+	if err == nil {
+		t.Fatalf("ConfirmEnrollment on a non-envelope row succeeded with %d backup codes", len(backupCodes))
 	}
 }
 

@@ -324,28 +324,38 @@ func TestDecryptTamperedEnvelope(t *testing.T) {
 	}
 }
 
-func TestDecryptLegacyFixture(t *testing.T) {
+func TestDecryptRejectsLegacyFixture(t *testing.T) {
 	t.Parallel()
 
 	c := newTestTOTPCrypto(t, config.TOTPConfig{EncryptionKey: validTestHexKey()})
 	owner := uuid.New()
+	other := uuid.New()
 
 	for _, name := range []string{"legacy_secret.hex", "legacy_secret_brace.hex"} {
 		blob := readLegacyFixture(t, name)
-		plaintext, err := c.Decrypt(owner, blob)
-		if err != nil {
-			t.Fatalf("decrypt %s failed: %v", name, err)
-		}
-		if string(plaintext) != legacyFixtureSecret {
-			t.Fatalf("decrypt %s = %q, want %q", name, plaintext, legacyFixtureSecret)
+		for _, who := range []struct {
+			name  string
+			owner uuid.UUID
+		}{
+			{name: "sealing owner", owner: owner},
+			{name: "other owner", owner: other},
+		} {
+			plaintext, err := c.Decrypt(who.owner, blob)
+			if err == nil {
+				t.Fatalf("decrypt %s for %s opened to %q; non-envelope blobs must fail closed", name, who.name, plaintext)
+			}
+			if plaintext != nil {
+				t.Fatalf("decrypt %s for %s returned %q alongside error %v", name, who.name, plaintext, err)
+			}
 		}
 	}
 }
 
-func TestDecryptLegacyFixtureUnderParkedKey(t *testing.T) {
+func TestDecryptRejectsLegacyFixtureUnderParkedKey(t *testing.T) {
 	t.Parallel()
 
-	// The old hex key is not the active key, but it still opens legacy rows.
+	// The sealing hex key is in the ring under a non-active kid; a
+	// non-envelope blob still never opens.
 	c := newTestTOTPCrypto(t, config.TOTPConfig{
 		Keyring:       testKeyringSpec("rotated", 0x42),
 		EncryptionKey: validTestHexKey(),
@@ -355,11 +365,11 @@ func TestDecryptLegacyFixtureUnderParkedKey(t *testing.T) {
 	}
 
 	plaintext, err := c.Decrypt(uuid.New(), readLegacyFixture(t, "legacy_secret.hex"))
-	if err != nil {
-		t.Fatalf("decrypt legacy row under a rotated ring failed: %v", err)
+	if err == nil {
+		t.Fatalf("decrypt non-envelope row under a rotated ring opened to %q", plaintext)
 	}
-	if string(plaintext) != legacyFixtureSecret {
-		t.Fatalf("decrypt = %q, want %q", plaintext, legacyFixtureSecret)
+	if plaintext != nil {
+		t.Fatalf("decrypt returned %q alongside error %v", plaintext, err)
 	}
 }
 

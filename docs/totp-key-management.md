@@ -6,7 +6,7 @@ under the active key, bound by additional data to the owning user id and the
 fixed field label `encrypted_secret`. An envelope sealed for one user cannot be
 opened for another, only the ring entry named by its kid opens it, and an
 envelope written for a different domain (an OAuth token, say) never authenticates
-here. Rows still in the pre-envelope layout are covered below.
+here. Non-envelope blobs never open; see "Stored format" below.
 
 ## Configuration
 
@@ -25,12 +25,11 @@ a `Keyring` precedes it; with no `Keyring`, it is the ring head and encrypts as
 well. Consequences:
 
 - `EncryptionKey` only — the hex key is the ring head, so it encrypts new rows
-  and reads every existing row that key sealed.
+  and reads every envelope that key sealed.
 - `Keyring` + `EncryptionKey` — new writes use the ring head, the old key still
-  opens every legacy row it sealed and every row sealed under `legacy`. This is
-  the rotation path.
-- `Keyring` only - the ring head encrypts. Legacy rows open only while the key
-  that sealed them is somewhere in the ring; the sweep below aborts loudly on a
+  opens every envelope sealed under `legacy`. This is the rotation path.
+- `Keyring` only - the ring head encrypts. A non-envelope row never opens,
+  regardless of which keys are in the ring; the sweep below aborts loudly on a
   row it cannot open instead of leaving it behind.
 
 `legacy` is a reserved kid. A `Keyring` that already defines it, combined with a
@@ -54,33 +53,25 @@ An unusable key surface fails fast at construction on both paths:
   surface returns a `CodeInvalidConfig` error wrapping the underlying crypto
   error rather than constructing a degraded service.
 
-## Stored format and the legacy read path
+## Stored format
 
-Rows written before the envelope existed are `nonce || ciphertext || tag` with no
-key id and no additional data. The read path detects the format by parsing, never
-by length or first byte: a legacy nonce is random, so roughly 1 in 256 such rows
-begins with `{` and is still attempted as a legacy blob once envelope parsing
-fails. A blob larger than the 64 KiB parsing budget is refused before either
-attempt, so no legacy row that size is readable.
+The only stored format is the envelope above. A blob is accepted only when it
+parses as an envelope, names a kid present in the ring, fits the size caps, and
+authenticates under the additional data for its owner and field. Anything else
+fails closed:
 
-Two gaps follow, and the rewrap closes both:
+- A blob that is not a well-formed envelope is refused with an authentication
+  failure for every owner and field, even when it was sealed with a key that is
+  still in the ring outside the envelope. There is no fallback read path and no
+  migration path for such rows: they cannot verify a code, confirm an
+  enrolment, or be rewrapped, so affected users must re-enrol.
+- An envelope over the 4096-byte cap, and any blob larger than that cap, is
+  refused as oversized before authentication.
+- An envelope naming a kid that is not in the ring is refused as an unknown key
+  id. Removing a key therefore locks out the envelopes sealed under it;
+  restoring the key makes them readable again.
 
-- **Not bound.** A legacy row carries no additional data, so it opens for any
-  user id and any field label.
-- **Not kid-authenticated.** No kid records which key sealed a legacy row, so the
-  read path cannot check a claimed key id; it tries every ring entry instead.
-
-A legacy row therefore stays readable only while the key that sealed it is an
-entry in the composed ring. Remove that entry and the row cannot be opened;
-restore it and the row opens again, because readability depends only on the
-current ring, not on any stored state. The row is lost for good only if the key
-material itself is destroyed — which is why the rewrap exists, and why the old key
-must stay in the ring until the sweep has rewritten every row only it can open.
-
-That legacy read stays in place until a field deployment has drained its rows with
-the sweep; removing it is a follow-up change.
-
-## Rewrapping (key rotation / first rollout of the envelope format)
+## Rewrapping (key rotation)
 
 `totp.RewrapSecrets(ctx, store, cfg, logger)` rewrites every row that is not
 sealed under the active key and returns how many rows it changed. It is an
@@ -100,9 +91,10 @@ explicit call — there is no startup hook and no config flag.
   on the SQL stores, a single filtered update on MongoDB. A concurrent enrolment
   that replaces the row makes the swap miss, and the sweep skips that row rather
   than overwriting a newer secret.
-- A row no ring key can open aborts the run. That row is a future lockout, so it
-  surfaces immediately, together with the number of rows already rewritten and
-  the failing owner. Rows the run already migrated stay migrated and readable.
+- A row no ring key can open, including a non-envelope row, aborts the run. That
+  row is a future lockout, so it surfaces immediately, together with the number
+  of rows already rewritten and the failing owner. Rows the run already
+  migrated stay migrated and readable.
 
 Both enabled and pending enrolments are swept: a pending row is a future login
 path.

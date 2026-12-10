@@ -71,9 +71,8 @@ func (c *Crypto) Encrypt(ownerID uuid.UUID, plaintext []byte) ([]byte, error) {
 	return c.sealer.Seal(ownerID.String(), secretKeyField, plaintext)
 }
 
-// Decrypt opens a stored secret for its owner, accepting both the envelope
-// format and the legacy nonce||ciphertext||tag layout. A legacy row carries no
-// AAD, so it still opens for any owner until the rewrap drains it.
+// Decrypt opens a stored secret for its owner. Only envelope blobs open, and
+// only for the owner they were sealed for.
 func (c *Crypto) Decrypt(ownerID uuid.UUID, blob []byte) ([]byte, error) {
 	if c == nil {
 		return nil, autherr.ErrTOTPEncryptionKeyInvalid
@@ -82,7 +81,7 @@ func (c *Crypto) Decrypt(ownerID uuid.UUID, blob []byte) ([]byte, error) {
 }
 
 // EnvelopeKeyID reports the kid a stored blob is already sealed under. It is
-// false for a legacy row, and it never proves the blob decrypts.
+// false for a non-envelope blob, and it never proves the blob decrypts.
 func (c *Crypto) EnvelopeKeyID(blob []byte) (string, bool) {
 	if c == nil {
 		return "", false

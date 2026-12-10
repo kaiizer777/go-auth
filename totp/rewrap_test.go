@@ -79,46 +79,42 @@ func storedHint(t *testing.T, store db.Store, secretID uuid.UUID) string {
 	return ""
 }
 
-func TestRewrapSecrets_MigratesLegacyRowsAndKeepsThemReadable(t *testing.T) {
+func TestRewrapSecrets_LegacyRowsFailClosed(t *testing.T) {
 	t.Parallel()
 
 	store := setupTestStore(t)
 	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
+	braceBlob := readLegacyFixture(t, "legacy_secret_brace.hex")
 
 	enabledRow := seedSecret(t, store, "rewrap-enabled@example.com", legacyBlob, true)
-	pendingRow := seedSecret(t, store, "rewrap-pending@example.com", readLegacyFixture(t, "legacy_secret_brace.hex"), false)
+	pendingRow := seedSecret(t, store, "rewrap-pending@example.com", braceBlob, false)
 
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	rewritten, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
-	if err != nil {
-		t.Fatalf("RewrapSecrets: %v", err)
+	if err == nil {
+		t.Fatal("RewrapSecrets opened a non-envelope row")
 	}
-	if rewritten != 2 {
-		t.Fatalf("rewritten = %d, want 2", rewritten)
+	if rewritten != 0 {
+		t.Fatalf("rewritten = %d, want 0", rewritten)
 	}
 
+	// Neither row was rewritten, and neither opens for any owner.
+	if got := storedBlob(t, store, enabledRow.UserID); !bytes.Equal(got, legacyBlob) {
+		t.Fatal("enabled non-envelope row was modified")
+	}
+	if got := storedBlob(t, store, pendingRow.UserID); !bytes.Equal(got, braceBlob) {
+		t.Fatal("pending non-envelope row was modified")
+	}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
 	for _, row := range []*db.TOTPSecret{enabledRow, pendingRow} {
-		blob := storedBlob(t, store, row.UserID)
-		kid, ok := crypt.EnvelopeKeyID(blob)
-		if !ok || kid != legacyKeyID {
-			t.Fatalf("row %s = (kid %q, envelope %v), want an envelope under %q", row.ID, kid, ok, legacyKeyID)
+		if _, err := crypt.Decrypt(row.UserID, storedBlob(t, store, row.UserID)); err == nil {
+			t.Fatalf("row %s opens for its owner", row.ID)
 		}
-		if hint := storedHint(t, store, row.ID); hint != legacyKeyID {
-			t.Errorf("row %s hint = %q, want %q", row.ID, hint, legacyKeyID)
-		}
-		plaintext, err := crypt.Decrypt(row.UserID, blob)
-		if err != nil {
-			t.Fatalf("rewrapped row %s does not open: %v", row.ID, err)
-		}
-		if string(plaintext) != legacyFixtureSecret {
-			t.Fatalf("rewrapped row %s = %q, want %q", row.ID, plaintext, legacyFixtureSecret)
-		}
-		if _, err := crypt.Decrypt(uuid.New(), blob); err == nil {
-			t.Fatalf("rewrapped row %s opens for another user", row.ID)
+		if _, err := crypt.Decrypt(uuid.New(), storedBlob(t, store, row.UserID)); err == nil {
+			t.Fatalf("row %s opens for another user", row.ID)
 		}
 	}
 }
@@ -127,9 +123,19 @@ func TestRewrapSecrets_IsIdempotent(t *testing.T) {
 	t.Parallel()
 
 	store := setupTestStore(t)
-	row := seedSecret(t, store, "rewrap-idempotent@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
 
-	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
+	oldCrypto, err := NewCrypto(config.TOTPConfig{EncryptionKey: validTestHexKey()})
+	if err != nil {
+		t.Fatalf("NewCrypto(old): %v", err)
+	}
+	user := createTestUser(t, store, "rewrap-idempotent@example.com", true)
+	envelope, err := oldCrypto.Encrypt(user.ID, []byte(legacyFixtureSecret))
+	if err != nil {
+		t.Fatalf("seal under retired kid: %v", err)
+	}
+	row := seedSecretFor(t, store, user.ID, envelope, true)
+
+	cfg := config.TOTPConfig{Keyring: rotatedKeyring(t)}
 	if _, err := RewrapSecrets(context.Background(), store.TOTP(), cfg, nil); err != nil {
 		t.Fatalf("first RewrapSecrets: %v", err)
 	}
@@ -165,7 +171,7 @@ func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seal under retired kid: %v", err)
 	}
-	seedSecretFor(t, store, user.ID, envelope, true)
+	rotatedRow := seedSecretFor(t, store, user.ID, envelope, true)
 
 	rotatedCfg := config.TOTPConfig{Keyring: rotatedKeyring(t)}
 	rotated, err := NewCrypto(rotatedCfg)
@@ -192,6 +198,9 @@ func TestRewrapSecrets_RotatesRetiredKid(t *testing.T) {
 	blob := storedBlob(t, store, user.ID)
 	if kid, ok := rotated.EnvelopeKeyID(blob); !ok || kid != "k2" {
 		t.Fatalf("rewritten row = (kid %q, envelope %v), want k2", kid, ok)
+	}
+	if hint := storedHint(t, store, rotatedRow.ID); hint != "k2" {
+		t.Errorf("rewritten row hint = %q, want k2", hint)
 	}
 	plaintext, err := rotated.Decrypt(user.ID, blob)
 	if err != nil || string(plaintext) != legacyFixtureSecret {
@@ -311,15 +320,21 @@ func TestRewrapSecrets_UnopenableRowAbortsAndPreservesBytes(t *testing.T) {
 
 	store := setupTestStore(t)
 
-	broken := []byte("not-a-secret-blob")
-	brokenRow := seedSecret(t, store, "rewrap-broken@example.com", broken, true)
-	goodRow := seedSecret(t, store, "rewrap-good@example.com", readLegacyFixture(t, "legacy_secret.hex"), true)
-
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
 	}
+
+	broken := []byte("not-a-secret-blob")
+	brokenRow := seedSecret(t, store, "rewrap-broken@example.com", broken, true)
+
+	goodUser := createTestUser(t, store, "rewrap-good@example.com", true)
+	goodEnvelope, err := crypt.Encrypt(goodUser.ID, []byte(legacyFixtureSecret))
+	if err != nil {
+		t.Fatalf("seal good row: %v", err)
+	}
+	goodRow := seedSecretFor(t, store, goodUser.ID, goodEnvelope, true)
 
 	_, err = RewrapSecrets(context.Background(), store.TOTP(), cfg, nil)
 	if err == nil {
@@ -333,12 +348,10 @@ func TestRewrapSecrets_UnopenableRowAbortsAndPreservesBytes(t *testing.T) {
 		t.Fatal("unopenable row was modified")
 	}
 
-	// A row the aborted run already reached stays migrated and readable.
+	// The readable row stays readable after the aborted run.
 	goodBlob := storedBlob(t, store, goodRow.UserID)
-	if !bytes.Equal(goodBlob, readLegacyFixture(t, "legacy_secret.hex")) {
-		if _, openErr := crypt.Decrypt(goodRow.UserID, goodBlob); openErr != nil {
-			t.Fatalf("row left by the aborted run is unreadable: %v", openErr)
-		}
+	if _, openErr := crypt.Decrypt(goodRow.UserID, goodBlob); openErr != nil {
+		t.Fatalf("row left by the aborted run is unreadable: %v", openErr)
 	}
 }
 
@@ -346,15 +359,29 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 	t.Parallel()
 
 	base := setupTestStore(t)
-	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
 
-	rows := []*db.TOTPSecret{
-		seedSecret(t, base, "rewrap-cancel-1@example.com", legacyBlob, true),
-		seedSecret(t, base, "rewrap-cancel-2@example.com", legacyBlob, true),
-		seedSecret(t, base, "rewrap-cancel-3@example.com", legacyBlob, true),
+	oldCrypto, err := NewCrypto(config.TOTPConfig{EncryptionKey: validTestHexKey()})
+	if err != nil {
+		t.Fatalf("NewCrypto(old): %v", err)
 	}
 
-	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
+	seeded := make(map[uuid.UUID][]byte, 3)
+	rows := make([]*db.TOTPSecret, 0, 3)
+	for _, email := range []string{
+		"rewrap-cancel-1@example.com",
+		"rewrap-cancel-2@example.com",
+		"rewrap-cancel-3@example.com",
+	} {
+		user := createTestUser(t, base, email, true)
+		envelope, err := oldCrypto.Encrypt(user.ID, []byte(legacyFixtureSecret))
+		if err != nil {
+			t.Fatalf("seal retired-kid row: %v", err)
+		}
+		seeded[user.ID] = envelope
+		rows = append(rows, seedSecretFor(t, base, user.ID, envelope, true))
+	}
+
+	cfg := config.TOTPConfig{Keyring: rotatedKeyring(t)}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
@@ -384,7 +411,7 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 	}
 	for _, row := range rows {
 		blob := storedBlob(t, base, row.UserID)
-		if kid, ok := crypt.EnvelopeKeyID(blob); !ok || kid != legacyKeyID {
+		if kid, ok := crypt.EnvelopeKeyID(blob); !ok || kid != "k2" {
 			t.Fatalf("row %s not migrated: (kid %q, envelope %v)", row.ID, kid, ok)
 		}
 		plaintext, err := crypt.Decrypt(row.UserID, blob)
@@ -392,7 +419,7 @@ func TestRewrapSecrets_ResumesAfterCancellation(t *testing.T) {
 			t.Fatalf("row %s = (%q, %v)", row.ID, plaintext, err)
 		}
 		// A row the interrupted run had already migrated must not be sealed again.
-		if before := migratedAfterInterrupt[row.UserID]; !bytes.Equal(before, legacyBlob) && !bytes.Equal(before, blob) {
+		if before := migratedAfterInterrupt[row.UserID]; !bytes.Equal(before, seeded[row.UserID]) && !bytes.Equal(before, blob) {
 			t.Fatalf("row %s was sealed twice by the resume", row.ID)
 		}
 	}
@@ -402,10 +429,19 @@ func TestRewrapSecrets_CASMissSkips(t *testing.T) {
 	t.Parallel()
 
 	base := setupTestStore(t)
-	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
-	row := seedSecret(t, base, "rewrap-cas@example.com", legacyBlob, true)
 
-	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
+	oldCrypto, err := NewCrypto(config.TOTPConfig{EncryptionKey: validTestHexKey()})
+	if err != nil {
+		t.Fatalf("NewCrypto(old): %v", err)
+	}
+	user := createTestUser(t, base, "rewrap-cas@example.com", true)
+	envelope, err := oldCrypto.Encrypt(user.ID, []byte(legacyFixtureSecret))
+	if err != nil {
+		t.Fatalf("seal retired-kid row: %v", err)
+	}
+	row := seedSecretFor(t, base, user.ID, envelope, true)
+
+	cfg := config.TOTPConfig{Keyring: rotatedKeyring(t)}
 	rewritten, err := RewrapSecrets(context.Background(), &casMissStore{inner: base.TOTP()}, cfg, nil)
 	if err != nil {
 		t.Fatalf("RewrapSecrets: %v", err)
@@ -413,7 +449,7 @@ func TestRewrapSecrets_CASMissSkips(t *testing.T) {
 	if rewritten != 0 {
 		t.Fatalf("rewritten = %d, want 0 on a CAS miss", rewritten)
 	}
-	if !bytes.Equal(storedBlob(t, base, row.UserID), legacyBlob) {
+	if !bytes.Equal(storedBlob(t, base, row.UserID), envelope) {
 		t.Fatal("CAS miss still modified the row")
 	}
 }
@@ -446,15 +482,24 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 	t.Parallel()
 
 	store := setupTestStore(t)
-	legacyBlob := readLegacyFixture(t, "legacy_secret.hex")
+
+	oldCrypto, err := NewCrypto(config.TOTPConfig{EncryptionKey: validTestHexKey()})
+	if err != nil {
+		t.Fatalf("NewCrypto(old): %v", err)
+	}
 
 	const rows = 4
 	seeded := make([]*db.TOTPSecret, 0, rows)
 	for i := 0; i < rows; i++ {
-		seeded = append(seeded, seedSecret(t, store, "rewrap-batch-"+uuid.New().String()+"@example.com", legacyBlob, i%2 == 0))
+		user := createTestUser(t, store, "rewrap-batch-"+uuid.New().String()+"@example.com", true)
+		envelope, err := oldCrypto.Encrypt(user.ID, []byte(legacyFixtureSecret))
+		if err != nil {
+			t.Fatalf("seal retired-kid row: %v", err)
+		}
+		seeded = append(seeded, seedSecretFor(t, store, user.ID, envelope, i%2 == 0))
 	}
 
-	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
+	cfg := config.TOTPConfig{Keyring: rotatedKeyring(t)}
 	crypt, err := NewCrypto(cfg)
 	if err != nil {
 		t.Fatalf("NewCrypto: %v", err)
@@ -467,7 +512,7 @@ func TestRewrapSecrets_BatchBoundary(t *testing.T) {
 		t.Fatalf("rewritten = %d, want %d", rewritten, rows)
 	}
 	for _, row := range seeded {
-		if kid, ok := crypt.EnvelopeKeyID(storedBlob(t, store, row.UserID)); !ok || kid != legacyKeyID {
+		if kid, ok := crypt.EnvelopeKeyID(storedBlob(t, store, row.UserID)); !ok || kid != "k2" {
 			t.Fatalf("row %s not migrated", row.ID)
 		}
 	}
