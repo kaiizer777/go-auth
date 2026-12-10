@@ -1,0 +1,1 @@
+The end-to-end test harness now refuses a configured database URL whose database name does not end in `_test`, so running the suite with a generic application database URL exported can no longer migrate and truncate that database.
