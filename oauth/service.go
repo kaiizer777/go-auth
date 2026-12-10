@@ -1038,17 +1038,28 @@ func isUniqueViolation(err error) bool {
 }
 
 // hasAnchoredDriverCode reports whether msg (lowercased) contains needle
-// immediately followed by a driver-code delimiter. A dot (as in an embedded
-// "1062.user@example.com" value) is not a delimiter.
+// beginning a token (start-of-string or a non-word preceding byte) and
+// immediately followed by a driver-code delimiter or end-of-string.
+// A dot (as in an embedded "1062.user@example.com" value) is not a delimiter.
 func hasAnchoredDriverCode(msg, needle string) bool {
 	for i := strings.Index(msg, needle); i >= 0; {
-		rest := msg[i+len(needle):]
-		if rest == "" {
-			return true
+		hasLeftBoundary := i == 0
+		if !hasLeftBoundary {
+			c := msg[i-1]
+			hasLeftBoundary = (c < 'a' || c > 'z') &&
+				(c < 'A' || c > 'Z') &&
+				(c < '0' || c > '9') &&
+				c != '_'
 		}
-		switch rest[0] {
-		case ' ', '(', ')', ':', ',':
-			return true
+		if hasLeftBoundary {
+			rest := msg[i+len(needle):]
+			if rest == "" {
+				return true
+			}
+			switch rest[0] {
+			case ' ', '(', ')', ':', ',':
+				return true
+			}
 		}
 		next := strings.Index(msg[i+1:], needle)
 		if next < 0 {
