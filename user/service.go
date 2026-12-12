@@ -143,7 +143,7 @@ func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID) error {
 		})
 	}
 	if s.hookDispatcher != nil {
-		s.hookDispatcher.Dispatch(
+		_ = s.hookDispatcher.Dispatch(
 			ctx,
 			"on_session_invalidated",
 			s.hooks.OnSessionInvalidated,
