@@ -266,7 +266,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 
 	s.logger.InfoContext(ctx, "totp enrollment confirmed", slog.String("event", "totp_confirmed"), slog.String("user_id", userID.String()))
 
-	s.hookDispatcher.OnTOTPEnabled(ctx, hooks.Event{UserID: userID.String()})
+	_ = s.hookDispatcher.OnTOTPEnabled(ctx, hooks.Event{UserID: userID.String()})
 	return backupCodes, nil
 }
 
@@ -447,7 +447,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 
 	s.logger.InfoContext(ctx, "totp code verified", slog.String("event", "totp_verified"), slog.String("user_id", userID.String()))
 
-	s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
+	_ = s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
 	return nil
 }
 
@@ -576,7 +576,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 
 	s.logger.InfoContext(ctx, "backup code consumed", slog.String("event", "backup_code_used"), slog.String("user_id", userID.String()))
 
-	s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
+	_ = s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
 	return nil
 }
 
@@ -681,7 +681,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 
 	s.logger.InfoContext(ctx, "totp disabled", slog.String("event", "totp_disabled"), slog.String("user_id", userID.String()))
 
-	s.hookDispatcher.OnTOTPDisabled(ctx, hooks.Event{UserID: userID.String()})
+	_ = s.hookDispatcher.OnTOTPDisabled(ctx, hooks.Event{UserID: userID.String()})
 	return nil
 }
 

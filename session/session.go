@@ -158,7 +158,7 @@ func (s *service) CreateSession(
 		"ip", ip,
 	)
 
-	s.hookDispatcher.OnSessionCreated(ctx, hooks.Event{
+	_ = s.hookDispatcher.OnSessionCreated(ctx, hooks.Event{
 		UserID:    userID.String(),
 		SessionID: record.IDHash,
 		IP:        ip,
@@ -291,7 +291,7 @@ func (s *service) InvalidateSession(ctx context.Context, rawID string) error {
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to invalidate session", err)
 	}
-	s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{SessionID: idHash})
+	_ = s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{SessionID: idHash})
 	return nil
 }
 
@@ -309,7 +309,7 @@ func (s *service) InvalidateAllUserSessions(ctx context.Context, userID uuid.UUI
 		return err
 	}
 	slog.InfoContext(ctx, "all_sessions_invalidated", "user_id", userID.String())
-	s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{UserID: userID.String()})
+	_ = s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{UserID: userID.String()})
 	return nil
 }
 

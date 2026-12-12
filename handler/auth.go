@@ -304,7 +304,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			"account", accountKey,
 			"reason", "invalid_credentials",
 		)
-		h.hookDispatcher.OnLoginFailed(r.Context(), hooks.Event{
+		_ = h.hookDispatcher.OnLoginFailed(r.Context(), hooks.Event{
 			IP:        ip,
 			UserAgent: r.UserAgent(),
 		})

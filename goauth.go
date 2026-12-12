@@ -316,7 +316,6 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if err != nil {
 		return nil, err
 	}
-
 	type hookSetter interface {
 		SetHookDispatcher(*hooks.Dispatcher)
 	}

@@ -957,21 +957,25 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 		return fail("link_failed", err)
 	}
 
-	sess, rawID, err := s.sessionSvc.CreateSession(ctx, user.ID, user.CredentialVersion, sessType, ip, ua)
-	if err != nil {
-		return fail("session_failed", err)
-	}
 	ev := hooks.Event{
 		UserID:    user.ID.String(),
-		SessionID: sess.IDHash,
 		Provider:  providerID,
 		IP:        ip,
 		UserAgent: ua,
 	}
-	if linked {
-		s.hookDispatcher.OnOAuthLinked(ctx, ev)
+	if linked || created {
+		if err := s.hookDispatcher.OnOAuthLinked(ctx, ev); err != nil {
+			return fail("hook_failed", err)
+		}
 	}
-	s.hookDispatcher.OnOAuthLogin(ctx, ev)
+	if err := s.hookDispatcher.OnOAuthLogin(ctx, ev); err != nil {
+		return fail("hook_failed", err)
+	}
+
+	sess, rawID, err := s.sessionSvc.CreateSession(ctx, user.ID, user.CredentialVersion, sessType, ip, ua)
+	if err != nil {
+		return fail("session_failed", err)
+	}
 	// Cookie sessions are issued here because the service alone holds the raw
 	// ID (w is non-nil by the entry guard above). Bearer sessions set no
 	// cookie: cookie plus declared-bearer transport is ambiguous and is
