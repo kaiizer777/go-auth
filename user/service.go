@@ -2,7 +2,6 @@ package user
 
 import (
 	"context"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -63,11 +62,10 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 	}
 	var normalizedEmail string
 	if req.Email != nil {
-		var err error
-		normalizedEmail, err = normalizeAndValidateEmail(*req.Email)
-		if err != nil {
+		if err := db.ValidateClaimableEmail(*req.Email); err != nil {
 			return nil, err
 		}
+		normalizedEmail = db.NormalizeEmail(*req.Email)
 	}
 
 	var updated *db.User
@@ -179,16 +177,4 @@ func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID, clientIP 
 		)
 	}
 	return nil
-}
-
-func normalizeAndValidateEmail(raw string) (string, error) {
-	trimmed := strings.ToLower(strings.TrimSpace(raw))
-	if trimmed == "" {
-		return "", autherr.New(autherr.CodeInvalidEmail, "email cannot be empty", nil)
-	}
-	addr, err := mail.ParseAddress(trimmed)
-	if err != nil || addr.Address != trimmed {
-		return "", autherr.New(autherr.CodeInvalidEmail, "invalid email format", err)
-	}
-	return trimmed, nil
 }

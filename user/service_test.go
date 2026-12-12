@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/user"
@@ -141,6 +143,76 @@ func seedUser(t *testing.T, store db.Store, email string) uuid.UUID {
 		t.Fatalf("claim email: %v", err)
 	}
 	return id
+}
+
+func TestUserService_UpdateProfileEmailValidation(t *testing.T) {
+	const domain = "@example.com"
+	foldExpander := "Ⱥ"
+	foldedOverlong := strings.Repeat("a", 255-len(domain)-len(foldExpander)) + foldExpander + domain
+	maxLen := strings.Repeat("a", 255-len(domain)) + domain
+
+	tests := []struct {
+		name       string
+		email      string
+		wantOK     bool
+		wantStored string
+	}{
+		{name: "empty", email: "", wantOK: false},
+		{name: "whitespace only", email: "   ", wantOK: false},
+		{name: "inner whitespace", email: "alice bob@example.com", wantOK: false},
+		{name: "surrounding whitespace", email: " alice@example.com ", wantOK: false},
+		{name: "display name", email: "Alice <alice@example.com>", wantOK: false},
+		{name: "overlong", email: strings.Repeat("a", 256-len(domain)) + domain, wantOK: false},
+		{name: "folded overlong", email: foldedOverlong, wantOK: false},
+		{name: "dotless domain", email: "alice@example", wantOK: false},
+		{name: "uppercase", email: "ALICE2@EXAMPLE.COM", wantOK: true, wantStored: "alice2@example.com"},
+		{name: "exactly 255 bytes", email: maxLen, wantOK: true, wantStored: maxLen},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newTestStore()
+			svc := newAuditTestService(t, store, nil)
+			ctx := context.Background()
+			uid := seedUser(t, store, "alice@example.com")
+
+			email := tc.email
+			_, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &email}, "127.0.0.1", "test-agent")
+			if !tc.wantOK {
+				var appErr *autherr.Error
+				if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidEmail {
+					t.Fatalf("err = %v; want CodeInvalidEmail", err)
+				}
+				view, gerr := svc.GetProfile(ctx, uid)
+				if gerr != nil {
+					t.Fatalf("GetProfile: %v", gerr)
+				}
+				if view.Email != "alice@example.com" || !view.EmailVerified {
+					t.Fatalf("profile mutated on rejection: %+v", view)
+				}
+				if _, ok := store.claims.claims["alice@example.com"]; !ok {
+					t.Fatal("old claim released on rejection")
+				}
+				if len(store.claims.claims) != 1 {
+					t.Fatalf("claims mutated on rejection: %v", store.claims.claims)
+				}
+				if len(store.audits.logs) != 0 {
+					t.Fatalf("audit written on rejection: %d rows", len(store.audits.logs))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("UpdateProfile: %v", err)
+			}
+			view, gerr := svc.GetProfile(ctx, uid)
+			if gerr != nil {
+				t.Fatalf("GetProfile: %v", gerr)
+			}
+			if view.Email != tc.wantStored {
+				t.Fatalf("stored email = %q; want %q", view.Email, tc.wantStored)
+			}
+		})
+	}
 }
 
 func TestUserService_ProfileAndDelete(t *testing.T) {
