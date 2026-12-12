@@ -927,6 +927,7 @@ type GormStore struct {
 	totp               *totpStore
 	claimedEmails      *claimedEmailStore
 	auditLogs          *auditLogStore
+	webauthn           *webauthnStore
 }
 
 var (
@@ -964,6 +965,7 @@ func New(database *gorm.DB) (*GormStore, error) {
 		totp:               &totpStore{db: database},
 		claimedEmails:      &claimedEmailStore{db: database},
 		auditLogs:          &auditLogStore{db: database},
+		webauthn:           &webauthnStore{db: database},
 	}, nil
 }
 
@@ -990,6 +992,9 @@ func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmail
 
 // AuditLogs returns the GORM-backed audit log store.
 func (s *GormStore) AuditLogs() db.AuditLogStore { return s.auditLogs }
+
+// WebAuthn returns the GORM-backed WebAuthn store.
+func (s *GormStore) WebAuthn() db.WebAuthnStore { return s.webauthn }
 
 // Transaction executes fn inside a database transaction with a transaction-scoped store.
 func (s *GormStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {

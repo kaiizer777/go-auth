@@ -40,6 +40,7 @@ type MongoStore struct {
 	totp               *totpStore
 	claimedEmails      *claimedEmailStore
 	auditLogs          *auditLogStore
+	webauthn           *webauthnStore
 }
 
 var (
@@ -89,6 +90,7 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
 	store.auditLogs = &auditLogStore{store: store}
+	store.webauthn = &webauthnStore{store: store}
 	return store, nil
 }
 
@@ -109,6 +111,7 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
 	store.auditLogs = &auditLogStore{store: store}
+	store.webauthn = &webauthnStore{store: store}
 	return store
 }
 
@@ -228,6 +231,9 @@ func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmai
 
 // AuditLogs returns the audit log store.
 func (s *MongoStore) AuditLogs() db.AuditLogStore { return s.auditLogs }
+
+// WebAuthn returns the WebAuthn store.
+func (s *MongoStore) WebAuthn() db.WebAuthnStore { return s.webauthn }
 
 // Client returns the underlying MongoDB client.
 func (s *MongoStore) Client() *mongo.Client { return s.client }

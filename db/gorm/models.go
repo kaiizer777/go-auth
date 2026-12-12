@@ -415,3 +415,38 @@ func (a *AuditLog) toDomain() *db.AuditLog {
 		CreatedAt: a.CreatedAt,
 	}
 }
+
+// WebAuthnCredential is the GORM model for webauthn_credentials.
+type WebAuthnCredential struct {
+	ID              uuid.UUID `gorm:"type:uuid;primaryKey"`
+	UserID          uuid.UUID `gorm:"type:uuid;not null;index"`
+	CredentialID    []byte    `gorm:"not null;uniqueIndex"`
+	PublicKey       []byte    `gorm:"not null"`
+	AttestationType string    `gorm:"type:varchar(64);not null;default:''"`
+	AAGUID          []byte    `gorm:""`
+	SignCount       uint32    `gorm:"not null;default:0"`
+	CloneWarning    bool      `gorm:"not null;default:false"`
+	BackupEligible  bool      `gorm:"not null;default:false"`
+	BackupState     bool      `gorm:"not null;default:false"`
+	Transports      string    `gorm:"type:text;not null;default:'[]'"`
+	Name            string    `gorm:"type:varchar(128);not null;default:''"`
+	CreatedAt       time.Time `gorm:"not null"`
+	UpdatedAt       time.Time `gorm:"not null"`
+}
+
+// TableName returns the database table name for WebAuthnCredential.
+func (WebAuthnCredential) TableName() string { return "webauthn_credentials" }
+
+// WebAuthnChallenge is the GORM model for webauthn_challenges.
+type WebAuthnChallenge struct {
+	ID          uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	Challenge   string     `gorm:"type:varchar(255);not null;uniqueIndex"`
+	UserID      *uuid.UUID `gorm:"type:uuid;index"`
+	Ceremony    string     `gorm:"type:varchar(32);not null"`
+	SessionData []byte     `gorm:"not null"`
+	ExpiresAt   time.Time  `gorm:"not null;index"`
+	CreatedAt   time.Time  `gorm:"not null"`
+}
+
+// TableName returns the database table name for WebAuthnChallenge.
+func (WebAuthnChallenge) TableName() string { return "webauthn_challenges" }

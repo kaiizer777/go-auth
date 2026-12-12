@@ -79,6 +79,26 @@ func IndexSpecifications() map[string][]mongo.IndexModel {
 				Options: options.Index().SetName("idx_audit_logs_event_type"),
 			},
 		},
+		colWebAuthnCredentials: {
+			{
+				Keys:    bson.D{{Key: "credential_id", Value: 1}},
+				Options: options.Index().SetName("uq_webauthn_credentials_credential_id").SetUnique(true),
+			},
+			{
+				Keys:    bson.D{{Key: "user_id", Value: 1}},
+				Options: options.Index().SetName("idx_webauthn_credentials_user_id"),
+			},
+		},
+		colWebAuthnChallenges: {
+			{
+				Keys:    bson.D{{Key: "challenge", Value: 1}},
+				Options: options.Index().SetName("uq_webauthn_challenges_challenge").SetUnique(true),
+			},
+			{
+				Keys:    bson.D{{Key: "expires_at", Value: 1}},
+				Options: options.Index().SetName("ttl_webauthn_challenges_expires_at").SetExpireAfterSeconds(0),
+			},
+		},
 		"oauth_accounts": {
 			{
 				Keys: bson.D{

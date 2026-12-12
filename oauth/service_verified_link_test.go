@@ -402,6 +402,7 @@ func (s *storeEmailFault) OAuthAccounts() db.OAuthAccountStore { return s.Store.
 func (s *storeEmailFault) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *storeEmailFault) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
 func (s *storeEmailFault) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
+func (s *storeEmailFault) WebAuthn() db.WebAuthnStore          { return s.Store.WebAuthn() }
 func (s *storeEmailFault) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &faultEmailUserStore{UserStore: tx.Users(), err: s.err}})

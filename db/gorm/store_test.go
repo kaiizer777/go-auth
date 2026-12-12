@@ -2046,6 +2046,7 @@ func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore { return s.inner.OAu
 func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
 func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *lockingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
+func (s *lockingStore) WebAuthn() db.WebAuthnStore          { return s.inner.WebAuthn() }
 func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
 func (s *lockingStore) Close() error                        { return s.inner.Close() }
 

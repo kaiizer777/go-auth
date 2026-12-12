@@ -200,6 +200,9 @@ func (f *faultStore) ClaimedEmails() db.ClaimedEmailStore {
 func (f *faultStore) AuditLogs() db.AuditLogStore {
 	return f.store.AuditLogs()
 }
+func (f *faultStore) WebAuthn() db.WebAuthnStore {
+	return f.store.WebAuthn()
+}
 
 func (f *faultStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return f.store.Transaction(ctx, func(tx db.Store) error {
