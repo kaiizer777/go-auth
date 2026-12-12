@@ -703,6 +703,11 @@ const magicLinkVerifyShell = `<!DOCTYPE html>
 <h1>Sign in with magic link</h1>
 <p id="status">Confirm your sign-in.</p>
 <button id="action" type="button">Sign in</button>
+<form id="totp-form" hidden>
+<label for="totp-code">Authentication code</label>
+<input id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required>
+<button id="totp-submit" type="submit">Verify code</button>
+</form>
 </main>
 <script src="/auth/email-link.js"></script>
 </body>
@@ -784,15 +789,54 @@ const emailLinkScript = `(function () {
         body: JSON.stringify(payload)
       });
     }).then(function (response) {
-      if (response.ok) {
-        return;
-      }
       return response.json().catch(function () {
         return {};
       }).then(function (body) {
+        if (response.ok) {
+          return body || {};
+        }
         var err = new Error("request");
         err.code = (body && body.code) || "";
         throw err;
+      });
+    });
+  }
+
+  function startTOTP(challengeToken) {
+    var form = document.getElementById("totp-form");
+    var codeEl = document.getElementById("totp-code");
+    var actionButton = document.getElementById("action");
+    if (!form || !codeEl) {
+      setStatus("Additional verification is required.");
+      return;
+    }
+    if (actionButton) {
+      actionButton.hidden = true;
+    }
+    form.hidden = false;
+    if (codeEl.focus) {
+      codeEl.focus();
+    }
+    setStatus("Enter the code from your authenticator app.");
+    var submitting = false;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (submitting) {
+        return;
+      }
+      var code = codeEl.value.replace(/\s/g, "");
+      if (!/^[0-9]{6}$/.test(code)) {
+        setStatus("Enter a 6-digit code.");
+        return;
+      }
+      submitting = true;
+      setStatus("Verifying...");
+      post("/auth/totp/verify", { challenge_token: challengeToken, code: code }).then(function () {
+        form.hidden = true;
+        setStatus("You are now signed in.");
+      }).catch(function () {
+        submitting = false;
+        setStatus("That code is invalid or has expired.");
       });
     });
   }
@@ -862,7 +906,11 @@ const emailLinkScript = `(function () {
     button.disabled = true;
     if (flow === "magic-link") {
       setStatus("Signing in...");
-      post("/auth/magic-link/verify", { token: token }).then(function () {
+      post("/auth/magic-link/verify", { token: token }).then(function (body) {
+        if (body && body.two_factor_required) {
+          startTOTP(body.challenge_token);
+          return;
+        }
         setStatus("You are now signed in.");
       }).catch(function () {
         setStatus("This link is invalid or has expired.");

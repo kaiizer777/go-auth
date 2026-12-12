@@ -588,7 +588,13 @@ func TestEmailLinkScriptExecution(t *testing.T) {
 				},
 				"new-password": { value: "NewStrongPass#2026" },
 				"status": { textContent: "" },
-				"reset-submit": { disabled: false }
+				"reset-submit": { disabled: false },
+				"totp-form": {
+					hidden: true,
+					addEventListener: function(ev, fn) { __listeners["totp-form:" + ev] = fn; }
+				},
+				"totp-code": { value: "", focus: function() {} },
+				"totp-submit": { disabled: false }
 			};
 			var history = {
 				replaceState: function(_state, _title, url) { __replacedURL = url; }
@@ -769,6 +775,102 @@ func TestEmailLinkScriptExecution(t *testing.T) {
 			"token":        "reset-tok",
 			"new_password": "NewStrongPass#2026",
 		})
+	})
+
+	t.Run("magic link success", func(t *testing.T) {
+		vm := runScenario(
+			t,
+			"magic-link",
+			"/auth/magic-link/verify",
+			"#token=ml-tok",
+			buildFetchHarness("csrf-789", "/auth/magic-link/verify", true, `{ ok: true }`),
+		)
+		if _, err := vm.RunString(`__listeners["action:click"]()`); err != nil {
+			t.Fatalf("magic link click failed: %v", err)
+		}
+		assertExchange(t, vm, "/auth/magic-link/verify", "csrf-789", "You are now signed in.", map[string]string{
+			"token": "ml-tok",
+		})
+	})
+
+	t.Run("magic link 2FA handoff", func(t *testing.T) {
+		vm := runScenario(
+			t,
+			"magic-link",
+			"/auth/magic-link/verify",
+			"#token=ml-tok",
+			`
+			function fetch(url, opts) {
+				__fetchCalls.push({ url: url, opts: opts || {} });
+				if (url === "/auth/csrf") {
+					return makePromise({ ok: true, json: function() { return makePromise({ csrf_token: "csrf-2fa" }, false); } }, false);
+				}
+				if (url === "/auth/magic-link/verify") {
+					return makePromise({ ok: true, json: function() { return makePromise({ two_factor_required: true, challenge_token: "chal-secret" }, false); } }, false);
+				}
+				if (url === "/auth/totp/verify") {
+					return makePromise({ ok: true, json: function() { return makePromise({ ok: true }, false); } }, false);
+				}
+				throw new Error("unexpected fetch url: " + url);
+			}
+			`,
+		)
+		if _, err := vm.RunString(`__listeners["action:click"]()`); err != nil {
+			t.Fatalf("magic link click failed: %v", err)
+		}
+		handoff, err := vm.RunString(`JSON.stringify({ hidden: __elements["totp-form"].hidden, status: __elements["status"].textContent })`)
+		if err != nil {
+			t.Fatalf("inspect handoff: %v", err)
+		}
+		var afterVerify struct {
+			Hidden bool   `json:"hidden"`
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(handoff.String()), &afterVerify); err != nil {
+			t.Fatalf("unmarshal handoff: %v", err)
+		}
+		if afterVerify.Hidden {
+			t.Fatal("expected TOTP form to be shown")
+		}
+		if strings.Contains(afterVerify.Status, "chal-secret") {
+			t.Fatal("challenge token leaked into the page")
+		}
+
+		if _, err := vm.RunString(`__elements["totp-code"].value = "123456"`); err != nil {
+			t.Fatalf("set code: %v", err)
+		}
+		if _, err := vm.RunString(`__listeners["totp-form:submit"]({ preventDefault: function() {} })`); err != nil {
+			t.Fatalf("totp submit failed: %v", err)
+		}
+
+		res, err := vm.RunString(`JSON.stringify({ calls: __fetchCalls, status: __elements["status"].textContent })`)
+		if err != nil {
+			t.Fatalf("inspect totp verify: %v", err)
+		}
+		var out struct {
+			Calls  []fetchCall `json:"calls"`
+			Status string      `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(res.String()), &out); err != nil {
+			t.Fatalf("unmarshal totp verify: %v", err)
+		}
+		if len(out.Calls) != 4 {
+			t.Fatalf("fetch call count = %d, want 4", len(out.Calls))
+		}
+		totpCall := out.Calls[3]
+		if totpCall.URL != "/auth/totp/verify" {
+			t.Fatalf("totp fetch url = %q", totpCall.URL)
+		}
+		var body map[string]string
+		if err := json.Unmarshal([]byte(totpCall.Opts.Body), &body); err != nil {
+			t.Fatalf("unmarshal totp body: %v", err)
+		}
+		if body["challenge_token"] != "chal-secret" || body["code"] != "123456" {
+			t.Fatalf("totp body = %v", body)
+		}
+		if out.Status != "You are now signed in." {
+			t.Fatalf("status = %q, want signed-in message", out.Status)
+		}
 	})
 
 	t.Run("missing fragment", func(t *testing.T) {
