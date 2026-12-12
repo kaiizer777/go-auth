@@ -15,9 +15,10 @@ import (
 )
 
 type stubAuditStore struct {
-	logs    []*db.AuditLog
-	err     error
-	listErr error
+	logs       []*db.AuditLog
+	err        error
+	listErr    error
+	lastFilter db.AuditLogFilter
 }
 
 func (s *stubAuditStore) Create(_ context.Context, entry *db.AuditLog) error {
@@ -29,19 +30,28 @@ func (s *stubAuditStore) Create(_ context.Context, entry *db.AuditLog) error {
 }
 
 func (s *stubAuditStore) List(_ context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	s.lastFilter = filter
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	var out []*db.AuditLog
+	var matched []*db.AuditLog
 	for _, l := range s.logs {
-		if l.UserID == filter.UserID {
-			out = append(out, l)
-			if filter.Limit > 0 && len(out) >= filter.Limit {
-				break
-			}
+		if l.UserID != filter.UserID {
+			continue
 		}
+		if filter.EventType != "" && l.EventType != filter.EventType {
+			continue
+		}
+		matched = append(matched, l)
 	}
-	return out, nil
+	if filter.Offset >= len(matched) {
+		return nil, nil
+	}
+	matched = matched[filter.Offset:]
+	if filter.Limit > 0 && len(matched) > filter.Limit {
+		matched = matched[:filter.Limit]
+	}
+	return matched, nil
 }
 
 type stubStore struct {
@@ -103,20 +113,106 @@ func TestAuditService_ValidationAndBounds(t *testing.T) {
 	if _, err := svc.List(ctx, db.AuditLogFilter{}); err == nil {
 		t.Fatal("expected error for empty user_id")
 	}
+}
 
-	for i := 0; i < 5; i++ {
-		_ = svc.Record(ctx, &db.AuditLog{
-			UserID:    uid,
-			EventType: "audit.test",
-			CreatedAt: time.Now().UTC().Add(time.Duration(i) * time.Second),
-		})
+func TestAuditService_ListClampAndDefault(t *testing.T) {
+	t.Parallel()
+	store := &stubStore{audits: &stubAuditStore{}}
+	svc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
 	}
+	ctx := context.Background()
+	uid := uuid.New()
+
+	for i := 0; i < audit.MaxLimit+50; i++ {
+		if err := svc.Record(ctx, &db.AuditLog{UserID: uid, EventType: "audit.test"}); err != nil {
+			t.Fatalf("Record %d: %v", i, err)
+		}
+	}
+
 	logs, err := svc.List(ctx, db.AuditLogFilter{UserID: uid, Limit: 500})
 	if err != nil {
 		t.Fatalf("List with oversized limit: %v", err)
 	}
-	if len(logs) != 5 {
-		t.Fatalf("expected 5 logs, got %d", len(logs))
+	if len(logs) != audit.MaxLimit {
+		t.Fatalf("expected clamped %d logs, got %d", audit.MaxLimit, len(logs))
+	}
+	if store.audits.lastFilter.Limit != audit.MaxLimit {
+		t.Fatalf("expected forwarded clamped limit %d, got %d", audit.MaxLimit, store.audits.lastFilter.Limit)
+	}
+
+	logs, err = svc.List(ctx, db.AuditLogFilter{UserID: uid, Limit: audit.MaxLimit})
+	if err != nil {
+		t.Fatalf("List at exact max limit: %v", err)
+	}
+	if len(logs) != audit.MaxLimit {
+		t.Fatalf("expected %d logs at exact max limit, got %d", audit.MaxLimit, len(logs))
+	}
+
+	logs, err = svc.List(ctx, db.AuditLogFilter{UserID: uid, Limit: 0})
+	if err != nil {
+		t.Fatalf("List with zero limit: %v", err)
+	}
+	if len(logs) != audit.DefaultLimit {
+		t.Fatalf("expected default %d logs, got %d", audit.DefaultLimit, len(logs))
+	}
+	if store.audits.lastFilter.Limit != audit.DefaultLimit {
+		t.Fatalf("expected forwarded default limit %d, got %d", audit.DefaultLimit, store.audits.lastFilter.Limit)
+	}
+}
+
+func TestAuditService_ListEventFilterForwarding(t *testing.T) {
+	t.Parallel()
+	store := &stubStore{audits: &stubAuditStore{}}
+	svc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	ctx := context.Background()
+	uid := uuid.New()
+	other := uuid.New()
+
+	for _, entry := range []*db.AuditLog{
+		{UserID: uid, EventType: "audit.login_succeeded"},
+		{UserID: uid, EventType: "audit.user_deleted"},
+		{UserID: uid, EventType: "audit.login_succeeded"},
+		{UserID: other, EventType: "audit.login_succeeded"},
+	} {
+		if err := svc.Record(ctx, entry); err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	}
+
+	logs, err := svc.List(ctx, db.AuditLogFilter{UserID: uid, EventType: "audit.login_succeeded", Limit: 500})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(logs) != 2 {
+		t.Fatalf("expected 2 matching logs, got %d", len(logs))
+	}
+	for _, l := range logs {
+		if l.UserID != uid || l.EventType != "audit.login_succeeded" {
+			t.Fatalf("unexpected log in filtered result: %+v", l)
+		}
+	}
+	want := db.AuditLogFilter{UserID: uid, EventType: "audit.login_succeeded", Limit: audit.MaxLimit}
+	if store.audits.lastFilter != want {
+		t.Fatalf("forwarded filter = %+v, want %+v", store.audits.lastFilter, want)
+	}
+}
+
+func TestAuditService_ListFailingStore(t *testing.T) {
+	t.Parallel()
+	wantErr := errors.New("list failed")
+	store := &stubStore{audits: &stubAuditStore{listErr: wantErr}}
+	svc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	if _, err := svc.List(context.Background(), db.AuditLogFilter{UserID: uuid.New()}); !errors.Is(err, wantErr) {
+		t.Fatalf("expected store error, got %v", err)
 	}
 }
 
