@@ -298,6 +298,17 @@ type AuditLogStore interface {
 	List(ctx context.Context, filter AuditLogFilter) ([]*AuditLog, error)
 }
 
+// WebAuthnStore defines storage operations for WebAuthn credentials and single-use challenges.
+type WebAuthnStore interface {
+	CreateCredential(ctx context.Context, cred *WebAuthnCredential) error
+	GetCredentialByID(ctx context.Context, credentialID []byte) (*WebAuthnCredential, error)
+	ListCredentialsByUserID(ctx context.Context, userID uuid.UUID) ([]*WebAuthnCredential, error)
+	UpdateSignCount(ctx context.Context, credentialID []byte, signCount uint32, cloneWarning bool) error
+	DeleteCredential(ctx context.Context, userID uuid.UUID, id uuid.UUID) error
+	CreateChallenge(ctx context.Context, challenge *WebAuthnChallenge) error
+	ConsumeChallenge(ctx context.Context, challenge string, ceremony string, now time.Time) (*WebAuthnChallenge, error)
+}
+
 // Store is the composite storage abstraction interface.
 type Store interface {
 	// Users returns the user account store.
@@ -316,6 +327,8 @@ type Store interface {
 	ClaimedEmails() ClaimedEmailStore
 	// AuditLogs returns the security audit log store.
 	AuditLogs() AuditLogStore
+	// WebAuthn returns the WebAuthn credential and challenge store.
+	WebAuthn() WebAuthnStore
 
 	// Transaction executes fn inside a database transaction using a scoped Store.
 	Transaction(ctx context.Context, fn func(txStore Store) error) error

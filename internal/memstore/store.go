@@ -33,6 +33,8 @@ type storeData struct {
 	twoFactorTokens     map[uuid.UUID]*db.TwoFactorToken
 	claimedEmails       map[db.ClaimKeyValue]*db.ClaimedEmail
 	auditLogs           []*db.AuditLog
+	webauthnCredentials map[uuid.UUID]*db.WebAuthnCredential
+	webauthnChallenges  map[string]*db.WebAuthnChallenge
 }
 
 func newStoreData() *storeData {
@@ -46,6 +48,8 @@ func newStoreData() *storeData {
 		totpUsedCodes:       make(map[uuid.UUID]*db.TOTPUsedCode),
 		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken),
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail),
+		webauthnCredentials: make(map[uuid.UUID]*db.WebAuthnCredential),
+		webauthnChallenges:  make(map[string]*db.WebAuthnChallenge),
 	}
 }
 
@@ -61,6 +65,8 @@ func (d *storeData) clone() *storeData {
 		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken, len(d.twoFactorTokens)),
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail, len(d.claimedEmails)),
 		auditLogs:           make([]*db.AuditLog, len(d.auditLogs)),
+		webauthnCredentials: make(map[uuid.UUID]*db.WebAuthnCredential, len(d.webauthnCredentials)),
+		webauthnChallenges:  make(map[string]*db.WebAuthnChallenge, len(d.webauthnChallenges)),
 	}
 	for k, v := range d.users {
 		cp.users[k] = cloneUser(v)
@@ -95,6 +101,12 @@ func (d *storeData) clone() *storeData {
 	for i, v := range d.auditLogs {
 		cp.auditLogs[i] = cloneAuditLog(v)
 	}
+	for k, v := range d.webauthnCredentials {
+		cp.webauthnCredentials[k] = cloneWebAuthnCredential(v)
+	}
+	for k, v := range d.webauthnChallenges {
+		cp.webauthnChallenges[k] = cloneWebAuthnChallenge(v)
+	}
 	return cp
 }
 
@@ -121,6 +133,7 @@ var (
 	_ db.TOTPChallengeStore      = (*totpStore)(nil)
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
 	_ db.AuditLogStore           = (*auditLogStore)(nil)
+	_ db.WebAuthnStore           = (*webauthnStore)(nil)
 )
 
 // New constructs an empty in-memory db.Store.
@@ -160,6 +173,9 @@ func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore
 
 // AuditLogs returns the in-memory AuditLogStore.
 func (s *Store) AuditLogs() db.AuditLogStore { return &auditLogStore{s: s} }
+
+// WebAuthn returns the in-memory WebAuthnStore.
+func (s *Store) WebAuthn() db.WebAuthnStore { return &webauthnStore{s: s} }
 
 func checkCtx(ctx context.Context) error {
 	if ctx != nil {
@@ -1761,4 +1777,174 @@ func (a *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*
 		end = len(matched)
 	}
 	return matched[offset:end], nil
+}
+
+type webauthnStore struct{ s *Store }
+
+func cloneWebAuthnCredential(c *db.WebAuthnCredential) *db.WebAuthnCredential {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.CredentialID = bytes.Clone(c.CredentialID)
+	cp.PublicKey = bytes.Clone(c.PublicKey)
+	cp.AAGUID = bytes.Clone(c.AAGUID)
+	cp.Transports = slices.Clone(c.Transports)
+	return &cp
+}
+
+func cloneWebAuthnChallenge(c *db.WebAuthnChallenge) *db.WebAuthnChallenge {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if c.UserID != nil {
+		uid := *c.UserID
+		cp.UserID = &uid
+	}
+	cp.SessionData = bytes.Clone(c.SessionData)
+	return &cp
+}
+
+func (w *webauthnStore) CreateCredential(ctx context.Context, cred *db.WebAuthnCredential) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	if cred == nil {
+		return autherr.New(autherr.CodeValidationError, "webauthn credential is nil", nil)
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+
+	for _, existing := range w.s.data.webauthnCredentials {
+		if bytes.Equal(existing.CredentialID, cred.CredentialID) {
+			return autherr.New(autherr.CodeWebAuthnCredentialExists, "webauthn credential already exists", nil)
+		}
+	}
+	if cred.ID == uuid.Nil {
+		cred.ID = uuid.New()
+	}
+	now := time.Now().UTC()
+	if cred.CreatedAt.IsZero() {
+		cred.CreatedAt = now
+	}
+	if cred.UpdatedAt.IsZero() {
+		cred.UpdatedAt = now
+	}
+	w.s.data.webauthnCredentials[cred.ID] = cloneWebAuthnCredential(cred)
+	return nil
+}
+
+func (w *webauthnStore) GetCredentialByID(ctx context.Context, credentialID []byte) (*db.WebAuthnCredential, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	w.s.mu.RLock()
+	defer w.s.mu.RUnlock()
+
+	for _, cred := range w.s.data.webauthnCredentials {
+		if bytes.Equal(cred.CredentialID, credentialID) {
+			return cloneWebAuthnCredential(cred), nil
+		}
+	}
+	return nil, autherr.New(autherr.CodeWebAuthnCredentialNotFound, "webauthn credential not found", autherr.ErrNotFound)
+}
+
+func (w *webauthnStore) ListCredentialsByUserID(ctx context.Context, userID uuid.UUID) ([]*db.WebAuthnCredential, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	w.s.mu.RLock()
+	defer w.s.mu.RUnlock()
+
+	var out []*db.WebAuthnCredential
+	for _, cred := range w.s.data.webauthnCredentials {
+		if cred.UserID == userID {
+			out = append(out, cloneWebAuthnCredential(cred))
+		}
+	}
+	slices.SortFunc(out, func(a, b *db.WebAuthnCredential) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.ID[:], b.ID[:])
+	})
+	return out, nil
+}
+
+func (w *webauthnStore) UpdateSignCount(ctx context.Context, credentialID []byte, signCount uint32, cloneWarning bool) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+
+	for _, cred := range w.s.data.webauthnCredentials {
+		if bytes.Equal(cred.CredentialID, credentialID) {
+			cred.SignCount = signCount
+			cred.CloneWarning = cloneWarning
+			cred.UpdatedAt = time.Now().UTC()
+			return nil
+		}
+	}
+	return autherr.New(autherr.CodeWebAuthnCredentialNotFound, "webauthn credential not found", autherr.ErrNotFound)
+}
+
+func (w *webauthnStore) DeleteCredential(ctx context.Context, userID uuid.UUID, id uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+
+	cred, ok := w.s.data.webauthnCredentials[id]
+	if !ok || cred.UserID != userID {
+		return autherr.New(autherr.CodeWebAuthnCredentialNotFound, "webauthn credential not found", autherr.ErrNotFound)
+	}
+	delete(w.s.data.webauthnCredentials, id)
+	return nil
+}
+
+func (w *webauthnStore) CreateChallenge(ctx context.Context, challenge *db.WebAuthnChallenge) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	if challenge == nil || challenge.Challenge == "" {
+		return autherr.New(autherr.CodeValidationError, "webauthn challenge is required", nil)
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+
+	now := time.Now().UTC()
+	for k, c := range w.s.data.webauthnChallenges {
+		if now.After(c.ExpiresAt) {
+			delete(w.s.data.webauthnChallenges, k)
+		}
+	}
+	if challenge.ID == uuid.Nil {
+		challenge.ID = uuid.New()
+	}
+	if challenge.CreatedAt.IsZero() {
+		challenge.CreatedAt = now
+	}
+	w.s.data.webauthnChallenges[challenge.Challenge] = cloneWebAuthnChallenge(challenge)
+	return nil
+}
+
+func (w *webauthnStore) ConsumeChallenge(ctx context.Context, challenge string, ceremony string, now time.Time) (*db.WebAuthnChallenge, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+
+	c, ok := w.s.data.webauthnChallenges[challenge]
+	if !ok || c.Ceremony != ceremony {
+		return nil, autherr.New(autherr.CodeWebAuthnChallengeInvalid, "webauthn challenge invalid", autherr.ErrNotFound)
+	}
+	delete(w.s.data.webauthnChallenges, challenge)
+	if now.After(c.ExpiresAt) {
+		return nil, autherr.New(autherr.CodeWebAuthnChallengeExpired, "webauthn challenge expired", nil)
+	}
+	return cloneWebAuthnChallenge(c), nil
 }

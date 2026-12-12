@@ -334,3 +334,32 @@ type AuditLogFilter struct {
 	Limit     int
 	Offset    int
 }
+
+// WebAuthnCredential represents a persisted WebAuthn / Passkey credential.
+type WebAuthnCredential struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	CredentialID    []byte
+	PublicKey       []byte
+	AttestationType string
+	AAGUID          []byte
+	SignCount       uint32
+	CloneWarning    bool
+	BackupEligible  bool
+	BackupState     bool
+	Transports      []string
+	Name            string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// WebAuthnChallenge represents a single-use, time-bounded WebAuthn ceremony challenge.
+type WebAuthnChallenge struct {
+	ID          uuid.UUID
+	Challenge   string
+	UserID      *uuid.UUID
+	Ceremony    string
+	SessionData []byte
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+}
