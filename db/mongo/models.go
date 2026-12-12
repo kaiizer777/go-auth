@@ -470,3 +470,54 @@ func (d *ClaimedEmailDoc) toDomain() *db.ClaimedEmail {
 		UpdatedAt:   d.UpdatedAt.UTC(),
 	}
 }
+
+// AuditLogDoc represents an audit log document in the "audit_logs" collection.
+type AuditLogDoc struct {
+	ID        string    `bson:"_id"`
+	UserID    string    `bson:"user_id"`
+	EventType string    `bson:"event_type"`
+	IPAddress string    `bson:"ip_address"`
+	UserAgent string    `bson:"user_agent"`
+	Metadata  string    `bson:"metadata"`
+	CreatedAt time.Time `bson:"created_at"`
+}
+
+func auditLogFromDomain(a *db.AuditLog) *AuditLogDoc {
+	if a == nil {
+		return nil
+	}
+	id := a.ID
+	if id == uuid.Nil {
+		id = uuid.New()
+	}
+	createdAt := a.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return &AuditLogDoc{
+		ID:        id.String(),
+		UserID:    a.UserID.String(),
+		EventType: a.EventType,
+		IPAddress: a.IPAddress,
+		UserAgent: a.UserAgent,
+		Metadata:  a.Metadata,
+		CreatedAt: createdAt.UTC(),
+	}
+}
+
+func (d *AuditLogDoc) toDomain() *db.AuditLog {
+	if d == nil {
+		return nil
+	}
+	id, _ := uuid.Parse(d.ID)
+	userID, _ := uuid.Parse(d.UserID)
+	return &db.AuditLog{
+		ID:        id,
+		UserID:    userID,
+		EventType: d.EventType,
+		IPAddress: d.IPAddress,
+		UserAgent: d.UserAgent,
+		Metadata:  d.Metadata,
+		CreatedAt: d.CreatedAt.UTC(),
+	}
+}

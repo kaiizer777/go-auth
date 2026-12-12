@@ -1335,6 +1335,7 @@ func (m *mockStoreWrapper) TOTP() db.TOTPStore {
 }
 
 func (m *mockStoreWrapper) ClaimedEmails() db.ClaimedEmailStore { return m.inner.ClaimedEmails() }
+func (m *mockStoreWrapper) AuditLogs() db.AuditLogStore         { return m.inner.AuditLogs() }
 
 func (m *mockStoreWrapper) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return fn(m)

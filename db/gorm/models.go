@@ -371,3 +371,47 @@ func (t *TwoFactorToken) toDomain() *db.TwoFactorToken {
 		Attempts:  t.Attempts,
 	}
 }
+
+// AuditLog is the GORM persistence model for the "audit_logs" table.
+type AuditLog struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey"`
+	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_audit_logs_user_created,priority:1"`
+	EventType string    `gorm:"type:varchar(128);not null;index:idx_audit_logs_event_type"`
+	IPAddress string    `gorm:"type:varchar(64);not null;default:''"`
+	UserAgent string    `gorm:"type:varchar(512);not null;default:''"`
+	Metadata  string    `gorm:"type:text;not null;default:''"`
+	CreatedAt time.Time `gorm:"not null;index:idx_audit_logs_user_created,priority:2,sort:desc"`
+}
+
+// TableName returns the database table name for AuditLog.
+func (AuditLog) TableName() string { return "audit_logs" }
+
+func auditLogFromDomain(a *db.AuditLog) *AuditLog {
+	if a == nil {
+		return nil
+	}
+	return &AuditLog{
+		ID:        a.ID,
+		UserID:    a.UserID,
+		EventType: a.EventType,
+		IPAddress: a.IPAddress,
+		UserAgent: a.UserAgent,
+		Metadata:  a.Metadata,
+		CreatedAt: a.CreatedAt,
+	}
+}
+
+func (a *AuditLog) toDomain() *db.AuditLog {
+	if a == nil {
+		return nil
+	}
+	return &db.AuditLog{
+		ID:        a.ID,
+		UserID:    a.UserID,
+		EventType: a.EventType,
+		IPAddress: a.IPAddress,
+		UserAgent: a.UserAgent,
+		Metadata:  a.Metadata,
+		CreatedAt: a.CreatedAt,
+	}
+}

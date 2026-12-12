@@ -196,6 +196,26 @@ func (s *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified
 	return s.db.WithContext(ctx).Model(&User{}).Where("id = ?", id).Update("email_verified", verified).Error
 }
 
+func (s *userStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	limit = db.ClampPaginationLimit(limit)
+	if offset < 0 {
+		offset = 0
+	}
+	var rows []User
+	if err := s.db.WithContext(ctx).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*db.User, len(rows))
+	for i := range rows {
+		out[i] = rows[i].toDomain()
+	}
+	return out, nil
+}
+
 func (s *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 	// One transaction so a failure cannot release the account's addresses while
 	// the account survives. The schema FK already cascades; the explicit delete
@@ -906,6 +926,7 @@ type GormStore struct {
 	oauthAccounts      *oauthAccountStore
 	totp               *totpStore
 	claimedEmails      *claimedEmailStore
+	auditLogs          *auditLogStore
 }
 
 var (
@@ -924,6 +945,7 @@ var (
 	_ db.TOTPReplayStore         = (*totpStore)(nil)
 	_ db.TOTPChallengeStore      = (*totpStore)(nil)
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+	_ db.AuditLogStore           = (*auditLogStore)(nil)
 )
 
 // New constructs a GORM-backed implementation of db.Store.
@@ -941,6 +963,7 @@ func New(database *gorm.DB) (*GormStore, error) {
 		oauthAccounts:      &oauthAccountStore{db: database},
 		totp:               &totpStore{db: database},
 		claimedEmails:      &claimedEmailStore{db: database},
+		auditLogs:          &auditLogStore{db: database},
 	}, nil
 }
 
@@ -964,6 +987,9 @@ func (s *GormStore) TOTP() db.TOTPStore { return s.totp }
 
 // ClaimedEmails returns the GORM-backed claimed email store.
 func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
+
+// AuditLogs returns the GORM-backed audit log store.
+func (s *GormStore) AuditLogs() db.AuditLogStore { return s.auditLogs }
 
 // Transaction executes fn inside a database transaction with a transaction-scoped store.
 func (s *GormStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
@@ -997,4 +1023,55 @@ func (s *GormStore) Close() error {
 // DB returns the underlying *gorm.DB instance.
 func (s *GormStore) DB() *gorm.DB {
 	return s.db
+}
+
+// --- AuditLogStore ---
+
+type auditLogStore struct{ db *gorm.DB }
+
+func (s *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
+	if entry == nil {
+		return nil
+	}
+	if entry.ID == uuid.Nil {
+		entry.ID = uuid.New()
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	row := auditLogFromDomain(entry)
+	if err := s.db.WithContext(ctx).Create(row).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	limit := db.ClampPaginationLimit(filter.Limit)
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	q := s.db.WithContext(ctx).Model(&AuditLog{})
+	if filter.UserID != uuid.Nil {
+		q = q.Where("user_id = ?", filter.UserID)
+	}
+	if filter.EventType != "" {
+		q = q.Where("event_type = ?", filter.EventType)
+	}
+
+	var rows []AuditLog
+	if err := q.Order("created_at DESC, id DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	out := make([]*db.AuditLog, len(rows))
+	for i := range rows {
+		out[i] = rows[i].toDomain()
+	}
+	return out, nil
 }

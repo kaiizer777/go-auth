@@ -287,3 +287,50 @@ func (t TwoFactorToken) LogValue() slog.Value {
 		slog.Int("attempts", t.Attempts),
 	)
 }
+
+const (
+	DefaultPaginationLimit = 20
+	MaxPaginationLimit     = 100
+)
+
+// ClampPaginationLimit clamps limit to [1, MaxPaginationLimit], defaulting to DefaultPaginationLimit when <= 0.
+func ClampPaginationLimit(limit int) int {
+	if limit <= 0 {
+		return DefaultPaginationLimit
+	}
+	if limit > MaxPaginationLimit {
+		return MaxPaginationLimit
+	}
+	return limit
+}
+
+// AuditLog represents a secret-free security audit event record.
+type AuditLog struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	EventType string
+	IPAddress string
+	UserAgent string
+	Metadata  string
+	CreatedAt time.Time
+}
+
+// LogValue implements slog.LogValuer for structured audit log output.
+func (a AuditLog) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("id", a.ID.String()),
+		slog.String("user_id", a.UserID.String()),
+		slog.String("event_type", a.EventType),
+		slog.String("ip_address", a.IPAddress),
+		slog.String("user_agent", a.UserAgent),
+		slog.Time("created_at", a.CreatedAt),
+	)
+}
+
+// AuditLogFilter specifies bounded query parameters for listing audit logs.
+type AuditLogFilter struct {
+	UserID    uuid.UUID
+	EventType string
+	Limit     int
+	Offset    int
+}
