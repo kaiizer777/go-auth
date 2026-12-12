@@ -48,3 +48,7 @@
 go get github.com/kaiizer777/go-auth@v0.5.0
 go get github.com/kaiizer777/go-auth/db/gorm@v0.5.0
 ```
+
+## 📖 Documentation
+
+- [Configuration & Lifecycle Hooks Reference](docs/configuration.md)
