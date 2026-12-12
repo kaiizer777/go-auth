@@ -1,0 +1,1 @@
+User and audit handlers no longer return internal error text; server failures return a generic message and known auth errors (including claimed-email and user-not-found) return their canonical HTTP status.

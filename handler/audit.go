@@ -48,7 +48,7 @@ func (ah *AuditHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		Limit:     limit,
 	})
 	if err != nil {
-		writeJSON(w, httpStatusForErr(err), map[string]string{"error": err.Error()})
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, logs)

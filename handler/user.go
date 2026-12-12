@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -34,7 +35,7 @@ func (uh *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := uh.svc.GetProfile(r.Context(), uid)
 	if err != nil {
-		writeJSON(w, httpStatusForErr(err), map[string]string{"error": err.Error()})
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -57,7 +58,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := uh.svc.UpdateProfile(r.Context(), uid, req)
 	if err != nil {
-		writeJSON(w, httpStatusForErr(err), map[string]string{"error": err.Error()})
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -71,25 +72,36 @@ func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := uh.svc.DeleteAccount(r.Context(), uid); err != nil {
-		writeJSON(w, httpStatusForErr(err), map[string]string{"error": err.Error()})
+		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func httpStatusForErr(err error) int {
+const genericServerErrorMessage = "internal server error"
+
+// writeServiceError writes a sanitized error response: canonical status for
+// autherr errors, and never raw error or cause text in the body.
+func writeServiceError(w http.ResponseWriter, err error) {
+	status, message := statusAndMessageForErr(err)
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func statusAndMessageForErr(err error) (int, string) {
 	var ae *autherr.Error
-	if !errors.As(err, &ae) {
-		return http.StatusInternalServerError
+	if !errors.As(err, &ae) || ae == nil {
+		return http.StatusInternalServerError, genericServerErrorMessage
 	}
-	switch ae.Code() {
-	case autherr.CodeUnauthenticated:
-		return http.StatusUnauthorized
-	case autherr.CodeNotFound:
-		return http.StatusNotFound
-	case autherr.CodeValidationError, autherr.CodeInvalidEmail:
-		return http.StatusBadRequest
-	default:
-		return http.StatusInternalServerError
+	status := ae.HTTPStatus()
+	if status >= 500 {
+		return status, genericServerErrorMessage
 	}
+	message := ae.Message()
+	if message == "" {
+		message = strings.ToLower(http.StatusText(status))
+		if message == "" {
+			message = "request failed"
+		}
+	}
+	return status, message
 }
