@@ -23,6 +23,7 @@ type webauthnStore struct{ store *MongoStore }
 var _ db.WebAuthnStore = (*webauthnStore)(nil)
 
 func (w *webauthnStore) CreateCredential(ctx context.Context, cred *db.WebAuthnCredential) error {
+	ctx = w.store.resolveCtx(ctx)
 	if cred == nil {
 		return autherr.New(autherr.CodeValidationError, "webauthn credential is nil", nil)
 	}
@@ -63,6 +64,7 @@ func (w *webauthnStore) CreateCredential(ctx context.Context, cred *db.WebAuthnC
 }
 
 func (w *webauthnStore) GetCredentialByID(ctx context.Context, credentialID []byte) (*db.WebAuthnCredential, error) {
+	ctx = w.store.resolveCtx(ctx)
 	var doc webauthnCredentialDoc
 	err := w.store.database.Collection(colWebAuthnCredentials).
 		FindOne(ctx, bson.M{"credential_id": credentialID}).
@@ -77,6 +79,7 @@ func (w *webauthnStore) GetCredentialByID(ctx context.Context, credentialID []by
 }
 
 func (w *webauthnStore) ListCredentialsByUserID(ctx context.Context, userID uuid.UUID) ([]*db.WebAuthnCredential, error) {
+	ctx = w.store.resolveCtx(ctx)
 	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}, {Key: "_id", Value: 1}})
 	cursor, err := w.store.database.Collection(colWebAuthnCredentials).Find(ctx, bson.M{"user_id": userID.String()}, opts)
 	if err != nil {
@@ -103,6 +106,7 @@ func (w *webauthnStore) ListCredentialsByUserID(ctx context.Context, userID uuid
 }
 
 func (w *webauthnStore) UpdateSignCount(ctx context.Context, credentialID []byte, signCount uint32, cloneWarning bool) error {
+	ctx = w.store.resolveCtx(ctx)
 	res, err := w.store.database.Collection(colWebAuthnCredentials).UpdateOne(
 		ctx,
 		bson.M{"credential_id": credentialID},
@@ -122,6 +126,7 @@ func (w *webauthnStore) UpdateSignCount(ctx context.Context, credentialID []byte
 }
 
 func (w *webauthnStore) DeleteCredential(ctx context.Context, userID uuid.UUID, id uuid.UUID) error {
+	ctx = w.store.resolveCtx(ctx)
 	res, err := w.store.database.Collection(colWebAuthnCredentials).DeleteOne(
 		ctx,
 		bson.M{"_id": id.String(), "user_id": userID.String()},
@@ -136,6 +141,7 @@ func (w *webauthnStore) DeleteCredential(ctx context.Context, userID uuid.UUID, 
 }
 
 func (w *webauthnStore) CreateChallenge(ctx context.Context, challenge *db.WebAuthnChallenge) error {
+	ctx = w.store.resolveCtx(ctx)
 	if challenge == nil || challenge.Challenge == "" {
 		return autherr.New(autherr.CodeValidationError, "webauthn challenge is required", nil)
 	}
@@ -164,6 +170,7 @@ func (w *webauthnStore) CreateChallenge(ctx context.Context, challenge *db.WebAu
 }
 
 func (w *webauthnStore) ConsumeChallenge(ctx context.Context, challenge string, ceremony string, now time.Time) (*db.WebAuthnChallenge, error) {
+	ctx = w.store.resolveCtx(ctx)
 	var doc webauthnChallengeDoc
 	err := w.store.database.Collection(colWebAuthnChallenges).
 		FindOneAndDelete(ctx, bson.M{"challenge": challenge, "ceremony": ceremony}).

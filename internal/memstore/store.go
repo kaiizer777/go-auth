@@ -516,6 +516,12 @@ func (u *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 	maps.DeleteFunc(u.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
 		return tok.UserID == id
 	})
+	maps.DeleteFunc(u.s.data.webauthnCredentials, func(_ uuid.UUID, cred *db.WebAuthnCredential) bool {
+		return cred.UserID == id
+	})
+	maps.DeleteFunc(u.s.data.webauthnChallenges, func(_ string, c *db.WebAuthnChallenge) bool {
+		return c.UserID != nil && *c.UserID == id
+	})
 	return nil
 }
 
@@ -1831,6 +1837,9 @@ func (w *webauthnStore) CreateCredential(ctx context.Context, cred *db.WebAuthnC
 	if cred.UpdatedAt.IsZero() {
 		cred.UpdatedAt = now
 	}
+	if _, exists := w.s.data.webauthnCredentials[cred.ID]; exists {
+		return autherr.New(autherr.CodeWebAuthnCredentialExists, "webauthn credential already exists", nil)
+	}
 	w.s.data.webauthnCredentials[cred.ID] = cloneWebAuthnCredential(cred)
 	return nil
 }
@@ -1881,8 +1890,12 @@ func (w *webauthnStore) UpdateSignCount(ctx context.Context, credentialID []byte
 
 	for _, cred := range w.s.data.webauthnCredentials {
 		if bytes.Equal(cred.CredentialID, credentialID) {
-			cred.SignCount = signCount
-			cred.CloneWarning = cloneWarning
+			if signCount > cred.SignCount {
+				cred.SignCount = signCount
+			}
+			if cloneWarning {
+				cred.CloneWarning = true
+			}
 			cred.UpdatedAt = time.Now().UTC()
 			return nil
 		}
@@ -1926,6 +1939,9 @@ func (w *webauthnStore) CreateChallenge(ctx context.Context, challenge *db.WebAu
 	}
 	if challenge.CreatedAt.IsZero() {
 		challenge.CreatedAt = now
+	}
+	if _, exists := w.s.data.webauthnChallenges[challenge.Challenge]; exists {
+		return autherr.New(autherr.CodeWebAuthnChallengeInvalid, "webauthn challenge already exists", nil)
 	}
 	w.s.data.webauthnChallenges[challenge.Challenge] = cloneWebAuthnChallenge(challenge)
 	return nil
