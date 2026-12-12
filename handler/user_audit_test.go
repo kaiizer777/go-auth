@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/user"
 )
@@ -40,14 +44,31 @@ func (s *stubUserSvc) DeleteAccount(_ context.Context, _ uuid.UUID) error {
 }
 
 type stubAuditSvc struct {
-	logs []*db.AuditLog
-	err  error
+	logs   []*db.AuditLog
+	err    error
+	filter db.AuditLogFilter
+	calls  int
 }
 
 func (s *stubAuditSvc) Record(_ context.Context, _ *db.AuditLog) error { return s.err }
 
-func (s *stubAuditSvc) List(_ context.Context, _ db.AuditLogFilter) ([]*db.AuditLog, error) {
+func (s *stubAuditSvc) List(_ context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	s.filter = filter
+	s.calls++
 	return s.logs, s.err
+}
+
+func userContext(uid uuid.UUID) context.Context {
+	return context.WithValue(context.Background(), contextKeyUserID, uid)
+}
+
+func decodeErrorMessage(t *testing.T, body []byte) string {
+	t.Helper()
+	var decoded map[string]string
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("unmarshal error body %q: %v", body, err)
+	}
+	return decoded["error"]
 }
 
 func TestUserHandler_Unauthenticated(t *testing.T) {
@@ -64,11 +85,16 @@ func TestUserHandler_Unauthenticated(t *testing.T) {
 func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	t.Parallel()
 	uid := uuid.New()
+	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	updatedAt := time.Date(2026, 1, 3, 3, 4, 5, 0, time.UTC)
 	uh := NewUserHandler(&stubUserSvc{
-		view: &db.UserView{ID: uid, Email: "alice@example.com"},
+		view: &db.UserView{
+			ID: uid, Email: "alice@example.com", CredentialVersion: 3,
+			EmailVerified: true, CreatedAt: createdAt, UpdatedAt: updatedAt,
+		},
 	})
 
-	ctx := context.WithValue(context.Background(), contextKeyUserID, uid)
+	ctx := userContext(uid)
 
 	// GetProfile
 	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil).WithContext(ctx)
@@ -76,6 +102,15 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	uh.GetProfile(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GetProfile expected 200, got %d", rec.Code)
+	}
+	var profile db.UserView
+	if err := json.Unmarshal(rec.Body.Bytes(), &profile); err != nil {
+		t.Fatalf("unmarshal GetProfile: %v", err)
+	}
+	if profile.ID != uid || profile.Email != "alice@example.com" ||
+		profile.CredentialVersion != 3 || !profile.EmailVerified ||
+		!profile.CreatedAt.Equal(createdAt) || !profile.UpdatedAt.Equal(updatedAt) {
+		t.Fatalf("GetProfile body mismatch: %+v", profile)
 	}
 
 	// UpdateProfile with invalid JSON
@@ -97,8 +132,8 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.Email != "new@example.com" {
-		t.Fatalf("expected new@example.com, got %q", got.Email)
+	if got.Email != "new@example.com" || got.ID != uid {
+		t.Fatalf("expected new@example.com for %s, got %q", uid, got.Email)
 	}
 
 	// DeleteAccount
@@ -107,6 +142,93 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	uh.DeleteAccount(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DeleteAccount expected 200, got %d", rec.Code)
+	}
+	var deleted map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &deleted); err != nil {
+		t.Fatalf("unmarshal DeleteAccount: %v", err)
+	}
+	if deleted["status"] != "deleted" {
+		t.Fatalf("DeleteAccount body mismatch: %v", deleted)
+	}
+}
+
+func TestUserAuditHandlers_ServiceErrorMapping(t *testing.T) {
+	t.Parallel()
+	const marker = "marker-secret-driver-text-xyz"
+	cause := errors.New(marker)
+
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantErr    string
+	}{
+		{"plain error", errors.New(marker), http.StatusInternalServerError, genericServerErrorMessage},
+		{"email claimed", autherr.ErrEmailClaimed, http.StatusConflict, "email address is claimed by another account"},
+		{"wrapped email claimed", fmt.Errorf("wrap: %w", autherr.ErrEmailClaimed), http.StatusConflict, "email address is claimed by another account"},
+		{"user not found", autherr.ErrUserNotFound, http.StatusNotFound, "user not found"},
+		{"code not found", autherr.New(autherr.CodeNotFound, "record not found", nil), http.StatusNotFound, "record not found"},
+		{"unauthenticated", autherr.New(autherr.CodeUnauthenticated, "authentication required", nil), http.StatusUnauthorized, "authentication required"},
+		{"validation", autherr.New(autherr.CodeValidationError, "validation failed", nil), http.StatusBadRequest, "validation failed"},
+		{"invalid email", autherr.New(autherr.CodeInvalidEmail, "invalid email address", nil), http.StatusBadRequest, "invalid email address"},
+		{"cause at 4xx", autherr.New(autherr.CodeValidationError, "validation failed", cause), http.StatusBadRequest, "validation failed"},
+		{"cause at 5xx", autherr.New(autherr.CodeDatabaseError, "database exploded", cause), http.StatusInternalServerError, genericServerErrorMessage},
+		{"empty message at 4xx", autherr.New(autherr.CodeNotFound, "", nil), http.StatusNotFound, "not found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			uid := uuid.New()
+			ctx := userContext(uid)
+			userSvc := &stubUserSvc{err: tt.err}
+			auditSvc := &stubAuditSvc{err: tt.err}
+			uh := NewUserHandler(userSvc)
+			ah := NewAuditHandler(auditSvc)
+
+			endpoints := []struct {
+				name string
+				call func() (int, []byte)
+			}{
+				{"get_profile", func() (int, []byte) {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(http.MethodGet, "/auth/user", nil).WithContext(ctx)
+					uh.GetProfile(rec, req)
+					return rec.Code, rec.Body.Bytes()
+				}},
+				{"update_profile", func() (int, []byte) {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{"email":"new@example.com"}`)).WithContext(ctx)
+					uh.UpdateProfile(rec, req)
+					return rec.Code, rec.Body.Bytes()
+				}},
+				{"delete_account", func() (int, []byte) {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(ctx)
+					uh.DeleteAccount(rec, req)
+					return rec.Code, rec.Body.Bytes()
+				}},
+				{"list_audit_logs", func() (int, []byte) {
+					rec := httptest.NewRecorder()
+					req := httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil).WithContext(ctx)
+					ah.ListAuditLogs(rec, req)
+					return rec.Code, rec.Body.Bytes()
+				}},
+			}
+
+			for _, ep := range endpoints {
+				status, body := ep.call()
+				if status != tt.wantStatus {
+					t.Errorf("%s: expected status %d, got %d (body %s)", ep.name, tt.wantStatus, status, body)
+				}
+				if got := decodeErrorMessage(t, body); got != tt.wantErr {
+					t.Errorf("%s: expected error %q, got %q (body %s)", ep.name, tt.wantErr, got, body)
+				}
+				if strings.Contains(string(body), marker) {
+					t.Errorf("%s: body leaked marker text: %s", ep.name, body)
+				}
+			}
+		})
 	}
 }
 
@@ -127,7 +249,7 @@ func TestAuditHandler_ListAndValidation(t *testing.T) {
 		t.Fatalf("expected 401, got %d", rec.Code)
 	}
 
-	ctx := context.WithValue(context.Background(), contextKeyUserID, uid)
+	ctx := userContext(uid)
 
 	// Oversized limit
 	req = httptest.NewRequest(http.MethodGet, "/auth/audit-logs?limit=999", nil).WithContext(ctx)
@@ -153,4 +275,150 @@ func TestAuditHandler_ListAndValidation(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 	_ = audit.DefaultLimit
+}
+
+func TestAuditHandler_FilterForwarding(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+	other := uuid.New()
+	svc := &stubAuditSvc{logs: []*db.AuditLog{}}
+	ah := NewAuditHandler(svc)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/auth/audit-logs?event_type=login&limit=10&offset=20&user_id="+other.String(),
+		nil,
+	).WithContext(userContext(uid))
+	rec := httptest.NewRecorder()
+	ah.ListAuditLogs(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if svc.calls != 1 {
+		t.Fatalf("expected 1 service call, got %d", svc.calls)
+	}
+	want := db.AuditLogFilter{UserID: uid, EventType: "login", Limit: 10, Offset: 20}
+	if svc.filter != want {
+		t.Fatalf("filter mismatch: got %+v, want %+v", svc.filter, want)
+	}
+
+	// Absent parameters forward defaults.
+	svc.calls = 0
+	req = httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil).WithContext(userContext(uid))
+	rec = httptest.NewRecorder()
+	ah.ListAuditLogs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("absent params: expected 200, got %d", rec.Code)
+	}
+	want = db.AuditLogFilter{UserID: uid, Limit: audit.DefaultLimit, Offset: 0}
+	if svc.filter != want {
+		t.Fatalf("absent-params filter mismatch: got %+v, want %+v", svc.filter, want)
+	}
+}
+
+func TestAuditHandler_LimitOffsetBoundaries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		query      string
+		wantStatus int
+		wantLimit  int
+		wantOffset int
+		wantErr    string
+	}{
+		{"absent", "", http.StatusOK, audit.DefaultLimit, 0, ""},
+		{"limit 1", "?limit=1", http.StatusOK, 1, 0, ""},
+		{"limit 100", "?limit=100", http.StatusOK, 100, 0, ""},
+		{"offset 0", "?offset=0", http.StatusOK, audit.DefaultLimit, 0, ""},
+		{"offset 10", "?offset=10", http.StatusOK, audit.DefaultLimit, 10, ""},
+		{"limit 0", "?limit=0", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
+		{"limit -1", "?limit=-1", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
+		{"limit 101", "?limit=101", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
+		{"limit 999", "?limit=999", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
+		{"limit abc", "?limit=abc", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
+		{"offset -1", "?offset=-1", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+		{"offset -999", "?offset=-999", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+		{"offset abc", "?offset=abc", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+		{"offset 1.5", "?offset=1.5", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+		{"offset overflow", "?offset=99999999999999999999", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			uid := uuid.New()
+			svc := &stubAuditSvc{logs: []*db.AuditLog{}}
+			ah := NewAuditHandler(svc)
+			req := httptest.NewRequest(http.MethodGet, "/auth/audit-logs"+tt.query, nil).WithContext(userContext(uid))
+			rec := httptest.NewRecorder()
+			ah.ListAuditLogs(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("expected status %d, got %d (body %s)", tt.wantStatus, rec.Code, rec.Body.String())
+			}
+			if tt.wantStatus == http.StatusOK {
+				if svc.calls != 1 {
+					t.Fatalf("expected 1 service call, got %d", svc.calls)
+				}
+				if svc.filter.UserID != uid || svc.filter.Limit != tt.wantLimit || svc.filter.Offset != tt.wantOffset {
+					t.Fatalf("filter mismatch: got %+v, want user %s limit %d offset %d", svc.filter, uid, tt.wantLimit, tt.wantOffset)
+				}
+				return
+			}
+			if svc.calls != 0 {
+				t.Fatalf("service must not be called on rejected input, got %d calls", svc.calls)
+			}
+			if got := decodeErrorMessage(t, rec.Body.Bytes()); got != tt.wantErr {
+				t.Fatalf("expected error %q, got %q", tt.wantErr, got)
+			}
+		})
+	}
+}
+
+func TestAuditHandler_EmptyListAndHappyPathBody(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+
+	// Nil service result serializes as [].
+	svc := &stubAuditSvc{logs: nil}
+	ah := NewAuditHandler(svc)
+	req := httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil).WithContext(userContext(uid))
+	rec := httptest.NewRecorder()
+	ah.ListAuditLogs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty list: expected 200, got %d", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Fatalf("empty list: expected [] body, got %q", got)
+	}
+
+	// Rows round-trip.
+	id := uuid.New()
+	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc = &stubAuditSvc{logs: []*db.AuditLog{{
+		ID: id, UserID: uid, EventType: "login", IPAddress: "127.0.0.1",
+		UserAgent: "test-agent", Metadata: `{"k":"v"}`, CreatedAt: createdAt,
+	}}}
+	ah = NewAuditHandler(svc)
+	req = httptest.NewRequest(http.MethodGet, "/auth/audit-logs?limit=10", nil).WithContext(userContext(uid))
+	rec = httptest.NewRecorder()
+	ah.ListAuditLogs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("happy path: expected 200, got %d", rec.Code)
+	}
+	var rows []*db.AuditLog
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("unmarshal audit rows: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	row := rows[0]
+	if row.ID != id || row.UserID != uid || row.EventType != "login" ||
+		row.IPAddress != "127.0.0.1" || row.UserAgent != "test-agent" ||
+		row.Metadata != `{"k":"v"}` || !row.CreatedAt.Equal(createdAt) {
+		t.Fatalf("audit row mismatch: %+v", row)
+	}
 }
