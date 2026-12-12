@@ -177,3 +177,117 @@ func TestFinishInvalidPayloads(t *testing.T) {
 		t.Fatal("expected error for invalid login payload")
 	}
 }
+
+func TestChallengeReplayAndExpiry(t *testing.T) {
+	t.Parallel()
+	_, store, user := newTestService(t, nil)
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	ch := &db.WebAuthnChallenge{
+		ID:          uuid.New(),
+		Challenge:   "test-challenge-replay",
+		UserID:      &user.ID,
+		Ceremony:    ceremonyRegistration,
+		SessionData: []byte(`{}`),
+		ExpiresAt:   now.Add(5 * time.Minute),
+		CreatedAt:   now,
+	}
+	if err := store.WebAuthn().CreateChallenge(ctx, ch); err != nil {
+		t.Fatalf("CreateChallenge: %v", err)
+	}
+
+	if _, err := store.WebAuthn().ConsumeChallenge(ctx, "test-challenge-replay", ceremonyRegistration, now); err != nil {
+		t.Fatalf("first ConsumeChallenge: %v", err)
+	}
+	if _, err := store.WebAuthn().ConsumeChallenge(ctx, "test-challenge-replay", ceremonyRegistration, now); err == nil {
+		t.Fatal("expected replay error on second ConsumeChallenge")
+	}
+
+	expired := &db.WebAuthnChallenge{
+		ID:          uuid.New(),
+		Challenge:   "test-challenge-expired",
+		UserID:      &user.ID,
+		Ceremony:    ceremonyLogin,
+		SessionData: []byte(`{}`),
+		ExpiresAt:   now.Add(-1 * time.Minute),
+		CreatedAt:   now.Add(-6 * time.Minute),
+	}
+	if err := store.WebAuthn().CreateChallenge(ctx, expired); err != nil {
+		t.Fatalf("CreateChallenge expired: %v", err)
+	}
+	if _, err := store.WebAuthn().ConsumeChallenge(ctx, "test-challenge-expired", ceremonyLogin, now); err == nil {
+		t.Fatal("expected error for expired challenge")
+	}
+}
+
+func TestDeleteCredential_CrossUserIsolation(t *testing.T) {
+	t.Parallel()
+	svc, store, userA := newTestService(t, nil)
+	ctx := context.Background()
+
+	userB := &db.User{
+		ID:        uuid.New(),
+		Email:     "bob@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(ctx, userB); err != nil {
+		t.Fatalf("Users().Create userB: %v", err)
+	}
+
+	credA := &db.WebAuthnCredential{
+		ID:           uuid.New(),
+		UserID:       userA.ID,
+		CredentialID: []byte("cred-a"),
+		PublicKey:    []byte("pk-a"),
+		Name:         "Alice Key",
+		CreatedAt:    time.Now().UTC(),
+		UpdatedAt:    time.Now().UTC(),
+	}
+	if err := store.WebAuthn().CreateCredential(ctx, credA); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/auth/passkeys/"+credA.ID.String(), nil)
+	if err := svc.DeleteCredential(ctx, userB.ID, credA.ID, req); err == nil {
+		t.Fatal("expected error when userB deletes userA credential")
+	}
+
+	listA, err := svc.ListCredentials(ctx, userA.ID)
+	if err != nil {
+		t.Fatalf("ListCredentials: %v", err)
+	}
+	if len(listA) != 1 {
+		t.Fatalf("expected userA credential to remain, got %d", len(listA))
+	}
+}
+
+func TestUpdateSignCount_CloneWarning(t *testing.T) {
+	t.Parallel()
+	_, store, user := newTestService(t, nil)
+	ctx := context.Background()
+
+	cred := &db.WebAuthnCredential{
+		ID:           uuid.New(),
+		UserID:       user.ID,
+		CredentialID: []byte("cred-clone"),
+		PublicKey:    []byte("pk-clone"),
+		SignCount:    5,
+		CreatedAt:    time.Now().UTC(),
+		UpdatedAt:    time.Now().UTC(),
+	}
+	if err := store.WebAuthn().CreateCredential(ctx, cred); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+	if err := store.WebAuthn().UpdateSignCount(ctx, cred.CredentialID, 3, true); err != nil {
+		t.Fatalf("UpdateSignCount: %v", err)
+	}
+	creds, err := store.WebAuthn().ListCredentialsByUserID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("ListCredentialsByUserID: %v", err)
+	}
+	if len(creds) != 1 || !creds[0].CloneWarning {
+		t.Fatalf("expected CloneWarning=true, got %+v", creds)
+	}
+}

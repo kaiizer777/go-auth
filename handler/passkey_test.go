@@ -165,3 +165,65 @@ func TestPasskeyRoutes_LoginBegin(t *testing.T) {
 		t.Fatalf("expected Cache-Control: no-store, got %q", got)
 	}
 }
+
+func TestPasskeyRoutes_BeginLogin_NoEnumeration(t *testing.T) {
+	t.Parallel()
+	h, _, _, _ := setupPasskeyHandlerTest(t)
+
+	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
+	csrfRec := httptest.NewRecorder()
+	h.GetCSRFToken(csrfRec, csrfReq)
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	_ = json.NewDecoder(csrfRec.Body).Decode(&csrfBody)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", bytes.NewBufferString(`{"email":"unknown@example.com"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
+	for _, c := range csrfRec.Result().Cookies() {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for unknown email login/begin, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", got)
+	}
+}
+
+func TestPasskeyRoutes_FinishInvalidPayloads(t *testing.T) {
+	t.Parallel()
+	h, _, _, token := setupPasskeyHandlerTest(t)
+
+	reqReg := httptest.NewRequest(http.MethodPost, "/auth/passkeys/register/finish", bytes.NewBufferString(`{}`))
+	reqReg.Header.Set("Authorization", "Bearer "+token)
+	reqReg.Header.Set("Content-Type", "application/json")
+	recReg := httptest.NewRecorder()
+	h.ServeHTTP(recReg, reqReg)
+	if recReg.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid register/finish, got %d: %s", recReg.Code, recReg.Body.String())
+	}
+
+	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
+	csrfRec := httptest.NewRecorder()
+	h.GetCSRFToken(csrfRec, csrfReq)
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	_ = json.NewDecoder(csrfRec.Body).Decode(&csrfBody)
+
+	reqLogin := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/finish", bytes.NewBufferString(`{}`))
+	reqLogin.Header.Set("Content-Type", "application/json")
+	reqLogin.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
+	for _, c := range csrfRec.Result().Cookies() {
+		reqLogin.AddCookie(c)
+	}
+	recLogin := httptest.NewRecorder()
+	h.ServeHTTP(recLogin, reqLogin)
+	if recLogin.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid login/finish, got %d: %s", recLogin.Code, recLogin.Body.String())
+	}
+}
