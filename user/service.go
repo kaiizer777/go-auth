@@ -11,6 +11,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/internal/timing"
 )
 
 // UpdateProfileRequest carries optional self-service profile fields to update.
@@ -57,6 +58,9 @@ func (s *service) GetProfile(ctx context.Context, userID uuid.UUID) (*db.UserVie
 }
 
 func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req UpdateProfileRequest, clientIP string, userAgent string) (*db.UserView, error) {
+	start := time.Now()
+	defer timing.WaitRemaining(ctx, start, timing.Floor)
+
 	if userID == uuid.Nil {
 		return nil, autherr.New(autherr.CodeValidationError, "user_id is required", nil)
 	}

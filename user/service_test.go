@@ -7,12 +7,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
+	"github.com/kaiizer777/go-auth/internal/timing"
 	"github.com/kaiizer777/go-auth/user"
 )
 
@@ -303,6 +305,52 @@ func TestUserService_UpdateProfileEmailValidation(t *testing.T) {
 				t.Fatalf("stored email = %q; want %q", view.Email, tc.wantStored)
 			}
 		})
+	}
+}
+
+func TestUserService_UpdateProfileTimingFloor(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	svc := newAuditTestService(t, store, nil)
+	ctx := context.Background()
+	uid := seedUser(t, store, "alice@example.com")
+	seedUser(t, store, "bob@example.com")
+
+	cases := []struct {
+		name  string
+		email string
+	}{
+		{name: "success", email: "alice2@example.com"},
+		{name: "validation failure", email: "not-an-email"},
+		{name: "claim conflict", email: "bob@example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			email := tc.email
+			start := time.Now()
+			_, _ = svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &email}, "127.0.0.1", "test-agent")
+			if elapsed := time.Since(start); elapsed < timing.Floor {
+				t.Fatalf("elapsed = %v; want >= %v", elapsed, timing.Floor)
+			}
+		})
+	}
+}
+
+func TestUserService_UpdateProfileTimingFloorCancelledContext(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	svc := newAuditTestService(t, store, nil)
+	uid := seedUser(t, store, "alice@example.com")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	bad := "not-an-email"
+	start := time.Now()
+	if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &bad}, "127.0.0.1", "test-agent"); err == nil {
+		t.Fatal("expected validation error")
+	}
+	if elapsed := time.Since(start); elapsed >= timing.Floor {
+		t.Fatalf("cancelled context waited out the floor, elapsed=%v", elapsed)
 	}
 }
 

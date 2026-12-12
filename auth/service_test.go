@@ -19,6 +19,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/internal/timing"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -2281,8 +2282,8 @@ func TestSignupTimingEqualized(t *testing.T) {
 		t.Fatalf("existing signup = (%v, %v), want (nil, nil)", view2, err)
 	}
 
-	if newDur < signupEqualizeFloor || existingDur < signupEqualizeFloor {
-		t.Fatalf("expected both paths >= %v, got new=%v existing=%v", signupEqualizeFloor, newDur, existingDur)
+	if newDur < timing.Floor || existingDur < timing.Floor {
+		t.Fatalf("expected both paths >= %v, got new=%v existing=%v", timing.Floor, newDur, existingDur)
 	}
 }
 
@@ -2291,9 +2292,9 @@ func TestSignupWaitRespectsContextCancel(t *testing.T) {
 	cancel()
 
 	start := time.Now()
-	waitRemaining(ctx, start, 5*time.Second)
+	timing.WaitRemaining(ctx, start, 5*time.Second)
 	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
-		t.Fatalf("waitRemaining ignored cancelled context, elapsed=%v", elapsed)
+		t.Fatalf("WaitRemaining ignored cancelled context, elapsed=%v", elapsed)
 	}
 }
 
