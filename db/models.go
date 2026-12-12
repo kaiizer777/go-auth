@@ -162,6 +162,27 @@ func (p PasswordResetToken) LogValue() slog.Value {
 	)
 }
 
+// MagicLinkToken represents a single-use magic link authentication token record.
+type MagicLinkToken struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	TokenHash  []byte `json:"-"`
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
+	CreatedAt  time.Time
+}
+
+// LogValue implements slog.LogValuer to prevent token hash leakage in logs.
+func (m MagicLinkToken) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("id", m.ID.String()),
+		slog.String("user_id", m.UserID.String()),
+		slog.String("token_hash", "[REDACTED]"),
+		slog.Time("expires_at", m.ExpiresAt),
+		slog.Time("created_at", m.CreatedAt),
+	)
+}
+
 // OAuthAccount represents an external federated identity linked to a user.
 // Uniqueness of (provider_id, provider_tenant_id, provider_user_id) is enforced
 // by the uq_oauth_accounts_provider_tenant_uid composite unique index (migration

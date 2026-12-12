@@ -96,6 +96,18 @@ type PasswordResetTokenStore interface {
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 }
 
+// MagicLinkTokenStore defines storage operations for single-use magic link tokens.
+type MagicLinkTokenStore interface {
+	// Create persists a new magic link token.
+	Create(ctx context.Context, token *MagicLinkToken) error
+	// ConsumeByHash atomically marks a valid, unexpired magic link token as consumed and returns it.
+	ConsumeByHash(ctx context.Context, tokenHash []byte, now time.Time) (*MagicLinkToken, error)
+	// DeleteExpired removes expired magic link tokens and returns the affected row count.
+	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
+	// DeleteByUserID removes all magic link tokens belonging to userID.
+	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+}
+
 // OAuthTokenRecord is the opaque token payload written by OAuthAccountStore.
 // It carries sealed envelopes and the rotation fingerprint only: this package
 // holds no plaintext token and performs no crypto, so a credential cannot be
@@ -329,6 +341,8 @@ type Store interface {
 	AuditLogs() AuditLogStore
 	// WebAuthn returns the WebAuthn credential and challenge store.
 	WebAuthn() WebAuthnStore
+	// MagicLinkTokens returns the magic link token store.
+	MagicLinkTokens() MagicLinkTokenStore
 
 	// Transaction executes fn inside a database transaction using a scoped Store.
 	Transaction(ctx context.Context, fn func(txStore Store) error) error
