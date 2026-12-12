@@ -230,6 +230,74 @@ func (t TOTPConfig) String() string {
 // GoString implements fmt.GoStringer so %#v masks EncryptionKey.
 func (t TOTPConfig) GoString() string { return "config." + t.String() }
 
+// WebAuthnConfig groups configuration settings for WebAuthn / Passkey authentication.
+type WebAuthnConfig struct {
+	Enabled          bool          // Enables WebAuthn / Passkey registration and login
+	RPID             string        // Relying Party ID (e.g. "example.com")
+	RPDisplayName    string        // Human-readable Relying Party name
+	RPOrigins        []string      // Allowed WebAuthn origins (e.g. "https://example.com"); wildcards forbidden
+	ChallengeTTL     time.Duration // Default: 5m; valid range: 1m–30m
+	UserVerification string        // Default: "preferred"; allowed: "preferred", "required"
+}
+
+// DefaultWebAuthnConfig returns safe production defaults for WebAuthn configuration.
+func DefaultWebAuthnConfig() WebAuthnConfig {
+	return WebAuthnConfig{
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+}
+
+// Validate checks WebAuthnConfig invariants and applies safe defaults.
+func (w *WebAuthnConfig) Validate() error {
+	if w.ChallengeTTL == 0 {
+		w.ChallengeTTL = 5 * time.Minute
+	}
+	if w.UserVerification == "" {
+		w.UserVerification = "preferred"
+	}
+	if !w.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(w.RPID) == "" || strings.Contains(w.RPID, "*") || strings.Contains(w.RPID, "://") {
+		return autherr.New(autherr.CodeInvalidConfig, "webauthn rp_id must be a valid non-empty domain", nil)
+	}
+	if strings.TrimSpace(w.RPDisplayName) == "" {
+		return autherr.New(autherr.CodeInvalidConfig, "webauthn rp_display_name must be non-empty", nil)
+	}
+	if len(w.RPOrigins) == 0 {
+		return autherr.New(autherr.CodeInvalidConfig, "webauthn rp_origins must not be empty", nil)
+	}
+	for _, origin := range w.RPOrigins {
+		if strings.Contains(origin, "*") {
+			return autherr.New(autherr.CodeInvalidConfig, "webauthn rp_origins must not contain wildcards", nil)
+		}
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return autherr.New(autherr.CodeInvalidConfig, "webauthn rp_origins must contain valid http or https URLs", nil)
+		}
+	}
+	if w.ChallengeTTL < time.Minute || w.ChallengeTTL > 30*time.Minute {
+		return autherr.New(autherr.CodeInvalidConfig, "webauthn challenge_ttl must be between 1m and 30m", nil)
+	}
+	if w.UserVerification != "preferred" && w.UserVerification != "required" {
+		return autherr.New(autherr.CodeInvalidConfig, "webauthn user_verification must be preferred or required", nil)
+	}
+	return nil
+}
+
+// LogValue implements slog.LogValuer for structured logging.
+func (w WebAuthnConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", w.Enabled),
+		slog.String("rp_id", w.RPID),
+		slog.String("rp_display_name", w.RPDisplayName),
+		slog.Int("rp_origins_count", len(w.RPOrigins)),
+		slog.Duration("challenge_ttl", w.ChallengeTTL),
+		slog.String("user_verification", w.UserVerification),
+	)
+}
+
 func maskSecret(value string) string {
 	if value == "" {
 		return ""
@@ -386,6 +454,9 @@ type Config struct {
 	// TOTP holds RFC 6238 TOTP two-factor authentication configuration.
 	TOTP TOTPConfig
 
+	// WebAuthn holds WebAuthn / Passkey authentication configuration.
+	WebAuthn WebAuthnConfig
+
 	// Rate limiting
 	RateLimitLoginWindow  time.Duration // sliding window duration; default 15m
 	RateLimitLoginMax     int           // max attempts in window; default 10
@@ -471,6 +542,8 @@ func DefaultConfig() Config {
 		},
 
 		TOTP: DefaultTOTPConfig(),
+
+		WebAuthn: DefaultWebAuthnConfig(),
 
 		// Rate limiting
 		RateLimitLoginWindow:  15 * time.Minute,
@@ -1033,6 +1106,10 @@ func (c *Config) validate(requireDB bool) error {
 	if c.TOTP.AttemptWindow < time.Minute {
 		return autherr.ErrTOTPAttemptWindowInvalid
 	}
+
+	if err := c.WebAuthn.Validate(); err != nil {
+		return err
+	}
 	if !c.RequireEmailVerification {
 		slog.Warn("RequireEmailVerification is false — password login is permitted before the email address is verified")
 	}
@@ -1289,6 +1366,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Duration("session_absolute_max_age", c.SessionAbsoluteMaxAge),
 		slog.String("csrf_cookie_name", c.CSRFCookieName),
 		slog.String("csrf_header_name", c.CSRFHeaderName),
+		slog.Any("webauthn", c.WebAuthn.LogValue()),
 	}
 	if len(c.OAuth.Providers) > 0 {
 		oauthAttrs := make([]slog.Attr, 0, len(c.OAuth.Providers))

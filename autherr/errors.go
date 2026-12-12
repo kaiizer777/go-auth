@@ -89,6 +89,15 @@ const (
 	CodeDatabaseUnsupported    Code = "DATABASE_UNSUPPORTED"    // 500
 	CodeTransactionUnsupported Code = "TRANSACTION_UNSUPPORTED" // 501
 	CodeDatabaseAdapterFailed  Code = "DATABASE_ADAPTER_FAILED" // 500
+
+	// WebAuthn / Passkey error codes.
+	CodeWebAuthnNotEnabled         Code = "WEBAUTHN_NOT_ENABLED"         // 400
+	CodeWebAuthnChallengeInvalid   Code = "WEBAUTHN_CHALLENGE_INVALID"   // 400
+	CodeWebAuthnChallengeExpired   Code = "WEBAUTHN_CHALLENGE_EXPIRED"   // 400
+	CodeWebAuthnVerificationFailed Code = "WEBAUTHN_VERIFICATION_FAILED" // 401
+	CodeWebAuthnSignCountInvalid   Code = "WEBAUTHN_SIGN_COUNT_INVALID"  // 401
+	CodeWebAuthnCredentialNotFound Code = "WEBAUTHN_CREDENTIAL_NOT_FOUND" // 404
+	CodeWebAuthnCredentialExists   Code = "WEBAUTHN_CREDENTIAL_EXISTS"   // 409
 )
 
 // HTTPStatus maps error codes deterministically to HTTP response status codes.
@@ -98,7 +107,8 @@ func (c Code) HTTPStatus() int {
 		CodeInvalidEmail, CodeValidationError, CodeInvalidToken, CodeTokenExpired,
 		CodeOAuthCallbackFailed, CodeOAuthCodeInvalid, CodeOAuthEmailUnverified,
 		CodeOAuthEmailRequired, CodeOAuthTenantInvalid,
-		CodeTOTPNotEnrolled, CodeTOTPCodeInvalid, CodeTOTPCodeReplayed, CodeTOTPBackupCodeInvalid:
+		CodeTOTPNotEnrolled, CodeTOTPCodeInvalid, CodeTOTPCodeReplayed, CodeTOTPBackupCodeInvalid,
+		CodeWebAuthnNotEnabled, CodeWebAuthnChallengeInvalid, CodeWebAuthnChallengeExpired:
 		return http.StatusBadRequest
 	case CodeTransactionUnsupported, CodeOAuthRefreshUnsupported:
 		return http.StatusNotImplemented
@@ -107,15 +117,16 @@ func (c Code) HTTPStatus() int {
 	case CodeInvalidCredentials, CodeUnauthenticated,
 		CodeSessionNotFound, CodeSessionExpired, CodeSessionInvalid,
 		CodeTwoFactorTokenInvalid, CodeTwoFactorTokenExpired,
-		CodeOAuthIDTokenInvalid, CodeOAuthReauthRequired:
+		CodeOAuthIDTokenInvalid, CodeOAuthReauthRequired,
+		CodeWebAuthnVerificationFailed, CodeWebAuthnSignCountInvalid:
 		return http.StatusUnauthorized
 	case CodeEmailNotVerified, CodeCSRFTokenMissing, CodeCSRFTokenInvalid, CodeOAuthStateInvalid:
 		return http.StatusForbidden
 	case CodeRateLimitExceeded, CodeTwoFactorMaxAttemptsExceeded, CodeTOTPRateLimitExceeded, CodeOAuthRateLimitExceeded:
 		return http.StatusTooManyRequests
-	case CodeNotFound, CodeUserNotFound, CodeTokenNotFound, CodeOAuthAccountNotLinked, CodeOAuthProviderNotFound:
+	case CodeNotFound, CodeUserNotFound, CodeTokenNotFound, CodeOAuthAccountNotLinked, CodeOAuthProviderNotFound, CodeWebAuthnCredentialNotFound:
 		return http.StatusNotFound
-	case CodeUserAlreadyExists, CodeEmailAlreadyExists, CodeOAuthAccountAlreadyLinked, CodeOAuthAccountLinkConflict, CodeTOTPAlreadyEnabled:
+	case CodeUserAlreadyExists, CodeEmailAlreadyExists, CodeOAuthAccountAlreadyLinked, CodeOAuthAccountLinkConflict, CodeTOTPAlreadyEnabled, CodeWebAuthnCredentialExists:
 		return http.StatusConflict
 	case CodeMethodNotAllowed:
 		return http.StatusMethodNotAllowed
