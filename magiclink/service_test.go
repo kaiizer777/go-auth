@@ -3,6 +3,7 @@ package magiclink
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,6 +293,93 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			}
 			if spy.deleteByUserID != 1 {
 				t.Fatalf("DeleteByUserID calls = %d, want 1", spy.deleteByUserID)
+			}
+		})
+	}
+}
+
+type errorMagicLinkStore struct {
+	db.MagicLinkTokenStore
+	err error
+}
+
+func (s errorMagicLinkStore) ConsumeByHash(context.Context, []byte, time.Time) (*db.MagicLinkToken, error) {
+	return nil, s.err
+}
+
+type capturingAudit struct {
+	entries []*db.AuditLog
+}
+
+func (c *capturingAudit) Record(_ context.Context, entry *db.AuditLog) error {
+	c.entries = append(c.entries, entry)
+	return nil
+}
+
+func (c *capturingAudit) List(context.Context, db.AuditLogFilter) ([]*db.AuditLog, error) {
+	return c.entries, nil
+}
+
+func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
+	t.Parallel()
+
+	storeErr := errors.New("connection reset by peer")
+	cases := []struct {
+		name       string
+		storeErr   error
+		wantCode   autherr.Code
+		wantReason string
+	}{
+		{"not found", autherr.ErrNotFound, autherr.CodeMagicLinkTokenInvalid, "invalid_or_replayed"},
+		{"database outage", storeErr, autherr.CodeDatabaseError, "store_error"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.MagicLink.Enabled = true
+			store := memstore.New()
+			sessSvc, err := session.NewServiceWithStore(store, &cfg)
+			if err != nil {
+				t.Fatalf("session.NewServiceWithStore: %v", err)
+			}
+			disp := email.NewAsyncDispatcher(email.DispatcherConfig{BaseURL: "https://app.example.com"}, nil)
+			t.Cleanup(func() { _ = disp.Shutdown(context.Background()) })
+			hookDisp := hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil)
+			t.Cleanup(func() { _ = hookDisp.Shutdown(context.Background()) })
+			auditCapture := &capturingAudit{}
+
+			svc, err := NewService(Dependencies{
+				Config:          &cfg,
+				Store:           store,
+				MagicLinkStore:  errorMagicLinkStore{err: tc.storeErr},
+				SessionSvc:      sessSvc,
+				EmailDispatcher: disp,
+				HookDispatcher:  hookDisp,
+				AuditSvc:        auditCapture,
+			})
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+
+			rawToken, _, err := crypto.GenerateToken()
+			if err != nil {
+				t.Fatalf("GenerateToken: %v", err)
+			}
+			_, err = svc.Verify(context.Background(), rawToken, db.SessionTypeCookie, "127.0.0.1", "ua")
+
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != tc.wantCode {
+				t.Fatalf("Verify() error = %v, want code %s", err, tc.wantCode)
+			}
+			if tc.storeErr == storeErr && !errors.Is(err, storeErr) {
+				t.Fatalf("Verify() error = %v, want original cause preserved", err)
+			}
+			if len(auditCapture.entries) != 1 {
+				t.Fatalf("audit entries = %d, want 1", len(auditCapture.entries))
+			}
+			if meta := auditCapture.entries[0].Metadata; !strings.Contains(meta, tc.wantReason) {
+				t.Fatalf("audit metadata = %q, want reason %q", meta, tc.wantReason)
 			}
 		})
 	}

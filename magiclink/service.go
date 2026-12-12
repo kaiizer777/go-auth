@@ -165,16 +165,17 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 
 	tok, err := s.magicLinkStore.ConsumeByHash(ctx, hash[:], now)
 	if err != nil {
-		reason := "invalid_or_replayed"
-		code := autherr.CodeMagicLinkTokenInvalid
-		msg := "invalid or already used magic link token"
-		if errors.Is(err, autherr.New(autherr.CodeTokenExpired, "", nil)) {
-			reason = "expired"
-			code = autherr.CodeMagicLinkTokenExpired
-			msg = "magic link token has expired"
+		// Both stores report an expired token as not found, so any token
+		// outcome collapses into one indistinguishable invalid-token answer.
+		// Anything else is an outage and must surface as a 5xx, not a 400.
+		if errors.Is(err, autherr.ErrNotFound) ||
+			errors.Is(err, autherr.ErrUserNotFound) ||
+			errors.Is(err, autherr.New(autherr.CodeTokenExpired, "", nil)) {
+			s.emitFailure(ctx, nil, "invalid_or_replayed", ip, userAgent, now)
+			return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid or already used magic link token", err)
 		}
-		s.emitFailure(ctx, nil, reason, ip, userAgent, now)
-		return nil, autherr.New(code, msg, err)
+		s.emitFailure(ctx, nil, "store_error", ip, userAgent, now)
+		return nil, autherr.WrapOverride(err, autherr.CodeDatabaseError, "failed to consume magic link token")
 	}
 
 	user, err := s.store.Users().GetByID(ctx, tok.UserID)
