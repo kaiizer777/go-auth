@@ -429,6 +429,15 @@ func (h *Handler) registerRoutes() {
 		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
 	}
 
+	// Pre-auth routes shared by every pre-auth feature. Registered once so a
+	// handler mounting both magic link and passkey with a nil auth service
+	// cannot register the same ServeMux pattern twice (which panics).
+	if h.authSvc == nil && (h.magicLinkSvc != nil || h.passkeySvc != nil) {
+		h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
+		h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
+		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+	}
+
 	if h.magicLinkSvc != nil {
 		mlH := NewMagicLinkHandler(h.magicLinkSvc,
 			WithMagicLinkHandlerConfig(&h.cfg),
@@ -443,11 +452,6 @@ func (h *Handler) registerRoutes() {
 		h.mux.HandleFunc("GET /auth/magic-link/verify", h.ServeMagicLinkLanding)
 		h.mux.Handle("POST /auth/magic-link/verify", wrap(mlH.Verify))
 		h.mux.Handle("POST /api/auth/magic-link/verify", wrap(mlH.Verify))
-		if h.authSvc == nil {
-			h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
-			h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
-			h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
-		}
 	}
 
 	if h.sessHandler != nil && h.sessionSvc != nil {
@@ -512,10 +516,6 @@ func (h *Handler) registerRoutes() {
 	if h.passkeySvc != nil {
 		if h.ipResolver != nil {
 			h.passkeySvc.SetIPResolver(h.ipResolver)
-		}
-		if h.authSvc == nil {
-			h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
-			h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
 		}
 		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
 		preAuthCsrf := csrf.PreAuthMiddleware(&h.cfg)
