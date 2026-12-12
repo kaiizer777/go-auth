@@ -793,6 +793,48 @@ func TestUserService_DeleteNonexistentWritesNoAuditRow(t *testing.T) {
 	}
 }
 
+// The invalidation hook fires exactly once per successful deletion:
+// a second delete fails at the exclusive lookup and must not re-fire.
+func TestUserService_DeleteAccountHookFiresExactlyOnce(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	var hookCalls atomic.Int32
+	h := hooks.Hooks{
+		OnSessionInvalidated: func(_ context.Context, _ hooks.Event) error {
+			hookCalls.Add(1)
+			return nil
+		},
+	}
+	dispatcher := hooks.NewDispatcher(h, hooks.ModeBlocking, 0, slog.Default())
+	svc, err := user.NewService(store, auditSvc, dispatcher, h)
+	if err != nil {
+		t.Fatalf("user.NewService: %v", err)
+	}
+	ctx := context.Background()
+	uid := seedUser(t, store, "alice@example.com")
+
+	if err := svc.DeleteAccount(ctx, uid, "203.0.113.9", "test-agent"); err != nil {
+		t.Fatalf("DeleteAccount: %v", err)
+	}
+	if got := hookCalls.Load(); got != 1 {
+		t.Fatalf("hook calls after delete = %d, want 1", got)
+	}
+
+	if err := svc.DeleteAccount(ctx, uid, "203.0.113.9", "test-agent"); err == nil {
+		t.Fatal("expected second DeleteAccount to fail")
+	}
+	if got := hookCalls.Load(); got != 1 {
+		t.Fatalf("hook calls after second delete = %d, want 1", got)
+	}
+	if len(store.audits.logs) != 1 {
+		t.Fatalf("expected 1 audit row, got %d", len(store.audits.logs))
+	}
+}
+
 func TestUserService_NoOpUpdateWritesAuditRow(t *testing.T) {
 	t.Parallel()
 	store := newTestStore()
