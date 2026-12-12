@@ -248,3 +248,162 @@ func TestAuditLogStoreTieBreakByIDDescending(t *testing.T) {
 		t.Fatalf("want id-descending tie-break, got %v", got)
 	}
 }
+
+func TestAuditLogStoreCloneIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+	uid := uuid.New()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	entry := &db.AuditLog{
+		UserID:    uid,
+		EventType: "login_success",
+		IPAddress: "127.0.0.1",
+		UserAgent: "agent",
+		Metadata:  `{"k":1}`,
+		CreatedAt: base,
+	}
+	if err := s.AuditLogs().Create(ctx, entry); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	storedID := entry.ID
+
+	// Mutating the caller's entry after Create must not reach the stored row.
+	entry.ID = uuid.New()
+	entry.UserID = uuid.New()
+	entry.EventType = "tampered"
+	entry.IPAddress = "10.0.0.9"
+	entry.UserAgent = "tampered"
+	entry.Metadata = "tampered"
+	entry.CreatedAt = base.Add(time.Hour)
+
+	got, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("want 1 row, got %d", len(got))
+	}
+	stored := got[0]
+	if stored.ID != storedID || stored.UserID != uid || stored.EventType != "login_success" ||
+		stored.IPAddress != "127.0.0.1" || stored.UserAgent != "agent" ||
+		stored.Metadata != `{"k":1}` || !stored.CreatedAt.Equal(base) {
+		t.Fatalf("stored row changed through caller pointer: %+v", stored)
+	}
+
+	// Mutating a returned row must not reach the store either.
+	stored.EventType = "tampered"
+	stored.Metadata = "tampered"
+	stored.CreatedAt = base.Add(2 * time.Hour)
+	again, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil {
+		t.Fatalf("relist: %v", err)
+	}
+	if len(again) != 1 || again[0].EventType != "login_success" || again[0].Metadata != `{"k":1}` || !again[0].CreatedAt.Equal(base) {
+		t.Fatalf("stored row changed through list result: %+v", again)
+	}
+}
+
+func TestAuditLogStoreContextAndPaginationEdges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+	uid := uuid.New()
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.AuditLogs().Create(cancelled, &db.AuditLog{UserID: uid, EventType: "login_success"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("create with cancelled context = %v, want context.Canceled", err)
+	}
+	if _, err := s.AuditLogs().List(cancelled, db.AuditLogFilter{UserID: uid}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("list with cancelled context = %v, want context.Canceled", err)
+	}
+	if rows, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid}); err != nil || len(rows) != 0 {
+		t.Fatalf("cancelled create stored a row: %v, %v", rows, err)
+	}
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const seeded = 25
+	for i := range seeded {
+		entry := &db.AuditLog{UserID: uid, EventType: "login_success", CreatedAt: base.Add(time.Duration(i) * time.Minute)}
+		if err := s.AuditLogs().Create(ctx, entry); err != nil {
+			t.Fatalf("create audit log %d: %v", i, err)
+		}
+	}
+
+	byDefault, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil {
+		t.Fatalf("list default: %v", err)
+	}
+	if len(byDefault) != db.DefaultPaginationLimit {
+		t.Fatalf("want %d rows by default, got %d", db.DefaultPaginationLimit, len(byDefault))
+	}
+
+	negativeLimit, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, Limit: -5})
+	if err != nil {
+		t.Fatalf("list negative limit: %v", err)
+	}
+	if len(negativeLimit) != len(byDefault) {
+		t.Fatalf("negative limit got %d rows, want %d", len(negativeLimit), len(byDefault))
+	}
+	for i := range byDefault {
+		if negativeLimit[i].ID != byDefault[i].ID {
+			t.Fatalf("negative limit row %d = %s, want %s", i, negativeLimit[i].ID, byDefault[i].ID)
+		}
+	}
+
+	negativeOffset, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, Limit: 5, Offset: -1})
+	if err != nil {
+		t.Fatalf("list negative offset: %v", err)
+	}
+	zeroOffset, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, Limit: 5})
+	if err != nil {
+		t.Fatalf("list zero offset: %v", err)
+	}
+	if len(negativeOffset) != len(zeroOffset) {
+		t.Fatalf("negative offset got %d rows, want %d", len(negativeOffset), len(zeroOffset))
+	}
+	for i := range zeroOffset {
+		if negativeOffset[i].ID != zeroOffset[i].ID {
+			t.Fatalf("negative offset row %d = %s, want %s", i, negativeOffset[i].ID, zeroOffset[i].ID)
+		}
+	}
+}
+
+func TestAuditLogStoreTransactionAtomicity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+	uid := uuid.New()
+
+	boom := errors.New("boom")
+	err := s.Transaction(ctx, func(tx db.Store) error {
+		for range 3 {
+			entry := &db.AuditLog{UserID: uid, EventType: "login_success", Metadata: "rolled-back"}
+			if err := tx.AuditLogs().Create(ctx, entry); err != nil {
+				return err
+			}
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("transaction error = %v, want boom", err)
+	}
+	afterRollback, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil || len(afterRollback) != 0 {
+		t.Fatalf("rolled-back rows persisted: %v, %v", afterRollback, err)
+	}
+
+	committed := &db.AuditLog{UserID: uid, EventType: "login_success", Metadata: "committed"}
+	err = s.Transaction(ctx, func(tx db.Store) error {
+		return tx.AuditLogs().Create(ctx, committed)
+	})
+	if err != nil {
+		t.Fatalf("commit transaction: %v", err)
+	}
+	afterCommit, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil || len(afterCommit) != 1 || afterCommit[0].ID != committed.ID {
+		t.Fatalf("committed row missing: %v, %v", afterCommit, err)
+	}
+}
