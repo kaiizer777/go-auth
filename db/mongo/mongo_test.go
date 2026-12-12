@@ -395,6 +395,7 @@ func TestIndexSpecifications_Completeness(t *testing.T) {
 		"totp_secrets",
 		"totp_used_codes",
 		"two_factor_tokens",
+		"audit_logs",
 	}
 
 	for _, col := range expectedCollections {
@@ -760,6 +761,7 @@ func TestEnsureIndexes_ModelsAndNilDatabase(t *testing.T) {
 		"totp_secrets",
 		"totp_used_codes",
 		"two_factor_tokens",
+		"audit_logs",
 	}
 
 	for _, col := range expectedCollections {

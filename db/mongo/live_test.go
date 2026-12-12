@@ -1325,3 +1325,49 @@ func TestAuditLogStoreCreateAndList(t *testing.T) {
 		t.Fatalf("after duplicate = %d rows, %v; want 2", len(afterDup), err)
 	}
 }
+
+func TestEnsureIndexes_AuditLogIndexes(t *testing.T) {
+	uri := requireMongoURI(t)
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	database := client.Database(fmt.Sprintf("goauth_test_audit_idx_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() {
+		_ = database.Drop(context.Background())
+		_ = client.Disconnect(context.Background())
+	})
+	ctx := context.Background()
+	if err := EnsureIndexes(ctx, database); err != nil {
+		t.Fatalf("EnsureIndexes failed: %v", err)
+	}
+	cursor, err := database.Collection("audit_logs").Indexes().List(ctx)
+	if err != nil {
+		t.Fatalf("list audit indexes: %v", err)
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+	found := map[string]bson.D{}
+	for cursor.Next(ctx) {
+		var idx struct {
+			Name string `bson:"name"`
+			Key  bson.D `bson:"key"`
+		}
+		if err := cursor.Decode(&idx); err != nil {
+			t.Fatalf("decode index: %v", err)
+		}
+		found[idx.Name] = idx.Key
+	}
+	if err := cursor.Err(); err != nil {
+		t.Fatalf("index cursor: %v", err)
+	}
+	comp, ok := found["idx_audit_logs_user_created"]
+	if !ok {
+		t.Fatalf("missing idx_audit_logs_user_created; have %v", found)
+	}
+	if len(comp) != 2 || comp[0].Key != "user_id" || comp[1].Key != "created_at" {
+		t.Fatalf("composite index keys = %v; want user_id, created_at", comp)
+	}
+	if _, ok := found["idx_audit_logs_event_type"]; !ok {
+		t.Fatalf("missing idx_audit_logs_event_type; have %v", found)
+	}
+}

@@ -437,6 +437,73 @@ func TestMigration000008_UpAndDown(t *testing.T) {
 	}
 }
 
+func TestMigration000016_UpAndDown(t *testing.T) {
+	dbURL := resolveDatabaseURL()
+	testDB, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("CI: failed to open postgres connection: %v", err)
+		}
+		t.Skipf("Postgres not available, skipping: %v", err)
+	}
+	pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer pingCancel()
+	if err := testDB.PingContext(pingCtx); err != nil {
+		_ = testDB.Close()
+		if os.Getenv("CI") != "" {
+			t.Fatalf("CI: PostgreSQL connection failed: %v", err)
+		}
+		t.Skipf("Postgres not available, skipping: %v", err)
+	}
+	_ = testDB.Close()
+
+	m, sqlDB := newMigrator(t, dbURL)
+	defer func() {
+		_, _ = m.Close()
+		_ = sqlDB.Close()
+	}()
+
+	if err := m.Migrate(15); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("m.Migrate(15) failed: %v", err)
+	}
+	if err := m.Migrate(16); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("m.Migrate(16) failed: %v", err)
+	}
+
+	assertAuditSchema := func(want bool) {
+		t.Helper()
+		var tableExists bool
+		err := sqlDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'audit_logs')`).Scan(&tableExists)
+		if err != nil {
+			t.Fatalf("query audit_logs table: %v", err)
+		}
+		if tableExists != want {
+			t.Fatalf("audit_logs exists = %v; want %v", tableExists, want)
+		}
+		for _, idx := range []string{"idx_audit_logs_user_created", "idx_audit_logs_event_type"} {
+			var exists bool
+			err := sqlDB.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'audit_logs' AND indexname = $1)`, idx).Scan(&exists)
+			if err != nil {
+				t.Fatalf("query index %s: %v", idx, err)
+			}
+			if exists != want {
+				t.Fatalf("index %s exists = %v; want %v", idx, exists, want)
+			}
+		}
+	}
+	assertAuditSchema(true)
+
+	if err := m.Steps(-1); err != nil {
+		t.Fatalf("000016 down failed: %v", err)
+	}
+	assertAuditSchema(false)
+
+	if err := m.Migrate(16); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("re-up to 16 failed: %v", err)
+	}
+	assertAuditSchema(true)
+}
+
 func TestMigration000008_DownRefusedOnSeededDB(t *testing.T) {
 	dbURL := resolveDatabaseURL()
 

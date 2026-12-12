@@ -773,6 +773,63 @@ func TestMigration000014_ClaimsEmailAddresses(t *testing.T) {
 	}
 }
 
+func TestMigration000016_CreateAuditLogs(t *testing.T) {
+	postgresUp := readMigration(t, "migrations/000016_create_audit_logs.up.sql")
+	postgresDown := readMigration(t, "migrations/000016_create_audit_logs.down.sql")
+	mysqlUp := readMigration(t, "migrations/mysql/000016_create_audit_logs.up.sql")
+	mysqlDown := readMigration(t, "migrations/mysql/000016_create_audit_logs.down.sql")
+
+	for name, up := range map[string]string{"postgres": postgresUp, "mysql": mysqlUp} {
+		clean := sqlWithoutComments(up)
+		for _, want := range []string{
+			"CREATE TABLE IF NOT EXISTS audit_logs",
+			"user_id",
+			"event_type VARCHAR(128) NOT NULL",
+			"ip_address VARCHAR(64)",
+			"user_agent VARCHAR(512)",
+			"metadata TEXT NOT NULL",
+			"created_at",
+			"idx_audit_logs_user_created",
+			"idx_audit_logs_event_type",
+			"(user_id, created_at DESC)",
+		} {
+			if !strings.Contains(clean, want) {
+				t.Errorf("%s migration 16 up must contain %q", name, want)
+			}
+		}
+		if strings.Contains(clean, "INSERT INTO") {
+			t.Errorf("%s migration 16 up must not insert rows", name)
+		}
+	}
+	if !strings.Contains(postgresUp, "metadata TEXT NOT NULL DEFAULT ''") {
+		t.Error("postgres migration 16 keeps its metadata default")
+	}
+	if strings.Contains(sqlWithoutComments(mysqlUp), "metadata TEXT NOT NULL DEFAULT") {
+		t.Error("mysql migration 16 must not carry the postgres metadata default")
+	}
+	// Postgres down drops both indexes explicitly before the table; MySQL
+	// indexes are inline, so its down drops the table only.
+	pgDown := sqlWithoutComments(postgresDown)
+	for _, want := range []string{
+		"DROP INDEX IF EXISTS idx_audit_logs_event_type;",
+		"DROP INDEX IF EXISTS idx_audit_logs_user_created;",
+		"DROP TABLE IF EXISTS audit_logs;",
+	} {
+		if !strings.Contains(pgDown, want) {
+			t.Errorf("postgres migration 16 down must contain %q", want)
+		}
+	}
+	if strings.Index(pgDown, "DROP INDEX") > strings.Index(pgDown, "DROP TABLE") {
+		t.Error("postgres migration 16 down must drop indexes before the table")
+	}
+	if drops := strings.Count(sqlWithoutComments(mysqlDown), "DROP TABLE IF EXISTS audit_logs;"); drops != 1 {
+		t.Errorf("mysql migration 16 down must drop the table exactly once, got %d", drops)
+	}
+	if strings.Contains(sqlWithoutComments(mysqlDown), "DROP INDEX") {
+		t.Error("mysql migration 16 down must not drop inline indexes separately")
+	}
+}
+
 // TestMigration000013_AddsTotpSecretKid pins the bookkeeping column for #83: one
 // NOT NULL empty-default VARCHAR(32) in each dialect, exactly one column dropped
 // by the down files, and no UPDATE, key material or ciphertext in any of them.
