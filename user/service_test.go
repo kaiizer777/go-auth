@@ -49,9 +49,70 @@ func (s *stubUserStore) Delete(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-type stubSessionStore struct{ db.SessionStore }
+func (s *stubUserStore) IncrementCredentialVersion(_ context.Context, id uuid.UUID) (uint32, error) {
+	u, ok := s.users[id]
+	if !ok {
+		return 0, errors.New("not found")
+	}
+	u.CredentialVersion++
+	return u.CredentialVersion, nil
+}
 
-func (s *stubSessionStore) DeleteByUserID(_ context.Context, _ uuid.UUID) error { return nil }
+type stubSessionStore struct {
+	db.SessionStore
+	sessions map[uuid.UUID]uuid.UUID // sessionID -> userID
+	err      error
+}
+
+func (s *stubSessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	if s.err != nil {
+		return s.err
+	}
+	for id, uid := range s.sessions {
+		if uid == userID {
+			delete(s.sessions, id)
+		}
+	}
+	return nil
+}
+
+func (s *stubSessionStore) countFor(userID uuid.UUID) int {
+	n := 0
+	for _, uid := range s.sessions {
+		if uid == userID {
+			n++
+		}
+	}
+	return n
+}
+
+type stubVerificationTokenStore struct {
+	db.VerificationTokenStore
+	counts map[uuid.UUID]int
+	err    error
+}
+
+func (s *stubVerificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	if s.err != nil {
+		return s.err
+	}
+	delete(s.counts, userID)
+	return nil
+}
+
+type stubPasswordResetTokenStore struct {
+	db.PasswordResetTokenStore
+	counts map[uuid.UUID]int
+	err    error
+}
+
+func (s *stubPasswordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	if s.err != nil {
+		return s.err
+	}
+	delete(s.counts, userID)
+	return nil
+}
 
 type stubClaimedEmailStore struct {
 	db.ClaimedEmailStore
@@ -88,16 +149,22 @@ func (s *stubAuditStore) Create(_ context.Context, entry *db.AuditLog) error {
 
 type stubStore struct {
 	db.Store
-	users    *stubUserStore
-	sessions *stubSessionStore
-	claims   *stubClaimedEmailStore
-	audits   *stubAuditStore
+	users       *stubUserStore
+	sessions    *stubSessionStore
+	claims      *stubClaimedEmailStore
+	audits      *stubAuditStore
+	verifTokens *stubVerificationTokenStore
+	resetTokens *stubPasswordResetTokenStore
 }
 
-func (s *stubStore) Users() db.UserStore                 { return s.users }
-func (s *stubStore) Sessions() db.SessionStore           { return s.sessions }
-func (s *stubStore) ClaimedEmails() db.ClaimedEmailStore { return s.claims }
-func (s *stubStore) AuditLogs() db.AuditLogStore         { return s.audits }
+func (s *stubStore) Users() db.UserStore                           { return s.users }
+func (s *stubStore) Sessions() db.SessionStore                     { return s.sessions }
+func (s *stubStore) ClaimedEmails() db.ClaimedEmailStore           { return s.claims }
+func (s *stubStore) AuditLogs() db.AuditLogStore                   { return s.audits }
+func (s *stubStore) VerificationTokens() db.VerificationTokenStore { return s.verifTokens }
+func (s *stubStore) PasswordResetTokens() db.PasswordResetTokenStore {
+	return s.resetTokens
+}
 func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) error {
 	users := make(map[uuid.UUID]*db.User, len(s.users.users))
 	for id, u := range s.users.users {
@@ -109,11 +176,26 @@ func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) erro
 		claims[email] = owner
 	}
 	audits := append([]*db.AuditLog(nil), s.audits.logs...)
+	sessions := make(map[uuid.UUID]uuid.UUID, len(s.sessions.sessions))
+	for id, uid := range s.sessions.sessions {
+		sessions[id] = uid
+	}
+	verifCounts := make(map[uuid.UUID]int, len(s.verifTokens.counts))
+	for uid, n := range s.verifTokens.counts {
+		verifCounts[uid] = n
+	}
+	resetCounts := make(map[uuid.UUID]int, len(s.resetTokens.counts))
+	for uid, n := range s.resetTokens.counts {
+		resetCounts[uid] = n
+	}
 
 	if err := fn(s); err != nil {
 		s.users.users = users
 		s.claims.claims = claims
 		s.audits.logs = audits
+		s.sessions.sessions = sessions
+		s.verifTokens.counts = verifCounts
+		s.resetTokens.counts = resetCounts
 		return err
 	}
 	return nil
@@ -121,11 +203,20 @@ func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) erro
 
 func newTestStore() *stubStore {
 	return &stubStore{
-		users:    &stubUserStore{users: make(map[uuid.UUID]*db.User)},
-		sessions: &stubSessionStore{},
-		claims:   &stubClaimedEmailStore{claims: make(map[string]uuid.UUID)},
-		audits:   &stubAuditStore{},
+		users:       &stubUserStore{users: make(map[uuid.UUID]*db.User)},
+		sessions:    &stubSessionStore{sessions: make(map[uuid.UUID]uuid.UUID)},
+		claims:      &stubClaimedEmailStore{claims: make(map[string]uuid.UUID)},
+		audits:      &stubAuditStore{},
+		verifTokens: &stubVerificationTokenStore{counts: make(map[uuid.UUID]int)},
+		resetTokens: &stubPasswordResetTokenStore{counts: make(map[uuid.UUID]int)},
 	}
+}
+
+func seedTokensAndSessions(store *stubStore, uid uuid.UUID) {
+	store.verifTokens.counts[uid] = 2
+	store.resetTokens.counts[uid] = 1
+	store.sessions.sessions[uuid.New()] = uid
+	store.sessions.sessions[uuid.New()] = uid
 }
 
 func seedUser(t *testing.T, store db.Store, email string) uuid.UUID {
@@ -387,6 +478,122 @@ func TestUserService_DeleteAccountPersistsAuditRow(t *testing.T) {
 	}
 }
 
+func TestUserService_EmailChangePurgesTokensAndSessions(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	var hookCalled atomic.Bool
+	svc := newAuditTestService(t, store, &hookCalled)
+	ctx := context.Background()
+	uid := seedUser(t, store, "alice@example.com")
+	other := seedUser(t, store, "bob@example.com")
+	store.users.users[uid].CredentialVersion = 3
+	seedTokensAndSessions(store, uid)
+	seedTokensAndSessions(store, other)
+
+	newEmail := "alice2@example.com"
+	updated, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &newEmail}, "127.0.0.1", "test-agent")
+	if err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if updated.Email != "alice2@example.com" || updated.EmailVerified {
+		t.Fatalf("unexpected updated profile: %+v", updated)
+	}
+	if updated.CredentialVersion != 4 {
+		t.Fatalf("credential version = %d; want 4 (seed 3 + bump)", updated.CredentialVersion)
+	}
+	if got := store.verifTokens.counts[uid]; got != 0 {
+		t.Fatalf("verification tokens for uid = %d; want 0", got)
+	}
+	if got := store.resetTokens.counts[uid]; got != 0 {
+		t.Fatalf("reset tokens for uid = %d; want 0", got)
+	}
+	if got := store.sessions.countFor(uid); got != 0 {
+		t.Fatalf("sessions for uid = %d; want 0", got)
+	}
+	if store.verifTokens.counts[other] != 2 || store.resetTokens.counts[other] != 1 || store.sessions.countFor(other) != 2 {
+		t.Fatalf("other user state mutated: verif=%d reset=%d sessions=%d",
+			store.verifTokens.counts[other], store.resetTokens.counts[other], store.sessions.countFor(other))
+	}
+	if !hookCalled.Load() {
+		t.Fatal("expected OnSessionInvalidated hook on email change")
+	}
+	stored, err := store.Users().GetByID(ctx, uid)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if stored.CredentialVersion != 4 {
+		t.Fatalf("stored credential version = %d; want 4", stored.CredentialVersion)
+	}
+}
+
+func TestUserService_SameAddressUpdatePurgesNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		email *string
+	}{
+		{name: "exact same", email: ptr("alice@example.com")},
+		{name: "case variant", email: ptr("ALICE@EXAMPLE.COM")},
+		{name: "nil email", email: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newTestStore()
+			var hookCalled atomic.Bool
+			svc := newAuditTestService(t, store, &hookCalled)
+			ctx := context.Background()
+			uid := seedUser(t, store, "alice@example.com")
+			store.users.users[uid].CredentialVersion = 3
+			seedTokensAndSessions(store, uid)
+
+			updated, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: tc.email}, "127.0.0.1", "test-agent")
+			if err != nil {
+				t.Fatalf("UpdateProfile: %v", err)
+			}
+			if !updated.EmailVerified {
+				t.Fatalf("same-address update unverified the address: %+v", updated)
+			}
+			if updated.CredentialVersion != 3 {
+				t.Fatalf("credential version = %d; want 3 (no bump)", updated.CredentialVersion)
+			}
+			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+				t.Fatalf("tokens/sessions purged on no-change update: verif=%d reset=%d sessions=%d",
+					store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
+			}
+			if hookCalled.Load() {
+				t.Fatal("OnSessionInvalidated fired on no-change update")
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+func TestUserService_EmptyStoredAddressPurges(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	svc := newAuditTestService(t, store, nil)
+	ctx := context.Background()
+	uid := uuid.New()
+	if err := store.Users().Create(ctx, &db.User{ID: uid, Email: "", EmailVerified: true}); err != nil {
+		t.Fatalf("seed empty-address user: %v", err)
+	}
+	seedTokensAndSessions(store, uid)
+
+	newEmail := "fresh@example.com"
+	updated, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &newEmail}, "127.0.0.1", "test-agent")
+	if err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if updated.Email != "fresh@example.com" || updated.EmailVerified {
+		t.Fatalf("unexpected updated profile: %+v", updated)
+	}
+	if store.verifTokens.counts[uid] != 0 || store.resetTokens.counts[uid] != 0 || store.sessions.countFor(uid) != 0 {
+		t.Fatalf("tokens/sessions not purged for empty-stored-address switch: verif=%d reset=%d sessions=%d",
+			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
+	}
+}
+
 func TestUserService_FailingAuditRollsBackUpdate(t *testing.T) {
 	t.Parallel()
 	store := newTestStore()
@@ -394,6 +601,8 @@ func TestUserService_FailingAuditRollsBackUpdate(t *testing.T) {
 	svc := newAuditTestService(t, store, nil)
 	ctx := context.Background()
 	uid := seedUser(t, store, "alice@example.com")
+	store.users.users[uid].CredentialVersion = 3
+	seedTokensAndSessions(store, uid)
 
 	newEmail := "alice2@example.com"
 	if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &newEmail}, "203.0.113.9", "test-agent"); err == nil {
@@ -405,6 +614,13 @@ func TestUserService_FailingAuditRollsBackUpdate(t *testing.T) {
 	}
 	if view.Email != "alice@example.com" || !view.EmailVerified {
 		t.Fatalf("profile mutated despite audit failure: %+v", view)
+	}
+	if view.CredentialVersion != 3 {
+		t.Fatalf("credential version = %d; want 3 (bump rolled back)", view.CredentialVersion)
+	}
+	if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+		t.Fatalf("tokens/sessions purged despite audit failure: verif=%d reset=%d sessions=%d",
+			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
 	}
 	if _, ok := store.claims.claims["alice@example.com"]; !ok {
 		t.Fatal("expected original email claim intact")

@@ -70,6 +70,7 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 
 	var updated *db.User
 	var auditEntry *db.AuditLog
+	emailChanged := false
 	err := s.store.Transaction(ctx, func(tx db.Store) error {
 		u, err := tx.Users().GetByIDExclusive(ctx, userID)
 		if err != nil {
@@ -84,12 +85,32 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 			if err := tx.ClaimedEmails().Claim(ctx, normalizedEmail, userID, false); err != nil {
 				return err
 			}
+			// Deletes run after a successful claim so a conflict never
+			// touches tokens or sessions, even on non-transactional stores.
+			if err := tx.VerificationTokens().DeleteByUserID(ctx, userID); err != nil {
+				return err
+			}
+			if err := tx.PasswordResetTokens().DeleteByUserID(ctx, userID); err != nil {
+				return err
+			}
+			if err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
+				return err
+			}
 			u.Email = normalizedEmail
 			u.EmailVerified = false
+			emailChanged = true
 		}
 		u.UpdatedAt = time.Now().UTC()
 		if err := tx.Users().Update(ctx, u); err != nil {
 			return err
+		}
+		if emailChanged {
+			// After the full-row update so the bump is not clobbered by it.
+			ver, err := tx.Users().IncrementCredentialVersion(ctx, userID)
+			if err != nil {
+				return err
+			}
+			u.CredentialVersion = ver
 		}
 		updated = u
 		entry := &db.AuditLog{
@@ -109,6 +130,17 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 	}
 
 	s.logRecorded(ctx, auditEntry)
+	if emailChanged && s.hookDispatcher != nil {
+		_ = s.hookDispatcher.Dispatch(
+			ctx,
+			"on_session_invalidated",
+			s.hooks.OnSessionInvalidated,
+			hooks.Event{
+				UserID:    userID.String(),
+				Timestamp: time.Now().UTC(),
+			},
+		)
+	}
 	return updated.View(), nil
 }
 
