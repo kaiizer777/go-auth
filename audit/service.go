@@ -16,11 +16,25 @@ const (
 	DefaultLimit = 50
 	// MaxLimit is the maximum allowed page size for audit log queries.
 	MaxLimit = 100
+
+	// MaxEventTypeBytes is the maximum byte length of an audit event type.
+	MaxEventTypeBytes = 128
+	// MaxIPAddressBytes is the maximum byte length of an audit IP address.
+	MaxIPAddressBytes = 64
+	// MaxUserAgentBytes is the maximum byte length of an audit user agent.
+	MaxUserAgentBytes = 512
 )
 
 // Service provides security audit log recording and bounded querying.
 type Service interface {
 	Record(ctx context.Context, entry *db.AuditLog) error
+	// RecordTx validates and persists entry through store, typically a
+	// transactional handle, without logging. Call LogRecorded only after
+	// the surrounding transaction commits.
+	RecordTx(ctx context.Context, store db.AuditLogStore, entry *db.AuditLog) error
+	// LogRecorded emits the success log for an entry already persisted by
+	// a committed transaction.
+	LogRecorded(ctx context.Context, entry *db.AuditLog)
 	List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error)
 }
 
@@ -37,8 +51,48 @@ func NewService(store db.Store) (Service, error) {
 }
 
 func (s *service) Record(ctx context.Context, entry *db.AuditLog) error {
+	if err := prepareEntry(entry); err != nil {
+		return err
+	}
+	if err := s.store.AuditLogs().Create(ctx, entry); err != nil {
+		return err
+	}
+	logRecorded(ctx, entry)
+	return nil
+}
+
+func (s *service) RecordTx(ctx context.Context, store db.AuditLogStore, entry *db.AuditLog) error {
+	if nilcheck.IsNil(store) {
+		return autherr.New(autherr.CodeValidationError, "audit log store is required", nil)
+	}
+	if err := prepareEntry(entry); err != nil {
+		return err
+	}
+	return store.Create(ctx, entry)
+}
+
+func (s *service) LogRecorded(ctx context.Context, entry *db.AuditLog) {
+	if entry == nil {
+		return
+	}
+	logRecorded(ctx, entry)
+}
+
+func prepareEntry(entry *db.AuditLog) error {
 	if entry == nil || entry.EventType == "" {
 		return autherr.New(autherr.CodeValidationError, "audit log entry and event_type are required", nil)
+	}
+	if entry.UserID == uuid.Nil {
+		return autherr.New(autherr.CodeValidationError, "user_id is required", nil)
+	}
+	if len(entry.EventType) > MaxEventTypeBytes {
+		return autherr.New(autherr.CodeValidationError, "event_type exceeds 128 bytes", nil)
+	}
+	if len(entry.IPAddress) > MaxIPAddressBytes {
+		return autherr.New(autherr.CodeValidationError, "ip_address exceeds 64 bytes", nil)
+	}
+	if len(entry.UserAgent) > MaxUserAgentBytes {
+		return autherr.New(autherr.CodeValidationError, "user_agent exceeds 512 bytes", nil)
 	}
 	if entry.ID == uuid.Nil {
 		entry.ID = uuid.New()
@@ -46,15 +100,15 @@ func (s *service) Record(ctx context.Context, entry *db.AuditLog) error {
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now().UTC()
 	}
-	if err := s.store.AuditLogs().Create(ctx, entry); err != nil {
-		return err
-	}
+	return nil
+}
+
+func logRecorded(ctx context.Context, entry *db.AuditLog) {
 	slog.InfoContext(ctx, entry.EventType,
 		"user_id", entry.UserID.String(),
 		"event_type", entry.EventType,
 		"ip", entry.IPAddress,
 	)
-	return nil
 }
 
 func (s *service) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {

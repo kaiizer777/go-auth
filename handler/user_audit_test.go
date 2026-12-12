@@ -52,6 +52,12 @@ type stubAuditSvc struct {
 
 func (s *stubAuditSvc) Record(_ context.Context, _ *db.AuditLog) error { return s.err }
 
+func (s *stubAuditSvc) RecordTx(_ context.Context, _ db.AuditLogStore, _ *db.AuditLog) error {
+	return s.err
+}
+
+func (s *stubAuditSvc) LogRecorded(_ context.Context, _ *db.AuditLog) {}
+
 func (s *stubAuditSvc) List(_ context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
 	s.filter = filter
 	s.calls++
