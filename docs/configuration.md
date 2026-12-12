@@ -5,7 +5,7 @@
 Use `config.DefaultConfig()` as the baseline and override fields as needed:
 
 - **Core & URLs**: `BaseURL` (required), `TrustedProxies`, `TrustedProxyHeader`.
-- **Sessions & Cookies**: `SessionTTL`, `CookieName`, `CookieDomain`, `CookieSecure`, `CookieSameSite`.
+- **Sessions & Cookies**: `SessionIdleTimeout`, `SessionAbsoluteMaxAge`, `SessionCookieName`, `SessionCookieDomain`, `SessionCookiePath`, `SessionCookieSecure`, `SessionCookieSameSite`.
 - **Passwords & Tokens**: `Argon2` (`Memory`, `Time`, `Parallelism`, `SaltLength`, `KeyLength`), `RequireEmailVerification`.
 - **Email**: `EmailHooks` (`SendVerificationEmail`, `SendPasswordResetEmail`), `DisableAsyncEmailDispatch`, `EmailDispatchTimeout`.
 - **Rate Limiting**: `RateLimitCleanupTick`, `RateLimitLoginWindow`, `RateLimitLoginMax`, `RateLimitLoginIPMax`, `RateLimitSignupWindow`, `RateLimitSignupMax`, `RateLimitSignupIPMax`, `RateLimitResetWindow`, `RateLimitResetMax`, `RateLimitResetIPMax`, `RateLimitOAuthWindow`, `RateLimitOAuthIPMax`.
@@ -20,7 +20,7 @@ Pass functional options to `goauth.NewWithStore(store, cfg, opts...)`:
 - `WithHookMode(m hooks.Mode)`: Sets hook execution mode (`hooks.ModeNonBlocking` or `hooks.ModeBlocking`).
 - `WithOAuthProvider(p oauth.Provider)`: Registers a custom OAuth provider.
 - `WithOAuthRegistry(r oauth.Registry)`: Supplies a custom OAuth provider registry.
-- `WithRateLimiters(...)` / `WithLoginLimiter(...)` / etc.: Injects custom rate limiters.
+- `WithRateLimiters(...)` / `WithIPRateLimiters(...)` / `WithOAuthIPLimiter(...)` / `WithResendRateLimiters(...)`: Injects custom rate limiters.
 
 ## Lifecycle Hook Semantics
 
