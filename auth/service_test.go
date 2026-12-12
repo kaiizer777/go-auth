@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -1231,6 +1234,30 @@ func TestEmailHooks_NilSafe(t *testing.T) {
 	err = svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "nohooks@example.com"})
 	if err != nil {
 		t.Fatalf("request password reset failed: %v", err)
+	}
+}
+
+func TestService_Signup_OnSignupFiresOnce(t *testing.T) {
+	store := setupTestStore(t)
+	svc, err := NewWithStore(testConfig(), store, nil)
+	if err != nil {
+		t.Fatalf("failed to create service: %v", err)
+	}
+	var count atomic.Int64
+	dispatcher := hooks.NewDispatcher(hooks.Hooks{
+		OnSignup: func(_ context.Context, _ hooks.Event) error {
+			count.Add(1)
+			return nil
+		},
+	}, hooks.ModeBlocking, 0, slog.Default())
+	svc.(*authService).SetHookDispatcher(dispatcher)
+	if _, err := svc.Signup(context.Background(), SignupRequest{
+		Email: "single-fire@example.com", Password: "SecurePassword#2026!",
+	}); err != nil {
+		t.Fatalf("signup failed: %v", err)
+	}
+	if got := count.Load(); got != 1 {
+		t.Fatalf("OnSignup fired %d times; want 1", got)
 	}
 }
 

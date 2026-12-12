@@ -363,7 +363,7 @@ func (s *Service) emitHook(
 		ip = r.RemoteAddr
 		ua = r.UserAgent()
 	}
-	s.hooks.Dispatch(ctx, name, fn, hooks.Event{
+	_ = s.hooks.Dispatch(ctx, name, fn, hooks.Event{
 		UserID:    userID.String(),
 		Provider:  "passkey",
 		IP:        ip,

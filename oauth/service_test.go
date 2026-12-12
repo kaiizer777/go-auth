@@ -21,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -311,6 +312,29 @@ func runCallback(t *testing.T, svc Service, cfg *config.Config) {
 	rec, req := callbackRequest(state, cookie)
 	if _, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie); err != nil {
 		t.Fatalf("HandleCallback = %v", err)
+	}
+}
+
+func TestHandleCallback_HooksFireOnce(t *testing.T) {
+	_, cfg, _, svc := setupServiceTest(t, verifiedInfo())
+	var loginCount, linkedCount atomic.Int64
+	dispatcher := hooks.NewDispatcher(hooks.Hooks{
+		OnOAuthLogin: func(_ context.Context, _ hooks.Event) error {
+			loginCount.Add(1)
+			return nil
+		},
+		OnOAuthLinked: func(_ context.Context, _ hooks.Event) error {
+			linkedCount.Add(1)
+			return nil
+		},
+	}, hooks.ModeBlocking, 0, slog.Default())
+	svc.(*service).SetHookDispatcher(dispatcher)
+	runCallback(t, svc, cfg)
+	if got := loginCount.Load(); got != 1 {
+		t.Fatalf("OnOAuthLogin fired %d times; want 1", got)
+	}
+	if got := linkedCount.Load(); got != 1 {
+		t.Fatalf("OnOAuthLinked fired %d times; want 1", got)
 	}
 }
 

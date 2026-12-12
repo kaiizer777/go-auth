@@ -5,22 +5,23 @@
 Use `config.DefaultConfig()` as the baseline and override fields as needed:
 
 - **Core & URLs**: `BaseURL` (required), `TrustedProxies`, `TrustedProxyHeader`.
-- **Sessions & Cookies**: `SessionTTL`, `CookieName`, `CookieDomain`, `CookieSecure`, `CookieSameSite`.
+- **Sessions & Cookies**: `SessionIdleTimeout`, `SessionAbsoluteMaxAge`, `SessionCookieName`, `SessionCookieDomain`, `SessionCookiePath`, `SessionCookieSecure`, `SessionCookieSameSite`.
 - **Passwords & Tokens**: `Argon2` (`Memory`, `Time`, `Parallelism`, `SaltLength`, `KeyLength`), `RequireEmailVerification`.
 - **Email**: `EmailHooks` (`SendVerificationEmail`, `SendPasswordResetEmail`), `DisableAsyncEmailDispatch`, `EmailDispatchTimeout`.
 - **Rate Limiting**: `RateLimitCleanupTick`, `RateLimitLoginWindow`, `RateLimitLoginMax`, `RateLimitLoginIPMax`, `RateLimitSignupWindow`, `RateLimitSignupMax`, `RateLimitSignupIPMax`, `RateLimitResetWindow`, `RateLimitResetMax`, `RateLimitResetIPMax`, `RateLimitOAuthWindow`, `RateLimitOAuthIPMax`.
 - **OAuth**: `OAuth.StateSecret`, `OAuth.TokenKEK`, provider configs.
 - **TOTP**: `TOTP.EncryptionKey`, `TOTP.Keyring`, `TOTP.AttemptWindow`, `TOTP.MaxAttemptsPerWindow`.
+- **WebAuthn**: `WebAuthn.Enabled`, `WebAuthn.RPID`, `WebAuthn.RPDisplayName`, `WebAuthn.RPOrigins`, `WebAuthn.ChallengeTTL`, `WebAuthn.UserVerification`.
 
 ## `goauth.Option` Functions
 
 Pass functional options to `goauth.NewWithStore(store, cfg, opts...)`:
 
-- `WithHooks(h hooks.Hooks)`: Registers typed lifecycle hook callbacks (`OnSignup`, `OnLogin`, `OnLoginFailed`, `OnLogout`, `OnPasswordResetRequested`, `OnPasswordReset`, `OnEmailVerified`, `OnOAuthLogin`, `OnOAuthLinked`, `OnTOTPEnabled`, `OnTOTPDisabled`, `OnTOTPVerified`, `OnSessionCreated`, `OnSessionInvalidated`).
+- `WithHooks(h hooks.Hooks)`: Registers typed lifecycle hook callbacks (`OnSignup`, `OnLogin`, `OnLoginFailed`, `OnLogout`, `OnPasswordResetRequested`, `OnPasswordReset`, `OnEmailVerified`, `OnOAuthLogin`, `OnOAuthLinked`, `OnTOTPEnabled`, `OnTOTPDisabled`, `OnTOTPVerified`, `OnSessionCreated`, `OnSessionInvalidated`, `OnPasskeyRegistered`, `OnPasskeyDeleted`, `OnPasskeyLogin`, `OnPasskeyCloneDetected`).
 - `WithHookMode(m hooks.Mode)`: Sets hook execution mode (`hooks.ModeNonBlocking` or `hooks.ModeBlocking`).
 - `WithOAuthProvider(p oauth.Provider)`: Registers a custom OAuth provider.
 - `WithOAuthRegistry(r oauth.Registry)`: Supplies a custom OAuth provider registry.
-- `WithRateLimiters(...)` / `WithLoginLimiter(...)` / etc.: Injects custom rate limiters.
+- `WithRateLimiters(...)` / `WithIPRateLimiters(...)` / `WithOAuthIPLimiter(...)` / `WithResendRateLimiters(...)`: Injects custom rate limiters.
 
 ## Lifecycle Hook Semantics
 
