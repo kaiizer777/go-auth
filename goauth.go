@@ -21,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -33,6 +34,7 @@ type Auth struct {
 	store           db.Store
 	cfg             config.Config
 	emailDispatcher *email.AsyncDispatcher
+	hookDispatcher  *hooks.Dispatcher
 
 	// Handler is the root HTTP handler with mounted routes and middleware.
 	Handler http.Handler
@@ -81,6 +83,22 @@ type options struct {
 	signupIPLimiter ratelimit.RateLimiter
 	oauthIPLimiter  ratelimit.RateLimiter
 	totpLimiter     ratelimit.RateLimiter
+	hooks           hooks.Hooks
+	hookMode        hooks.Mode
+}
+
+// WithHooks registers typed lifecycle hook callbacks on the Auth instance.
+func WithHooks(h hooks.Hooks) Option {
+	return func(o *options) {
+		o.hooks = h
+	}
+}
+
+// WithHookMode configures whether lifecycle hooks run in non-blocking (default) or blocking mode.
+func WithHookMode(m hooks.Mode) Option {
+	return func(o *options) {
+		o.hookMode = m
+	}
 }
 
 // WithOAuthProvider registers a custom OAuth provider on the Auth instance's registry.
@@ -245,6 +263,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
 
+	hookDispatcher := hooks.NewDispatcher(o.hooks, o.hookMode, 0, slog.Default())
+
 	var sendVerification email.SendVerificationEmailFunc
 	if cfg.EmailHooks.SendVerificationEmail != nil {
 		sendVerification = func(ctx context.Context, payload email.VerificationEmailPayload) error {
@@ -383,6 +403,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		store:           store,
 		cfg:             cfg,
 		emailDispatcher: emailDispatcher,
+		hookDispatcher:  hookDispatcher,
 		Handler:         h,
 		Auth:            authSvc,
 		Session:         sessionSvc,
@@ -444,6 +465,13 @@ func (a *Auth) Close() error {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			if err := a.emailDispatcher.Shutdown(ctx); err != nil && a.closeErr == nil {
+				a.closeErr = err
+			}
+		}
+		if a.hookDispatcher != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := a.hookDispatcher.Shutdown(ctx); err != nil && a.closeErr == nil {
 				a.closeErr = err
 			}
 		}
