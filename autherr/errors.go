@@ -91,13 +91,13 @@ const (
 	CodeDatabaseAdapterFailed  Code = "DATABASE_ADAPTER_FAILED" // 500
 
 	// WebAuthn / Passkey error codes.
-	CodeWebAuthnNotEnabled         Code = "WEBAUTHN_NOT_ENABLED"         // 400
-	CodeWebAuthnChallengeInvalid   Code = "WEBAUTHN_CHALLENGE_INVALID"   // 400
-	CodeWebAuthnChallengeExpired   Code = "WEBAUTHN_CHALLENGE_EXPIRED"   // 400
-	CodeWebAuthnVerificationFailed Code = "WEBAUTHN_VERIFICATION_FAILED" // 401
-	CodeWebAuthnSignCountInvalid   Code = "WEBAUTHN_SIGN_COUNT_INVALID"  // 401
+	CodeWebAuthnNotEnabled         Code = "WEBAUTHN_NOT_ENABLED"          // 400
+	CodeWebAuthnChallengeInvalid   Code = "WEBAUTHN_CHALLENGE_INVALID"    // 400
+	CodeWebAuthnChallengeExpired   Code = "WEBAUTHN_CHALLENGE_EXPIRED"    // 400
+	CodeWebAuthnVerificationFailed Code = "WEBAUTHN_VERIFICATION_FAILED"  // 401
+	CodeWebAuthnSignCountInvalid   Code = "WEBAUTHN_SIGN_COUNT_INVALID"   // 401
 	CodeWebAuthnCredentialNotFound Code = "WEBAUTHN_CREDENTIAL_NOT_FOUND" // 404
-	CodeWebAuthnCredentialExists   Code = "WEBAUTHN_CREDENTIAL_EXISTS"   // 409
+	CodeWebAuthnCredentialExists   Code = "WEBAUTHN_CREDENTIAL_EXISTS"    // 409
 )
 
 // HTTPStatus maps error codes deterministically to HTTP response status codes.

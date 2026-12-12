@@ -25,9 +25,9 @@ const (
 
 // Service provides WebAuthn / Passkey registration, authentication, and credential management.
 type Service struct {
-	wa    *webauthn.WebAuthn
-	store db.Store
-	cfg   config.WebAuthnConfig
+	wa      *webauthn.WebAuthn
+	store   db.Store
+	cfg     config.WebAuthnConfig
 	hooks   *hooks.Dispatcher
 	hookCfg *hooks.Hooks
 	audit   audit.Service
