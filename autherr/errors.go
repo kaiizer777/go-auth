@@ -98,6 +98,11 @@ const (
 	CodeWebAuthnSignCountInvalid   Code = "WEBAUTHN_SIGN_COUNT_INVALID"   // 401
 	CodeWebAuthnCredentialNotFound Code = "WEBAUTHN_CREDENTIAL_NOT_FOUND" // 404
 	CodeWebAuthnCredentialExists   Code = "WEBAUTHN_CREDENTIAL_EXISTS"    // 409
+
+	// Magic link error codes.
+	CodeMagicLinkNotEnabled   Code = "MAGIC_LINK_NOT_ENABLED"   // 400
+	CodeMagicLinkTokenInvalid Code = "MAGIC_LINK_TOKEN_INVALID" // 400
+	CodeMagicLinkTokenExpired Code = "MAGIC_LINK_TOKEN_EXPIRED" // 400
 )
 
 // HTTPStatus maps error codes deterministically to HTTP response status codes.
@@ -108,7 +113,8 @@ func (c Code) HTTPStatus() int {
 		CodeOAuthCallbackFailed, CodeOAuthCodeInvalid, CodeOAuthEmailUnverified,
 		CodeOAuthEmailRequired, CodeOAuthTenantInvalid,
 		CodeTOTPNotEnrolled, CodeTOTPCodeInvalid, CodeTOTPCodeReplayed, CodeTOTPBackupCodeInvalid,
-		CodeWebAuthnNotEnabled, CodeWebAuthnChallengeInvalid, CodeWebAuthnChallengeExpired:
+		CodeWebAuthnNotEnabled, CodeWebAuthnChallengeInvalid, CodeWebAuthnChallengeExpired,
+		CodeMagicLinkNotEnabled, CodeMagicLinkTokenInvalid, CodeMagicLinkTokenExpired:
 		return http.StatusBadRequest
 	case CodeTransactionUnsupported, CodeOAuthRefreshUnsupported:
 		return http.StatusNotImplemented
