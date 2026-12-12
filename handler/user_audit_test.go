@@ -175,6 +175,59 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	}
 }
 
+func TestUserHandler_UpdateProfileBodyGuards(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+
+	tests := []struct {
+		name      string
+		body      string
+		nilBody   bool
+		wantCode  int
+		wantCalls int
+	}{
+		{"valid", `{"email":"new@example.com"}`, false, http.StatusOK, 1},
+		{"valid trailing whitespace", "{\"email\":\"new@example.com\"}\n  ", false, http.StatusOK, 1},
+		{"null email is no-op", `{"email":null}`, false, http.StatusOK, 1},
+		{"empty object", `{}`, false, http.StatusOK, 1},
+		{"empty body", ``, false, http.StatusBadRequest, 0},
+		{"whitespace only", "  \n\t", false, http.StatusBadRequest, 0},
+		{"unknown field", `{"email":"new@example.com","id":"x"}`, false, http.StatusBadRequest, 0},
+		{"mass assignment fields", `{"credential_version":99,"email_verified":true}`, false, http.StatusBadRequest, 0},
+		{"bad json", `{bad`, false, http.StatusBadRequest, 0},
+		{"trailing second json", `{"email":"new@example.com"}{"email":"evil@example.com"}`, false, http.StatusBadRequest, 0},
+		{"trailing garbage", `{"email":"new@example.com"} garbage`, false, http.StatusBadRequest, 0},
+		{"oversized", `{"email":"` + strings.Repeat("a", 1<<20) + `"}`, false, http.StatusBadRequest, 0},
+		{"nil body", ``, true, http.StatusBadRequest, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+			uh := NewUserHandler(stub, nil)
+			req := httptest.NewRequest(http.MethodPatch, "/auth/user",
+				bytes.NewBufferString(tt.body)).WithContext(userContext(uid))
+			if tt.nilBody {
+				req.Body = nil
+			}
+			rec := httptest.NewRecorder()
+			uh.UpdateProfile(rec, req)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("expected %d, got %d (%s)", tt.wantCode, rec.Code, rec.Body.String())
+			}
+			if stub.updateCalls != tt.wantCalls {
+				t.Fatalf("updateCalls=%d, want %d", stub.updateCalls, tt.wantCalls)
+			}
+			if tt.wantCode == http.StatusBadRequest {
+				if got := decodeErrorMessage(t, rec.Body.Bytes()); got != "invalid request body" {
+					t.Fatalf("error = %q, want invalid request body", got)
+				}
+			}
+		})
+	}
+}
+
 func clearedCookies(rec *httptest.ResponseRecorder) map[string]*http.Cookie {
 	out := map[string]*http.Cookie{}
 	for _, c := range rec.Result().Cookies() {
@@ -391,7 +444,6 @@ func TestAuditHandler_ListAndValidation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
-	_ = audit.DefaultLimit
 }
 
 func TestAuditHandler_FilterForwarding(t *testing.T) {
