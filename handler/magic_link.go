@@ -120,6 +120,10 @@ func (h *MagicLinkHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := h.clientIP(r)
+	if h.ipLimiter != nil && !h.ipLimiter.Allow("magiclink_ip:"+ip) {
+		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "rate limit exceeded", nil))
+		return
+	}
 	res, err := h.svc.Verify(r.Context(), req.Token, db.SessionTypeCookie, ip, r.UserAgent())
 	if err != nil {
 		autherr.WriteJSON(w, err)

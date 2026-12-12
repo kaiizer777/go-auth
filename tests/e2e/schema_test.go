@@ -45,6 +45,7 @@ func TestE2E_SQLiteSchemaMatchesModels(t *testing.T) {
 		&gormstore.OAuthAccount{}, &gormstore.TOTPSecret{}, &gormstore.TOTPUsedCode{}, &gormstore.TwoFactorToken{},
 		&gormstore.ClaimedEmail{}, &gormstore.AuditLog{},
 		&gormstore.WebAuthnCredential{}, &gormstore.WebAuthnChallenge{},
+		&gormstore.MagicLinkToken{},
 	} {
 		parsed, err := schema.Parse(model, cache, namer)
 		if err != nil {

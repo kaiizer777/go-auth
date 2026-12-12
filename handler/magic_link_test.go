@@ -232,3 +232,27 @@ func TestMagicLinkHandler_LandingAndVerify(t *testing.T) {
 		t.Fatalf("unexpected totp response: %#v", totpResp)
 	}
 }
+
+type denyMagicLinkLimiter struct{}
+
+func (denyMagicLinkLimiter) Allow(string) bool             { return false }
+func (denyMagicLinkLimiter) Reset(string)                  {}
+func (denyMagicLinkLimiter) RetryAfter(string) time.Duration { return time.Minute }
+
+func TestMagicLinkHandler_VerifyRateLimited(t *testing.T) {
+	t.Parallel()
+
+	mlHandler := NewMagicLinkHandler(
+		&stubMagicLinkService{},
+		WithMagicLinkHandlerLimiters(nil, denyMagicLinkLimiter{}),
+	)
+	body, _ := json.Marshal(map[string]string{"token": "valid-token"})
+	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	mlHandler.Verify(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when ipLimiter denies, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
