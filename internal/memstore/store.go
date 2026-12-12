@@ -1713,8 +1713,16 @@ func (a *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
 
+	if entry == nil {
+		return autherr.New(autherr.CodeValidationError, "audit log entry is required", nil)
+	}
 	if entry.ID == uuid.Nil {
 		entry.ID = uuid.New()
+	}
+	for _, existing := range a.s.data.auditLogs {
+		if existing.ID == entry.ID {
+			return autherr.ErrDuplicateKey
+		}
 	}
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now().UTC()
@@ -1726,6 +1734,9 @@ func (a *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
 func (a *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
+	}
+	if filter.UserID == uuid.Nil {
+		return nil, autherr.New(autherr.CodeValidationError, "user_id is required", nil)
 	}
 	a.s.mu.RLock()
 	defer a.s.mu.RUnlock()

@@ -292,9 +292,10 @@ type ClaimedEmailStore interface {
 
 // AuditLogStore defines storage operations for security audit log persistence and querying.
 type AuditLogStore interface {
-	// Create persists a new security audit log record.
+	// Create persists a new security audit log record. A nil entry is rejected.
 	Create(ctx context.Context, entry *AuditLog) error
 	// List returns a bounded page of audit logs matching filter, ordered by created_at DESC, id DESC.
+	// A filter with no user ID is rejected.
 	List(ctx context.Context, filter AuditLogFilter) ([]*AuditLog, error)
 }
 

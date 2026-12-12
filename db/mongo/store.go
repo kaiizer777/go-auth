@@ -1668,7 +1668,7 @@ func (s *auditLogStore) collection() *mongo.Collection {
 
 func (s *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
 	if entry == nil {
-		return nil
+		return autherr.New(autherr.CodeValidationError, "audit log entry is required", nil)
 	}
 	doc := auditLogFromDomain(entry)
 	if entry.ID == uuid.Nil {
@@ -1683,6 +1683,9 @@ func (s *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
 }
 
 func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	if filter.UserID == uuid.Nil {
+		return nil, autherr.New(autherr.CodeValidationError, "user_id is required", nil)
+	}
 	limit := db.ClampPaginationLimit(filter.Limit)
 	offset := filter.Offset
 	if offset < 0 {
