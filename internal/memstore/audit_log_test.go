@@ -18,9 +18,12 @@ func TestUserStoreListBoundedPagination(t *testing.T) {
 	s := New()
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 25 {
+	const seeded = 105
+	ids := make([]uuid.UUID, 0, seeded)
+	for i := range seeded {
+		id := uuid.New()
 		err := s.Users().Create(ctx, &db.User{
-			ID:        uuid.New(),
+			ID:        id,
 			Email:     uuid.NewString() + "@example.com",
 			CreatedAt: base.Add(time.Duration(i) * time.Minute),
 			UpdatedAt: base.Add(time.Duration(i) * time.Minute),
@@ -28,41 +31,100 @@ func TestUserStoreListBoundedPagination(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create user %d: %v", i, err)
 		}
+		ids = append(ids, id)
 	}
+
+	checkLimit := func(limit, want int) {
+		t.Helper()
+		got, err := s.Users().List(ctx, limit, 0)
+		if err != nil {
+			t.Fatalf("list limit=%d: %v", limit, err)
+		}
+		if len(got) != want {
+			t.Fatalf("limit=%d got %d rows, want %d", limit, len(got), want)
+		}
+	}
+	checkLimit(0, db.DefaultPaginationLimit)
+	checkLimit(-5, db.DefaultPaginationLimit)
+	checkLimit(1, 1)
+	checkLimit(db.MaxPaginationLimit, db.MaxPaginationLimit)
+	checkLimit(db.MaxPaginationLimit+1, db.MaxPaginationLimit)
+	checkLimit(1<<20, db.MaxPaginationLimit)
 
 	gotDefault, err := s.Users().List(ctx, 0, 0)
 	if err != nil {
 		t.Fatalf("list default: %v", err)
 	}
-	if len(gotDefault) != db.DefaultPaginationLimit {
-		t.Fatalf("want %d users for limit=0, got %d", db.DefaultPaginationLimit, len(gotDefault))
-	}
 	if !gotDefault[0].CreatedAt.After(gotDefault[1].CreatedAt) {
 		t.Fatalf("expected descending created_at order")
 	}
 
-	gotOversized, err := s.Users().List(ctx, 200, 0)
+	negativeOffset, err := s.Users().List(ctx, 10, -1)
 	if err != nil {
-		t.Fatalf("list oversized: %v", err)
+		t.Fatalf("list negative offset: %v", err)
 	}
-	if len(gotOversized) != 25 {
-		t.Fatalf("want 25 users, got %d", len(gotOversized))
+	zeroOffset, err := s.Users().List(ctx, 10, 0)
+	if err != nil {
+		t.Fatalf("list zero offset: %v", err)
+	}
+	if len(negativeOffset) != len(zeroOffset) {
+		t.Fatalf("negative offset got %d rows, want %d", len(negativeOffset), len(zeroOffset))
+	}
+	for i := range zeroOffset {
+		if negativeOffset[i].ID != zeroOffset[i].ID {
+			t.Fatalf("negative offset row %d = %s, want %s", i, negativeOffset[i].ID, zeroOffset[i].ID)
+		}
 	}
 
-	gotOffset, err := s.Users().List(ctx, 10, 20)
+	gotEmpty, err := s.Users().List(ctx, 10, 1000)
 	if err != nil {
-		t.Fatalf("list offset: %v", err)
+		t.Fatalf("list past end: %v", err)
 	}
-	if len(gotOffset) != 5 {
-		t.Fatalf("want 5 users at offset 20, got %d", len(gotOffset))
+	if gotEmpty == nil || len(gotEmpty) != 0 {
+		t.Fatalf("want empty non-nil page past end, got %v", gotEmpty)
 	}
 
-	gotEmpty, err := s.Users().List(ctx, 10, 100)
-	if err != nil {
-		t.Fatalf("list empty: %v", err)
+	var union []uuid.UUID
+	for offset := 0; offset < seeded; offset += 40 {
+		page, err := s.Users().List(ctx, 40, offset)
+		if err != nil {
+			t.Fatalf("list page offset %d: %v", offset, err)
+		}
+		for _, u := range page {
+			union = append(union, u.ID)
+		}
 	}
-	if len(gotEmpty) != 0 {
-		t.Fatalf("want 0 users past end, got %d", len(gotEmpty))
+	if len(union) != seeded {
+		t.Fatalf("page union got %d rows, want %d", len(union), seeded)
+	}
+	for i := range union {
+		if want := ids[seeded-1-i]; union[i] != want {
+			t.Fatalf("page union row %d = %s, want %s", i, union[i], want)
+		}
+	}
+
+	// Same-instant rows tie-break by id descending.
+	tieTime := base.Add(1000 * time.Minute)
+	low := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	high := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	for _, id := range []uuid.UUID{low, high} {
+		err := s.Users().Create(ctx, &db.User{ID: id, Email: id.String() + "@example.com", CreatedAt: tieTime, UpdatedAt: tieTime})
+		if err != nil {
+			t.Fatalf("create tie user %s: %v", id, err)
+		}
+	}
+	tied, err := s.Users().List(ctx, 2, 0)
+	if err != nil {
+		t.Fatalf("list tie-break: %v", err)
+	}
+	if len(tied) != 2 || tied[0].ID != high || tied[1].ID != low {
+		t.Fatalf("want id-descending tie-break, got %v", tied)
+	}
+
+	empty := New()
+	emptyPage, err := empty.Users().List(ctx, 10, 0)
+	if err != nil || emptyPage == nil || len(emptyPage) != 0 {
+		t.Fatalf("empty store list = %v, %v; want empty non-nil", emptyPage, err)
 	}
 }
 

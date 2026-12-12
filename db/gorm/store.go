@@ -1074,10 +1074,8 @@ func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*
 		offset = 0
 	}
 
-	q := s.db.WithContext(ctx).Model(&AuditLog{})
-	if filter.UserID != uuid.Nil {
-		q = q.Where("user_id = ?", filter.UserID)
-	}
+	q := s.db.WithContext(ctx).Model(&AuditLog{}).
+		Where("user_id = ?", filter.UserID)
 	if filter.EventType != "" {
 		q = q.Where("event_type = ?", filter.EventType)
 	}

@@ -9,6 +9,31 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestClampPaginationLimit(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit int
+		want  int
+	}{
+		{name: "zero defaults", limit: 0, want: DefaultPaginationLimit},
+		{name: "negative defaults", limit: -1, want: DefaultPaginationLimit},
+		{name: "large negative defaults", limit: -1000, want: DefaultPaginationLimit},
+		{name: "one passes", limit: 1, want: 1},
+		{name: "default passes", limit: DefaultPaginationLimit, want: DefaultPaginationLimit},
+		{name: "max passes", limit: MaxPaginationLimit, want: MaxPaginationLimit},
+		{name: "above max clamps", limit: MaxPaginationLimit + 1, want: MaxPaginationLimit},
+		{name: "huge clamps", limit: 1 << 20, want: MaxPaginationLimit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ClampPaginationLimit(tt.limit); got != tt.want {
+				t.Fatalf("ClampPaginationLimit(%d) = %d, want %d", tt.limit, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTokenModelsOmitDeprecatedFields(t *testing.T) {
 	tokenModels := []struct {
 		name  string

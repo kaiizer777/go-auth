@@ -1749,7 +1749,7 @@ func (a *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*
 
 	matched := make([]*db.AuditLog, 0, len(a.s.data.auditLogs))
 	for _, entry := range a.s.data.auditLogs {
-		if filter.UserID != uuid.Nil && entry.UserID != filter.UserID {
+		if entry.UserID != filter.UserID {
 			continue
 		}
 		if filter.EventType != "" && entry.EventType != filter.EventType {

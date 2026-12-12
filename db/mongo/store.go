@@ -1692,10 +1692,7 @@ func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*
 		offset = 0
 	}
 
-	q := bson.D{}
-	if filter.UserID != uuid.Nil {
-		q = append(q, bson.E{Key: "user_id", Value: filter.UserID.String()})
-	}
+	q := bson.D{{Key: "user_id", Value: filter.UserID.String()}}
 	if filter.EventType != "" {
 		q = append(q, bson.E{Key: "event_type", Value: filter.EventType})
 	}

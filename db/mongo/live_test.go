@@ -1234,6 +1234,139 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 	}
 }
 
+func TestUserStoreListPagination(t *testing.T) {
+	uri := requireMongoURI(t)
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	database := client.Database(fmt.Sprintf("goauth_test_user_list_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() {
+		_ = database.Drop(context.Background())
+		_ = client.Disconnect(context.Background())
+	})
+	ctx := context.Background()
+	store, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	users := store.Users()
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const seeded = 105
+	ids := make([]uuid.UUID, 0, seeded)
+	for i := range seeded {
+		u := &db.User{
+			ID:        uuid.New(),
+			Email:     fmt.Sprintf("page-%d@example.com", i),
+			CreatedAt: base.Add(time.Duration(i) * time.Minute),
+			UpdatedAt: base.Add(time.Duration(i) * time.Minute),
+		}
+		if err := users.Create(ctx, u); err != nil {
+			t.Fatalf("create user %d: %v", i, err)
+		}
+		ids = append(ids, u.ID)
+	}
+
+	checkLimit := func(limit, want int) {
+		t.Helper()
+		got, err := users.List(ctx, limit, 0)
+		if err != nil {
+			t.Fatalf("list limit=%d: %v", limit, err)
+		}
+		if len(got) != want {
+			t.Fatalf("limit=%d got %d rows, want %d", limit, len(got), want)
+		}
+	}
+	checkLimit(0, db.DefaultPaginationLimit)
+	checkLimit(-5, db.DefaultPaginationLimit)
+	checkLimit(1, 1)
+	checkLimit(db.MaxPaginationLimit, db.MaxPaginationLimit)
+	checkLimit(db.MaxPaginationLimit+1, db.MaxPaginationLimit)
+	checkLimit(1<<20, db.MaxPaginationLimit)
+
+	gotDefault, err := users.List(ctx, 0, 0)
+	if err != nil {
+		t.Fatalf("list default: %v", err)
+	}
+	if !gotDefault[0].CreatedAt.After(gotDefault[1].CreatedAt) {
+		t.Fatalf("expected descending created_at order")
+	}
+
+	negativeOffset, err := users.List(ctx, 10, -1)
+	if err != nil {
+		t.Fatalf("list negative offset: %v", err)
+	}
+	zeroOffset, err := users.List(ctx, 10, 0)
+	if err != nil {
+		t.Fatalf("list zero offset: %v", err)
+	}
+	if len(negativeOffset) != len(zeroOffset) {
+		t.Fatalf("negative offset got %d rows, want %d", len(negativeOffset), len(zeroOffset))
+	}
+	for i := range zeroOffset {
+		if negativeOffset[i].ID != zeroOffset[i].ID {
+			t.Fatalf("negative offset row %d = %s, want %s", i, negativeOffset[i].ID, zeroOffset[i].ID)
+		}
+	}
+
+	pastEnd, err := users.List(ctx, 10, seeded+50)
+	if err != nil {
+		t.Fatalf("list past end: %v", err)
+	}
+	if pastEnd == nil || len(pastEnd) != 0 {
+		t.Fatalf("want empty non-nil page past end, got %v", pastEnd)
+	}
+
+	var union []uuid.UUID
+	for offset := 0; offset < seeded; offset += 40 {
+		page, err := users.List(ctx, 40, offset)
+		if err != nil {
+			t.Fatalf("list page offset %d: %v", offset, err)
+		}
+		for _, u := range page {
+			union = append(union, u.ID)
+		}
+	}
+	if len(union) != seeded {
+		t.Fatalf("page union got %d rows, want %d", len(union), seeded)
+	}
+	for i := range union {
+		if want := ids[seeded-1-i]; union[i] != want {
+			t.Fatalf("page union row %d = %s, want %s", i, union[i], want)
+		}
+	}
+
+	// Same-instant rows tie-break by id descending.
+	tieTime := base.Add(1000 * time.Minute)
+	low := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	high := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	for _, id := range []uuid.UUID{low, high} {
+		u := &db.User{ID: id, Email: id.String() + "@example.com", CreatedAt: tieTime, UpdatedAt: tieTime}
+		if err := users.Create(ctx, u); err != nil {
+			t.Fatalf("create tie user %s: %v", id, err)
+		}
+	}
+	tied, err := users.List(ctx, 2, 0)
+	if err != nil {
+		t.Fatalf("list tie-break: %v", err)
+	}
+	if len(tied) != 2 || tied[0].ID != high || tied[1].ID != low {
+		t.Fatalf("want id-descending tie-break, got %v", tied)
+	}
+
+	emptyDB := client.Database(fmt.Sprintf("goauth_test_user_list_empty_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() { _ = emptyDB.Drop(context.Background()) })
+	emptyStore, err := New(client, emptyDB, false)
+	if err != nil {
+		t.Fatalf("New empty store failed: %v", err)
+	}
+	empty, err := emptyStore.Users().List(ctx, 10, 0)
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty store list = %v, %v; want empty non-nil", empty, err)
+	}
+}
+
 func TestAuditLogStoreCreateAndList(t *testing.T) {
 	uri := requireMongoURI(t)
 	client, err := mongo.Connect(options.Client().ApplyURI(uri))
