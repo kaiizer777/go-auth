@@ -56,6 +56,10 @@ func NewMagicLinkHandler(svc magiclink.Service, opts ...MagicLinkHandlerOption) 
 			opt(h)
 		}
 	}
+	if h.cfg == nil {
+		cfg := config.DefaultConfig()
+		h.cfg = &cfg
+	}
 	if nilcheck.IsNil(h.emailLimiter) {
 		h.emailLimiter = nil
 	}
@@ -132,7 +136,7 @@ func (h *MagicLinkHandler) Verify(w http.ResponseWriter, r *http.Request) {
 
 	if res.RequiresTOTP {
 		ttlSeconds := 300
-		if h.cfg != nil && h.cfg.TOTP.ChallengeTokenTTL > 0 {
+		if h.cfg.TOTP.ChallengeTokenTTL > 0 {
 			ttlSeconds = int(h.cfg.TOTP.ChallengeTokenTTL / time.Second)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -143,7 +147,7 @@ func (h *MagicLinkHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.cfg != nil && res.RawSessionToken != "" {
+	if res.RawSessionToken != "" {
 		session.SetSessionCookie(w, res.RawSessionToken, h.cfg)
 	}
 
@@ -157,5 +161,5 @@ func (h *MagicLinkHandler) clientIP(r *http.Request) string {
 	if h.ipResolver != nil {
 		return h.ipResolver.Resolve(r)
 	}
-	return r.RemoteAddr
+	return ratelimit.ClientIP(r)
 }

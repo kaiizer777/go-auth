@@ -256,3 +256,68 @@ func TestMagicLinkHandler_VerifyRateLimited(t *testing.T) {
 		t.Fatalf("expected 429 when ipLimiter denies, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestMagicLinkHandler_SecureDefaultsWithoutConfig(t *testing.T) {
+	t.Parallel()
+
+	svc := &stubMagicLinkService{
+		verifyFn: func(_ context.Context, _ string, _ db.SessionType, _, _ string) (*magiclink.VerifyResult, error) {
+			return &magiclink.VerifyResult{
+				User:            &db.UserView{ID: uuid.New(), Email: "user@example.com"},
+				Session:         &session.Session{ID: uuid.New()},
+				RawSessionToken: "raw-session-token",
+			}, nil
+		},
+	}
+	h := NewMagicLinkHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify", strings.NewReader(`{"token":"valid"}`))
+	rec := httptest.NewRecorder()
+	h.Verify(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Verify status = %d, want 200", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected one session cookie, got %d", len(cookies))
+	}
+	if cookies[0].Value != "raw-session-token" {
+		t.Fatalf("cookie value = %q, want raw session token", cookies[0].Value)
+	}
+	if !cookies[0].HttpOnly {
+		t.Fatal("expected HttpOnly session cookie")
+	}
+}
+
+func TestMagicLinkHandler_ClientIP(t *testing.T) {
+	t.Parallel()
+
+	h := NewMagicLinkHandler(&stubMagicLinkService{})
+	for _, tc := range []struct {
+		remote string
+		want   string
+	}{
+		{"127.0.0.1:54321", "127.0.0.1"},
+		{"[::1]:54321", "::1"},
+		{"203.0.113.7:1234", "203.0.113.7"},
+	} {
+		r := &http.Request{RemoteAddr: tc.remote}
+		if got := h.clientIP(r); got != tc.want {
+			t.Errorf("clientIP(%q) = %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+
+	resolver, err := ratelimit.NewIPResolver([]string{"10.0.0.1"})
+	if err != nil {
+		t.Fatalf("NewIPResolver: %v", err)
+	}
+	h = NewMagicLinkHandler(&stubMagicLinkService{}, WithMagicLinkHandlerIPResolver(resolver))
+	r := &http.Request{
+		RemoteAddr: "10.0.0.1:9999",
+		Header:     http.Header{"X-Forwarded-For": []string{"198.51.100.9"}},
+	}
+	if got := h.clientIP(r); got != "198.51.100.9" {
+		t.Errorf("resolver clientIP = %q, want forwarded address", got)
+	}
+}
