@@ -25,6 +25,7 @@ type stubUserSvc struct {
 	view *db.UserView
 	err  error
 
+	getCalls    int
 	updateCalls int
 	updateIP    string
 	updateUA    string
@@ -34,6 +35,7 @@ type stubUserSvc struct {
 }
 
 func (s *stubUserSvc) GetProfile(_ context.Context, _ uuid.UUID) (*db.UserView, error) {
+	s.getCalls++
 	return s.view, s.err
 }
 
