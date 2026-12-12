@@ -8,17 +8,17 @@ import (
 )
 
 const (
-	defaultHookTimeout    = 5 * time.Second
-	hookDispatchSemSize   = 128
-	hookDispatchPendSize  = 256
+	defaultHookTimeout   = 5 * time.Second
+	hookDispatchSemSize  = 128
+	hookDispatchPendSize = 256
 )
 
 // Dispatcher executes lifecycle hooks in blocking or bounded non-blocking mode.
 type Dispatcher struct {
-	hooks        Hooks
-	mode         Mode
-	timeout      time.Duration
-	logger       *slog.Logger
+	hooks      Hooks
+	mode       Mode
+	timeout    time.Duration
+	logger     *slog.Logger
 	sem        chan struct{}
 	pendingSem chan struct{}
 	wg         sync.WaitGroup
@@ -35,10 +35,10 @@ func NewDispatcher(h Hooks, mode Mode, timeout time.Duration, logger *slog.Logge
 		timeout = defaultHookTimeout
 	}
 	return &Dispatcher{
-		hooks:        h,
-		mode:         mode,
-		timeout:      timeout,
-		logger:       logger,
+		hooks:      h,
+		mode:       mode,
+		timeout:    timeout,
+		logger:     logger,
 		sem:        make(chan struct{}, hookDispatchSemSize),
 		pendingSem: make(chan struct{}, hookDispatchPendSize),
 	}
