@@ -131,84 +131,98 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	}
 }
 
+// OnSignup dispatches the OnSignup lifecycle hook.
 func (d *Dispatcher) OnSignup(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnSignup", d.hooks.OnSignup, e)
 	}
 }
 
+// OnLogin dispatches the OnLogin lifecycle hook.
 func (d *Dispatcher) OnLogin(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnLogin", d.hooks.OnLogin, e)
 	}
 }
 
+// OnLoginFailed dispatches the OnLoginFailed lifecycle hook.
 func (d *Dispatcher) OnLoginFailed(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnLoginFailed", d.hooks.OnLoginFailed, e)
 	}
 }
 
+// OnLogout dispatches the OnLogout lifecycle hook.
 func (d *Dispatcher) OnLogout(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnLogout", d.hooks.OnLogout, e)
 	}
 }
 
+// OnPasswordResetRequested dispatches the OnPasswordResetRequested lifecycle hook.
 func (d *Dispatcher) OnPasswordResetRequested(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnPasswordResetRequested", d.hooks.OnPasswordResetRequested, e)
 	}
 }
 
+// OnPasswordReset dispatches the OnPasswordReset lifecycle hook.
 func (d *Dispatcher) OnPasswordReset(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnPasswordReset", d.hooks.OnPasswordReset, e)
 	}
 }
 
+// OnEmailVerified dispatches the OnEmailVerified lifecycle hook.
 func (d *Dispatcher) OnEmailVerified(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnEmailVerified", d.hooks.OnEmailVerified, e)
 	}
 }
 
+// OnOAuthLogin dispatches the OnOAuthLogin lifecycle hook.
 func (d *Dispatcher) OnOAuthLogin(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnOAuthLogin", d.hooks.OnOAuthLogin, e)
 	}
 }
 
+// OnOAuthLinked dispatches the OnOAuthLinked lifecycle hook.
 func (d *Dispatcher) OnOAuthLinked(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnOAuthLinked", d.hooks.OnOAuthLinked, e)
 	}
 }
 
+// OnTOTPEnabled dispatches the OnTOTPEnabled lifecycle hook.
 func (d *Dispatcher) OnTOTPEnabled(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnTOTPEnabled", d.hooks.OnTOTPEnabled, e)
 	}
 }
 
+// OnTOTPDisabled dispatches the OnTOTPDisabled lifecycle hook.
 func (d *Dispatcher) OnTOTPDisabled(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnTOTPDisabled", d.hooks.OnTOTPDisabled, e)
 	}
 }
 
+// OnTOTPVerified dispatches the OnTOTPVerified lifecycle hook.
 func (d *Dispatcher) OnTOTPVerified(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnTOTPVerified", d.hooks.OnTOTPVerified, e)
 	}
 }
 
+// OnSessionCreated dispatches the OnSessionCreated lifecycle hook.
 func (d *Dispatcher) OnSessionCreated(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnSessionCreated", d.hooks.OnSessionCreated, e)
 	}
 }
 
+// OnSessionInvalidated dispatches the OnSessionInvalidated lifecycle hook.
 func (d *Dispatcher) OnSessionInvalidated(ctx context.Context, e Event) {
 	if d != nil {
 		d.Dispatch(ctx, "OnSessionInvalidated", d.hooks.OnSessionInvalidated, e)
