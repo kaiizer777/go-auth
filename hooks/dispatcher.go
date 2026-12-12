@@ -19,12 +19,11 @@ type Dispatcher struct {
 	mode         Mode
 	timeout      time.Duration
 	logger       *slog.Logger
-	sem          chan struct{}
-	pendingSem   chan struct{}
-	shutdownDone chan struct{}
-	wg           sync.WaitGroup
-	mu           sync.RWMutex
-	closed       bool
+	sem        chan struct{}
+	pendingSem chan struct{}
+	wg         sync.WaitGroup
+	mu         sync.RWMutex
+	closed     bool
 }
 
 // NewDispatcher constructs a Dispatcher for h with the given mode, timeout, and logger.
@@ -40,9 +39,8 @@ func NewDispatcher(h Hooks, mode Mode, timeout time.Duration, logger *slog.Logge
 		mode:         mode,
 		timeout:      timeout,
 		logger:       logger,
-		sem:          make(chan struct{}, hookDispatchSemSize),
-		pendingSem:   make(chan struct{}, hookDispatchPendSize),
-		shutdownDone: make(chan struct{}),
+		sem:        make(chan struct{}, hookDispatchSemSize),
+		pendingSem: make(chan struct{}, hookDispatchPendSize),
 	}
 }
 
@@ -56,37 +54,41 @@ func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event E
 		event.Timestamp = time.Now().UTC()
 	}
 
-	d.mu.RLock()
-	closed := d.closed
-	d.mu.RUnlock()
-	if closed {
-		d.logger.Warn("hook dispatch ignored: dispatcher is closed", "hook", name)
+	if d.mode == ModeBlocking {
+		d.mu.RLock()
+		closed := d.closed
+		d.mu.RUnlock()
+		if closed {
+			d.logger.Warn("hook dispatch ignored: dispatcher is closed", "hook", name)
+			return
+		}
+		d.run(ctx, name, fn, event)
 		return
 	}
 
-	if d.mode == ModeBlocking {
-		d.run(ctx, name, fn, event)
+	d.mu.RLock()
+	if d.closed {
+		d.mu.RUnlock()
+		d.logger.Warn("hook dispatch ignored: dispatcher is closed", "hook", name)
 		return
 	}
 
 	select {
 	case d.pendingSem <- struct{}{}:
 	default:
+		d.mu.RUnlock()
 		d.logger.Warn("hook dispatch dropped: pending queue full", "hook", name)
 		return
 	}
 
 	d.wg.Add(1)
+	d.mu.RUnlock()
+
 	go func(baseCtx context.Context) {
 		defer d.wg.Done()
 		defer func() { <-d.pendingSem }()
 
-		select {
-		case d.sem <- struct{}{}:
-		case <-d.shutdownDone:
-			d.logger.Warn("hook dispatch dropped: dispatcher shutting down", "hook", name)
-			return
-		}
+		d.sem <- struct{}{}
 		defer func() { <-d.sem }()
 
 		hookCtx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), d.timeout)
@@ -112,10 +114,7 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	d.mu.Lock()
-	if !d.closed {
-		d.closed = true
-		close(d.shutdownDone)
-	}
+	d.closed = true
 	d.mu.Unlock()
 
 	done := make(chan struct{})
