@@ -1,0 +1,267 @@
+package magiclink
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/hooks"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/session"
+	"github.com/kaiizer777/go-auth/totp"
+)
+
+// Service defines passwordless magic link authentication operations.
+type Service interface {
+	Request(ctx context.Context, emailAddr, ip, userAgent string) error
+	Verify(ctx context.Context, rawToken string, sessionType db.SessionType, ip, userAgent string) (*VerifyResult, error)
+}
+
+// VerifyResult holds the outcome of a magic link verification.
+type VerifyResult struct {
+	User            *db.UserView
+	Session         *session.Session
+	RawSessionToken string
+	RequiresTOTP    bool
+	ChallengeToken  string
+}
+
+// Dependencies groups required and optional collaborators for the magic link service.
+type Dependencies struct {
+	Config          *config.Config
+	Store           db.Store
+	MagicLinkStore  db.MagicLinkTokenStore
+	SessionSvc      session.Service
+	EmailDispatcher email.Dispatcher
+	TOTPSvc         totp.Service
+	HookDispatcher  *hooks.Dispatcher
+	AuditSvc        audit.Service
+}
+
+type service struct {
+	cfg             *config.Config
+	store           db.Store
+	magicLinkStore  db.MagicLinkTokenStore
+	sessionSvc      session.Service
+	emailDispatcher email.Dispatcher
+	totpSvc         totp.Service
+	hookDispatcher  *hooks.Dispatcher
+	auditSvc        audit.Service
+}
+
+// NewService constructs a magic link Service from deps.
+func NewService(deps Dependencies) (Service, error) {
+	if deps.Config == nil {
+		return nil, autherr.New(autherr.CodeInvalidConfig, "config is required", nil)
+	}
+	if nilcheck.IsNil(deps.Store) {
+		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+	}
+	if nilcheck.IsNil(deps.MagicLinkStore) {
+		return nil, autherr.New(autherr.CodeDatabaseError, "magic link store is required", nil)
+	}
+	if nilcheck.IsNil(deps.SessionSvc) {
+		return nil, autherr.New(autherr.CodeInternalError, "session service is required", nil)
+	}
+	if nilcheck.IsNil(deps.EmailDispatcher) {
+		return nil, autherr.New(autherr.CodeInternalError, "email dispatcher is required", nil)
+	}
+	return &service{
+		cfg:             deps.Config,
+		store:           deps.Store,
+		magicLinkStore:  deps.MagicLinkStore,
+		sessionSvc:      deps.SessionSvc,
+		emailDispatcher: deps.EmailDispatcher,
+		totpSvc:         deps.TOTPSvc,
+		hookDispatcher:  deps.HookDispatcher,
+		auditSvc:        deps.AuditSvc,
+	}, nil
+}
+
+func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) error {
+	if !s.cfg.MagicLink.Enabled {
+		return autherr.New(autherr.CodeMagicLinkNotEnabled, "magic link authentication is disabled", nil)
+	}
+
+	normalized := db.NormalizeEmail(emailAddr)
+	if normalized == "" {
+		return autherr.New(autherr.CodeInvalidEmail, "email is required", nil)
+	}
+
+	user, err := s.store.Users().GetByEmail(ctx, normalized)
+	if err != nil {
+		if errors.Is(err, autherr.New(autherr.CodeNotFound, "", nil)) || errors.Is(err, autherr.New(autherr.CodeUserNotFound, "", nil)) {
+			// Equalize work to prevent account enumeration.
+			_, _, _ = crypto.GenerateToken()
+			return nil
+		}
+		return err
+	}
+
+	rawHex, hash, err := crypto.GenerateToken()
+	if err != nil {
+		return autherr.New(autherr.CodeInternalError, "failed to generate magic link token", err)
+	}
+
+	now := time.Now().UTC()
+	tok := &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    user.ID,
+		TokenHash: hash[:],
+		ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
+		CreatedAt: now,
+	}
+	if err := s.magicLinkStore.Create(ctx, tok); err != nil {
+		return err
+	}
+
+	payload := email.MagicLinkEmailPayload{
+		UserID:    user.ID.String(),
+		To:        normalized,
+		Token:     rawHex,
+		ExpiresAt: tok.ExpiresAt,
+	}
+	if err := s.emailDispatcher.DispatchMagicLink(ctx, payload); err != nil {
+		return err
+	}
+
+	_ = s.hookDispatcher.OnMagicLinkRequested(ctx, hooks.Event{
+		UserID:    user.ID.String(),
+		Provider:  "magic_link",
+		IP:        ip,
+		UserAgent: userAgent,
+		Timestamp: now,
+	})
+	s.recordAudit(ctx, &user.ID, "magic_link.requested", ip, userAgent, "")
+	return nil
+}
+
+func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.SessionType, ip, userAgent string) (*VerifyResult, error) {
+	if !s.cfg.MagicLink.Enabled {
+		return nil, autherr.New(autherr.CodeMagicLinkNotEnabled, "magic link authentication is disabled", nil)
+	}
+
+	now := time.Now().UTC()
+	hash, err := crypto.HashToken(rawToken)
+	if err != nil {
+		s.emitFailure(ctx, nil, "invalid_format", ip, userAgent, now)
+		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", err)
+	}
+
+	tok, err := s.magicLinkStore.ConsumeByHash(ctx, hash[:], now)
+	if err != nil {
+		reason := "invalid_or_replayed"
+		code := autherr.CodeMagicLinkTokenInvalid
+		msg := "invalid or already used magic link token"
+		if errors.Is(err, autherr.New(autherr.CodeTokenExpired, "", nil)) {
+			reason = "expired"
+			code = autherr.CodeMagicLinkTokenExpired
+			msg = "magic link token has expired"
+		}
+		s.emitFailure(ctx, nil, reason, ip, userAgent, now)
+		return nil, autherr.New(code, msg, err)
+	}
+
+	user, err := s.store.Users().GetByID(ctx, tok.UserID)
+	if err != nil {
+		s.emitFailure(ctx, &tok.UserID, "user_not_found", ip, userAgent, now)
+		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", err)
+	}
+
+	if !user.EmailVerified {
+		if err := s.store.Users().SetEmailVerified(ctx, user.ID, true); err != nil {
+			return nil, err
+		}
+		user.EmailVerified = true
+	}
+
+	if s.totpSvc != nil {
+		enabled, err := s.totpSvc.Status(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		if enabled {
+			challengeToken, err := s.totpSvc.CreateChallengeToken(ctx, user.ID)
+			if err != nil {
+				return nil, err
+			}
+			_ = s.hookDispatcher.OnMagicLinkVerified(ctx, hooks.Event{
+				UserID:    user.ID.String(),
+				Provider:  "magic_link",
+				IP:        ip,
+				UserAgent: userAgent,
+				Timestamp: now,
+			})
+			s.recordAudit(ctx, &user.ID, "magic_link.verified", ip, userAgent, `{"requires_totp":true}`)
+			return &VerifyResult{
+				User:           user.View(),
+				RequiresTOTP:   true,
+				ChallengeToken: challengeToken,
+			}, nil
+		}
+	}
+
+	sess, rawSess, err := s.sessionSvc.CreateSession(ctx, user.ID, user.CredentialVersion, sessionType, ip, userAgent)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = s.hookDispatcher.OnMagicLinkVerified(ctx, hooks.Event{
+		UserID:    user.ID.String(),
+		SessionID: sess.ID.String(),
+		Provider:  "magic_link",
+		IP:        ip,
+		UserAgent: userAgent,
+		Timestamp: now,
+	})
+	s.recordAudit(ctx, &user.ID, "magic_link.verified", ip, userAgent, `{"requires_totp":false}`)
+
+	return &VerifyResult{
+		User:            user.View(),
+		Session:         sess,
+		RawSessionToken: rawSess,
+	}, nil
+}
+
+func (s *service) emitFailure(ctx context.Context, userID *uuid.UUID, reason, ip, userAgent string, now time.Time) {
+	var uid string
+	if userID != nil {
+		uid = userID.String()
+	}
+	_ = s.hookDispatcher.OnMagicLinkFailed(ctx, hooks.Event{
+		UserID:    uid,
+		Provider:  "magic_link",
+		IP:        ip,
+		UserAgent: userAgent,
+		Timestamp: now,
+	})
+	s.recordAudit(ctx, userID, "magic_link.failed", ip, userAgent, `{"reason":"`+reason+`"}`)
+}
+
+func (s *service) recordAudit(ctx context.Context, userID *uuid.UUID, eventType, ip, userAgent, meta string) {
+	if s.auditSvc == nil {
+		return
+	}
+	var uid uuid.UUID
+	if userID != nil {
+		uid = *userID
+	}
+	if err := s.auditSvc.Record(ctx, &db.AuditLog{
+		UserID:    uid,
+		EventType: eventType,
+		IPAddress: ip,
+		UserAgent: userAgent,
+		Metadata:  meta,
+	}); err != nil {
+		slog.WarnContext(ctx, "magic_link audit record failed", "event_type", eventType, "err", err)
+	}
+}
