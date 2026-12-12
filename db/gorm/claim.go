@@ -93,6 +93,7 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&TOTPUsedCode{},
 			&TwoFactorToken{},
 			&ClaimedEmail{},
+			&AuditLog{},
 		}
 	}
 	migrateDB, err := isolatedMigrateDB(database)

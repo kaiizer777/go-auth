@@ -401,6 +401,7 @@ func (s *storeEmailFault) PasswordResetTokens() db.PasswordResetTokenStore {
 func (s *storeEmailFault) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
 func (s *storeEmailFault) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *storeEmailFault) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *storeEmailFault) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *storeEmailFault) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &faultEmailUserStore{UserStore: tx.Users(), err: s.err}})
@@ -421,6 +422,9 @@ func (u *faultEmailUserStore) Create(ctx context.Context, user *db.User) error {
 }
 func (u *faultEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return u.UserStore.GetByID(ctx, id)
+}
+func (u *faultEmailUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return u.UserStore.List(ctx, limit, offset)
 }
 func (u *faultEmailUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return u.UserStore.GetByIDExclusive(ctx, id)

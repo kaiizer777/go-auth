@@ -2018,6 +2018,10 @@ func (s *lockingUserStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return s.inner.Delete(ctx, id)
 }
 
+func (s *lockingUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return s.inner.List(ctx, limit, offset)
+}
+
 // lockingStore propagates the recorder through Transaction, so a release that runs
 // inside a transaction still reports which read it used.
 type lockingStore struct {
@@ -2041,6 +2045,7 @@ func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore { return s.inner.OAuthAccounts() }
 func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
 func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
+func (s *lockingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
 func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
 func (s *lockingStore) Close() error                        { return s.inner.Close() }
 

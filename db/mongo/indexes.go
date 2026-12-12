@@ -69,6 +69,16 @@ func IndexSpecifications() map[string][]mongo.IndexModel {
 				Options: options.Index().SetName("idx_claimed_emails_owner_user_id"),
 			},
 		},
+		"audit_logs": {
+			{
+				Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "created_at", Value: -1}},
+				Options: options.Index().SetName("idx_audit_logs_user_created"),
+			},
+			{
+				Keys:    bson.D{{Key: "event_type", Value: 1}},
+				Options: options.Index().SetName("idx_audit_logs_event_type"),
+			},
+		},
 		"oauth_accounts": {
 			{
 				Keys: bson.D{

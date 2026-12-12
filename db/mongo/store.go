@@ -39,6 +39,7 @@ type MongoStore struct {
 	oauthAccounts      *oauthAccountStore
 	totp               *totpStore
 	claimedEmails      *claimedEmailStore
+	auditLogs          *auditLogStore
 }
 
 var (
@@ -87,6 +88,7 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
+	store.auditLogs = &auditLogStore{store: store}
 	return store, nil
 }
 
@@ -106,6 +108,7 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
+	store.auditLogs = &auditLogStore{store: store}
 	return store
 }
 
@@ -222,6 +225,9 @@ func (s *MongoStore) TOTP() db.TOTPStore { return s.totp }
 
 // ClaimedEmails returns the claimed email store.
 func (s *MongoStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmails }
+
+// AuditLogs returns the audit log store.
+func (s *MongoStore) AuditLogs() db.AuditLogStore { return s.auditLogs }
 
 // Client returns the underlying MongoDB client.
 func (s *MongoStore) Client() *mongo.Client { return s.client }
@@ -566,6 +572,32 @@ func (s *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified
 	}
 	_, err := s.collection().UpdateOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()}, update)
 	return err
+}
+
+func (s *userStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	limit = db.ClampPaginationLimit(limit)
+	if offset < 0 {
+		offset = 0
+	}
+	opts := options.Find().
+		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
+		SetLimit(int64(limit)).
+		SetSkip(int64(offset))
+	cursor, err := s.collection().Find(s.store.resolveCtx(ctx), bson.D{}, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var docs []UserDoc
+	if err := cursor.All(s.store.resolveCtx(ctx), &docs); err != nil {
+		return nil, err
+	}
+	out := make([]*db.User, len(docs))
+	for i := range docs {
+		out[i] = docs[i].toDomain()
+	}
+	return out, nil
 }
 
 func (s *userStore) Delete(ctx context.Context, id uuid.UUID) error {
@@ -1624,4 +1656,64 @@ func (s *claimedEmailStore) Release(ctx context.Context, email string, ownerID u
 func (s *claimedEmailStore) ReleaseByUserID(ctx context.Context, ownerID uuid.UUID) error {
 	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"owner_user_id": ownerID.String()})
 	return err
+}
+
+// --- AuditLogStore ---
+
+type auditLogStore struct{ store *MongoStore }
+
+func (s *auditLogStore) collection() *mongo.Collection {
+	return s.store.database.Collection("audit_logs")
+}
+
+func (s *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
+	if entry == nil {
+		return nil
+	}
+	doc := auditLogFromDomain(entry)
+	if entry.ID == uuid.Nil {
+		id, _ := uuid.Parse(doc.ID)
+		entry.ID = id
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = doc.CreatedAt
+	}
+	_, err := s.collection().InsertOne(s.store.resolveCtx(ctx), doc)
+	return err
+}
+
+func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	limit := db.ClampPaginationLimit(filter.Limit)
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	q := bson.D{}
+	if filter.UserID != uuid.Nil {
+		q = append(q, bson.E{Key: "user_id", Value: filter.UserID.String()})
+	}
+	if filter.EventType != "" {
+		q = append(q, bson.E{Key: "event_type", Value: filter.EventType})
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
+		SetLimit(int64(limit)).
+		SetSkip(int64(offset))
+	cursor, err := s.collection().Find(s.store.resolveCtx(ctx), q, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var docs []AuditLogDoc
+	if err := cursor.All(s.store.resolveCtx(ctx), &docs); err != nil {
+		return nil, err
+	}
+	out := make([]*db.AuditLog, len(docs))
+	for i := range docs {
+		out[i] = docs[i].toDomain()
+	}
+	return out, nil
 }

@@ -197,6 +197,9 @@ func (f *faultStore) TOTP() db.TOTPStore {
 func (f *faultStore) ClaimedEmails() db.ClaimedEmailStore {
 	return f.store.ClaimedEmails()
 }
+func (f *faultStore) AuditLogs() db.AuditLogStore {
+	return f.store.AuditLogs()
+}
 
 func (f *faultStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return f.store.Transaction(ctx, func(tx db.Store) error {
@@ -266,6 +269,10 @@ func (u *faultUserStore) SetEmailVerified(ctx context.Context, id uuid.UUID, ver
 
 func (u *faultUserStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return u.users.Delete(ctx, id)
+}
+
+func (u *faultUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return u.users.List(ctx, limit, offset)
 }
 
 type faultVerifyTokenStore struct {

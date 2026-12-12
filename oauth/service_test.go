@@ -1264,6 +1264,7 @@ func (f *failingGetByIDStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (f *failingGetByIDStore) OAuthAccounts() db.OAuthAccountStore { return f.Store.OAuthAccounts() }
 func (f *failingGetByIDStore) TOTP() db.TOTPStore                  { return f.Store.TOTP() }
 func (f *failingGetByIDStore) ClaimedEmails() db.ClaimedEmailStore { return f.Store.ClaimedEmails() }
+func (f *failingGetByIDStore) AuditLogs() db.AuditLogStore         { return f.Store.AuditLogs() }
 func (f *failingGetByIDStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return f.Store.Transaction(ctx, fn)
 }
@@ -1304,6 +1305,9 @@ func (f *failingGetByIDUserStore) SetEmailVerified(ctx context.Context, id uuid.
 func (f *failingGetByIDUserStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return f.UserStore.Delete(ctx, id)
 }
+func (f *failingGetByIDUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return f.UserStore.List(ctx, limit, offset)
+}
 
 // nilUserStore returns (nil, nil) for GetByID: Store is a pluggable interface,
 // so a third-party implementation may violate the miss contract.
@@ -1315,6 +1319,9 @@ func (n nilUserStore) Create(ctx context.Context, u *db.User) error {
 	return n.UserStore.Create(ctx, u)
 }
 func (nilUserStore) GetByID(context.Context, uuid.UUID) (*db.User, error) { return nil, nil }
+func (n nilUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return n.UserStore.List(ctx, limit, offset)
+}
 func (n nilUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return n.UserStore.GetByIDExclusive(ctx, id)
 }
@@ -1369,6 +1376,7 @@ func (s *gatedStore) OAuthAccounts() db.OAuthAccountStore {
 }
 func (s *gatedStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *gatedStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *gatedStore) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *gatedStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&gatedStore{Store: tx, gate: s.gate})
@@ -1506,6 +1514,9 @@ func (h *hidesEmailUserStore) Create(ctx context.Context, u *db.User) error {
 func (h *hidesEmailUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return h.UserStore.GetByID(ctx, id)
 }
+func (h *hidesEmailUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return h.UserStore.List(ctx, limit, offset)
+}
 func (h *hidesEmailUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return h.UserStore.GetByIDExclusive(ctx, id)
 }
@@ -1552,6 +1563,7 @@ func (s *hidesEmailStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (s *hidesEmailStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
 func (s *hidesEmailStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *hidesEmailStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *hidesEmailStore) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *hidesEmailStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&hidesEmailStore{Store: tx, email: s.email, hidden: s.hidden})
@@ -1682,6 +1694,9 @@ func (s *lockOrderUserStore) Create(ctx context.Context, u *db.User) error {
 func (s *lockOrderUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.UserStore.GetByID(ctx, id)
 }
+func (s *lockOrderUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return s.UserStore.List(ctx, limit, offset)
+}
 func (s *lockOrderUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	*s.calls = append(*s.calls, "lock")
 	return s.UserStore.GetByIDExclusive(ctx, id)
@@ -1768,6 +1783,7 @@ func (s *lockOrderStore) OAuthAccounts() db.OAuthAccountStore {
 }
 func (s *lockOrderStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *lockOrderStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *lockOrderStore) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *lockOrderStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&lockOrderStore{Store: tx, calls: s.calls})
@@ -1900,6 +1916,9 @@ func (s *createRejectsUser) Create(ctx context.Context, user *db.User) error {
 func (s *createRejectsUser) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.UserStore.GetByID(ctx, id)
 }
+func (s *createRejectsUser) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return s.UserStore.List(ctx, limit, offset)
+}
 func (s *createRejectsUser) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return s.UserStore.GetByIDExclusive(ctx, id)
 }
@@ -1935,6 +1954,7 @@ func (s *createRejectsUserStore) PasswordResetTokens() db.PasswordResetTokenStor
 func (s *createRejectsUserStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
 func (s *createRejectsUserStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *createRejectsUserStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *createRejectsUserStore) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *createRejectsUserStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&createRejectsUserStore{Store: tx, email: s.email})
@@ -2344,6 +2364,7 @@ func (s *staleOwnerStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (s *staleOwnerStore) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
 func (s *staleOwnerStore) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
 func (s *staleOwnerStore) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
+func (s *staleOwnerStore) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
 func (s *staleOwnerStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &staleOwnerUserStore{UserStore: tx.Users(), stale: s.stale}})
@@ -2361,6 +2382,9 @@ var _ db.UserStore = (*staleOwnerUserStore)(nil)
 
 func (s *staleOwnerUserStore) Create(ctx context.Context, u *db.User) error {
 	return s.UserStore.Create(ctx, u)
+}
+func (s *staleOwnerUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return s.UserStore.List(ctx, limit, offset)
 }
 func (s *staleOwnerUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	if s.stale != nil && s.stale.ID == id {
@@ -2820,6 +2844,7 @@ func (r *retryProxyStore) PasswordResetTokens() db.PasswordResetTokenStore {
 func (r *retryProxyStore) OAuthAccounts() db.OAuthAccountStore { return r.Store.OAuthAccounts() }
 func (r *retryProxyStore) TOTP() db.TOTPStore                  { return r.Store.TOTP() }
 func (r *retryProxyStore) ClaimedEmails() db.ClaimedEmailStore { return r.Store.ClaimedEmails() }
+func (r *retryProxyStore) AuditLogs() db.AuditLogStore         { return r.Store.AuditLogs() }
 func (r *retryProxyStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	var err error
 	for i := 1; i <= 2; i++ {
@@ -2864,6 +2889,7 @@ func (w *wrappedTxStore) OAuthAccounts() db.OAuthAccountStore {
 }
 func (w *wrappedTxStore) TOTP() db.TOTPStore                  { return w.Store.TOTP() }
 func (w *wrappedTxStore) ClaimedEmails() db.ClaimedEmailStore { return w.Store.ClaimedEmails() }
+func (w *wrappedTxStore) AuditLogs() db.AuditLogStore         { return w.Store.AuditLogs() }
 func (w *wrappedTxStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return w.Store.Transaction(ctx, fn)
 }
@@ -2885,6 +2911,9 @@ func (i *interceptUserStore) Create(ctx context.Context, u *db.User) error {
 }
 func (i *interceptUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return i.UserStore.GetByID(ctx, id)
+}
+func (i *interceptUserStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	return i.UserStore.List(ctx, limit, offset)
 }
 func (i *interceptUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db.User, error) {
 	return i.UserStore.GetByIDExclusive(ctx, id)
@@ -3759,6 +3788,7 @@ func (w *faultyStoreWrapper) PasswordResetTokens() db.PasswordResetTokenStore {
 func (w *faultyStoreWrapper) OAuthAccounts() db.OAuthAccountStore { return w.accounts }
 func (w *faultyStoreWrapper) TOTP() db.TOTPStore                  { return w.Store.TOTP() }
 func (w *faultyStoreWrapper) ClaimedEmails() db.ClaimedEmailStore { return w.Store.ClaimedEmails() }
+func (w *faultyStoreWrapper) AuditLogs() db.AuditLogStore         { return w.Store.AuditLogs() }
 func (w *faultyStoreWrapper) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return w.Store.Transaction(ctx, fn)
 }

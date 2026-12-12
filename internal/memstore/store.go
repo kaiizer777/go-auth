@@ -32,6 +32,7 @@ type storeData struct {
 	totpUsedCodes       map[uuid.UUID]*db.TOTPUsedCode
 	twoFactorTokens     map[uuid.UUID]*db.TwoFactorToken
 	claimedEmails       map[db.ClaimKeyValue]*db.ClaimedEmail
+	auditLogs           []*db.AuditLog
 }
 
 func newStoreData() *storeData {
@@ -59,6 +60,7 @@ func (d *storeData) clone() *storeData {
 		totpUsedCodes:       make(map[uuid.UUID]*db.TOTPUsedCode, len(d.totpUsedCodes)),
 		twoFactorTokens:     make(map[uuid.UUID]*db.TwoFactorToken, len(d.twoFactorTokens)),
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail, len(d.claimedEmails)),
+		auditLogs:           make([]*db.AuditLog, len(d.auditLogs)),
 	}
 	for k, v := range d.users {
 		cp.users[k] = cloneUser(v)
@@ -90,6 +92,9 @@ func (d *storeData) clone() *storeData {
 	for k, v := range d.claimedEmails {
 		cp.claimedEmails[k] = cloneClaimedEmail(v)
 	}
+	for i, v := range d.auditLogs {
+		cp.auditLogs[i] = cloneAuditLog(v)
+	}
 	return cp
 }
 
@@ -115,6 +120,7 @@ var (
 	_ db.TOTPReplayStore         = (*totpStore)(nil)
 	_ db.TOTPChallengeStore      = (*totpStore)(nil)
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
+	_ db.AuditLogStore           = (*auditLogStore)(nil)
 )
 
 // New constructs an empty in-memory db.Store.
@@ -151,6 +157,9 @@ func (s *Store) TOTP() db.TOTPStore { return &totpStore{s: s} }
 
 // ClaimedEmails returns the in-memory ClaimedEmailStore.
 func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore{s: s} }
+
+// AuditLogs returns the in-memory AuditLogStore.
+func (s *Store) AuditLogs() db.AuditLogStore { return &auditLogStore{s: s} }
 
 func checkCtx(ctx context.Context) error {
 	if ctx != nil {
@@ -277,6 +286,11 @@ func cloneTwoFactorToken(t *db.TwoFactorToken) *db.TwoFactorToken {
 
 func cloneClaimedEmail(c *db.ClaimedEmail) *db.ClaimedEmail {
 	cp := *c
+	return &cp
+}
+
+func cloneAuditLog(a *db.AuditLog) *db.AuditLog {
+	cp := *a
 	return &cp
 }
 
@@ -419,6 +433,39 @@ func (u *userStore) SetEmailVerified(ctx context.Context, id uuid.UUID, verified
 		user.UpdatedAt = time.Now().UTC()
 	}
 	return nil
+}
+
+func (u *userStore) List(ctx context.Context, limit, offset int) ([]*db.User, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	u.s.mu.RLock()
+	defer u.s.mu.RUnlock()
+
+	limit = db.ClampPaginationLimit(limit)
+	if offset < 0 {
+		offset = 0
+	}
+
+	all := make([]*db.User, 0, len(u.s.data.users))
+	for _, usr := range u.s.data.users {
+		all = append(all, cloneUser(usr))
+	}
+	slices.SortFunc(all, func(a, b *db.User) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare(b.ID[:], a.ID[:])
+	})
+
+	if offset >= len(all) {
+		return []*db.User{}, nil
+	}
+	end := offset + limit
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[offset:end], nil
 }
 
 func (u *userStore) Delete(ctx context.Context, id uuid.UUID) error {
@@ -1653,4 +1700,65 @@ func (s *Store) CountClaimedEmails() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.data.claimedEmails)
+}
+
+// --- AuditLogStore ---
+
+type auditLogStore struct{ s *Store }
+
+func (a *auditLogStore) Create(ctx context.Context, entry *db.AuditLog) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+
+	if entry.ID == uuid.Nil {
+		entry.ID = uuid.New()
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	a.s.data.auditLogs = append(a.s.data.auditLogs, cloneAuditLog(entry))
+	return nil
+}
+
+func (a *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.AuditLog, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	a.s.mu.RLock()
+	defer a.s.mu.RUnlock()
+
+	limit := db.ClampPaginationLimit(filter.Limit)
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	matched := make([]*db.AuditLog, 0, len(a.s.data.auditLogs))
+	for _, entry := range a.s.data.auditLogs {
+		if filter.UserID != uuid.Nil && entry.UserID != filter.UserID {
+			continue
+		}
+		if filter.EventType != "" && entry.EventType != filter.EventType {
+			continue
+		}
+		matched = append(matched, cloneAuditLog(entry))
+	}
+	slices.SortFunc(matched, func(x, y *db.AuditLog) int {
+		if c := y.CreatedAt.Compare(x.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare(y.ID[:], x.ID[:])
+	})
+
+	if offset >= len(matched) {
+		return []*db.AuditLog{}, nil
+	}
+	end := offset + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[offset:end], nil
 }
