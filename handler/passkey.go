@@ -74,6 +74,9 @@ func (h *PasskeyHandler) FinishRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	name := r.URL.Query().Get("name")
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	}
 	cred, err := h.svc.FinishRegistration(r.Context(), userID, name, r)
 	if err != nil {
 		autherr.WriteJSON(w, err)
@@ -120,19 +123,36 @@ func (h *PasskeyHandler) FinishLogin(w http.ResponseWriter, r *http.Request) {
 	if !h.checkIPLimit(w, r) {
 		return
 	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	}
 	user, err := h.svc.FinishLogin(r.Context(), r)
 	if err != nil {
 		autherr.WriteJSON(w, err)
 		return
 	}
 	if h.sessionSvc != nil {
-		ip := ""
+		ip := r.RemoteAddr
 		if h.ipResolver != nil {
 			ip = h.ipResolver.Resolve(r)
 		}
-		sess, rawID, sessErr := h.sessionSvc.CreateSession(r.Context(), user.ID, user.CredentialVersion, db.SessionTypeCookie, ip, r.UserAgent())
+		sessType := db.SessionTypeCookie
+		if r.Header.Get("X-Auth-Type") == "bearer" {
+			sessType = db.SessionTypeBearer
+		}
+		sess, rawID, sessErr := h.sessionSvc.CreateSession(r.Context(), user.ID, user.CredentialVersion, sessType, ip, r.UserAgent())
 		if sessErr != nil {
 			autherr.WriteJSON(w, sessErr)
+			return
+		}
+		if sessType == db.SessionTypeBearer {
+			w.Header().Set("Pragma", "no-cache")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"user_id":    user.ID,
+				"email":      user.Email,
+				"token":      rawID,
+				"expires_at": sess.AbsoluteExpiresAt,
+			})
 			return
 		}
 		session.SetSessionCookie(w, rawID, h.cfg)
@@ -195,10 +215,13 @@ func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request
 }
 
 func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bool {
-	if h.ipLimiter == nil || h.ipResolver == nil {
+	if h.ipLimiter == nil {
 		return true
 	}
-	ip := h.ipResolver.Resolve(r)
+	ip := r.RemoteAddr
+	if h.ipResolver != nil {
+		ip = h.ipResolver.Resolve(r)
+	}
 	if !h.ipLimiter.Allow(ip) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "too many requests", nil))
 		return false

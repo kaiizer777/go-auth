@@ -465,6 +465,13 @@ func (h *Handler) registerRoutes() {
 		}
 	}
 	if h.passkeySvc != nil {
+		if h.ipResolver != nil {
+			h.passkeySvc.SetIPResolver(h.ipResolver)
+		}
+		if h.authSvc == nil {
+			h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
+			h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+		}
 		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
 		preAuthCsrf := csrf.PreAuthMiddleware(&h.cfg)
 		preAuthWrap := func(hf http.HandlerFunc) http.Handler { return preAuthCsrf(hf) }
