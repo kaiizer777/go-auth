@@ -7,23 +7,17 @@ import (
 	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
-	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/user"
 )
 
 // UserHandler serves self-service user profile and account lifecycle endpoints.
 type UserHandler struct {
 	svc user.Service
-	cfg config.Config
 }
 
 // NewUserHandler creates a UserHandler.
-func NewUserHandler(svc user.Service, cfg *config.Config) *UserHandler {
-	var c config.Config
-	if cfg != nil {
-		c = *cfg
-	}
-	return &UserHandler{svc: svc, cfg: c}
+func NewUserHandler(svc user.Service) *UserHandler {
+	return &UserHandler{svc: svc}
 }
 
 // GetProfile handles GET /auth/user.

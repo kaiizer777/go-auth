@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
-	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/user"
 )
@@ -53,7 +52,7 @@ func (s *stubAuditSvc) List(_ context.Context, _ db.AuditLogFilter) ([]*db.Audit
 
 func TestUserHandler_Unauthenticated(t *testing.T) {
 	t.Parallel()
-	uh := NewUserHandler(&stubUserSvc{}, &config.Config{})
+	uh := NewUserHandler(&stubUserSvc{})
 	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 	rec := httptest.NewRecorder()
 	uh.GetProfile(rec, req)
@@ -67,7 +66,7 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	uid := uuid.New()
 	uh := NewUserHandler(&stubUserSvc{
 		view: &db.UserView{ID: uid, Email: "alice@example.com"},
-	}, &config.Config{})
+	})
 
 	ctx := context.WithValue(context.Background(), contextKeyUserID, uid)
 
@@ -118,7 +117,7 @@ func TestAuditHandler_ListAndValidation(t *testing.T) {
 		logs: []*db.AuditLog{
 			{ID: uuid.New(), UserID: uid, EventType: "audit.login_succeeded", CreatedAt: time.Now().UTC()},
 		},
-	}, &config.Config{})
+	})
 
 	// Unauthenticated
 	req := httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil)

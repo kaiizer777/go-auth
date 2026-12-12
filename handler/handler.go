@@ -428,7 +428,7 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
 
 		if h.userSvc != nil {
-			uh := NewUserHandler(h.userSvc, &h.cfg)
+			uh := NewUserHandler(h.userSvc)
 			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
 			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))
 			h.mux.Handle("DELETE /auth/user", sessionWrap(uh.DeleteAccount))
@@ -437,7 +437,7 @@ func (h *Handler) registerRoutes() {
 			h.mux.Handle("DELETE /api/auth/user", sessionWrap(uh.DeleteAccount))
 		}
 		if h.auditSvc != nil {
-			ah := NewAuditHandler(h.auditSvc, &h.cfg)
+			ah := NewAuditHandler(h.auditSvc)
 			h.mux.Handle("GET /auth/audit-logs", sessionWrap(ah.ListAuditLogs))
 			h.mux.Handle("GET /api/auth/audit-logs", sessionWrap(ah.ListAuditLogs))
 		}
