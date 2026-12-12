@@ -14,6 +14,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 )
 
@@ -36,8 +37,14 @@ type Service interface {
 }
 
 type service struct {
-	store db.Store
-	cfg   *config.Config
+	store          db.Store
+	cfg            *config.Config
+	hookDispatcher *hooks.Dispatcher
+}
+
+// SetHookDispatcher configures the lifecycle hook dispatcher for this service.
+func (s *service) SetHookDispatcher(d *hooks.Dispatcher) {
+	s.hookDispatcher = d
 }
 
 // NewServiceWithStore constructs a session Service backed by a db.Store.
@@ -150,6 +157,13 @@ func (s *service) CreateSession(
 		"session_type", string(sessionType),
 		"ip", ip,
 	)
+
+	_ = s.hookDispatcher.OnSessionCreated(ctx, hooks.Event{
+		UserID:    userID.String(),
+		SessionID: record.IDHash,
+		IP:        ip,
+		UserAgent: userAgent,
+	})
 
 	return fromDB(record), rawID, nil
 }
@@ -277,6 +291,7 @@ func (s *service) InvalidateSession(ctx context.Context, rawID string) error {
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to invalidate session", err)
 	}
+	_ = s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{SessionID: idHash})
 	return nil
 }
 
@@ -294,6 +309,7 @@ func (s *service) InvalidateAllUserSessions(ctx context.Context, userID uuid.UUI
 		return err
 	}
 	slog.InfoContext(ctx, "all_sessions_invalidated", "user_id", userID.String())
+	_ = s.hookDispatcher.OnSessionInvalidated(ctx, hooks.Event{UserID: userID.String()})
 	return nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -64,6 +65,14 @@ type Handler struct {
 	totpSvc         totp.Service
 	totpLimiter     ratelimit.RateLimiter
 	ipResolver      *ratelimit.IPResolver
+	hookDispatcher  *hooks.Dispatcher
+}
+
+// WithHookDispatcher injects a lifecycle hook dispatcher into Handler.
+func WithHookDispatcher(d *hooks.Dispatcher) Option {
+	return func(h *Handler) {
+		h.hookDispatcher = d
+	}
 }
 
 // Option configures optional dependencies for Handler.
@@ -320,6 +329,7 @@ func (h *Handler) registerRoutes() {
 			WithAuthResendLimiters(h.resendLimiter),
 			WithAuthResendIPLimiters(h.resendIPLimiter),
 			WithAuthIPResolver(h.ipResolver),
+			WithAuthHookDispatcher(h.hookDispatcher),
 		)
 		// Pre-auth handlers never consume the Authorization header, so the
 		// bearer exemption must not apply here (login CSRF bypass).

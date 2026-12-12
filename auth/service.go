@@ -11,6 +11,7 @@ import (
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -48,8 +49,14 @@ type authService struct {
 	cfg             config.Config
 	store           db.Store
 	emailDispatcher EmailDispatcher
+	hookDispatcher  *hooks.Dispatcher
 	dummyHash       string
 	hashParams      crypto.HashParams
+}
+
+// SetHookDispatcher configures the lifecycle hook dispatcher for this service.
+func (s *authService) SetHookDispatcher(d *hooks.Dispatcher) {
+	s.hookDispatcher = d
 }
 
 // NewWithStore constructs a new auth Service using an abstract db.Store.
@@ -191,6 +198,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		ExpiresAt: tok.ExpiresAt,
 	})
 
+	_ = s.hookDispatcher.OnSignup(ctx, hooks.Event{UserID: user.ID.String()})
 	waitRemaining(ctx, start, signupEqualizeFloor)
 	return user.View(), nil
 }
@@ -224,6 +232,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView
 		return nil, autherr.ErrInvalidCredentials
 	}
 
+	_ = s.hookDispatcher.OnLogin(ctx, hooks.Event{UserID: user.ID.String()})
 	return user.View(), nil
 }
 
@@ -236,6 +245,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to delete session")
 	}
+	_ = s.hookDispatcher.OnLogout(ctx, hooks.Event{SessionID: idHash})
 	return nil
 }
 
@@ -333,6 +343,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (
 		return nil, autherr.ErrTokenExpired
 	}
 
+	_ = s.hookDispatcher.OnEmailVerified(ctx, hooks.Event{UserID: verifiedUser.ID.String()})
 	return verifiedUser.View(), nil
 }
 
@@ -403,6 +414,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		ExpiresAt: tokenExpiresAt,
 	})
 
+	_ = s.hookDispatcher.OnPasswordResetRequested(ctx, hooks.Event{UserID: user.ID.String()})
 	return nil
 }
 
@@ -607,6 +619,7 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to reset password")
 	}
 
+	_ = s.hookDispatcher.OnPasswordReset(ctx, hooks.Event{UserID: resetUser.ID.String()})
 	return resetUser.View(), nil
 }
 

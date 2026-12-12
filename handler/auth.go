@@ -17,6 +17,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -41,12 +42,20 @@ type AuthSessionService interface {
 	InvalidateSession(ctx context.Context, sessionID string) error
 }
 
+// WithAuthHookDispatcher attaches a lifecycle hook dispatcher to AuthHandler.
+func WithAuthHookDispatcher(d *hooks.Dispatcher) AuthOption {
+	return func(h *AuthHandler) {
+		h.hookDispatcher = d
+	}
+}
+
 // AuthHandler handles HTTP requests for user authentication and lifecycle operations.
 type AuthHandler struct {
 	svc             auth.Service
 	sessionSvc      AuthSessionService
 	totpSvc         totp.Service
 	cfg             *config.Config
+	hookDispatcher  *hooks.Dispatcher
 	loginLimiter    ratelimit.RateLimiter
 	loginIPLimiter  ratelimit.RateLimiter
 	signupLimiter   ratelimit.RateLimiter
@@ -295,6 +304,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			"account", accountKey,
 			"reason", "invalid_credentials",
 		)
+		_ = h.hookDispatcher.OnLoginFailed(r.Context(), hooks.Event{
+			IP:        ip,
+			UserAgent: r.UserAgent(),
+		})
 		autherr.WriteJSON(w, err)
 		return
 	}

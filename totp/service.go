@@ -18,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/dberror"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -65,11 +66,17 @@ type Service interface {
 }
 
 type totpService struct {
-	store   db.Store
-	cfg     config.TOTPConfig
-	crypto  *Crypto
-	limiter Limiter
-	logger  *slog.Logger
+	store          db.Store
+	cfg            config.TOTPConfig
+	crypto         *Crypto
+	limiter        Limiter
+	logger         *slog.Logger
+	hookDispatcher *hooks.Dispatcher
+}
+
+// SetHookDispatcher configures the lifecycle hook dispatcher for this service.
+func (s *totpService) SetHookDispatcher(d *hooks.Dispatcher) {
+	s.hookDispatcher = d
 }
 
 // NewServiceWithStore constructs a Service instance backed by db.Store.
@@ -259,6 +266,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 
 	s.logger.InfoContext(ctx, "totp enrollment confirmed", slog.String("event", "totp_confirmed"), slog.String("user_id", userID.String()))
 
+	_ = s.hookDispatcher.OnTOTPEnabled(ctx, hooks.Event{UserID: userID.String()})
 	return backupCodes, nil
 }
 
@@ -439,6 +447,7 @@ func (s *totpService) VerifyCode(ctx context.Context, userID uuid.UUID, code, cl
 
 	s.logger.InfoContext(ctx, "totp code verified", slog.String("event", "totp_verified"), slog.String("user_id", userID.String()))
 
+	_ = s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
 	return nil
 }
 
@@ -567,6 +576,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 
 	s.logger.InfoContext(ctx, "backup code consumed", slog.String("event", "backup_code_used"), slog.String("user_id", userID.String()))
 
+	_ = s.hookDispatcher.OnTOTPVerified(ctx, hooks.Event{UserID: userID.String(), IP: clientIP})
 	return nil
 }
 
@@ -671,6 +681,7 @@ func (s *totpService) DisableTOTP(ctx context.Context, userID uuid.UUID, passwor
 
 	s.logger.InfoContext(ctx, "totp disabled", slog.String("event", "totp_disabled"), slog.String("user_id", userID.String()))
 
+	_ = s.hookDispatcher.OnTOTPDisabled(ctx, hooks.Event{UserID: userID.String()})
 	return nil
 }
 
