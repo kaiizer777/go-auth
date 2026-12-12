@@ -288,6 +288,7 @@ func (t TwoFactorToken) LogValue() slog.Value {
 	)
 }
 
+// Pagination limits: default when limit <= 0, and maximum ceiling.
 const (
 	DefaultPaginationLimit = 20
 	MaxPaginationLimit     = 100
