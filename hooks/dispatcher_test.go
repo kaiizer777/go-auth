@@ -19,13 +19,15 @@ func TestDispatcher_BlockingMode(t *testing.T) {
 	var called atomic.Bool
 
 	d := NewDispatcher(Hooks{}, ModeBlocking, time.Second, logger)
-	d.Dispatch(context.Background(), "OnLogin", func(_ context.Context, e Event) error {
+	if err := d.Dispatch(context.Background(), "OnLogin", func(_ context.Context, e Event) error {
 		called.Store(true)
 		if e.UserID != "u1" {
 			t.Fatalf("unexpected userID: %q", e.UserID)
 		}
 		return errors.New("boom")
-	}, Event{UserID: "u1"})
+	}, Event{UserID: "u1"}); err == nil {
+		t.Fatal("expected error from blocking hook")
+	}
 
 	if !called.Load() {
 		t.Fatal("expected blocking hook to run synchronously")
@@ -47,7 +49,7 @@ func TestDispatcher_NonBlockingWithoutCancelAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Caller context already cancelled; WithoutCancel must keep hook alive.
 
-	d.Dispatch(ctx, "OnSignup", func(hCtx context.Context, _ Event) error {
+	if err := d.Dispatch(ctx, "OnSignup", func(hCtx context.Context, _ Event) error {
 		close(started)
 		if hCtx.Err() != nil {
 			t.Errorf("expected non-cancelled hook context, got %v", hCtx.Err())
@@ -55,7 +57,9 @@ func TestDispatcher_NonBlockingWithoutCancelAndShutdown(t *testing.T) {
 		<-release
 		called.Store(true)
 		return nil
-	}, Event{UserID: "u2"})
+	}, Event{UserID: "u2"}); err != nil {
+		t.Fatalf("unexpected dispatch error: %v", err)
+	}
 
 	<-started
 	close(release)
@@ -69,10 +73,12 @@ func TestDispatcher_NonBlockingWithoutCancelAndShutdown(t *testing.T) {
 
 	// Dispatch after Shutdown must be ignored.
 	var afterClose atomic.Bool
-	d.Dispatch(context.Background(), "OnSignup", func(_ context.Context, _ Event) error {
+	if err := d.Dispatch(context.Background(), "OnSignup", func(_ context.Context, _ Event) error {
 		afterClose.Store(true)
 		return nil
-	}, Event{UserID: "u3"})
+	}, Event{UserID: "u3"}); err != nil {
+		t.Fatalf("unexpected dispatch error: %v", err)
+	}
 	if afterClose.Load() {
 		t.Fatal("expected dispatch after Shutdown to be ignored")
 	}
@@ -86,9 +92,14 @@ func TestDispatcher_PanicRecovery(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 		d := NewDispatcher(Hooks{}, mode, time.Second, logger)
 
-		d.Dispatch(context.Background(), "OnLogout", func(_ context.Context, _ Event) error {
+		err := d.Dispatch(context.Background(), "OnLogout", func(_ context.Context, _ Event) error {
 			panic("unexpected nil")
 		}, Event{UserID: "u1"})
+		if mode == ModeBlocking && err == nil {
+			t.Fatal("expected error from panicking blocking hook")
+		} else if mode == ModeNonBlocking && err != nil {
+			t.Fatalf("unexpected dispatch error: %v", err)
+		}
 
 		if err := d.Shutdown(context.Background()); err != nil {
 			t.Fatalf("shutdown failed: %v", err)

@@ -232,7 +232,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView
 		return nil, autherr.ErrInvalidCredentials
 	}
 
-	s.hookDispatcher.OnLogin(ctx, hooks.Event{UserID: user.ID.String()})
+	_ = s.hookDispatcher.OnLogin(ctx, hooks.Event{UserID: user.ID.String()})
 	return user.View(), nil
 }
 
@@ -245,7 +245,7 @@ func (s *authService) Logout(ctx context.Context, sessionID string) error {
 	if _, err := s.store.Sessions().DeleteByIDHash(ctx, idHash); err != nil {
 		return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to delete session")
 	}
-	s.hookDispatcher.OnLogout(ctx, hooks.Event{SessionID: idHash})
+	_ = s.hookDispatcher.OnLogout(ctx, hooks.Event{SessionID: idHash})
 	return nil
 }
 
@@ -343,7 +343,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (
 		return nil, autherr.ErrTokenExpired
 	}
 
-	s.hookDispatcher.OnEmailVerified(ctx, hooks.Event{UserID: verifiedUser.ID.String()})
+	_ = s.hookDispatcher.OnEmailVerified(ctx, hooks.Event{UserID: verifiedUser.ID.String()})
 	return verifiedUser.View(), nil
 }
 
@@ -414,7 +414,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		ExpiresAt: tokenExpiresAt,
 	})
 
-	s.hookDispatcher.OnPasswordResetRequested(ctx, hooks.Event{UserID: user.ID.String()})
+	_ = s.hookDispatcher.OnPasswordResetRequested(ctx, hooks.Event{UserID: user.ID.String()})
 	return nil
 }
 
@@ -619,7 +619,7 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 		return nil, autherr.Wrap(err, autherr.CodeDatabaseError, "failed to reset password")
 	}
 
-	s.hookDispatcher.OnPasswordReset(ctx, hooks.Event{UserID: resetUser.ID.String()})
+	_ = s.hookDispatcher.OnPasswordReset(ctx, hooks.Event{UserID: resetUser.ID.String()})
 	return resetUser.View(), nil
 }
 
