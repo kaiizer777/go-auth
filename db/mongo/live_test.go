@@ -1278,6 +1278,17 @@ func TestAuditLogStoreCreateAndList(t *testing.T) {
 		t.Fatalf("caller entry not auto-filled: %+v", autoFilled)
 	}
 
+	uTie := uuid.New()
+	tieLow := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	tieHigh := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	tieTime := base.Add(3 * time.Minute)
+	for _, id := range []uuid.UUID{tieLow, tieHigh} {
+		e := &db.AuditLog{ID: id, UserID: uTie, EventType: "login_success", IPAddress: "192.0.2.1", UserAgent: "agent-tie", Metadata: "tie", CreatedAt: tieTime}
+		if err := store.AuditLogs().Create(ctx, e); err != nil {
+			t.Fatalf("create tie-break entry: %v", err)
+		}
+	}
+
 	byUser, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1})
 	if err != nil {
 		t.Fatalf("list by user: %v", err)
@@ -1285,11 +1296,41 @@ func TestAuditLogStoreCreateAndList(t *testing.T) {
 	if len(byUser) != 2 || byUser[0].EventType != "email_updated" || byUser[1].ID != presetID {
 		t.Fatalf("list by user = %+v", byUser)
 	}
-	if byUser[1].IPAddress != "127.0.0.1" || byUser[1].UserAgent != "agent-a" || byUser[1].Metadata != `{"k":1}` {
+	if byUser[1].UserID != u1 || byUser[1].EventType != "login_success" || !byUser[1].CreatedAt.Equal(base) || byUser[1].IPAddress != "127.0.0.1" || byUser[1].UserAgent != "agent-a" || byUser[1].Metadata != `{"k":1}` {
 		t.Fatalf("round-trip mismatch: %+v", byUser[1])
 	}
-	if byUser[0].IPAddress != "" || byUser[0].UserAgent != "" || byUser[0].Metadata != "" {
+	if byUser[0].ID != entries[1].ID || byUser[0].UserID != u1 || byUser[0].EventType != "email_updated" || !byUser[0].CreatedAt.Equal(base.Add(time.Minute)) || byUser[0].IPAddress != "" || byUser[0].UserAgent != "" || byUser[0].Metadata != "" {
 		t.Fatalf("empty fields did not round-trip: %+v", byUser[0])
+	}
+
+	byU2, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u2})
+	if err != nil {
+		t.Fatalf("list by second user: %v", err)
+	}
+	if len(byU2) != 2 {
+		t.Fatalf("list by second user = %+v; want 2 rows", byU2)
+	}
+	// Newest first: the auto-filled entry (now), then entries[2] (base+2m).
+	// BSON stores millisecond precision, so compare the auto-filled instant
+	// truncated to milliseconds.
+	if byU2[0].ID != autoFilled.ID || byU2[0].UserID != u2 || byU2[0].EventType != "password_changed" || !byU2[0].CreatedAt.Equal(autoFilled.CreatedAt.Truncate(time.Millisecond)) || byU2[0].IPAddress != "" || byU2[0].UserAgent != "" || byU2[0].Metadata != "" {
+		t.Fatalf("auto-filled row round-trip mismatch: %+v", byU2[0])
+	}
+	if byU2[1].ID != entries[2].ID || byU2[1].UserID != u2 || byU2[1].EventType != "login_success" || !byU2[1].CreatedAt.Equal(base.Add(2*time.Minute)) || byU2[1].IPAddress != "10.0.0.1" || byU2[1].UserAgent != "agent-b" || byU2[1].Metadata != "other" {
+		t.Fatalf("second user row round-trip mismatch: %+v", byU2[1])
+	}
+
+	tied, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uTie})
+	if err != nil {
+		t.Fatalf("list tie-break user: %v", err)
+	}
+	if len(tied) != 2 || tied[0].ID != tieHigh || tied[1].ID != tieLow {
+		t.Fatalf("equal-timestamp list = %+v; want id-descending tie-break", tied)
+	}
+	for _, row := range tied {
+		if row.UserID != uTie || row.EventType != "login_success" || !row.CreatedAt.Equal(tieTime) || row.IPAddress != "192.0.2.1" || row.UserAgent != "agent-tie" || row.Metadata != "tie" {
+			t.Fatalf("tie-break row round-trip mismatch: %+v", row)
+		}
 	}
 
 	combined, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, EventType: "login_success"})
@@ -1315,6 +1356,11 @@ func TestAuditLogStoreCreateAndList(t *testing.T) {
 	}
 	if err := store.AuditLogs().Create(ctx, nil); err == nil {
 		t.Fatal("nil entry create want error")
+	} else {
+		var ae *autherr.Error
+		if !errors.As(err, &ae) || ae.Code() != autherr.CodeValidationError {
+			t.Fatalf("nil entry create want validation error, got %v", err)
+		}
 	}
 	dup := &db.AuditLog{ID: presetID, UserID: u1, EventType: "login_success"}
 	if err := store.AuditLogs().Create(ctx, dup); err == nil {
@@ -1360,14 +1406,34 @@ func TestEnsureIndexes_AuditLogIndexes(t *testing.T) {
 	if err := cursor.Err(); err != nil {
 		t.Fatalf("index cursor: %v", err)
 	}
+	// Index directions arrive from the server as a numeric BSON type that
+	// varies by driver version; compare by value, not dynamic type.
+	directionIs := func(v any, want int) bool {
+		switch n := v.(type) {
+		case int:
+			return n == want
+		case int32:
+			return n == int32(want)
+		case int64:
+			return n == int64(want)
+		case float64:
+			return n == float64(want)
+		default:
+			return false
+		}
+	}
 	comp, ok := found["idx_audit_logs_user_created"]
 	if !ok {
 		t.Fatalf("missing idx_audit_logs_user_created; have %v", found)
 	}
-	if len(comp) != 2 || comp[0].Key != "user_id" || comp[1].Key != "created_at" {
-		t.Fatalf("composite index keys = %v; want user_id, created_at", comp)
+	if len(comp) != 2 || comp[0].Key != "user_id" || !directionIs(comp[0].Value, 1) || comp[1].Key != "created_at" || !directionIs(comp[1].Value, -1) {
+		t.Fatalf("composite index keys = %v; want user_id: 1, created_at: -1", comp)
 	}
-	if _, ok := found["idx_audit_logs_event_type"]; !ok {
+	eventIdx, ok := found["idx_audit_logs_event_type"]
+	if !ok {
 		t.Fatalf("missing idx_audit_logs_event_type; have %v", found)
+	}
+	if len(eventIdx) != 1 || eventIdx[0].Key != "event_type" || !directionIs(eventIdx[0].Value, 1) {
+		t.Fatalf("event index keys = %v; want event_type: 1", eventIdx)
 	}
 }

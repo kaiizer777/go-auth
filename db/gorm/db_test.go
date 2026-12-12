@@ -779,20 +779,35 @@ func TestMigration000016_CreateAuditLogs(t *testing.T) {
 	mysqlUp := readMigration(t, "migrations/mysql/000016_create_audit_logs.up.sql")
 	mysqlDown := readMigration(t, "migrations/mysql/000016_create_audit_logs.down.sql")
 
+	columns := map[string][]string{
+		"postgres": {
+			"id UUID PRIMARY KEY",
+			"user_id UUID NOT NULL",
+			"created_at TIMESTAMPTZ NOT NULL",
+		},
+		"mysql": {
+			"id CHAR(36) PRIMARY KEY",
+			"user_id CHAR(36) NOT NULL",
+			"created_at DATETIME(6) NOT NULL",
+		},
+	}
 	for name, up := range map[string]string{"postgres": postgresUp, "mysql": mysqlUp} {
 		clean := sqlWithoutComments(up)
 		for _, want := range []string{
 			"CREATE TABLE IF NOT EXISTS audit_logs",
-			"user_id",
 			"event_type VARCHAR(128) NOT NULL",
-			"ip_address VARCHAR(64)",
-			"user_agent VARCHAR(512)",
+			"ip_address VARCHAR(64) NOT NULL",
+			"user_agent VARCHAR(512) NOT NULL",
 			"metadata TEXT NOT NULL",
-			"created_at",
 			"idx_audit_logs_user_created",
 			"idx_audit_logs_event_type",
 			"(user_id, created_at DESC)",
 		} {
+			if !strings.Contains(clean, want) {
+				t.Errorf("%s migration 16 up must contain %q", name, want)
+			}
+		}
+		for _, want := range columns[name] {
 			if !strings.Contains(clean, want) {
 				t.Errorf("%s migration 16 up must contain %q", name, want)
 			}
