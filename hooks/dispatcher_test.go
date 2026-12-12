@@ -98,3 +98,57 @@ func TestDispatcher_PanicRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatcher_BlockingPropagatesErrorAndPanic(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	sentinelErr := errors.New("hook failed")
+
+	d := NewDispatcher(Hooks{
+		OnSignup: func(_ context.Context, _ Event) error {
+			return sentinelErr
+		},
+		OnLogin: func(_ context.Context, _ Event) error {
+			panic("secret-panic-token")
+		},
+	}, ModeBlocking, time.Second, logger)
+
+	if err := d.OnSignup(context.Background(), Event{UserID: "u1"}); !errors.Is(err, sentinelErr) {
+		t.Fatalf("expected sentinelErr, got %v", err)
+	}
+	if err := d.OnLogin(context.Background(), Event{UserID: "u1"}); err == nil {
+		t.Fatal("expected error from panicked blocking hook, got nil")
+	}
+}
+
+func TestDispatcher_DoesNotLogRawErrorOrPanic(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	d := NewDispatcher(Hooks{
+		OnSignup: func(_ context.Context, _ Event) error {
+			return errors.New("sensitive-db-secret")
+		},
+		OnLogin: func(_ context.Context, _ Event) error {
+			panic("sensitive-panic-secret")
+		},
+	}, ModeBlocking, time.Second, logger)
+
+	_ = d.OnSignup(context.Background(), Event{UserID: "u1"})
+	_ = d.OnLogin(context.Background(), Event{UserID: "u1"})
+
+	out := buf.String()
+	if strings.Contains(out, "sensitive-db-secret") {
+		t.Fatalf("log output leaked raw error: %s", out)
+	}
+	if strings.Contains(out, "sensitive-panic-secret") {
+		t.Fatalf("log output leaked raw panic: %s", out)
+	}
+	if !strings.Contains(out, "OnSignup") || !strings.Contains(out, "OnLogin") {
+		t.Fatalf("expected hook names in log output, got: %s", out)
+	}
+}

@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -46,9 +47,9 @@ func NewDispatcher(h Hooks, mode Mode, timeout time.Duration, logger *slog.Logge
 
 // Dispatch invokes fn with event if fn is non-nil.
 // In blocking mode it runs synchronously; in non-blocking mode it queues onto a bounded pool.
-func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event Event) {
+func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event Event) error {
 	if d == nil || fn == nil {
-		return
+		return nil
 	}
 	if event.Timestamp.IsZero() {
 		event.Timestamp = time.Now().UTC()
@@ -60,17 +61,16 @@ func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event E
 		d.mu.RUnlock()
 		if closed {
 			d.logger.Warn("hook dispatch ignored: dispatcher is closed", "hook", name)
-			return
+			return nil
 		}
-		d.run(ctx, name, fn, event)
-		return
+		return d.run(ctx, name, fn, event)
 	}
 
 	d.mu.RLock()
 	if d.closed {
 		d.mu.RUnlock()
 		d.logger.Warn("hook dispatch ignored: dispatcher is closed", "hook", name)
-		return
+		return nil
 	}
 
 	select {
@@ -78,7 +78,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event E
 	default:
 		d.mu.RUnlock()
 		d.logger.Warn("hook dispatch dropped: pending queue full", "hook", name)
-		return
+		return nil
 	}
 
 	d.wg.Add(1)
@@ -93,19 +93,23 @@ func (d *Dispatcher) Dispatch(ctx context.Context, name string, fn Func, event E
 
 		hookCtx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), d.timeout)
 		defer cancel()
-		d.run(hookCtx, name, fn, event)
+		_ = d.run(hookCtx, name, fn, event)
 	}(ctx)
+	return nil
 }
 
-func (d *Dispatcher) run(ctx context.Context, name string, fn Func, event Event) {
+func (d *Dispatcher) run(ctx context.Context, name string, fn Func, event Event) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			d.logger.Error("hook panicked", "hook", name, "panic", r)
+			d.logger.Error("hook panicked", "hook", name)
+			err = fmt.Errorf("hook %s panicked", name)
 		}
 	}()
-	if err := fn(ctx, event); err != nil {
-		d.logger.Error("hook returned error", "hook", name, "error", err)
+	if callErr := fn(ctx, event); callErr != nil {
+		d.logger.Error("hook returned error", "hook", name)
+		return callErr
 	}
+	return nil
 }
 
 // Shutdown stops accepting new hooks and waits for in-flight hooks until ctx expires.
@@ -132,99 +136,113 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 }
 
 // OnSignup dispatches the OnSignup lifecycle hook.
-func (d *Dispatcher) OnSignup(ctx context.Context, e Event) {
+func (d *Dispatcher) OnSignup(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnSignup", d.hooks.OnSignup, e)
+		return d.Dispatch(ctx, "OnSignup", d.hooks.OnSignup, e)
 	}
+	return nil
 }
 
 // OnLogin dispatches the OnLogin lifecycle hook.
-func (d *Dispatcher) OnLogin(ctx context.Context, e Event) {
+func (d *Dispatcher) OnLogin(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnLogin", d.hooks.OnLogin, e)
+		return d.Dispatch(ctx, "OnLogin", d.hooks.OnLogin, e)
 	}
+	return nil
 }
 
 // OnLoginFailed dispatches the OnLoginFailed lifecycle hook.
-func (d *Dispatcher) OnLoginFailed(ctx context.Context, e Event) {
+func (d *Dispatcher) OnLoginFailed(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnLoginFailed", d.hooks.OnLoginFailed, e)
+		return d.Dispatch(ctx, "OnLoginFailed", d.hooks.OnLoginFailed, e)
 	}
+	return nil
 }
 
 // OnLogout dispatches the OnLogout lifecycle hook.
-func (d *Dispatcher) OnLogout(ctx context.Context, e Event) {
+func (d *Dispatcher) OnLogout(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnLogout", d.hooks.OnLogout, e)
+		return d.Dispatch(ctx, "OnLogout", d.hooks.OnLogout, e)
 	}
+	return nil
 }
 
 // OnPasswordResetRequested dispatches the OnPasswordResetRequested lifecycle hook.
-func (d *Dispatcher) OnPasswordResetRequested(ctx context.Context, e Event) {
+func (d *Dispatcher) OnPasswordResetRequested(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnPasswordResetRequested", d.hooks.OnPasswordResetRequested, e)
+		return d.Dispatch(ctx, "OnPasswordResetRequested", d.hooks.OnPasswordResetRequested, e)
 	}
+	return nil
 }
 
 // OnPasswordReset dispatches the OnPasswordReset lifecycle hook.
-func (d *Dispatcher) OnPasswordReset(ctx context.Context, e Event) {
+func (d *Dispatcher) OnPasswordReset(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnPasswordReset", d.hooks.OnPasswordReset, e)
+		return d.Dispatch(ctx, "OnPasswordReset", d.hooks.OnPasswordReset, e)
 	}
+	return nil
 }
 
 // OnEmailVerified dispatches the OnEmailVerified lifecycle hook.
-func (d *Dispatcher) OnEmailVerified(ctx context.Context, e Event) {
+func (d *Dispatcher) OnEmailVerified(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnEmailVerified", d.hooks.OnEmailVerified, e)
+		return d.Dispatch(ctx, "OnEmailVerified", d.hooks.OnEmailVerified, e)
 	}
+	return nil
 }
 
 // OnOAuthLogin dispatches the OnOAuthLogin lifecycle hook.
-func (d *Dispatcher) OnOAuthLogin(ctx context.Context, e Event) {
+func (d *Dispatcher) OnOAuthLogin(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnOAuthLogin", d.hooks.OnOAuthLogin, e)
+		return d.Dispatch(ctx, "OnOAuthLogin", d.hooks.OnOAuthLogin, e)
 	}
+	return nil
 }
 
 // OnOAuthLinked dispatches the OnOAuthLinked lifecycle hook.
-func (d *Dispatcher) OnOAuthLinked(ctx context.Context, e Event) {
+func (d *Dispatcher) OnOAuthLinked(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnOAuthLinked", d.hooks.OnOAuthLinked, e)
+		return d.Dispatch(ctx, "OnOAuthLinked", d.hooks.OnOAuthLinked, e)
 	}
+	return nil
 }
 
 // OnTOTPEnabled dispatches the OnTOTPEnabled lifecycle hook.
-func (d *Dispatcher) OnTOTPEnabled(ctx context.Context, e Event) {
+func (d *Dispatcher) OnTOTPEnabled(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnTOTPEnabled", d.hooks.OnTOTPEnabled, e)
+		return d.Dispatch(ctx, "OnTOTPEnabled", d.hooks.OnTOTPEnabled, e)
 	}
+	return nil
 }
 
 // OnTOTPDisabled dispatches the OnTOTPDisabled lifecycle hook.
-func (d *Dispatcher) OnTOTPDisabled(ctx context.Context, e Event) {
+func (d *Dispatcher) OnTOTPDisabled(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnTOTPDisabled", d.hooks.OnTOTPDisabled, e)
+		return d.Dispatch(ctx, "OnTOTPDisabled", d.hooks.OnTOTPDisabled, e)
 	}
+	return nil
 }
 
 // OnTOTPVerified dispatches the OnTOTPVerified lifecycle hook.
-func (d *Dispatcher) OnTOTPVerified(ctx context.Context, e Event) {
+func (d *Dispatcher) OnTOTPVerified(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnTOTPVerified", d.hooks.OnTOTPVerified, e)
+		return d.Dispatch(ctx, "OnTOTPVerified", d.hooks.OnTOTPVerified, e)
 	}
+	return nil
 }
 
 // OnSessionCreated dispatches the OnSessionCreated lifecycle hook.
-func (d *Dispatcher) OnSessionCreated(ctx context.Context, e Event) {
+func (d *Dispatcher) OnSessionCreated(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnSessionCreated", d.hooks.OnSessionCreated, e)
+		return d.Dispatch(ctx, "OnSessionCreated", d.hooks.OnSessionCreated, e)
 	}
+	return nil
 }
 
 // OnSessionInvalidated dispatches the OnSessionInvalidated lifecycle hook.
-func (d *Dispatcher) OnSessionInvalidated(ctx context.Context, e Event) {
+func (d *Dispatcher) OnSessionInvalidated(ctx context.Context, e Event) error {
 	if d != nil {
-		d.Dispatch(ctx, "OnSessionInvalidated", d.hooks.OnSessionInvalidated, e)
+		return d.Dispatch(ctx, "OnSessionInvalidated", d.hooks.OnSessionInvalidated, e)
 	}
+	return nil
 }
