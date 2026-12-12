@@ -104,6 +104,8 @@ type MagicLinkTokenStore interface {
 	ConsumeByHash(ctx context.Context, tokenHash []byte, now time.Time) (*MagicLinkToken, error)
 	// DeleteExpired removes expired magic link tokens and returns the affected row count.
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
+	// DeleteByHash removes the magic link token with the given hash.
+	DeleteByHash(ctx context.Context, tokenHash []byte) error
 	// DeleteByUserID removes all magic link tokens belonging to userID.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
 }

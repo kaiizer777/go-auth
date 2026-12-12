@@ -971,6 +971,11 @@ func (s *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) 
 	return res.DeletedCount, nil
 }
 
+func (s *magicLinkTokenStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
+	_, err := s.collection().DeleteOne(s.store.resolveCtx(ctx), bson.M{"token_hash": tokenHash})
+	return err
+}
+
 func (s *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
 	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
 	return err

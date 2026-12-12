@@ -986,6 +986,17 @@ func (m *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) 
 	return count, nil
 }
 
+func (m *magicLinkTokenStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	delete(m.s.data.magicLinkTokens, string(tokenHash))
+	return nil
+}
+
 func (m *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
 	if err := checkCtx(ctx); err != nil {
 		return err

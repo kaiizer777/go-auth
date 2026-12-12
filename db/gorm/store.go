@@ -439,6 +439,10 @@ func (s *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) 
 	return res.RowsAffected, res.Error
 }
 
+func (s *magicLinkTokenStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
+	return s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).Delete(&MagicLinkToken{}).Error
+}
+
 func (s *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
 	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&MagicLinkToken{}).Error
 }

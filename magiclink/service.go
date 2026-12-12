@@ -135,7 +135,7 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 		// Never let delivery state reveal whether the account exists: log the
 		// failure, drop the unusable token, and answer exactly like a send.
 		slog.ErrorContext(ctx, "magic link email dispatch failed", "user_id", user.ID.String(), "err", err)
-		if delErr := s.magicLinkStore.DeleteByUserID(ctx, user.ID); delErr != nil {
+		if delErr := s.magicLinkStore.DeleteByHash(ctx, tok.TokenHash); delErr != nil {
 			slog.WarnContext(ctx, "magic link token cleanup failed", "user_id", user.ID.String(), "err", delErr)
 		}
 		return nil

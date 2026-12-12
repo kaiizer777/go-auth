@@ -2475,6 +2475,33 @@ func TestMagicLinkTokenStore_ConsumeByHashIsSingleUse(t *testing.T) {
 	}
 }
 
+func TestMagicLinkTokenStore_DeleteByHashRemovesOnlyTarget(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+	userID := uuid.New()
+	targetHash := []byte("target-magic-link-token-hash-32b")
+	otherHash := []byte("other-magic-link-token-hash-32-b")
+	for _, hash := range [][]byte{targetHash, otherHash} {
+		if err := store.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+			ID:        uuid.New(),
+			UserID:    userID,
+			TokenHash: hash,
+			ExpiresAt: time.Now().UTC().Add(time.Minute),
+		}); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+	if err := store.MagicLinkTokens().DeleteByHash(ctx, targetHash); err != nil {
+		t.Fatalf("DeleteByHash: %v", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, targetHash, time.Now().UTC()); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("target ConsumeByHash = %v, want ErrNotFound", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, otherHash, time.Now().UTC()); err != nil {
+		t.Fatalf("other ConsumeByHash: %v", err)
+	}
+}
+
 func TestMagicLinkTokenStore_BindsEmail(t *testing.T) {
 	_, store := setupTestDB(t)
 	ctx := context.Background()

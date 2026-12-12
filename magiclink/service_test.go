@@ -210,12 +210,12 @@ func TestMagicLink_ExpiredAndMalformedToken(t *testing.T) {
 
 type spyMagicLinkStore struct {
 	db.MagicLinkTokenStore
-	deleteByUserID int
+	deleteByHash int
 }
 
-func (s *spyMagicLinkStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	s.deleteByUserID++
-	return s.MagicLinkTokenStore.DeleteByUserID(ctx, userID)
+func (s *spyMagicLinkStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
+	s.deleteByHash++
+	return s.MagicLinkTokenStore.DeleteByHash(ctx, tokenHash)
 }
 
 type failingMagicLinkDispatcher struct{ err error }
@@ -268,7 +268,18 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.MagicLink.Enabled = true
 			store := memstore.New()
-			seedUser(t, store, "carol@example.com", true)
+			user := seedUser(t, store, "carol@example.com", true)
+			pendingHash := []byte("pending-token-minted-before-request")
+			if err := store.MagicLinkTokens().Create(context.Background(), &db.MagicLinkToken{
+				ID:        uuid.New(),
+				UserID:    user.ID,
+				Email:     user.Email,
+				TokenHash: pendingHash,
+				ExpiresAt: time.Now().Add(time.Hour),
+				CreatedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatalf("seed pending token: %v", err)
+			}
 			spy := &spyMagicLinkStore{MagicLinkTokenStore: store.MagicLinkTokens()}
 
 			sessSvc, err := session.NewServiceWithStore(store, &cfg)
@@ -293,8 +304,11 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			if err := svc.Request(context.Background(), "carol@example.com", "127.0.0.1", "ua"); err != nil {
 				t.Fatalf("Request() = %v; want nil", err)
 			}
-			if spy.deleteByUserID != 1 {
-				t.Fatalf("DeleteByUserID calls = %d, want 1", spy.deleteByUserID)
+			if spy.deleteByHash != 1 {
+				t.Fatalf("DeleteByHash calls = %d, want 1", spy.deleteByHash)
+			}
+			if _, err := store.MagicLinkTokens().ConsumeByHash(context.Background(), pendingHash, time.Now().UTC()); err != nil {
+				t.Fatalf("pre-existing pending token was deleted: %v", err)
 			}
 		})
 	}
