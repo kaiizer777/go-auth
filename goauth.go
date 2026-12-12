@@ -65,22 +65,22 @@ type Auth struct {
 	// SessionHandler is the HTTP handler for session management.
 	SessionHandler *handler.SessionHandler
 
-	loginLimiter    ratelimit.RateLimiter
-	loginIPLimiter  ratelimit.RateLimiter
-	resetLimiter    ratelimit.RateLimiter
-	resetIPLimiter  ratelimit.RateLimiter
-	resendLimiter   ratelimit.RateLimiter
-	resendIPLimiter ratelimit.RateLimiter
-	signupLimiter   ratelimit.RateLimiter
-	signupIPLimiter ratelimit.RateLimiter
+	loginLimiter       ratelimit.RateLimiter
+	loginIPLimiter     ratelimit.RateLimiter
+	resetLimiter       ratelimit.RateLimiter
+	resetIPLimiter     ratelimit.RateLimiter
+	resendLimiter      ratelimit.RateLimiter
+	resendIPLimiter    ratelimit.RateLimiter
+	signupLimiter      ratelimit.RateLimiter
+	signupIPLimiter    ratelimit.RateLimiter
 	oauthIPLimiter     ratelimit.RateLimiter
 	totpLimiter        ratelimit.RateLimiter
 	magicLinkLimiter   ratelimit.RateLimiter
 	magicLinkIPLimiter ratelimit.RateLimiter
 	ownedLimiters      []*ratelimit.Limiter
-	limiterDone     chan struct{}
-	closeErr        error
-	closeOnce       sync.Once
+	limiterDone        chan struct{}
+	closeErr           error
+	closeOnce          sync.Once
 }
 
 // Option configures optional dependencies for NewWithStore.
@@ -497,34 +497,34 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	h := handler.New(cfg, authSvc, handlerOpts...)
 
 	a := &Auth{
-		store:           store,
-		cfg:             cfg,
-		emailDispatcher: emailDispatcher,
-		hookDispatcher:  hookDispatcher,
-		Handler:         h,
-		Auth:            authSvc,
-		Session:         sessionSvc,
-		User:            userSvc,
-		Audit:           auditSvc,
-		Passkey:         passkeySvc,
-		MagicLink:       magicLinkSvc,
-		oauth:           oauthSvc,
-		totp:            totpSvc,
-		SessionHandler:  sessHandler,
-		loginLimiter:    loginLimiter,
-		loginIPLimiter:  loginIPLimiter,
-		resetLimiter:    resetLimiter,
-		resetIPLimiter:  resetIPLimiter,
-		resendLimiter:   resendLimiter,
-		resendIPLimiter: resendIPLimiter,
-		signupLimiter:   signupLimiter,
-		signupIPLimiter: signupIPLimiter,
+		store:              store,
+		cfg:                cfg,
+		emailDispatcher:    emailDispatcher,
+		hookDispatcher:     hookDispatcher,
+		Handler:            h,
+		Auth:               authSvc,
+		Session:            sessionSvc,
+		User:               userSvc,
+		Audit:              auditSvc,
+		Passkey:            passkeySvc,
+		MagicLink:          magicLinkSvc,
+		oauth:              oauthSvc,
+		totp:               totpSvc,
+		SessionHandler:     sessHandler,
+		loginLimiter:       loginLimiter,
+		loginIPLimiter:     loginIPLimiter,
+		resetLimiter:       resetLimiter,
+		resetIPLimiter:     resetIPLimiter,
+		resendLimiter:      resendLimiter,
+		resendIPLimiter:    resendIPLimiter,
+		signupLimiter:      signupLimiter,
+		signupIPLimiter:    signupIPLimiter,
 		oauthIPLimiter:     oauthIPLimiter,
 		totpLimiter:        totpLimiter,
 		magicLinkLimiter:   magicLinkLimiter,
 		magicLinkIPLimiter: magicLinkIPLimiter,
 		ownedLimiters:      ownedLimiters,
-		limiterDone:     limiterDone,
+		limiterDone:        limiterDone,
 	}
 	return a, nil
 }

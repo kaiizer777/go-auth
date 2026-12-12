@@ -605,7 +605,7 @@ func DefaultConfig() Config {
 
 		TOTP: DefaultTOTPConfig(),
 
-		WebAuthn: DefaultWebAuthnConfig(),
+		WebAuthn:  DefaultWebAuthnConfig(),
 		MagicLink: DefaultMagicLinkConfig(),
 
 		// Rate limiting

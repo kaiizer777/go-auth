@@ -235,8 +235,8 @@ func TestMagicLinkHandler_LandingAndVerify(t *testing.T) {
 
 type denyMagicLinkLimiter struct{}
 
-func (denyMagicLinkLimiter) Allow(string) bool             { return false }
-func (denyMagicLinkLimiter) Reset(string)                  {}
+func (denyMagicLinkLimiter) Allow(string) bool               { return false }
+func (denyMagicLinkLimiter) Reset(string)                    {}
 func (denyMagicLinkLimiter) RetryAfter(string) time.Duration { return time.Minute }
 
 func TestMagicLinkHandler_VerifyRateLimited(t *testing.T) {

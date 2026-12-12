@@ -48,34 +48,34 @@ type OAuthRegistry interface {
 // Handler is a pure HTTP router and middleware assembler for authentication,
 // session, OAuth, and TOTP endpoints.
 type Handler struct {
-	mux             *http.ServeMux
-	chain           http.Handler
-	pinger          Pinger
-	cfg             config.Config
-	authSvc         auth.Service
-	sessionSvc      session.Service
-	oauthSvc        OAuthService
-	oauthRegistry   OAuthRegistry
-	sessHandler     *SessionHandler
-	loginLimiter    ratelimit.RateLimiter
-	signupLimiter   ratelimit.RateLimiter
-	resetLimiter    ratelimit.RateLimiter
-	loginIPLimiter  ratelimit.RateLimiter
-	signupIPLimiter ratelimit.RateLimiter
-	resetIPLimiter  ratelimit.RateLimiter
-	resendLimiter   ratelimit.RateLimiter
-	resendIPLimiter ratelimit.RateLimiter
-	oauthIPLimiter  ratelimit.RateLimiter
-	totpSvc         totp.Service
-	userSvc         user.Service
-	auditSvc        audit.Service
+	mux                *http.ServeMux
+	chain              http.Handler
+	pinger             Pinger
+	cfg                config.Config
+	authSvc            auth.Service
+	sessionSvc         session.Service
+	oauthSvc           OAuthService
+	oauthRegistry      OAuthRegistry
+	sessHandler        *SessionHandler
+	loginLimiter       ratelimit.RateLimiter
+	signupLimiter      ratelimit.RateLimiter
+	resetLimiter       ratelimit.RateLimiter
+	loginIPLimiter     ratelimit.RateLimiter
+	signupIPLimiter    ratelimit.RateLimiter
+	resetIPLimiter     ratelimit.RateLimiter
+	resendLimiter      ratelimit.RateLimiter
+	resendIPLimiter    ratelimit.RateLimiter
+	oauthIPLimiter     ratelimit.RateLimiter
+	totpSvc            totp.Service
+	userSvc            user.Service
+	auditSvc           audit.Service
 	passkeySvc         *passkey.Service
 	magicLinkSvc       magiclink.Service
 	totpLimiter        ratelimit.RateLimiter
 	magicLinkLimiter   ratelimit.RateLimiter
 	magicLinkIPLimiter ratelimit.RateLimiter
 	ipResolver         *ratelimit.IPResolver
-	hookDispatcher  *hooks.Dispatcher
+	hookDispatcher     *hooks.Dispatcher
 }
 
 // WithHookDispatcher injects a lifecycle hook dispatcher into Handler.

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 )
 

@@ -2042,14 +2042,14 @@ func (s *lockingStore) VerificationTokens() db.VerificationTokenStore {
 func (s *lockingStore) PasswordResetTokens() db.PasswordResetTokenStore {
 	return s.inner.PasswordResetTokens()
 }
-func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore { return s.inner.OAuthAccounts() }
-func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOTP() }
-func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
-func (s *lockingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
-func (s *lockingStore) WebAuthn() db.WebAuthnStore          { return s.inner.WebAuthn() }
+func (s *lockingStore) OAuthAccounts() db.OAuthAccountStore     { return s.inner.OAuthAccounts() }
+func (s *lockingStore) TOTP() db.TOTPStore                      { return s.inner.TOTP() }
+func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore     { return s.inner.ClaimedEmails() }
+func (s *lockingStore) AuditLogs() db.AuditLogStore             { return s.inner.AuditLogs() }
+func (s *lockingStore) WebAuthn() db.WebAuthnStore              { return s.inner.WebAuthn() }
 func (s *lockingStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.inner.MagicLinkTokens() }
-func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
-func (s *lockingStore) Close() error                        { return s.inner.Close() }
+func (s *lockingStore) Ping(ctx context.Context) error          { return s.inner.Ping(ctx) }
+func (s *lockingStore) Close() error                            { return s.inner.Close() }
 
 func (s *lockingStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.inner.Transaction(ctx, func(tx db.Store) error {
