@@ -46,30 +46,32 @@ type OAuthRegistry interface {
 // Handler is a pure HTTP router and middleware assembler for authentication,
 // session, OAuth, and TOTP endpoints.
 type Handler struct {
-	mux             *http.ServeMux
-	chain           http.Handler
-	pinger          Pinger
-	cfg             config.Config
-	authSvc         auth.Service
-	sessionSvc      session.Service
-	oauthSvc        OAuthService
-	oauthRegistry   OAuthRegistry
-	sessHandler     *SessionHandler
-	loginLimiter    ratelimit.RateLimiter
-	signupLimiter   ratelimit.RateLimiter
-	resetLimiter    ratelimit.RateLimiter
-	loginIPLimiter  ratelimit.RateLimiter
-	signupIPLimiter ratelimit.RateLimiter
-	resetIPLimiter  ratelimit.RateLimiter
-	resendLimiter   ratelimit.RateLimiter
-	resendIPLimiter ratelimit.RateLimiter
-	oauthIPLimiter  ratelimit.RateLimiter
-	totpSvc         totp.Service
-	userSvc         user.Service
-	auditSvc        audit.Service
-	totpLimiter     ratelimit.RateLimiter
-	ipResolver      *ratelimit.IPResolver
-	hookDispatcher  *hooks.Dispatcher
+	mux              *http.ServeMux
+	chain            http.Handler
+	pinger           Pinger
+	cfg              config.Config
+	authSvc          auth.Service
+	sessionSvc       session.Service
+	oauthSvc         OAuthService
+	oauthRegistry    OAuthRegistry
+	sessHandler      *SessionHandler
+	loginLimiter     ratelimit.RateLimiter
+	signupLimiter    ratelimit.RateLimiter
+	resetLimiter     ratelimit.RateLimiter
+	loginIPLimiter   ratelimit.RateLimiter
+	signupIPLimiter  ratelimit.RateLimiter
+	resetIPLimiter   ratelimit.RateLimiter
+	resendLimiter    ratelimit.RateLimiter
+	resendIPLimiter  ratelimit.RateLimiter
+	profileLimiter   ratelimit.RateLimiter
+	profileIPLimiter ratelimit.RateLimiter
+	oauthIPLimiter   ratelimit.RateLimiter
+	totpSvc          totp.Service
+	userSvc          user.Service
+	auditSvc         audit.Service
+	totpLimiter      ratelimit.RateLimiter
+	ipResolver       *ratelimit.IPResolver
+	hookDispatcher   *hooks.Dispatcher
 }
 
 // WithHookDispatcher injects a lifecycle hook dispatcher into Handler.
@@ -190,6 +192,22 @@ func WithResendIPLimiters(resendIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithProfileLimiters attaches a dedicated user-tier rate limiter for the
+// profile-update routes.
+func WithProfileLimiters(profile ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.profileLimiter = profile
+	}
+}
+
+// WithProfileIPLimiters attaches a dedicated IP-tier rate limiter for the
+// profile-update routes.
+func WithProfileIPLimiters(profileIP ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.profileIPLimiter = profileIP
+	}
+}
+
 // WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
@@ -247,6 +265,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.resetIPLimiter,
 		&h.resendLimiter,
 		&h.resendIPLimiter,
+		&h.profileLimiter,
+		&h.profileIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
 	} {
@@ -428,7 +448,10 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
 
 		if h.userSvc != nil {
-			uh := NewUserHandler(h.userSvc, h.ipResolver)
+			uh := NewUserHandler(h.userSvc, h.ipResolver,
+				WithUserProfileLimiters(h.profileLimiter),
+				WithUserProfileIPLimiters(h.profileIPLimiter),
+			)
 			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
 			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))
 			h.mux.Handle("DELETE /auth/user", sessionWrap(uh.DeleteAccount))

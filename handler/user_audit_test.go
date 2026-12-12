@@ -24,10 +24,11 @@ type stubUserSvc struct {
 	view *db.UserView
 	err  error
 
-	updateIP string
-	updateUA string
-	deleteIP string
-	deleteUA string
+	updateCalls int
+	updateIP    string
+	updateUA    string
+	deleteIP    string
+	deleteUA    string
 }
 
 func (s *stubUserSvc) GetProfile(_ context.Context, _ uuid.UUID) (*db.UserView, error) {
@@ -35,6 +36,7 @@ func (s *stubUserSvc) GetProfile(_ context.Context, _ uuid.UUID) (*db.UserView, 
 }
 
 func (s *stubUserSvc) UpdateProfile(_ context.Context, _ uuid.UUID, req user.UpdateProfileRequest, clientIP string, userAgent string) (*db.UserView, error) {
+	s.updateCalls++
 	s.updateIP = clientIP
 	s.updateUA = userAgent
 	if s.err != nil {
@@ -535,4 +537,114 @@ func TestUserHandler_OverLengthUserAgentRejected(t *testing.T) {
 	if got := decodeErrorMessage(t, rec.Body.Bytes()); got != "user_agent exceeds 512 bytes" {
 		t.Fatalf("unexpected error message %q", got)
 	}
+}
+
+func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
+	t.Parallel()
+
+	doUpdate := func(uh *UserHandler, uid uuid.UUID, remoteAddr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{"email":"new@example.com"}`)).WithContext(userContext(uid))
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		uh.UpdateProfile(rec, req)
+		return rec
+	}
+
+	t.Run("user tier blocks after limit", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+		uh := NewUserHandler(stub, nil, WithUserProfileLimiters(ratelimit.NewLimiter(time.Minute, 2)))
+
+		for i := 1; i <= 2; i++ {
+			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		rec := doUpdate(uh, uid, "203.0.113.9:5432")
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("over-limit request: expected 429, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Fatal("expected Retry-After header on 429")
+		}
+		if stub.updateCalls != 2 {
+			t.Fatalf("blocked request reached service: updateCalls=%d; want 2", stub.updateCalls)
+		}
+	})
+
+	t.Run("ip tier blocks after limit across users", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubUserSvc{view: &db.UserView{Email: "alice@example.com"}}
+		uh := NewUserHandler(stub, nil, WithUserProfileIPLimiters(ratelimit.NewLimiter(time.Minute, 2)))
+
+		for i := 1; i <= 2; i++ {
+			uid := uuid.New()
+			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		rec := doUpdate(uh, uuid.New(), "203.0.113.9:5432")
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("over-limit request: expected 429, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if stub.updateCalls != 2 {
+			t.Fatalf("blocked request reached service: updateCalls=%d; want 2", stub.updateCalls)
+		}
+		// A different IP is not blocked by the IP tier.
+		if rec := doUpdate(uh, uuid.New(), "198.51.100.7:5432"); rec.Code != http.StatusOK {
+			t.Fatalf("different-IP request: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("nil limiters stay unthrottled", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+		uh := NewUserHandler(stub, nil)
+		for i := 0; i < 5; i++ {
+			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		if stub.updateCalls != 5 {
+			t.Fatalf("updateCalls=%d; want 5", stub.updateCalls)
+		}
+	})
+
+	t.Run("typed-nil limiters stay unthrottled", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+		var typedNil *ratelimit.Limiter
+		uh := NewUserHandler(stub, nil,
+			WithUserProfileLimiters(typedNil),
+			WithUserProfileIPLimiters(typedNil),
+		)
+		for i := 0; i < 3; i++ {
+			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("delete account is not throttled by profile limiters", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+		uh := NewUserHandler(stub, nil,
+			WithUserProfileLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithUserProfileIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		)
+		if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+			t.Fatalf("update: expected 200, got %d", rec.Code)
+		}
+		req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(userContext(uid))
+		req.RemoteAddr = "203.0.113.9:5432"
+		rec := httptest.NewRecorder()
+		uh.DeleteAccount(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("delete after profile limit: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
 }

@@ -3,24 +3,56 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/user"
 )
 
 // UserHandler serves self-service user profile and account lifecycle endpoints.
 type UserHandler struct {
-	svc        user.Service
-	ipResolver *ratelimit.IPResolver
+	svc              user.Service
+	ipResolver       *ratelimit.IPResolver
+	profileLimiter   ratelimit.RateLimiter
+	profileIPLimiter ratelimit.RateLimiter
+}
+
+// UserOption configures optional dependencies for UserHandler.
+type UserOption func(*UserHandler)
+
+// WithUserProfileLimiters configures the dedicated user-tier rate limiter
+// for UpdateProfile.
+func WithUserProfileLimiters(profile ratelimit.RateLimiter) UserOption {
+	return func(h *UserHandler) {
+		h.profileLimiter = profile
+	}
+}
+
+// WithUserProfileIPLimiters configures the dedicated IP-tier rate limiter
+// for UpdateProfile.
+func WithUserProfileIPLimiters(profileIP ratelimit.RateLimiter) UserOption {
+	return func(h *UserHandler) {
+		h.profileIPLimiter = profileIP
+	}
 }
 
 // NewUserHandler creates a UserHandler. resolver may be nil, in which case
-// the socket peer address is used.
-func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver) *UserHandler {
-	return &UserHandler{svc: svc, ipResolver: resolver}
+// the socket peer address is used. Nil limiters leave UpdateProfile unthrottled.
+func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver, opts ...UserOption) *UserHandler {
+	h := &UserHandler{svc: svc, ipResolver: resolver}
+	for _, opt := range opts {
+		opt(h)
+	}
+	for _, l := range []*ratelimit.RateLimiter{&h.profileLimiter, &h.profileIPLimiter} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
+	}
+	return h
 }
 
 func (uh *UserHandler) clientIP(r *http.Request) string {
@@ -49,6 +81,26 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
+	ip := uh.clientIP(r)
+	ipKey := ratelimit.IPKey(ip)
+	if uh.profileIPLimiter != nil && !uh.profileIPLimiter.Allow(ipKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+		)
+		ratelimit.WriteRateLimitError(w, uh.profileIPLimiter.RetryAfter(ipKey))
+		return
+	}
+	userKey := ratelimit.ProfileUserKey(uid.String())
+	if uh.profileLimiter != nil && !uh.profileLimiter.Allow(userKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+			"user_id", uid.String(),
+		)
+		ratelimit.WriteRateLimitError(w, uh.profileLimiter.RetryAfter(userKey))
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req user.UpdateProfileRequest
 	dec := json.NewDecoder(r.Body)
@@ -57,7 +109,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	view, err := uh.svc.UpdateProfile(r.Context(), uid, req, uh.clientIP(r), r.UserAgent())
+	view, err := uh.svc.UpdateProfile(r.Context(), uid, req, ip, r.UserAgent())
 	if err != nil {
 		writeServiceError(w, err)
 		return
