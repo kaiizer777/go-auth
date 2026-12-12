@@ -412,18 +412,23 @@ func (s *magicLinkTokenStore) ConsumeByHash(ctx context.Context, tokenHash []byt
 		return nil, autherr.ErrNotFound
 	}
 	consumedAt := now.UTC()
-	res := s.db.WithContext(ctx).
-		Model(&MagicLinkToken{}).
-		Where("token_hash = ? AND consumed_at IS NULL AND expires_at > ?", tokenHash, consumedAt).
-		Update("consumed_at", consumedAt)
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, autherr.ErrNotFound
-	}
 	var tok MagicLinkToken
-	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&tok).Error; err != nil {
+	// One transaction so the row lock taken by the claim holds until the read:
+	// a concurrent DeleteExpired/DeleteByUserID cannot delete the row between
+	// the UPDATE and the SELECT and turn a won claim into ErrNotFound.
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&MagicLinkToken{}).
+			Where("token_hash = ? AND consumed_at IS NULL AND expires_at > ?", tokenHash, consumedAt).
+			Update("consumed_at", consumedAt)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return autherr.ErrNotFound
+		}
+		return tx.Where("token_hash = ?", tokenHash).First(&tok).Error
+	})
+	if err != nil {
 		return nil, normalizeNotFound(err)
 	}
 	return tok.toDomain(), nil

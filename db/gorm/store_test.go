@@ -3,6 +3,7 @@ package gormstore
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -2398,4 +2399,78 @@ func TestTokenStores_DeleteExpired(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestMagicLinkTokenStore_ConsumeByHashClaimsAndReadsInOneTransaction(t *testing.T) {
+	database, store := setupTestDB(t)
+	ctx := context.Background()
+
+	var updatePool, readPool gormdriver.ConnPool
+	const updateCB, readCB = "test:capture_magic_link_update", "test:capture_magic_link_read"
+	if err := database.Callback().Update().After("gorm:update").Register(updateCB, func(tx *gormdriver.DB) {
+		if tx.Statement.Table == "magic_link_tokens" {
+			updatePool = tx.Statement.ConnPool
+		}
+	}); err != nil {
+		t.Fatalf("register update callback: %v", err)
+	}
+	if err := database.Callback().Query().After("gorm:query").Register(readCB, func(tx *gormdriver.DB) {
+		if tx.Statement.Table == "magic_link_tokens" {
+			readPool = tx.Statement.ConnPool
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = database.Callback().Update().Remove(updateCB)
+		_ = database.Callback().Query().Remove(readCB)
+	})
+
+	userID := uuid.New()
+	tokenHash := []byte("magic-link-token-hash-32-bytes!")
+	if err := store.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    userID,
+		TokenHash: tokenHash,
+		ExpiresAt: time.Now().UTC().Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	tok, err := store.MagicLinkTokens().ConsumeByHash(ctx, tokenHash, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ConsumeByHash: %v", err)
+	}
+	if tok == nil || tok.UserID != userID {
+		t.Fatalf("ConsumeByHash returned %+v", tok)
+	}
+	if _, ok := updatePool.(*sql.Tx); !ok {
+		t.Fatalf("claim UPDATE ran outside a transaction: %T", updatePool)
+	}
+	if _, ok := readPool.(*sql.Tx); !ok {
+		t.Fatalf("claimed-row SELECT ran outside a transaction: %T", readPool)
+	}
+	if updatePool != readPool {
+		t.Fatal("claim UPDATE and claimed-row SELECT ran in different transactions")
+	}
+}
+
+func TestMagicLinkTokenStore_ConsumeByHashIsSingleUse(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+	tokenHash := []byte("single-use-magic-link-token-hash!")
+	if err := store.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		TokenHash: tokenHash,
+		ExpiresAt: time.Now().UTC().Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, tokenHash, time.Now().UTC()); err != nil {
+		t.Fatalf("first ConsumeByHash: %v", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, tokenHash, time.Now().UTC()); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("second ConsumeByHash = %v, want ErrNotFound", err)
+	}
 }
