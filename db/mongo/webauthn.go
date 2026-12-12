@@ -82,7 +82,7 @@ func (w *webauthnStore) ListCredentialsByUserID(ctx context.Context, userID uuid
 	if err != nil {
 		return nil, autherr.New(autherr.CodeDatabaseError, "failed to list webauthn credentials", err)
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(ctx) }()
 
 	var out []*db.WebAuthnCredential
 	for cursor.Next(ctx) {
