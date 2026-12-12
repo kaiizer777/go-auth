@@ -277,14 +277,14 @@ func TestCloneDialectorWithConn_GuardsAndCloning(t *testing.T) {
 
 func TestApplyDialectColumnTypes_NullableUUID(t *testing.T) {
 	tests := []struct {
-		name     string
+		name      string
 		dialector gorm.Dialector
-		wantType string
+		wantType  string
 	}{
 		{
-			name:     "sqlite maps *uuid.UUID to varchar(36)",
+			name:      "sqlite maps *uuid.UUID to varchar(36)",
 			dialector: sqlite.Open(":memory:"),
-			wantType: "varchar(36)",
+			wantType:  "varchar(36)",
 		},
 		{
 			name:      "mysql maps *uuid.UUID to varchar(36)",
@@ -292,9 +292,9 @@ func TestApplyDialectColumnTypes_NullableUUID(t *testing.T) {
 			wantType:  "varchar(36)",
 		},
 		{
-			name:     "postgres maps *uuid.UUID to uuid",
+			name:      "postgres maps *uuid.UUID to uuid",
 			dialector: postgres.New(postgres.Config{DSN: "postgres://localhost/test"}),
-			wantType: "uuid",
+			wantType:  "uuid",
 		},
 	}
 
