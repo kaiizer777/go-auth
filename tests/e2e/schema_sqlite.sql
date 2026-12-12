@@ -160,6 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires_at ON webauthn_challe
 CREATE TABLE IF NOT EXISTS magic_link_tokens (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email VARCHAR(320) NOT NULL DEFAULT '',
     token_hash BLOB NOT NULL UNIQUE,
     expires_at DATETIME NOT NULL,
     consumed_at DATETIME,

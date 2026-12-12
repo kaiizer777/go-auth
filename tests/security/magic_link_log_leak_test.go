@@ -46,6 +46,7 @@ func TestMagicLinkNoRawTokenInLogs(t *testing.T) {
 		&gormstore.AuditLog{},
 		&gormstore.ClaimedEmail{},
 		&gormstore.VerificationToken{},
+		&gormstore.OAuthAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
