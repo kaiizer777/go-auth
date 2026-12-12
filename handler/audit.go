@@ -42,14 +42,28 @@ func (ah *AuditHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset must be a non-negative integer"})
+			return
+		}
+		offset = parsed
+	}
+
 	logs, err := ah.svc.List(r.Context(), db.AuditLogFilter{
 		UserID:    uid,
 		EventType: r.URL.Query().Get("event_type"),
 		Limit:     limit,
+		Offset:    offset,
 	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
+	}
+	if logs == nil {
+		logs = []*db.AuditLog{}
 	}
 	writeJSON(w, http.StatusOK, logs)
 }
