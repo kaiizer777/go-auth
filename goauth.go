@@ -24,6 +24,7 @@ import (
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/magiclink"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -55,6 +56,8 @@ type Auth struct {
 	Audit audit.Service
 	// Passkey is the WebAuthn / Passkey service (nil when WebAuthn is disabled).
 	Passkey *passkey.Service
+	// MagicLink is the passwordless magic link service (nil when disabled).
+	MagicLink magiclink.Service
 
 	oauth oauth.Service
 	totp  totp.Service
@@ -70,9 +73,11 @@ type Auth struct {
 	resendIPLimiter ratelimit.RateLimiter
 	signupLimiter   ratelimit.RateLimiter
 	signupIPLimiter ratelimit.RateLimiter
-	oauthIPLimiter  ratelimit.RateLimiter
-	totpLimiter     ratelimit.RateLimiter
-	ownedLimiters   []*ratelimit.Limiter
+	oauthIPLimiter     ratelimit.RateLimiter
+	totpLimiter        ratelimit.RateLimiter
+	magicLinkLimiter   ratelimit.RateLimiter
+	magicLinkIPLimiter ratelimit.RateLimiter
+	ownedLimiters      []*ratelimit.Limiter
 	limiterDone     chan struct{}
 	closeErr        error
 	closeOnce       sync.Once
@@ -288,15 +293,22 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			return cfg.EmailHooks.SendPasswordResetEmail(ctx, payload.To, payload.Token)
 		}
 	}
+	var sendMagicLink email.SendMagicLinkEmailFunc
+	if cfg.EmailHooks.SendMagicLinkEmail != nil {
+		sendMagicLink = func(ctx context.Context, payload email.MagicLinkEmailPayload) error {
+			return cfg.EmailHooks.SendMagicLinkEmail(ctx, payload.To, payload.Token)
+		}
+	}
 
 	var emailDispatcher *email.AsyncDispatcher
-	if sendVerification != nil || sendPasswordReset != nil {
+	if sendVerification != nil || sendPasswordReset != nil || sendMagicLink != nil {
 		emailDispatcher = email.NewAsyncDispatcher(email.DispatcherConfig{
 			BaseURL:                   cfg.BaseURL,
 			DisableAsyncEmailDispatch: cfg.DisableAsyncEmailDispatch,
 			EmailDispatchTimeout:      cfg.EmailDispatchTimeout,
 			SendVerificationEmail:     sendVerification,
 			SendPasswordResetEmail:    sendPasswordReset,
+			SendMagicLinkEmail:        sendMagicLink,
 		}, slog.Default())
 	}
 
@@ -446,6 +458,38 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if totpLimiter != nil {
 		handlerOpts = append(handlerOpts, handler.WithTOTPLimiter(totpLimiter))
 	}
+
+	var magicLinkSvc magiclink.Service
+	var magicLinkLimiter ratelimit.RateLimiter
+	var magicLinkIPLimiter ratelimit.RateLimiter
+	if cfg.MagicLink.Enabled {
+		magicLinkStore, ok := store.(db.MagicLinkTokenStore)
+		if !ok {
+			close(limiterDone)
+			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.MagicLinkTokenStore", nil)
+		}
+		magicLinkLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitMax, cleanupTick, limiterDone, &ownedLimiters)
+		magicLinkIPLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitIPMax, cleanupTick, limiterDone, &ownedLimiters)
+		magicLinkSvc, err = magiclink.NewService(magiclink.Dependencies{
+			Config:          &cfg,
+			Store:           store,
+			MagicLinkStore:  magicLinkStore,
+			SessionSvc:      sessionSvc,
+			EmailDispatcher: emailDispatcher,
+			TOTPSvc:         totpSvc,
+			HookDispatcher:  hookDispatcher,
+			AuditSvc:        auditSvc,
+		})
+		if err != nil {
+			close(limiterDone)
+			return nil, err
+		}
+		handlerOpts = append(handlerOpts,
+			handler.WithMagicLinkService(magicLinkSvc),
+			handler.WithMagicLinkLimiters(magicLinkLimiter, magicLinkIPLimiter),
+		)
+	}
+
 	h := handler.New(cfg, authSvc, handlerOpts...)
 
 	a := &Auth{
@@ -459,6 +503,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		User:            userSvc,
 		Audit:           auditSvc,
 		Passkey:         passkeySvc,
+		MagicLink:       magicLinkSvc,
 		oauth:           oauthSvc,
 		totp:            totpSvc,
 		SessionHandler:  sessHandler,
@@ -470,9 +515,11 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		resendIPLimiter: resendIPLimiter,
 		signupLimiter:   signupLimiter,
 		signupIPLimiter: signupIPLimiter,
-		oauthIPLimiter:  oauthIPLimiter,
-		totpLimiter:     totpLimiter,
-		ownedLimiters:   ownedLimiters,
+		oauthIPLimiter:     oauthIPLimiter,
+		totpLimiter:        totpLimiter,
+		magicLinkLimiter:   magicLinkLimiter,
+		magicLinkIPLimiter: magicLinkIPLimiter,
+		ownedLimiters:      ownedLimiters,
 		limiterDone:     limiterDone,
 	}
 	return a, nil

@@ -16,6 +16,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/magiclink"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -68,9 +69,12 @@ type Handler struct {
 	totpSvc         totp.Service
 	userSvc         user.Service
 	auditSvc        audit.Service
-	passkeySvc      *passkey.Service
-	totpLimiter     ratelimit.RateLimiter
-	ipResolver      *ratelimit.IPResolver
+	passkeySvc         *passkey.Service
+	magicLinkSvc       magiclink.Service
+	totpLimiter        ratelimit.RateLimiter
+	magicLinkLimiter   ratelimit.RateLimiter
+	magicLinkIPLimiter ratelimit.RateLimiter
+	ipResolver         *ratelimit.IPResolver
 	hookDispatcher  *hooks.Dispatcher
 }
 
@@ -78,6 +82,21 @@ type Handler struct {
 func WithHookDispatcher(d *hooks.Dispatcher) Option {
 	return func(h *Handler) {
 		h.hookDispatcher = d
+	}
+}
+
+// WithMagicLinkService attaches a magic link service to the Handler.
+func WithMagicLinkService(svc magiclink.Service) Option {
+	return func(h *Handler) {
+		h.magicLinkSvc = svc
+	}
+}
+
+// WithMagicLinkLimiters attaches email and IP rate limiters for magic link initiation.
+func WithMagicLinkLimiters(emailLimiter, ipLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.magicLinkLimiter = emailLimiter
+		h.magicLinkIPLimiter = ipLimiter
 	}
 }
 
@@ -249,6 +268,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
 	}
+	if nilcheck.IsNil(h.magicLinkSvc) {
+		h.magicLinkSvc = nil
+	}
 	for _, l := range []*ratelimit.RateLimiter{
 		&h.loginLimiter,
 		&h.signupLimiter,
@@ -260,6 +282,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.resendIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
+		&h.magicLinkLimiter,
+		&h.magicLinkIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -403,6 +427,27 @@ func (h *Handler) registerRoutes() {
 		// Pre-auth token acquisition for SPA clients:
 		h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
 		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+	}
+
+	if h.magicLinkSvc != nil {
+		mlH := NewMagicLinkHandler(h.magicLinkSvc,
+			WithMagicLinkHandlerConfig(&h.cfg),
+			WithMagicLinkHandlerLimiters(h.magicLinkLimiter, h.magicLinkIPLimiter),
+			WithMagicLinkHandlerIPResolver(h.ipResolver),
+		)
+		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
+		wrap := func(hf http.HandlerFunc) http.Handler { return csrfMw(hf) }
+
+		h.mux.Handle("POST /auth/magic-link", wrap(mlH.Initiate))
+		h.mux.Handle("POST /api/auth/magic-link", wrap(mlH.Initiate))
+		h.mux.HandleFunc("GET /auth/magic-link/verify", h.ServeMagicLinkLanding)
+		h.mux.Handle("POST /auth/magic-link/verify", wrap(mlH.Verify))
+		h.mux.Handle("POST /api/auth/magic-link/verify", wrap(mlH.Verify))
+		if h.authSvc == nil {
+			h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
+			h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
+			h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+		}
 	}
 
 	if h.sessHandler != nil && h.sessionSvc != nil {

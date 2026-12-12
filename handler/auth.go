@@ -691,6 +691,24 @@ const emailVerifyShell = `<!DOCTYPE html>
 </html>
 `
 
+const magicLinkVerifyShell = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in with magic link</title>
+</head>
+<body data-flow="magic-link">
+<main>
+<h1>Sign in with magic link</h1>
+<p id="status">Confirm your sign-in.</p>
+<button id="action" type="button">Sign in</button>
+</main>
+<script src="/auth/email-link.js"></script>
+</body>
+</html>
+`
+
 const emailResetShell = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -842,6 +860,17 @@ const emailLinkScript = `(function () {
   }
   button.addEventListener("click", function () {
     button.disabled = true;
+    if (flow === "magic-link") {
+      setStatus("Signing in...");
+      post("/auth/magic-link/verify", { token: token }).then(function () {
+        setStatus("You are now signed in.");
+      }).catch(function () {
+        setStatus("This link is invalid or has expired.");
+        button.disabled = false;
+      });
+      return;
+    }
+
     setStatus("Verifying your email...");
     post("/auth/verify", { token: token }).then(function () {
       setStatus("Your email has been verified.");
@@ -862,6 +891,11 @@ func (h *Handler) ServeEmailVerificationLanding(w http.ResponseWriter, r *http.R
 // the new password and posts it to the existing CSRF-protected route.
 func (h *Handler) ServePasswordResetLanding(w http.ResponseWriter, r *http.Request) {
 	writeEmailShell(w, emailResetShell)
+}
+
+// ServeMagicLinkLanding serves the token-free magic link verification shell.
+func (h *Handler) ServeMagicLinkLanding(w http.ResponseWriter, r *http.Request) {
+	writeEmailShell(w, magicLinkVerifyShell)
 }
 
 func writeEmailShell(w http.ResponseWriter, body string) {
