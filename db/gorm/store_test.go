@@ -2474,3 +2474,25 @@ func TestMagicLinkTokenStore_ConsumeByHashIsSingleUse(t *testing.T) {
 		t.Fatalf("second ConsumeByHash = %v, want ErrNotFound", err)
 	}
 }
+
+func TestMagicLinkTokenStore_BindsEmail(t *testing.T) {
+	_, store := setupTestDB(t)
+	ctx := context.Background()
+	tokenHash := []byte("address-bound-magic-link-hash!")
+	if err := store.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    uuid.New(),
+		Email:     "bound@example.com",
+		TokenHash: tokenHash,
+		ExpiresAt: time.Now().UTC().Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	tok, err := store.MagicLinkTokens().ConsumeByHash(ctx, tokenHash, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("ConsumeByHash: %v", err)
+	}
+	if tok.Email != "bound@example.com" {
+		t.Fatalf("Email = %q, want bound@example.com", tok.Email)
+	}
+}

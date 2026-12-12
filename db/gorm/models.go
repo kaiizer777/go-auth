@@ -203,6 +203,7 @@ func (p *PasswordResetToken) toDomain() *db.PasswordResetToken {
 type MagicLinkToken struct {
 	ID         uuid.UUID  `gorm:"type:uuid;primaryKey"`
 	UserID     uuid.UUID  `gorm:"type:uuid;not null;index:idx_magic_link_tokens_user_id"`
+	Email      string     `gorm:"type:varchar(320);not null;default:''"`
 	TokenHash  []byte     `gorm:"size:32;not null;uniqueIndex:uq_magic_link_tokens_token_hash"`
 	ExpiresAt  time.Time  `gorm:"not null;index:idx_magic_link_tokens_expires_at"`
 	ConsumedAt *time.Time `gorm:""`
@@ -219,6 +220,7 @@ func magicLinkTokenFromDomain(m *db.MagicLinkToken) *MagicLinkToken {
 	return &MagicLinkToken{
 		ID:         m.ID,
 		UserID:     m.UserID,
+		Email:      m.Email,
 		TokenHash:  m.TokenHash,
 		ExpiresAt:  m.ExpiresAt,
 		ConsumedAt: m.ConsumedAt,
@@ -233,6 +235,7 @@ func (m *MagicLinkToken) toDomain() *db.MagicLinkToken {
 	return &db.MagicLinkToken{
 		ID:         m.ID,
 		UserID:     m.UserID,
+		Email:      m.Email,
 		TokenHash:  m.TokenHash,
 		ExpiresAt:  m.ExpiresAt,
 		ConsumedAt: m.ConsumedAt,

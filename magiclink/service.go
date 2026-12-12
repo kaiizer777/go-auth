@@ -116,6 +116,7 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 	tok := &db.MagicLinkToken{
 		ID:        uuid.New(),
 		UserID:    user.ID,
+		Email:     normalized,
 		TokenHash: hash[:],
 		ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
 		CreatedAt: now,
@@ -182,6 +183,13 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 	if err != nil {
 		s.emitFailure(ctx, &tok.UserID, "user_not_found", ip, userAgent, now)
 		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", err)
+	}
+
+	// The link proves only the address it was sent to. A token minted for an
+	// address the account no longer owns is spent but never authenticates.
+	if db.NormalizeEmail(user.Email) != db.NormalizeEmail(tok.Email) {
+		s.emitFailure(ctx, &tok.UserID, "address_changed", ip, userAgent, now)
+		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", nil)
 	}
 
 	if !user.EmailVerified {

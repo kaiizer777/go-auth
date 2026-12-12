@@ -163,4 +163,22 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 	if w := postJSON("/auth/magic-link/verify", map[string]string{"token": "invalid-token"}); w.Code == http.StatusOK {
 		t.Fatalf("expected non-200 for invalid token, got 200")
 	}
+
+	// 6. A link minted for one address cannot verify another.
+	capturedToken = ""
+	if w := postJSON("/auth/magic-link", map[string]string{"email": "bob@example.com"}); w.Code != http.StatusOK {
+		t.Fatalf("second POST /auth/magic-link: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	moved, err := store.Users().GetByEmail(context.Background(), "bob@example.com")
+	if err != nil {
+		t.Fatalf("GetByEmail: %v", err)
+	}
+	moved.Email = "moved@example.com"
+	moved.EmailVerified = false
+	if err := store.Users().Update(context.Background(), moved); err != nil {
+		t.Fatalf("Users().Update: %v", err)
+	}
+	if w := postJSON("/auth/magic-link/verify", map[string]string{"token": capturedToken}); w.Code == http.StatusOK {
+		t.Fatalf("expected non-200 after address change, got 200")
+	}
 }

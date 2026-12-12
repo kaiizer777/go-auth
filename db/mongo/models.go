@@ -206,6 +206,7 @@ func (d *PasswordResetTokenDoc) toDomain() *db.PasswordResetToken {
 type MagicLinkTokenDoc struct {
 	ID         string     `bson:"_id"`
 	UserID     string     `bson:"user_id"`
+	Email      string     `bson:"email"`
 	TokenHash  []byte     `bson:"token_hash"`
 	ExpiresAt  time.Time  `bson:"expires_at"`
 	ConsumedAt *time.Time `bson:"consumed_at,omitempty"`
@@ -229,6 +230,7 @@ func magicLinkTokenDocFromDomain(m *db.MagicLinkToken) *MagicLinkTokenDoc {
 	return &MagicLinkTokenDoc{
 		ID:         m.ID.String(),
 		UserID:     m.UserID.String(),
+		Email:      m.Email,
 		TokenHash:  m.TokenHash,
 		ExpiresAt:  m.ExpiresAt.UTC(),
 		ConsumedAt: consumedAt,
@@ -250,6 +252,7 @@ func (d *MagicLinkTokenDoc) toDomain() *db.MagicLinkToken {
 	return &db.MagicLinkToken{
 		ID:         id,
 		UserID:     userID,
+		Email:      d.Email,
 		TokenHash:  d.TokenHash,
 		ExpiresAt:  d.ExpiresAt.UTC(),
 		ConsumedAt: consumedAt,

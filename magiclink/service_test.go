@@ -520,3 +520,25 @@ func TestMagicLink_VerifyTOTPAfterClaim(t *testing.T) {
 		t.Fatalf("CredentialVersion = %d, want 1", reloaded.CredentialVersion)
 	}
 }
+
+func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, true, nil)
+	ctx := context.Background()
+	user := seedUser(t, env.store, "frank@example.com", true)
+
+	if err := env.svc.Request(ctx, "frank@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+
+	user.Email = db.NormalizeEmail("mallory@example.com")
+	user.EmailVerified = false
+	if err := env.store.Users().Update(ctx, user); err != nil {
+		t.Fatalf("Users().Update: %v", err)
+	}
+
+	_, err := env.svc.Verify(ctx, env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if !errors.Is(err, autherr.New(autherr.CodeMagicLinkTokenInvalid, "", nil)) {
+		t.Fatalf("Verify() error = %v, want CodeMagicLinkTokenInvalid", err)
+	}
+}

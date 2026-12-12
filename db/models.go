@@ -166,6 +166,7 @@ func (p PasswordResetToken) LogValue() slog.Value {
 type MagicLinkToken struct {
 	ID         uuid.UUID
 	UserID     uuid.UUID
+	Email      string
 	TokenHash  []byte `json:"-"`
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
