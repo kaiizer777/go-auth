@@ -299,6 +299,16 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, err
 	}
 
+	type hookSetter interface {
+		SetHookDispatcher(*hooks.Dispatcher)
+	}
+	if hs, ok := authSvc.(hookSetter); ok {
+		hs.SetHookDispatcher(hookDispatcher)
+	}
+	if hs, ok := sessionSvc.(hookSetter); ok {
+		hs.SetHookDispatcher(hookDispatcher)
+	}
+
 	limiterDone := make(chan struct{})
 	cleanupTick := cfg.RateLimitCleanupTick
 	if cleanupTick <= 0 {
@@ -349,6 +359,9 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			close(limiterDone)
 			return nil, err
 		}
+		if hs, ok := oauthSvc.(hookSetter); ok {
+			hs.SetHookDispatcher(hookDispatcher)
+		}
 		oauthOpt = handler.WithOAuthRegistry(oauthSvc, registry)
 	}
 
@@ -369,6 +382,9 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			close(limiterDone)
 			return nil, err
 		}
+		if hs, ok := totpSvc.(hookSetter); ok {
+			hs.SetHookDispatcher(hookDispatcher)
+		}
 	}
 
 	ipResolver, err := ratelimit.NewIPResolverWithHeader(cfg.TrustedProxies, ratelimit.ProxyHeader(cfg.TrustedProxyHeader))
@@ -387,6 +403,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithResendIPLimiters(resendIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
+		handler.WithHookDispatcher(hookDispatcher),
 	}
 	if oauthOpt != nil {
 		handlerOpts = append(handlerOpts, oauthOpt)

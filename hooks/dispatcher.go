@@ -131,3 +131,87 @@ func (d *Dispatcher) Shutdown(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+func (d *Dispatcher) OnSignup(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnSignup", d.hooks.OnSignup, e)
+	}
+}
+
+func (d *Dispatcher) OnLogin(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnLogin", d.hooks.OnLogin, e)
+	}
+}
+
+func (d *Dispatcher) OnLoginFailed(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnLoginFailed", d.hooks.OnLoginFailed, e)
+	}
+}
+
+func (d *Dispatcher) OnLogout(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnLogout", d.hooks.OnLogout, e)
+	}
+}
+
+func (d *Dispatcher) OnPasswordResetRequested(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnPasswordResetRequested", d.hooks.OnPasswordResetRequested, e)
+	}
+}
+
+func (d *Dispatcher) OnPasswordReset(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnPasswordReset", d.hooks.OnPasswordReset, e)
+	}
+}
+
+func (d *Dispatcher) OnEmailVerified(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnEmailVerified", d.hooks.OnEmailVerified, e)
+	}
+}
+
+func (d *Dispatcher) OnOAuthLogin(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnOAuthLogin", d.hooks.OnOAuthLogin, e)
+	}
+}
+
+func (d *Dispatcher) OnOAuthLinked(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnOAuthLinked", d.hooks.OnOAuthLinked, e)
+	}
+}
+
+func (d *Dispatcher) OnTOTPEnabled(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnTOTPEnabled", d.hooks.OnTOTPEnabled, e)
+	}
+}
+
+func (d *Dispatcher) OnTOTPDisabled(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnTOTPDisabled", d.hooks.OnTOTPDisabled, e)
+	}
+}
+
+func (d *Dispatcher) OnTOTPVerified(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnTOTPVerified", d.hooks.OnTOTPVerified, e)
+	}
+}
+
+func (d *Dispatcher) OnSessionCreated(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnSessionCreated", d.hooks.OnSessionCreated, e)
+	}
+}
+
+func (d *Dispatcher) OnSessionInvalidated(ctx context.Context, e Event) {
+	if d != nil {
+		d.Dispatch(ctx, "OnSessionInvalidated", d.hooks.OnSessionInvalidated, e)
+	}
+}

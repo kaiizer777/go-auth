@@ -17,6 +17,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/dberror"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -82,17 +83,23 @@ type oauthAccountCreator interface {
 }
 
 type service struct {
-	store      db.Store
-	sessionSvc sessionService
-	registry   Registry
-	cfg        *config.Config
-	sealer     *crypto.TokenSealer
-	ipResolver *ratelimit.IPResolver
+	store          db.Store
+	sessionSvc     sessionService
+	registry       Registry
+	cfg            *config.Config
+	sealer         *crypto.TokenSealer
+	ipResolver     *ratelimit.IPResolver
+	hookDispatcher *hooks.Dispatcher
 
 	// refreshFlight collapses concurrent renewals of one account. It is an
 	// optimisation only: the CAS on the stored fingerprint is what keeps
 	// writers safe across instances.
 	refreshFlight singleflight.Group
+}
+
+// SetHookDispatcher configures the lifecycle hook dispatcher for this service.
+func (s *service) SetHookDispatcher(d *hooks.Dispatcher) {
+	s.hookDispatcher = d
 }
 
 // newTokenSealer builds the immutable token sealer from cfg.OAuth.TokenKEK.
@@ -954,6 +961,17 @@ func (s *service) HandleCallback(ctx context.Context, w http.ResponseWriter, r *
 	if err != nil {
 		return fail("session_failed", err)
 	}
+	ev := hooks.Event{
+		UserID:    user.ID.String(),
+		SessionID: sess.IDHash,
+		Provider:  providerID,
+		IP:        ip,
+		UserAgent: ua,
+	}
+	if linked {
+		s.hookDispatcher.OnOAuthLinked(ctx, ev)
+	}
+	s.hookDispatcher.OnOAuthLogin(ctx, ev)
 	// Cookie sessions are issued here because the service alone holds the raw
 	// ID (w is non-nil by the entry guard above). Bearer sessions set no
 	// cookie: cookie plus declared-bearer transport is ambiguous and is
