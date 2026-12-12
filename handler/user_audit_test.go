@@ -16,19 +16,27 @@ import (
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/user"
 )
 
 type stubUserSvc struct {
 	view *db.UserView
 	err  error
+
+	updateIP string
+	updateUA string
+	deleteIP string
+	deleteUA string
 }
 
 func (s *stubUserSvc) GetProfile(_ context.Context, _ uuid.UUID) (*db.UserView, error) {
 	return s.view, s.err
 }
 
-func (s *stubUserSvc) UpdateProfile(_ context.Context, _ uuid.UUID, req user.UpdateProfileRequest) (*db.UserView, error) {
+func (s *stubUserSvc) UpdateProfile(_ context.Context, _ uuid.UUID, req user.UpdateProfileRequest, clientIP string, userAgent string) (*db.UserView, error) {
+	s.updateIP = clientIP
+	s.updateUA = userAgent
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -39,7 +47,9 @@ func (s *stubUserSvc) UpdateProfile(_ context.Context, _ uuid.UUID, req user.Upd
 	return &v, nil
 }
 
-func (s *stubUserSvc) DeleteAccount(_ context.Context, _ uuid.UUID) error {
+func (s *stubUserSvc) DeleteAccount(_ context.Context, _ uuid.UUID, clientIP string, userAgent string) error {
+	s.deleteIP = clientIP
+	s.deleteUA = userAgent
 	return s.err
 }
 
@@ -79,7 +89,7 @@ func decodeErrorMessage(t *testing.T, body []byte) string {
 
 func TestUserHandler_Unauthenticated(t *testing.T) {
 	t.Parallel()
-	uh := NewUserHandler(&stubUserSvc{})
+	uh := NewUserHandler(&stubUserSvc{}, nil)
 	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 	rec := httptest.NewRecorder()
 	uh.GetProfile(rec, req)
@@ -98,7 +108,7 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 			ID: uid, Email: "alice@example.com", CredentialVersion: 3,
 			EmailVerified: true, CreatedAt: createdAt, UpdatedAt: updatedAt,
 		},
-	})
+	}, nil)
 
 	ctx := userContext(uid)
 
@@ -189,7 +199,7 @@ func TestUserAuditHandlers_ServiceErrorMapping(t *testing.T) {
 			ctx := userContext(uid)
 			userSvc := &stubUserSvc{err: tt.err}
 			auditSvc := &stubAuditSvc{err: tt.err}
-			uh := NewUserHandler(userSvc)
+			uh := NewUserHandler(userSvc, nil)
 			ah := NewAuditHandler(auditSvc)
 
 			endpoints := []struct {
@@ -426,5 +436,103 @@ func TestAuditHandler_EmptyListAndHappyPathBody(t *testing.T) {
 		row.IPAddress != "127.0.0.1" || row.UserAgent != "test-agent" ||
 		row.Metadata != `{"k":"v"}` || !row.CreatedAt.Equal(createdAt) {
 		t.Fatalf("audit row mismatch: %+v", row)
+	}
+}
+
+func TestUserHandler_ActorContextForwarded(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+	stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+	uh := NewUserHandler(stub, nil)
+	ctx := userContext(uid)
+
+	req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{"email":"new@example.com"}`)).WithContext(ctx)
+	req.RemoteAddr = "203.0.113.9:5432"
+	req.Header.Set("User-Agent", "test-agent")
+	rec := httptest.NewRecorder()
+	uh.UpdateProfile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("UpdateProfile expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.updateIP != "203.0.113.9" || stub.updateUA != "test-agent" {
+		t.Fatalf("update actor context = %q/%q, want 203.0.113.9/test-agent", stub.updateIP, stub.updateUA)
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(ctx)
+	req.RemoteAddr = "203.0.113.9:5432"
+	req.Header.Set("User-Agent", "test-agent")
+	rec = httptest.NewRecorder()
+	uh.DeleteAccount(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DeleteAccount expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.deleteIP != "203.0.113.9" || stub.deleteUA != "test-agent" {
+		t.Fatalf("delete actor context = %q/%q, want 203.0.113.9/test-agent", stub.deleteIP, stub.deleteUA)
+	}
+}
+
+func TestUserHandler_TrustedProxyIP(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+
+	trusted, err := ratelimit.NewIPResolver([]string{"203.0.113.9"})
+	if err != nil {
+		t.Fatalf("NewIPResolver trusted: %v", err)
+	}
+	stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+	uh := NewUserHandler(stub, trusted)
+
+	req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{}`)).WithContext(userContext(uid))
+	req.RemoteAddr = "203.0.113.9:5432"
+	req.Header.Set("X-Forwarded-For", "198.51.100.2")
+	rec := httptest.NewRecorder()
+	uh.UpdateProfile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trusted proxy UpdateProfile expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.updateIP != "198.51.100.2" {
+		t.Fatalf("trusted proxy: expected forwarded IP 198.51.100.2, got %q", stub.updateIP)
+	}
+
+	untrusted, err := ratelimit.NewIPResolver([]string{"10.0.0.1"})
+	if err != nil {
+		t.Fatalf("NewIPResolver untrusted: %v", err)
+	}
+	uh = NewUserHandler(stub, untrusted)
+	req = httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{}`)).WithContext(userContext(uid))
+	req.RemoteAddr = "203.0.113.9:5432"
+	req.Header.Set("X-Forwarded-For", "198.51.100.2")
+	rec = httptest.NewRecorder()
+	uh.UpdateProfile(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("untrusted proxy UpdateProfile expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.updateIP != "203.0.113.9" {
+		t.Fatalf("untrusted proxy: expected socket peer 203.0.113.9, got %q", stub.updateIP)
+	}
+}
+
+func TestUserHandler_OverLengthUserAgentRejected(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+	longUA := strings.Repeat("a", 513)
+	stub := &stubUserSvc{
+		view: &db.UserView{ID: uid, Email: "alice@example.com"},
+		err:  autherr.New(autherr.CodeValidationError, "user_agent exceeds 512 bytes", nil),
+	}
+	uh := NewUserHandler(stub, nil)
+
+	req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{}`)).WithContext(userContext(uid))
+	req.Header.Set("User-Agent", longUA)
+	rec := httptest.NewRecorder()
+	uh.UpdateProfile(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.updateUA != longUA {
+		t.Fatalf("expected stub to receive the over-length UA, got %d bytes", len(stub.updateUA))
+	}
+	if got := decodeErrorMessage(t, rec.Body.Bytes()); got != "user_agent exceeds 512 bytes" {
+		t.Fatalf("unexpected error message %q", got)
 	}
 }

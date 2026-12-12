@@ -428,7 +428,7 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
 
 		if h.userSvc != nil {
-			uh := NewUserHandler(h.userSvc)
+			uh := NewUserHandler(h.userSvc, h.ipResolver)
 			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
 			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))
 			h.mux.Handle("DELETE /auth/user", sessionWrap(uh.DeleteAccount))

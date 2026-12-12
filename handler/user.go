@@ -7,17 +7,24 @@ import (
 	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/user"
 )
 
 // UserHandler serves self-service user profile and account lifecycle endpoints.
 type UserHandler struct {
-	svc user.Service
+	svc        user.Service
+	ipResolver *ratelimit.IPResolver
 }
 
-// NewUserHandler creates a UserHandler.
-func NewUserHandler(svc user.Service) *UserHandler {
-	return &UserHandler{svc: svc}
+// NewUserHandler creates a UserHandler. resolver may be nil, in which case
+// the socket peer address is used.
+func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver) *UserHandler {
+	return &UserHandler{svc: svc, ipResolver: resolver}
+}
+
+func (uh *UserHandler) clientIP(r *http.Request) string {
+	return uh.ipResolver.Resolve(r)
 }
 
 // GetProfile handles GET /auth/user.
@@ -50,7 +57,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	view, err := uh.svc.UpdateProfile(r.Context(), uid, req)
+	view, err := uh.svc.UpdateProfile(r.Context(), uid, req, uh.clientIP(r), r.UserAgent())
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -65,7 +72,7 @@ func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	if err := uh.svc.DeleteAccount(r.Context(), uid); err != nil {
+	if err := uh.svc.DeleteAccount(r.Context(), uid, uh.clientIP(r), r.UserAgent()); err != nil {
 		writeServiceError(w, err)
 		return
 	}

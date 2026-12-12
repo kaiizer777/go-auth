@@ -2,7 +2,6 @@ package user
 
 import (
 	"context"
-	"log/slog"
 	"net/mail"
 	"strings"
 	"time"
@@ -23,8 +22,8 @@ type UpdateProfileRequest struct {
 // Service provides self-service user profile and account lifecycle operations.
 type Service interface {
 	GetProfile(ctx context.Context, userID uuid.UUID) (*db.UserView, error)
-	UpdateProfile(ctx context.Context, userID uuid.UUID, req UpdateProfileRequest) (*db.UserView, error)
-	DeleteAccount(ctx context.Context, userID uuid.UUID) error
+	UpdateProfile(ctx context.Context, userID uuid.UUID, req UpdateProfileRequest, clientIP string, userAgent string) (*db.UserView, error)
+	DeleteAccount(ctx context.Context, userID uuid.UUID, clientIP string, userAgent string) error
 }
 
 type service struct {
@@ -58,7 +57,7 @@ func (s *service) GetProfile(ctx context.Context, userID uuid.UUID) (*db.UserVie
 	return u.View(), nil
 }
 
-func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req UpdateProfileRequest) (*db.UserView, error) {
+func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req UpdateProfileRequest, clientIP string, userAgent string) (*db.UserView, error) {
 	if userID == uuid.Nil {
 		return nil, autherr.New(autherr.CodeValidationError, "user_id is required", nil)
 	}
@@ -72,6 +71,7 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 	}
 
 	var updated *db.User
+	var auditEntry *db.AuditLog
 	err := s.store.Transaction(ctx, func(tx db.Store) error {
 		u, err := tx.Users().GetByIDExclusive(ctx, userID)
 		if err != nil {
@@ -94,28 +94,46 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 			return err
 		}
 		updated = u
+		entry := &db.AuditLog{
+			UserID:    userID,
+			EventType: "audit.user_profile_updated",
+			IPAddress: clientIP,
+			UserAgent: userAgent,
+		}
+		if err := s.recordTx(ctx, tx, entry); err != nil {
+			return err
+		}
+		auditEntry = entry
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	slog.InfoContext(ctx, "audit.user_profile_updated", "user_id", userID.String())
-	if !nilcheck.IsNil(s.auditSvc) {
-		_ = s.auditSvc.Record(ctx, &db.AuditLog{
-			UserID:    userID,
-			EventType: "audit.user_profile_updated",
-		})
-	}
-
+	s.logRecorded(ctx, auditEntry)
 	return updated.View(), nil
 }
 
-func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID) error {
+func (s *service) recordTx(ctx context.Context, tx db.Store, entry *db.AuditLog) error {
+	if nilcheck.IsNil(s.auditSvc) {
+		return autherr.New(autherr.CodeInternalError, "audit service is required", nil)
+	}
+	return s.auditSvc.RecordTx(ctx, tx.AuditLogs(), entry)
+}
+
+func (s *service) logRecorded(ctx context.Context, entry *db.AuditLog) {
+	if nilcheck.IsNil(s.auditSvc) {
+		return
+	}
+	s.auditSvc.LogRecorded(ctx, entry)
+}
+
+func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID, clientIP string, userAgent string) error {
 	if userID == uuid.Nil {
 		return autherr.New(autherr.CodeValidationError, "user_id is required", nil)
 	}
 
+	var auditEntry *db.AuditLog
 	err := s.store.Transaction(ctx, func(tx db.Store) error {
 		u, err := tx.Users().GetByIDExclusive(ctx, userID)
 		if err != nil {
@@ -129,19 +147,26 @@ func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID) error {
 				return err
 			}
 		}
-		return tx.Users().Delete(ctx, userID)
+		if err := tx.Users().Delete(ctx, userID); err != nil {
+			return err
+		}
+		entry := &db.AuditLog{
+			UserID:    userID,
+			EventType: "audit.user_deleted",
+			IPAddress: clientIP,
+			UserAgent: userAgent,
+		}
+		if err := s.recordTx(ctx, tx, entry); err != nil {
+			return err
+		}
+		auditEntry = entry
+		return nil
 	})
 	if err != nil {
 		return err
 	}
 
-	slog.InfoContext(ctx, "audit.user_deleted", "user_id", userID.String())
-	if !nilcheck.IsNil(s.auditSvc) {
-		_ = s.auditSvc.Record(ctx, &db.AuditLog{
-			UserID:    userID,
-			EventType: "audit.user_deleted",
-		})
-	}
+	s.logRecorded(ctx, auditEntry)
 	if s.hookDispatcher != nil {
 		_ = s.hookDispatcher.Dispatch(
 			ctx,
