@@ -65,6 +65,8 @@ type Handler struct {
 	resendIPLimiter  ratelimit.RateLimiter
 	profileLimiter   ratelimit.RateLimiter
 	profileIPLimiter ratelimit.RateLimiter
+	deleteLimiter    ratelimit.RateLimiter
+	deleteIPLimiter  ratelimit.RateLimiter
 	oauthIPLimiter   ratelimit.RateLimiter
 	totpSvc          totp.Service
 	userSvc          user.Service
@@ -208,6 +210,22 @@ func WithProfileIPLimiters(profileIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithDeleteLimiters attaches a dedicated user-tier rate limiter for the
+// account-deletion route.
+func WithDeleteLimiters(del ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.deleteLimiter = del
+	}
+}
+
+// WithDeleteIPLimiters attaches a dedicated IP-tier rate limiter for the
+// account-deletion route.
+func WithDeleteIPLimiters(delIP ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.deleteIPLimiter = delIP
+	}
+}
+
 // WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
@@ -267,6 +285,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.resendIPLimiter,
 		&h.profileLimiter,
 		&h.profileIPLimiter,
+		&h.deleteLimiter,
+		&h.deleteIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
 	} {
@@ -452,6 +472,8 @@ func (h *Handler) registerRoutes() {
 				WithUserConfig(&h.cfg),
 				WithUserProfileLimiters(h.profileLimiter),
 				WithUserProfileIPLimiters(h.profileIPLimiter),
+				WithUserDeleteLimiters(h.deleteLimiter),
+				WithUserDeleteIPLimiters(h.deleteIPLimiter),
 			)
 			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
 			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))

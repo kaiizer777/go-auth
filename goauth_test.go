@@ -861,6 +861,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	resendIP := &stubRateLimiter{allowResp: true}
 	profile := &stubRateLimiter{allowResp: true}
 	profileIP := &stubRateLimiter{allowResp: true}
+	del := &stubRateLimiter{allowResp: true}
+	delIP := &stubRateLimiter{allowResp: true}
 	oauthIP := &stubRateLimiter{allowResp: true}
 	totpLim := &stubRateLimiter{allowResp: true}
 
@@ -873,6 +875,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		WithResendIPRateLimiters(resendIP),
 		WithProfileRateLimiters(profile),
 		WithProfileIPRateLimiters(profileIP),
+		WithDeleteRateLimiters(del),
+		WithDeleteIPRateLimiters(delIP),
 		WithOAuthIPLimiter(oauthIP),
 		WithTOTPLimiter(totpLim),
 	)
@@ -892,6 +896,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	}
 	if a.profileLimiter != profile || a.profileIPLimiter != profileIP {
 		t.Fatal("profile limiters were not injected")
+	}
+	if a.deleteLimiter != del || a.deleteIPLimiter != delIP {
+		t.Fatal("delete limiters were not injected")
 	}
 	if a.oauthIPLimiter != oauthIP {
 		t.Fatal("oauth IP limiter was not injected")
@@ -921,6 +928,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		WithResendIPRateLimiters(typedNil),
 		WithProfileRateLimiters(typedNil),
 		WithProfileIPRateLimiters(typedNil),
+		WithDeleteRateLimiters(typedNil),
+		WithDeleteIPRateLimiters(typedNil),
 		WithOAuthIPLimiter(typedNil),
 		WithTOTPLimiter(typedNil),
 	)
@@ -938,7 +947,10 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.profileLimiter == nil || a.profileIPLimiter == nil {
 		t.Fatal("expected default profile limiters when typed-nil options are passed")
 	}
-	if len(a.ownedLimiters) != 11 {
-		t.Fatalf("ownedLimiters = %d, want 11 default limiters", len(a.ownedLimiters))
+	if a.deleteLimiter == nil || a.deleteIPLimiter == nil {
+		t.Fatal("expected default delete limiters when typed-nil options are passed")
+	}
+	if len(a.ownedLimiters) != 13 {
+		t.Fatalf("ownedLimiters = %d, want 13 default limiters", len(a.ownedLimiters))
 	}
 }

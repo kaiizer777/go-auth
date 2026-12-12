@@ -67,6 +67,8 @@ type Auth struct {
 	resendIPLimiter  ratelimit.RateLimiter
 	profileLimiter   ratelimit.RateLimiter
 	profileIPLimiter ratelimit.RateLimiter
+	deleteLimiter    ratelimit.RateLimiter
+	deleteIPLimiter  ratelimit.RateLimiter
 	signupLimiter    ratelimit.RateLimiter
 	signupIPLimiter  ratelimit.RateLimiter
 	oauthIPLimiter   ratelimit.RateLimiter
@@ -91,6 +93,8 @@ type options struct {
 	resendIPLimiter  ratelimit.RateLimiter
 	profileLimiter   ratelimit.RateLimiter
 	profileIPLimiter ratelimit.RateLimiter
+	deleteLimiter    ratelimit.RateLimiter
+	deleteIPLimiter  ratelimit.RateLimiter
 	signupLimiter    ratelimit.RateLimiter
 	signupIPLimiter  ratelimit.RateLimiter
 	oauthIPLimiter   ratelimit.RateLimiter
@@ -212,6 +216,28 @@ func WithProfileIPRateLimiters(profileIP ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(profileIP) {
 			o.profileIPLimiter = profileIP
+		}
+	}
+}
+
+// WithDeleteRateLimiters supplies a custom user-tier rate limiter for the
+// account-deletion endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithDeleteRateLimiters(del ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(del) {
+			o.deleteLimiter = del
+		}
+	}
+}
+
+// WithDeleteIPRateLimiters supplies a custom IP-tier rate limiter for the
+// account-deletion endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithDeleteIPRateLimiters(delIP ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(delIP) {
+			o.deleteIPLimiter = delIP
 		}
 	}
 }
@@ -374,6 +400,11 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	// versa, with no new config surface.
 	profileLimiter := resolveLimiter(o.profileLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	profileIPLimiter := resolveLimiter(o.profileIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	// Dedicated delete buckets sized from the signup window, like the
+	// profile buckets above: separate instances so deletion traffic
+	// cannot exhaust profile or signup quota, with no new config surface.
+	deleteLimiter := resolveLimiter(o.deleteLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	deleteIPLimiter := resolveLimiter(o.deleteIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
@@ -453,6 +484,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithResendIPLimiters(resendIPLimiter),
 		handler.WithProfileLimiters(profileLimiter),
 		handler.WithProfileIPLimiters(profileIPLimiter),
+		handler.WithDeleteLimiters(deleteLimiter),
+		handler.WithDeleteIPLimiters(deleteIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
 		handler.WithHookDispatcher(hookDispatcher),
@@ -489,6 +522,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		resendIPLimiter:  resendIPLimiter,
 		profileLimiter:   profileLimiter,
 		profileIPLimiter: profileIPLimiter,
+		deleteLimiter:    deleteLimiter,
+		deleteIPLimiter:  deleteIPLimiter,
 		signupLimiter:    signupLimiter,
 		signupIPLimiter:  signupIPLimiter,
 		oauthIPLimiter:   oauthIPLimiter,

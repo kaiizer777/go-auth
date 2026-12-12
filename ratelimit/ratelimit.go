@@ -99,6 +99,11 @@ func ProfileUserKey(userID string) string {
 	return "profile:user:" + userID
 }
 
+// DeleteUserKey returns a rate limit key scoped to the user ID for account deletion.
+func DeleteUserKey(userID string) string {
+	return "delete:user:" + userID
+}
+
 // ProxyHeader selects which proxy header IPResolver trusts.
 type ProxyHeader string
 

@@ -28,6 +28,7 @@ type stubUserSvc struct {
 	updateCalls int
 	updateIP    string
 	updateUA    string
+	deleteCalls int
 	deleteIP    string
 	deleteUA    string
 }
@@ -51,6 +52,7 @@ func (s *stubUserSvc) UpdateProfile(_ context.Context, _ uuid.UUID, req user.Upd
 }
 
 func (s *stubUserSvc) DeleteAccount(_ context.Context, _ uuid.UUID, clientIP string, userAgent string) error {
+	s.deleteCalls++
 	s.deleteIP = clientIP
 	s.deleteUA = userAgent
 	return s.err
@@ -740,6 +742,105 @@ func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
 		uh.DeleteAccount(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("delete after profile limit: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func TestUserHandler_DeleteAccountDualTierRateLimit(t *testing.T) {
+	t.Parallel()
+
+	doDelete := func(uh *UserHandler, uid uuid.UUID, remoteAddr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(userContext(uid))
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		uh.DeleteAccount(rec, req)
+		return rec
+	}
+
+	t.Run("user tier blocks same uid from a new IP", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{}
+		uh := NewUserHandler(stub, nil,
+			WithUserDeleteLimiters(ratelimit.NewLimiter(time.Minute, 2)),
+		)
+		for i := 1; i <= 2; i++ {
+			if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		rec := doDelete(uh, uid, "198.51.100.7:5432")
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("over-limit request: expected 429, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Fatal("expected Retry-After header on 429")
+		}
+		if stub.deleteCalls != 2 {
+			t.Fatalf("blocked request reached service: deleteCalls=%d; want 2", stub.deleteCalls)
+		}
+	})
+
+	t.Run("ip tier blocks across uids", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubUserSvc{}
+		uh := NewUserHandler(stub, nil,
+			WithUserDeleteIPLimiters(ratelimit.NewLimiter(time.Minute, 2)),
+		)
+		for i := 1; i <= 2; i++ {
+			if rec := doDelete(uh, uuid.New(), "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		rec := doDelete(uh, uuid.New(), "203.0.113.9:5432")
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("over-limit request: expected 429, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if stub.deleteCalls != 2 {
+			t.Fatalf("blocked request reached service: deleteCalls=%d; want 2", stub.deleteCalls)
+		}
+		// A different IP is not blocked by the IP tier.
+		if rec := doDelete(uh, uuid.New(), "198.51.100.7:5432"); rec.Code != http.StatusOK {
+			t.Fatalf("different-IP request: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("typed-nil limiters stay unthrottled", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{}
+		var typedNil *ratelimit.Limiter
+		uh := NewUserHandler(stub, nil,
+			WithUserDeleteLimiters(typedNil),
+			WithUserDeleteIPLimiters(typedNil),
+		)
+		for i := 0; i < 3; i++ {
+			if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+				t.Fatalf("request %d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+			}
+		}
+		if stub.deleteCalls != 3 {
+			t.Fatalf("deleteCalls=%d; want 3", stub.deleteCalls)
+		}
+	})
+
+	t.Run("delete limiters do not throttle profile updates", func(t *testing.T) {
+		t.Parallel()
+		uid := uuid.New()
+		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+		uh := NewUserHandler(stub, nil,
+			WithUserDeleteLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithUserDeleteIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		)
+		if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
+			t.Fatalf("delete: expected 200, got %d", rec.Code)
+		}
+		req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{}`)).WithContext(userContext(uid))
+		req.RemoteAddr = "203.0.113.9:5432"
+		rec := httptest.NewRecorder()
+		uh.UpdateProfile(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("update after delete limit: expected 200, got %d (%s)", rec.Code, rec.Body.String())
 		}
 	})
 }

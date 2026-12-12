@@ -23,6 +23,8 @@ type UserHandler struct {
 	ipResolver       *ratelimit.IPResolver
 	profileLimiter   ratelimit.RateLimiter
 	profileIPLimiter ratelimit.RateLimiter
+	deleteLimiter    ratelimit.RateLimiter
+	deleteIPLimiter  ratelimit.RateLimiter
 }
 
 // UserOption configures optional dependencies for UserHandler.
@@ -51,8 +53,25 @@ func WithUserProfileIPLimiters(profileIP ratelimit.RateLimiter) UserOption {
 	}
 }
 
+// WithUserDeleteLimiters configures the dedicated user-tier rate limiter
+// for DeleteAccount.
+func WithUserDeleteLimiters(del ratelimit.RateLimiter) UserOption {
+	return func(h *UserHandler) {
+		h.deleteLimiter = del
+	}
+}
+
+// WithUserDeleteIPLimiters configures the dedicated IP-tier rate limiter
+// for DeleteAccount.
+func WithUserDeleteIPLimiters(delIP ratelimit.RateLimiter) UserOption {
+	return func(h *UserHandler) {
+		h.deleteIPLimiter = delIP
+	}
+}
+
 // NewUserHandler creates a UserHandler. resolver may be nil, in which case
-// the socket peer address is used. Nil limiters leave UpdateProfile unthrottled.
+// the socket peer address is used. Nil limiters leave UpdateProfile and
+// DeleteAccount unthrottled.
 func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver, opts ...UserOption) *UserHandler {
 	h := &UserHandler{svc: svc, ipResolver: resolver}
 	for _, opt := range opts {
@@ -64,7 +83,10 @@ func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver, opts ...Us
 		defaultCfg := config.DefaultConfig()
 		h.cfg = &defaultCfg
 	}
-	for _, l := range []*ratelimit.RateLimiter{&h.profileLimiter, &h.profileIPLimiter} {
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.profileLimiter, &h.profileIPLimiter,
+		&h.deleteLimiter, &h.deleteIPLimiter,
+	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
 		}
@@ -141,7 +163,27 @@ func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	if err := uh.svc.DeleteAccount(r.Context(), uid, uh.clientIP(r), r.UserAgent()); err != nil {
+	ip := uh.clientIP(r)
+	ipKey := ratelimit.IPKey(ip)
+	if uh.deleteIPLimiter != nil && !uh.deleteIPLimiter.Allow(ipKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+		)
+		ratelimit.WriteRateLimitError(w, uh.deleteIPLimiter.RetryAfter(ipKey))
+		return
+	}
+	userKey := ratelimit.DeleteUserKey(uid.String())
+	if uh.deleteLimiter != nil && !uh.deleteLimiter.Allow(userKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+			"user_id", uid.String(),
+		)
+		ratelimit.WriteRateLimitError(w, uh.deleteLimiter.RetryAfter(userKey))
+		return
+	}
+	if err := uh.svc.DeleteAccount(r.Context(), uid, ip, r.UserAgent()); err != nil {
 		writeServiceError(w, err)
 		return
 	}
