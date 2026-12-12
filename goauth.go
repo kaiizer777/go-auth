@@ -463,6 +463,10 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	var magicLinkLimiter ratelimit.RateLimiter
 	var magicLinkIPLimiter ratelimit.RateLimiter
 	if cfg.MagicLink.Enabled {
+		if sendMagicLink == nil {
+			close(limiterDone)
+			return nil, autherr.New(autherr.CodeInvalidConfig, "magic link requires EmailHooks.SendMagicLinkEmail", nil)
+		}
 		var magicLinkStore db.MagicLinkTokenStore
 		if p, ok := store.(interface{ MagicLinkTokens() db.MagicLinkTokenStore }); ok {
 			magicLinkStore = p.MagicLinkTokens()

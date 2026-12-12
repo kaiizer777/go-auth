@@ -204,3 +204,95 @@ func TestMagicLink_ExpiredAndMalformedToken(t *testing.T) {
 		t.Fatalf("expected CodeMagicLinkTokenInvalid for expired token, got %v", err)
 	}
 }
+
+type spyMagicLinkStore struct {
+	db.MagicLinkTokenStore
+	deleteByUserID int
+}
+
+func (s *spyMagicLinkStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	s.deleteByUserID++
+	return s.MagicLinkTokenStore.DeleteByUserID(ctx, userID)
+}
+
+type failingMagicLinkDispatcher struct{ err error }
+
+func (d failingMagicLinkDispatcher) DispatchVerification(context.Context, email.VerificationEmailPayload) error {
+	return nil
+}
+
+func (d failingMagicLinkDispatcher) DispatchPasswordReset(context.Context, email.PasswordResetEmailPayload) error {
+	return nil
+}
+
+func (d failingMagicLinkDispatcher) DispatchMagicLink(context.Context, email.MagicLinkEmailPayload) error {
+	return d.err
+}
+
+func (d failingMagicLinkDispatcher) Shutdown(context.Context) error { return nil }
+
+func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		dispatcher func(t *testing.T) email.Dispatcher
+	}{
+		{"nil hook", func(t *testing.T) email.Dispatcher {
+			t.Helper()
+			d := email.NewAsyncDispatcher(email.DispatcherConfig{BaseURL: "https://app.example.com"}, nil)
+			t.Cleanup(func() { _ = d.Shutdown(context.Background()) })
+			return d
+		}},
+		{"closed dispatcher", func(t *testing.T) email.Dispatcher {
+			t.Helper()
+			d := email.NewAsyncDispatcher(email.DispatcherConfig{
+				BaseURL:            "https://app.example.com",
+				SendMagicLinkEmail: func(context.Context, email.MagicLinkEmailPayload) error { return nil },
+			}, nil)
+			if err := d.Shutdown(context.Background()); err != nil {
+				t.Fatalf("Shutdown: %v", err)
+			}
+			return d
+		}},
+		{"hook error", func(t *testing.T) email.Dispatcher {
+			return failingMagicLinkDispatcher{err: errors.New("smtp down")}
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.MagicLink.Enabled = true
+			store := memstore.New()
+			seedUser(t, store, "carol@example.com", true)
+			spy := &spyMagicLinkStore{MagicLinkTokenStore: store.MagicLinkTokens()}
+
+			sessSvc, err := session.NewServiceWithStore(store, &cfg)
+			if err != nil {
+				t.Fatalf("session.NewServiceWithStore: %v", err)
+			}
+			hookDisp := hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil)
+			t.Cleanup(func() { _ = hookDisp.Shutdown(context.Background()) })
+
+			svc, err := NewService(Dependencies{
+				Config:          &cfg,
+				Store:           store,
+				MagicLinkStore:  spy,
+				SessionSvc:      sessSvc,
+				EmailDispatcher: tc.dispatcher(t),
+				HookDispatcher:  hookDisp,
+			})
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+
+			if err := svc.Request(context.Background(), "carol@example.com", "127.0.0.1", "ua"); err != nil {
+				t.Fatalf("Request() = %v; want nil", err)
+			}
+			if spy.deleteByUserID != 1 {
+				t.Fatalf("DeleteByUserID calls = %d, want 1", spy.deleteByUserID)
+			}
+		})
+	}
+}

@@ -131,7 +131,13 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 		ExpiresAt: tok.ExpiresAt,
 	}
 	if err := s.emailDispatcher.DispatchMagicLink(ctx, payload); err != nil {
-		return err
+		// Never let delivery state reveal whether the account exists: log the
+		// failure, drop the unusable token, and answer exactly like a send.
+		slog.ErrorContext(ctx, "magic link email dispatch failed", "user_id", user.ID.String(), "err", err)
+		if delErr := s.magicLinkStore.DeleteByUserID(ctx, user.ID); delErr != nil {
+			slog.WarnContext(ctx, "magic link token cleanup failed", "user_id", user.ID.String(), "err", delErr)
+		}
+		return nil
 	}
 
 	_ = s.hookDispatcher.OnMagicLinkRequested(ctx, hooks.Event{

@@ -934,3 +934,14 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		t.Fatalf("ownedLimiters = %d, want 9 default limiters", len(a.ownedLimiters))
 	}
 }
+
+func TestNewWithStore_MagicLinkRequiresEmailHook(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+	cfg.BaseURL = "https://auth.example.com"
+	cfg.MagicLink.Enabled = true
+
+	if _, err := NewWithStore(memstore.New(), cfg); err == nil {
+		t.Fatal("expected error when magic link is enabled without SendMagicLinkEmail")
+	}
+}
