@@ -75,10 +75,10 @@ func (s *stubAuditStore) Create(_ context.Context, _ *db.AuditLog) error { retur
 
 type stubStore struct {
 	db.Store
-	users   *stubUserStore
+	users    *stubUserStore
 	sessions *stubSessionStore
-	claims  *stubClaimedEmailStore
-	audits  *stubAuditStore
+	claims   *stubClaimedEmailStore
+	audits   *stubAuditStore
 }
 
 func (s *stubStore) Users() db.UserStore                 { return s.users }
