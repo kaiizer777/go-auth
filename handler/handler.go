@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -19,6 +20,7 @@ import (
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
+	"github.com/kaiizer777/go-auth/user"
 )
 
 // Pinger checks backend storage availability for the /health endpoint.
@@ -63,6 +65,8 @@ type Handler struct {
 	resendIPLimiter ratelimit.RateLimiter
 	oauthIPLimiter  ratelimit.RateLimiter
 	totpSvc         totp.Service
+	userSvc         user.Service
+	auditSvc        audit.Service
 	totpLimiter     ratelimit.RateLimiter
 	ipResolver      *ratelimit.IPResolver
 	hookDispatcher  *hooks.Dispatcher
@@ -112,6 +116,24 @@ func WithSessionService(svc session.Service) Option {
 func WithSessionHandler(sh *SessionHandler) Option {
 	return func(h *Handler) {
 		h.sessHandler = sh
+	}
+}
+
+// WithUserService attaches a user.Service for self-service user endpoints.
+func WithUserService(us user.Service) Option {
+	return func(h *Handler) {
+		if !nilcheck.IsNil(us) {
+			h.userSvc = us
+		}
+	}
+}
+
+// WithAuditService attaches an audit.Service for security audit log endpoints.
+func WithAuditService(as audit.Service) Option {
+	return func(h *Handler) {
+		if !nilcheck.IsNil(as) {
+			h.auditSvc = as
+		}
 	}
 }
 
@@ -404,6 +426,21 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("GET /sessions", sessionWrap(h.sessHandler.ListSessions))
 		h.mux.Handle("DELETE /sessions", sessionWrap(h.sessHandler.InvalidateAllSessions))
 		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
+
+		if h.userSvc != nil {
+			uh := NewUserHandler(h.userSvc, &h.cfg)
+			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
+			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))
+			h.mux.Handle("DELETE /auth/user", sessionWrap(uh.DeleteAccount))
+			h.mux.Handle("GET /api/auth/user", sessionWrap(uh.GetProfile))
+			h.mux.Handle("PATCH /api/auth/user", sessionWrap(uh.UpdateProfile))
+			h.mux.Handle("DELETE /api/auth/user", sessionWrap(uh.DeleteAccount))
+		}
+		if h.auditSvc != nil {
+			ah := NewAuditHandler(h.auditSvc, &h.cfg)
+			h.mux.Handle("GET /auth/audit-logs", sessionWrap(ah.ListAuditLogs))
+			h.mux.Handle("GET /api/auth/audit-logs", sessionWrap(ah.ListAuditLogs))
+		}
 	}
 
 	// An attached registry without a service still mounts the

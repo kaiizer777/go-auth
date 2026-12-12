@@ -415,6 +415,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithStore(store),
 		handler.WithSessionService(sessionSvc),
 		handler.WithSessionHandler(sessHandler),
+		handler.WithUserService(userSvc),
+		handler.WithAuditService(auditSvc),
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithResendLimiters(resendLimiter),
