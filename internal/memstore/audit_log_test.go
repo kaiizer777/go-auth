@@ -3,6 +3,7 @@ package memstore
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -405,5 +406,120 @@ func TestAuditLogStoreTransactionAtomicity(t *testing.T) {
 	afterCommit, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
 	if err != nil || len(afterCommit) != 1 || afterCommit[0].ID != committed.ID {
 		t.Fatalf("committed row missing: %v, %v", afterCommit, err)
+	}
+}
+
+func TestAuditLogStoreConcurrentCreateAndList(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+	uid := uuid.New()
+
+	const (
+		writers   = 8
+		perWriter = 5
+		total     = writers * perWriter
+		readers   = 4
+	)
+
+	start := make(chan struct{})
+	var ready sync.WaitGroup
+	ready.Add(writers + readers)
+
+	created := make([][]uuid.UUID, writers)
+	writeErrs := make([]error, writers)
+	var writerWG sync.WaitGroup
+	writerWG.Add(writers)
+	for w := range writers {
+		go func() {
+			defer writerWG.Done()
+			ready.Done()
+			<-start
+			ids := make([]uuid.UUID, 0, perWriter)
+			for range perWriter {
+				entry := &db.AuditLog{UserID: uid, EventType: "login_success"}
+				if err := s.AuditLogs().Create(ctx, entry); err != nil {
+					writeErrs[w] = err
+					return
+				}
+				ids = append(ids, entry.ID)
+			}
+			created[w] = ids
+		}()
+	}
+
+	done := make(chan struct{})
+	readErrs := make([]error, readers)
+	dupIDs := make([]bool, readers)
+	var readerWG sync.WaitGroup
+	readerWG.Add(readers)
+	for r := range readers {
+		go func() {
+			defer readerWG.Done()
+			ready.Done()
+			<-start
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				rows, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, Limit: db.MaxPaginationLimit})
+				if err != nil {
+					readErrs[r] = err
+					return
+				}
+				seen := make(map[uuid.UUID]struct{}, len(rows))
+				for _, row := range rows {
+					if _, ok := seen[row.ID]; ok {
+						dupIDs[r] = true
+						return
+					}
+					seen[row.ID] = struct{}{}
+				}
+			}
+		}()
+	}
+
+	ready.Wait()
+	close(start)
+	writerWG.Wait()
+	close(done)
+	readerWG.Wait()
+
+	for w := range writers {
+		if writeErrs[w] != nil {
+			t.Fatalf("writer %d: %v", w, writeErrs[w])
+		}
+	}
+	for r := range readers {
+		if readErrs[r] != nil {
+			t.Fatalf("reader %d: %v", r, readErrs[r])
+		}
+		if dupIDs[r] {
+			t.Fatalf("reader %d saw a duplicate id within one page", r)
+		}
+	}
+
+	rows, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, Limit: db.MaxPaginationLimit})
+	if err != nil {
+		t.Fatalf("final list: %v", err)
+	}
+	if len(rows) != total {
+		t.Fatalf("final rows = %d; want %d", len(rows), total)
+	}
+	got := make(map[uuid.UUID]struct{}, total)
+	for _, row := range rows {
+		if _, ok := got[row.ID]; ok {
+			t.Fatalf("duplicate committed id %s", row.ID)
+		}
+		got[row.ID] = struct{}{}
+	}
+	for w := range writers {
+		for _, id := range created[w] {
+			if _, ok := got[id]; !ok {
+				t.Fatalf("committed row %s missing", id)
+			}
+		}
 	}
 }

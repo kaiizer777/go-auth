@@ -3,8 +3,10 @@ package user_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
+	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/internal/timing"
 	"github.com/kaiizer777/go-auth/user"
 )
@@ -484,6 +487,28 @@ func newAuditTestService(t *testing.T, store *stubStore, hookCalled *atomic.Bool
 	return svc
 }
 
+// newMemstoreTestService wires the real in-memory store exactly as production
+// does, so concurrent tests exercise the actual locking instead of a stub.
+func newMemstoreTestService(t *testing.T) (user.Service, *memstore.Store) {
+	t.Helper()
+	store := memstore.New()
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	h := hooks.Hooks{
+		OnSessionInvalidated: func(_ context.Context, _ hooks.Event) error {
+			return nil
+		},
+	}
+	dispatcher := hooks.NewDispatcher(h, hooks.ModeBlocking, 0, slog.Default())
+	svc, err := user.NewService(store, auditSvc, dispatcher, h)
+	if err != nil {
+		t.Fatalf("user.NewService: %v", err)
+	}
+	return svc, store
+}
+
 func TestUserService_UpdateProfilePersistsAuditRow(t *testing.T) {
 	t.Parallel()
 	store := newTestStore()
@@ -852,4 +877,179 @@ func TestUserService_NoOpUpdateWritesAuditRow(t *testing.T) {
 	if row.EventType != "audit.user_profile_updated" || row.IPAddress != "" || row.UserAgent != "" {
 		t.Fatalf("unexpected audit row: %+v", row)
 	}
+}
+
+func TestUserService_ConcurrentEmailClaimExactlyOneWinner(t *testing.T) {
+	t.Parallel()
+	svc, store := newMemstoreTestService(t)
+	ctx := context.Background()
+
+	const competitors = 8
+	target := "target@example.com"
+	ids := make([]uuid.UUID, competitors)
+	oldEmails := make([]string, competitors)
+	for i := range competitors {
+		oldEmails[i] = fmt.Sprintf("user%d@example.com", i)
+		ids[i] = seedUser(t, store, oldEmails[i])
+	}
+
+	start := make(chan struct{})
+	var ready sync.WaitGroup
+	ready.Add(competitors)
+	errs := make([]error, competitors)
+	var wg sync.WaitGroup
+	wg.Add(competitors)
+	for i := range competitors {
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			email := target
+			_, errs[i] = svc.UpdateProfile(ctx, ids[i], user.UpdateProfileRequest{Email: &email}, "127.0.0.1", "test-agent")
+		}()
+	}
+	ready.Wait()
+	close(start)
+	wg.Wait()
+
+	winner := -1
+	for i, err := range errs {
+		if err != nil {
+			continue
+		}
+		if winner >= 0 {
+			t.Fatalf("competitors %d and %d both claimed %q", winner, i, target)
+		}
+		winner = i
+	}
+	if winner < 0 {
+		t.Fatal("no competitor claimed the target email")
+	}
+	for i, err := range errs {
+		if i == winner {
+			continue
+		}
+		if !errors.Is(err, autherr.ErrEmailClaimed) {
+			t.Fatalf("loser %d error = %v; want ErrEmailClaimed", i, err)
+		}
+	}
+
+	// Post-race verification is read-only: the 100ms timing floor makes any
+	// further mutating call overlap the competitors.
+	for i := range competitors {
+		u, err := store.Users().GetByID(ctx, ids[i])
+		if err != nil {
+			t.Fatalf("GetByID(%d): %v", i, err)
+		}
+		if i == winner {
+			if u.Email != target || u.EmailVerified {
+				t.Fatalf("winner state = %+v; want unverified target address", u)
+			}
+			if _, err := store.ClaimedEmails().Get(ctx, oldEmails[i]); !errors.Is(err, autherr.ErrNotFound) {
+				t.Fatalf("winner old claim still present: %v", err)
+			}
+			continue
+		}
+		if u.Email != oldEmails[i] || !u.EmailVerified {
+			t.Fatalf("loser %d state = %+v; want old verified address", i, u)
+		}
+		claim, err := store.ClaimedEmails().Get(ctx, oldEmails[i])
+		if err != nil {
+			t.Fatalf("loser %d claim: %v", i, err)
+		}
+		if claim.OwnerUserID != ids[i] || !claim.Verified {
+			t.Fatalf("loser %d claim = %+v; want unchanged", i, claim)
+		}
+	}
+	targetClaim, err := store.ClaimedEmails().Get(ctx, target)
+	if err != nil {
+		t.Fatalf("target claim: %v", err)
+	}
+	if targetClaim.OwnerUserID != ids[winner] {
+		t.Fatalf("target owner = %s; want winner %s", targetClaim.OwnerUserID, ids[winner])
+	}
+	if got := store.CountClaimedEmails(); got != competitors {
+		t.Fatalf("claimed emails = %d; want %d", got, competitors)
+	}
+
+	updates := 0
+	auditUser := uuid.Nil
+	for _, id := range ids {
+		rows, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: id, EventType: "audit.user_profile_updated"})
+		if err != nil {
+			t.Fatalf("audit list for %s: %v", id, err)
+		}
+		updates += len(rows)
+		if len(rows) == 1 {
+			auditUser = id
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("profile-updated audit rows = %d; want exactly 1", updates)
+	}
+	if auditUser != ids[winner] {
+		t.Fatalf("audit row user = %s; want winner %s", auditUser, ids[winner])
+	}
+}
+
+func TestUserService_ConcurrentUpdateAndDeleteSerializable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	const rounds = 10
+	updateFirst := 0
+	for round := range rounds {
+		svc, store := newMemstoreTestService(t)
+		uid := seedUser(t, store, "alice@example.com")
+		target := "next@example.com"
+
+		start := make(chan struct{})
+		var ready sync.WaitGroup
+		ready.Add(2)
+		var updateErr, deleteErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			email := target
+			_, updateErr = svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &email}, "127.0.0.1", "test-agent")
+		}()
+		go func() {
+			defer wg.Done()
+			ready.Done()
+			<-start
+			deleteErr = svc.DeleteAccount(ctx, uid, "127.0.0.1", "test-agent")
+		}()
+		ready.Wait()
+		close(start)
+		wg.Wait()
+
+		if deleteErr != nil {
+			t.Fatalf("round %d: DeleteAccount: %v", round, deleteErr)
+		}
+		if updateErr == nil {
+			updateFirst++
+		} else if !errors.Is(updateErr, autherr.ErrNotFound) {
+			t.Fatalf("round %d: UpdateProfile: %v; want nil or ErrNotFound", round, updateErr)
+		}
+
+		if _, err := store.Users().GetByID(ctx, uid); !errors.Is(err, autherr.ErrNotFound) {
+			t.Fatalf("round %d: user survived: %v", round, err)
+		}
+		for _, email := range []string{"alice@example.com", target} {
+			if _, err := store.ClaimedEmails().Get(ctx, email); !errors.Is(err, autherr.ErrNotFound) {
+				t.Fatalf("round %d: claim %q survived: %v", round, email, err)
+			}
+		}
+		deleted, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid, EventType: "audit.user_deleted"})
+		if err != nil {
+			t.Fatalf("round %d: audit list: %v", round, err)
+		}
+		if len(deleted) != 1 {
+			t.Fatalf("round %d: user_deleted audit rows = %d; want 1", round, len(deleted))
+		}
+	}
+	t.Logf("update-first serializations: %d/%d", updateFirst, rounds)
 }
