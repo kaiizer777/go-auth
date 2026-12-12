@@ -29,6 +29,9 @@ type UserStore interface {
 	IncrementCredentialVersion(ctx context.Context, userID uuid.UUID) (uint32, error)
 	// SetEmailVerified updates a user's email verification status.
 	SetEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error
+	// List returns a bounded page of users ordered deterministically by created_at DESC, id DESC.
+	// Limit is clamped to [1, MaxPaginationLimit] (default DefaultPaginationLimit).
+	List(ctx context.Context, limit, offset int) ([]*User, error)
 	// Delete removes a user record by ID.
 	Delete(ctx context.Context, id uuid.UUID) error
 }
@@ -287,6 +290,14 @@ type ClaimedEmailStore interface {
 	ReleaseByUserID(ctx context.Context, ownerID uuid.UUID) error
 }
 
+// AuditLogStore defines storage operations for security audit log persistence and querying.
+type AuditLogStore interface {
+	// Create persists a new security audit log record.
+	Create(ctx context.Context, entry *AuditLog) error
+	// List returns a bounded page of audit logs matching filter, ordered by created_at DESC, id DESC.
+	List(ctx context.Context, filter AuditLogFilter) ([]*AuditLog, error)
+}
+
 // Store is the composite storage abstraction interface.
 type Store interface {
 	// Users returns the user account store.
@@ -303,6 +314,8 @@ type Store interface {
 	TOTP() TOTPStore
 	// ClaimedEmails returns the normalized email ownership claim store.
 	ClaimedEmails() ClaimedEmailStore
+	// AuditLogs returns the security audit log store.
+	AuditLogs() AuditLogStore
 
 	// Transaction executes fn inside a database transaction using a scoped Store.
 	Transaction(ctx context.Context, fn func(txStore Store) error) error
