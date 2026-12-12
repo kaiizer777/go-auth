@@ -20,7 +20,8 @@ import (
 
 type stubUserStore struct {
 	db.UserStore
-	users map[uuid.UUID]*db.User
+	users     map[uuid.UUID]*db.User
+	updateErr error
 }
 
 func (s *stubUserStore) Create(_ context.Context, u *db.User) error {
@@ -42,6 +43,9 @@ func (s *stubUserStore) GetByIDExclusive(ctx context.Context, id uuid.UUID) (*db
 }
 
 func (s *stubUserStore) Update(_ context.Context, u *db.User) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
 	s.users[u.ID] = u
 	return nil
 }
@@ -118,10 +122,14 @@ func (s *stubPasswordResetTokenStore) DeleteByUserID(_ context.Context, userID u
 
 type stubClaimedEmailStore struct {
 	db.ClaimedEmailStore
-	claims map[string]uuid.UUID
+	claims   map[string]uuid.UUID
+	claimErr error
 }
 
 func (s *stubClaimedEmailStore) Claim(_ context.Context, email string, userID uuid.UUID, _ bool) error {
+	if s.claimErr != nil {
+		return s.claimErr
+	}
 	if _, exists := s.claims[email]; exists {
 		return errors.New("email already claimed")
 	}
@@ -639,6 +647,67 @@ func TestUserService_EmptyStoredAddressPurges(t *testing.T) {
 	if store.verifTokens.counts[uid] != 0 || store.resetTokens.counts[uid] != 0 || store.sessions.countFor(uid) != 0 {
 		t.Fatalf("tokens/sessions not purged for empty-stored-address switch: verif=%d reset=%d sessions=%d",
 			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
+	}
+}
+
+func TestUserService_EmailChangeFaultInjectionRollsBack(t *testing.T) {
+	t.Parallel()
+
+	inject := errors.New("injected failure")
+	tests := []struct {
+		name  string
+		setup func(store *stubStore)
+	}{
+		{name: "claim fails", setup: func(store *stubStore) { store.claims.claimErr = inject }},
+		{name: "verification token delete fails", setup: func(store *stubStore) { store.verifTokens.err = inject }},
+		{name: "reset token delete fails", setup: func(store *stubStore) { store.resetTokens.err = inject }},
+		{name: "session delete fails", setup: func(store *stubStore) { store.sessions.err = inject }},
+		{name: "user update fails", setup: func(store *stubStore) { store.users.updateErr = inject }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newTestStore()
+			var hookCalled atomic.Bool
+			svc := newAuditTestService(t, store, &hookCalled)
+			ctx := context.Background()
+			uid := seedUser(t, store, "alice@example.com")
+			store.users.users[uid].CredentialVersion = 3
+			seedTokensAndSessions(store, uid)
+			// Inject after seeding so seed claims/creates still succeed.
+			tc.setup(store)
+
+			newEmail := "alice2@example.com"
+			if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &newEmail}, "203.0.113.9", "test-agent"); err == nil {
+				t.Fatal("expected error from injected failure")
+			}
+			view, err := svc.GetProfile(ctx, uid)
+			if err != nil {
+				t.Fatalf("GetProfile: %v", err)
+			}
+			if view.Email != "alice@example.com" || !view.EmailVerified {
+				t.Fatalf("profile mutated despite injected failure: %+v", view)
+			}
+			if view.CredentialVersion != 3 {
+				t.Fatalf("credential version = %d; want 3", view.CredentialVersion)
+			}
+			if _, ok := store.claims.claims["alice@example.com"]; !ok {
+				t.Fatal("expected original email claim intact")
+			}
+			if _, ok := store.claims.claims["alice2@example.com"]; ok {
+				t.Fatal("expected new email claim absent after rollback")
+			}
+			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+				t.Fatalf("tokens/sessions mutated despite injected failure: verif=%d reset=%d sessions=%d",
+					store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
+			}
+			if len(store.audits.logs) != 0 {
+				t.Fatalf("expected zero audit rows, got %d", len(store.audits.logs))
+			}
+			if hookCalled.Load() {
+				t.Fatal("OnSessionInvalidated fired despite rollback")
+			}
+		})
 	}
 }
 

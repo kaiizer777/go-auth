@@ -1,0 +1,1 @@
+A successful email change now revokes every existing session for the account and bumps the credential version in the same transaction, so sessions minted before the change (including any minted concurrently) stop working.
