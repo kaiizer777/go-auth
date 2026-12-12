@@ -1233,3 +1233,95 @@ func TestTOTPGetSecretByUserIDExclusive_CrossInstanceFencing(t *testing.T) {
 		t.Fatalf("final backup codes = %v; want [code-two]", remaining)
 	}
 }
+
+func TestAuditLogStoreCreateAndList(t *testing.T) {
+	uri := requireMongoURI(t)
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		t.Fatalf("mongo.Connect failed: %v", err)
+	}
+	database := client.Database(fmt.Sprintf("goauth_test_audit_log_%s", strings.ReplaceAll(uuid.New().String(), "-", "")))
+	t.Cleanup(func() {
+		_ = database.Drop(context.Background())
+		_ = client.Disconnect(context.Background())
+	})
+	ctx := context.Background()
+	store, err := New(client, database, false)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	u1, u2 := uuid.New(), uuid.New()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	presetID := uuid.New()
+	entries := []*db.AuditLog{
+		{ID: presetID, UserID: u1, EventType: "login_success", IPAddress: "127.0.0.1", UserAgent: "agent-a", Metadata: `{"k":1}`, CreatedAt: base},
+		{UserID: u1, EventType: "email_updated", IPAddress: "", UserAgent: "", Metadata: "", CreatedAt: base.Add(time.Minute)},
+		{UserID: u2, EventType: "login_success", IPAddress: "10.0.0.1", UserAgent: "agent-b", Metadata: "other", CreatedAt: base.Add(2 * time.Minute)},
+	}
+	for _, e := range entries {
+		if err := store.AuditLogs().Create(ctx, e); err != nil {
+			t.Fatalf("create audit log: %v", err)
+		}
+	}
+	if entries[0].ID != presetID || entries[0].CreatedAt != base {
+		t.Fatalf("preset id/created_at changed: %+v", entries[0])
+	}
+	if entries[1].ID == uuid.Nil {
+		t.Fatal("zero id not auto-filled on caller entry")
+	}
+	autoFilled := &db.AuditLog{UserID: u2, EventType: "password_changed"}
+	if err := store.AuditLogs().Create(ctx, autoFilled); err != nil {
+		t.Fatalf("create auto-fill entry: %v", err)
+	}
+	if autoFilled.ID == uuid.Nil || autoFilled.CreatedAt.IsZero() {
+		t.Fatalf("caller entry not auto-filled: %+v", autoFilled)
+	}
+
+	byUser, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1})
+	if err != nil {
+		t.Fatalf("list by user: %v", err)
+	}
+	if len(byUser) != 2 || byUser[0].EventType != "email_updated" || byUser[1].ID != presetID {
+		t.Fatalf("list by user = %+v", byUser)
+	}
+	if byUser[1].IPAddress != "127.0.0.1" || byUser[1].UserAgent != "agent-a" || byUser[1].Metadata != `{"k":1}` {
+		t.Fatalf("round-trip mismatch: %+v", byUser[1])
+	}
+	if byUser[0].IPAddress != "" || byUser[0].UserAgent != "" || byUser[0].Metadata != "" {
+		t.Fatalf("empty fields did not round-trip: %+v", byUser[0])
+	}
+
+	combined, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, EventType: "login_success"})
+	if err != nil || len(combined) != 1 || combined[0].ID != presetID {
+		t.Fatalf("combined filter = %+v, %v", combined, err)
+	}
+	window, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, Limit: 1, Offset: 1})
+	if err != nil || len(window) != 1 || window[0].ID != presetID {
+		t.Fatalf("offset window = %+v, %v", window, err)
+	}
+	pastEnd, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, Offset: 100})
+	if err != nil || pastEnd == nil || len(pastEnd) != 0 {
+		t.Fatalf("offset past end = %v, %v", pastEnd, err)
+	}
+
+	if rows, err := store.AuditLogs().List(ctx, db.AuditLogFilter{EventType: "login_success"}); err == nil || rows != nil {
+		t.Fatalf("nil-user list = %v, %v; want error and no rows", rows, err)
+	} else {
+		var ae *autherr.Error
+		if !errors.As(err, &ae) || ae.Code() != autherr.CodeValidationError {
+			t.Fatalf("nil-user list want validation error, got %v", err)
+		}
+	}
+	if err := store.AuditLogs().Create(ctx, nil); err == nil {
+		t.Fatal("nil entry create want error")
+	}
+	dup := &db.AuditLog{ID: presetID, UserID: u1, EventType: "login_success"}
+	if err := store.AuditLogs().Create(ctx, dup); err == nil {
+		t.Fatal("duplicate id create want error")
+	}
+	afterDup, err := store.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1})
+	if err != nil || len(afterDup) != 2 {
+		t.Fatalf("after duplicate = %d rows, %v; want 2", len(afterDup), err)
+	}
+}
