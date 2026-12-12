@@ -2047,6 +2047,7 @@ func (s *lockingStore) TOTP() db.TOTPStore                  { return s.inner.TOT
 func (s *lockingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *lockingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
 func (s *lockingStore) WebAuthn() db.WebAuthnStore          { return s.inner.WebAuthn() }
+func (s *lockingStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.inner.MagicLinkTokens() }
 func (s *lockingStore) Ping(ctx context.Context) error      { return s.inner.Ping(ctx) }
 func (s *lockingStore) Close() error                        { return s.inner.Close() }
 

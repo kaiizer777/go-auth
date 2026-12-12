@@ -199,6 +199,47 @@ func (p *PasswordResetToken) toDomain() *db.PasswordResetToken {
 	}
 }
 
+// MagicLinkToken is the GORM persistence model for the "magic_link_tokens" table.
+type MagicLinkToken struct {
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	UserID     uuid.UUID  `gorm:"type:uuid;not null;index:idx_magic_link_tokens_user_id"`
+	TokenHash  []byte     `gorm:"size:32;not null;uniqueIndex:uq_magic_link_tokens_token_hash"`
+	ExpiresAt  time.Time  `gorm:"not null;index:idx_magic_link_tokens_expires_at"`
+	ConsumedAt *time.Time `gorm:""`
+	CreatedAt  time.Time  `gorm:"not null"`
+}
+
+// TableName returns the database table name for MagicLinkToken.
+func (MagicLinkToken) TableName() string { return "magic_link_tokens" }
+
+func magicLinkTokenFromDomain(m *db.MagicLinkToken) *MagicLinkToken {
+	if m == nil {
+		return nil
+	}
+	return &MagicLinkToken{
+		ID:         m.ID,
+		UserID:     m.UserID,
+		TokenHash:  m.TokenHash,
+		ExpiresAt:  m.ExpiresAt,
+		ConsumedAt: m.ConsumedAt,
+		CreatedAt:  m.CreatedAt,
+	}
+}
+
+func (m *MagicLinkToken) toDomain() *db.MagicLinkToken {
+	if m == nil {
+		return nil
+	}
+	return &db.MagicLinkToken{
+		ID:         m.ID,
+		UserID:     m.UserID,
+		TokenHash:  m.TokenHash,
+		ExpiresAt:  m.ExpiresAt,
+		ConsumedAt: m.ConsumedAt,
+		CreatedAt:  m.CreatedAt,
+	}
+}
+
 // OAuthAccount is the GORM persistence model for the "oauth_accounts" table.
 type OAuthAccount struct {
 	ID                      uuid.UUID  `gorm:"type:uuid;primaryKey"`

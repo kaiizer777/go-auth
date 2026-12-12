@@ -202,6 +202,61 @@ func (d *PasswordResetTokenDoc) toDomain() *db.PasswordResetToken {
 	}
 }
 
+// MagicLinkTokenDoc represents a magic link token document in the "magic_link_tokens" collection.
+type MagicLinkTokenDoc struct {
+	ID         string     `bson:"_id"`
+	UserID     string     `bson:"user_id"`
+	TokenHash  []byte     `bson:"token_hash"`
+	ExpiresAt  time.Time  `bson:"expires_at"`
+	ConsumedAt *time.Time `bson:"consumed_at,omitempty"`
+	CreatedAt  time.Time  `bson:"created_at"`
+}
+
+func magicLinkTokenDocFromDomain(m *db.MagicLinkToken) *MagicLinkTokenDoc {
+	if m == nil {
+		return nil
+	}
+	createdAt := m.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+		m.CreatedAt = createdAt
+	}
+	var consumedAt *time.Time
+	if m.ConsumedAt != nil {
+		t := m.ConsumedAt.UTC()
+		consumedAt = &t
+	}
+	return &MagicLinkTokenDoc{
+		ID:         m.ID.String(),
+		UserID:     m.UserID.String(),
+		TokenHash:  m.TokenHash,
+		ExpiresAt:  m.ExpiresAt.UTC(),
+		ConsumedAt: consumedAt,
+		CreatedAt:  createdAt,
+	}
+}
+
+func (d *MagicLinkTokenDoc) toDomain() *db.MagicLinkToken {
+	if d == nil {
+		return nil
+	}
+	id, _ := uuid.Parse(d.ID)
+	userID, _ := uuid.Parse(d.UserID)
+	var consumedAt *time.Time
+	if d.ConsumedAt != nil {
+		t := d.ConsumedAt.UTC()
+		consumedAt = &t
+	}
+	return &db.MagicLinkToken{
+		ID:         id,
+		UserID:     userID,
+		TokenHash:  d.TokenHash,
+		ExpiresAt:  d.ExpiresAt.UTC(),
+		ConsumedAt: consumedAt,
+		CreatedAt:  d.CreatedAt.UTC(),
+	}
+}
+
 // OAuthAccountDoc represents a federated identity document in the "oauth_accounts" collection.
 // A document written before the verified flag existed decodes as false: missing
 // fields land on the Go zero value, which is the fail-closed default. Startup

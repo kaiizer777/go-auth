@@ -68,6 +68,7 @@ func (s *bumpBeforeDeleteStore) TOTP() db.TOTPStore                  { return s.
 func (s *bumpBeforeDeleteStore) ClaimedEmails() db.ClaimedEmailStore { return s.base.ClaimedEmails() }
 func (s *bumpBeforeDeleteStore) AuditLogs() db.AuditLogStore         { return s.base.AuditLogs() }
 func (s *bumpBeforeDeleteStore) WebAuthn() db.WebAuthnStore          { return s.base.WebAuthn() }
+func (s *bumpBeforeDeleteStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.base.MagicLinkTokens() }
 func (s *bumpBeforeDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.base.Transaction(ctx, fn)
 }
@@ -1439,6 +1440,7 @@ func (s *noopDeleteStore) TOTP() db.TOTPStore                  { return s.base.T
 func (s *noopDeleteStore) ClaimedEmails() db.ClaimedEmailStore { return s.base.ClaimedEmails() }
 func (s *noopDeleteStore) AuditLogs() db.AuditLogStore         { return s.base.AuditLogs() }
 func (s *noopDeleteStore) WebAuthn() db.WebAuthnStore          { return s.base.WebAuthn() }
+func (s *noopDeleteStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.base.MagicLinkTokens() }
 func (s *noopDeleteStore) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.base.Transaction(ctx, fn)
 }

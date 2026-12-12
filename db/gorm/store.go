@@ -391,6 +391,53 @@ func (s *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Ti
 	return res.RowsAffected, res.Error
 }
 
+type magicLinkTokenStore struct {
+	db *gorm.DB
+}
+
+func (s *magicLinkTokenStore) Create(ctx context.Context, token *db.MagicLinkToken) error {
+	if token == nil || len(token.TokenHash) == 0 {
+		return errors.New("magic link token hash must not be empty")
+	}
+	model := magicLinkTokenFromDomain(token)
+	if err := s.db.WithContext(ctx).Create(model).Error; err != nil {
+		return err
+	}
+	token.CreatedAt = model.CreatedAt
+	return nil
+}
+
+func (s *magicLinkTokenStore) ConsumeByHash(ctx context.Context, tokenHash []byte, now time.Time) (*db.MagicLinkToken, error) {
+	if len(tokenHash) == 0 {
+		return nil, autherr.ErrNotFound
+	}
+	consumedAt := now.UTC()
+	res := s.db.WithContext(ctx).
+		Model(&MagicLinkToken{}).
+		Where("token_hash = ? AND consumed_at IS NULL AND expires_at > ?", tokenHash, consumedAt).
+		Update("consumed_at", consumedAt)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, autherr.ErrNotFound
+	}
+	var tok MagicLinkToken
+	if err := s.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&tok).Error; err != nil {
+		return nil, normalizeNotFound(err)
+	}
+	return tok.toDomain(), nil
+}
+
+func (s *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res := s.db.WithContext(ctx).Where("expires_at <= ?", now.UTC()).Delete(&MagicLinkToken{})
+	return res.RowsAffected, res.Error
+}
+
+func (s *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&MagicLinkToken{}).Error
+}
+
 type oauthAccountStore struct {
 	db *gorm.DB
 }
@@ -928,6 +975,7 @@ type GormStore struct {
 	claimedEmails      *claimedEmailStore
 	auditLogs          *auditLogStore
 	webauthn           *webauthnStore
+	magicLinkTokens    *magicLinkTokenStore
 }
 
 var (
@@ -947,6 +995,7 @@ var (
 	_ db.TOTPChallengeStore      = (*totpStore)(nil)
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
 	_ db.AuditLogStore           = (*auditLogStore)(nil)
+	_ db.MagicLinkTokenStore     = (*magicLinkTokenStore)(nil)
 )
 
 // New constructs a GORM-backed implementation of db.Store.
@@ -966,6 +1015,7 @@ func New(database *gorm.DB) (*GormStore, error) {
 		claimedEmails:      &claimedEmailStore{db: database},
 		auditLogs:          &auditLogStore{db: database},
 		webauthn:           &webauthnStore{db: database},
+		magicLinkTokens:    &magicLinkTokenStore{db: database},
 	}, nil
 }
 
@@ -992,6 +1042,9 @@ func (s *GormStore) ClaimedEmails() db.ClaimedEmailStore { return s.claimedEmail
 
 // AuditLogs returns the GORM-backed audit log store.
 func (s *GormStore) AuditLogs() db.AuditLogStore { return s.auditLogs }
+
+// MagicLinkTokens returns the GORM-backed magic link token store.
+func (s *GormStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.magicLinkTokens }
 
 // WebAuthn returns the GORM-backed WebAuthn store.
 func (s *GormStore) WebAuthn() db.WebAuthnStore { return s.webauthn }

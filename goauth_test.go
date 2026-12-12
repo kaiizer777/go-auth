@@ -46,6 +46,7 @@ func (s *closeTrackingStore) TOTP() db.TOTPStore                  { return s.inn
 func (s *closeTrackingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *closeTrackingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
 func (s *closeTrackingStore) WebAuthn() db.WebAuthnStore          { return s.inner.WebAuthn() }
+func (s *closeTrackingStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.inner.MagicLinkTokens() }
 func (s *closeTrackingStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return s.inner.Transaction(ctx, fn)
 }

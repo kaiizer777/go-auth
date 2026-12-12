@@ -203,6 +203,9 @@ func (f *faultStore) AuditLogs() db.AuditLogStore {
 func (f *faultStore) WebAuthn() db.WebAuthnStore {
 	return f.store.WebAuthn()
 }
+func (f *faultStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return f.store.MagicLinkTokens()
+}
 
 func (f *faultStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return f.store.Transaction(ctx, func(tx db.Store) error {

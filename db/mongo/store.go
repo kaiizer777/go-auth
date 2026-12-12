@@ -41,6 +41,7 @@ type MongoStore struct {
 	claimedEmails      *claimedEmailStore
 	auditLogs          *auditLogStore
 	webauthn           *webauthnStore
+	magicLinkTokens    *magicLinkTokenStore
 }
 
 var (
@@ -49,6 +50,7 @@ var (
 	_ db.SessionStore            = (*sessionStore)(nil)
 	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
 	_ db.PasswordResetTokenStore = (*passwordResetTokenStore)(nil)
+	_ db.MagicLinkTokenStore     = (*magicLinkTokenStore)(nil)
 	_ db.OAuthAccountStore       = (*oauthAccountStore)(nil)
 	_ db.OAuthLinkStore          = (*oauthAccountStore)(nil)
 	_ db.OAuthTokenGrantStore    = (*oauthAccountStore)(nil)
@@ -86,6 +88,7 @@ func New(client *mongo.Client, database *mongo.Database, allowNonTransactional b
 	store.sessions = &sessionStore{store: store}
 	store.verificationTokens = &verificationTokenStore{store: store}
 	store.passwordReset = &passwordResetTokenStore{store: store}
+	store.magicLinkTokens = &magicLinkTokenStore{store: store}
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
@@ -107,6 +110,7 @@ func (s *MongoStore) withSession(sess *mongo.Session) *MongoStore {
 	store.sessions = &sessionStore{store: store}
 	store.verificationTokens = &verificationTokenStore{store: store}
 	store.passwordReset = &passwordResetTokenStore{store: store}
+	store.magicLinkTokens = &magicLinkTokenStore{store: store}
 	store.oauthAccounts = &oauthAccountStore{store: store}
 	store.totp = &totpStore{store: store}
 	store.claimedEmails = &claimedEmailStore{store: store}
@@ -219,6 +223,9 @@ func (s *MongoStore) VerificationTokens() db.VerificationTokenStore { return s.v
 
 // PasswordResetTokens returns the password reset token store.
 func (s *MongoStore) PasswordResetTokens() db.PasswordResetTokenStore { return s.passwordReset }
+
+// MagicLinkTokens returns the magic link token store.
+func (s *MongoStore) MagicLinkTokens() db.MagicLinkTokenStore { return s.magicLinkTokens }
 
 // OAuthAccounts returns the OAuth account store.
 func (s *MongoStore) OAuthAccounts() db.OAuthAccountStore { return s.oauthAccounts }
@@ -907,6 +914,66 @@ func (s *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Ti
 		return 0, err
 	}
 	return res.DeletedCount, nil
+}
+
+// MagicLinkTokenStore implementation
+
+type magicLinkTokenStore struct {
+	store *MongoStore
+}
+
+func (s *magicLinkTokenStore) collection() *mongo.Collection {
+	return s.store.database.Collection("magic_link_tokens")
+}
+
+func (s *magicLinkTokenStore) Create(ctx context.Context, token *db.MagicLinkToken) error {
+	if token == nil || len(token.TokenHash) == 0 {
+		return errors.New("magic link token hash must not be empty")
+	}
+	doc := magicLinkTokenDocFromDomain(token)
+	_, err := s.collection().InsertOne(s.store.resolveCtx(ctx), doc)
+	if mongo.IsDuplicateKeyError(err) {
+		return autherr.ErrDuplicateKey
+	}
+	return err
+}
+
+func (s *magicLinkTokenStore) ConsumeByHash(ctx context.Context, tokenHash []byte, now time.Time) (*db.MagicLinkToken, error) {
+	if len(tokenHash) == 0 {
+		return nil, autherr.ErrNotFound
+	}
+	consumedAt := now.UTC()
+	filter := bson.M{
+		"token_hash":  tokenHash,
+		"consumed_at": nil,
+		"expires_at":  bson.M{"$gt": consumedAt},
+	}
+	update := bson.M{
+		"$set": bson.M{"consumed_at": consumedAt},
+	}
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	var doc MagicLinkTokenDoc
+	err := s.collection().FindOneAndUpdate(s.store.resolveCtx(ctx), filter, update, opts).Decode(&doc)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, autherr.ErrNotFound
+		}
+		return nil, err
+	}
+	return doc.toDomain(), nil
+}
+
+func (s *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"expires_at": bson.M{"$lte": now.UTC()}})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
+}
+
+func (s *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
+	return err
 }
 
 // ==========================================
