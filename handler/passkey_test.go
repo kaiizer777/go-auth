@@ -1,0 +1,167 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/passkey"
+	"github.com/kaiizer777/go-auth/session"
+)
+
+func setupPasskeyHandlerTest(t *testing.T) (*Handler, db.Store, *db.User, string) {
+	t.Helper()
+	store := memstore.New()
+	cfg := config.DefaultConfig()
+	cfg.WebAuthn = config.WebAuthnConfig{
+		Enabled:          true,
+		RPID:             "localhost",
+		RPDisplayName:    "Test App",
+		RPOrigins:        []string{"http://localhost:8080"},
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	pkSvc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+	if err != nil {
+		t.Fatalf("passkey.NewService: %v", err)
+	}
+	h := New(
+		cfg,
+		nil,
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+		WithPasskeyService(pkSvc),
+	)
+	user := &db.User{
+		ID:        uuid.New(),
+		Email:     "bob@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(context.Background(), user); err != nil {
+		t.Fatalf("Users().Create: %v", err)
+	}
+	_, token, err := sessSvc.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeBearer, "127.0.0.1", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	return h, store, user, token
+}
+
+func TestPasskeyRoutes_AuthAndCSRF(t *testing.T) {
+	t.Parallel()
+	h, _, _, token := setupPasskeyHandlerTest(t)
+
+	// Unauthenticated BeginRegistration must be rejected.
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/register/begin", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 401/403 for unauthenticated register/begin, got %d", rec.Code)
+	}
+
+	// Authenticated BeginRegistration with bearer token succeeds and sets Cache-Control: no-store.
+	reqAuth := httptest.NewRequest(http.MethodPost, "/auth/passkeys/register/begin", nil)
+	reqAuth.Header.Set("Authorization", "Bearer "+token)
+	recAuth := httptest.NewRecorder()
+	h.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusOK {
+		t.Fatalf("expected 200 for authenticated register/begin, got %d: %s", recAuth.Code, recAuth.Body.String())
+	}
+	if got := recAuth.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", got)
+	}
+}
+
+func TestPasskeyRoutes_ListAndDelete(t *testing.T) {
+	t.Parallel()
+	h, store, user, token := setupPasskeyHandlerTest(t)
+
+	cred := &db.WebAuthnCredential{
+		ID:           uuid.New(),
+		UserID:       user.ID,
+		CredentialID: []byte("cred-http-1"),
+		PublicKey:    []byte("pk-http-1"),
+		Name:         "YubiKey",
+		CreatedAt:    time.Now().UTC(),
+		UpdatedAt:    time.Now().UTC(),
+	}
+	if err := store.WebAuthn().CreateCredential(context.Background(), cred); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	reqList := httptest.NewRequest(http.MethodGet, "/auth/passkeys", nil)
+	reqList.Header.Set("Authorization", "Bearer "+token)
+	recList := httptest.NewRecorder()
+	h.ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /auth/passkeys, got %d", recList.Code)
+	}
+	var body struct {
+		Credentials []passkeyCredentialResponse `json:"credentials"`
+	}
+	if err := json.NewDecoder(recList.Body).Decode(&body); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(body.Credentials) != 1 || body.Credentials[0].Name != "YubiKey" {
+		t.Fatalf("unexpected credentials: %+v", body.Credentials)
+	}
+
+	reqDel := httptest.NewRequest(http.MethodDelete, "/auth/passkeys/"+cred.ID.String(), nil)
+	reqDel.Header.Set("Authorization", "Bearer "+token)
+	recDel := httptest.NewRecorder()
+	h.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for DELETE /auth/passkeys/{id}, got %d", recDel.Code)
+	}
+}
+
+func TestPasskeyRoutes_LoginBegin(t *testing.T) {
+	t.Parallel()
+	h, _, _, _ := setupPasskeyHandlerTest(t)
+
+	// Acquire pre-auth CSRF token.
+	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
+	csrfRec := httptest.NewRecorder()
+	h.GetCSRFToken(csrfRec, csrfReq)
+	if csrfRec.Code != http.StatusOK {
+		t.Fatalf("GET /auth/csrf: %d", csrfRec.Code)
+	}
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	_ = json.NewDecoder(csrfRec.Body).Decode(&csrfBody)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", bytes.NewBufferString(`{"email":"bob@example.com"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
+	for _, c := range csrfRec.Result().Cookies() {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for login/begin, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store, got %q", got)
+	}
+}

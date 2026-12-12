@@ -17,6 +17,7 @@ import (
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
+	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
@@ -67,6 +68,7 @@ type Handler struct {
 	totpSvc         totp.Service
 	userSvc         user.Service
 	auditSvc        audit.Service
+	passkeySvc      *passkey.Service
 	totpLimiter     ratelimit.RateLimiter
 	ipResolver      *ratelimit.IPResolver
 	hookDispatcher  *hooks.Dispatcher
@@ -133,6 +135,15 @@ func WithAuditService(as audit.Service) Option {
 	return func(h *Handler) {
 		if !nilcheck.IsNil(as) {
 			h.auditSvc = as
+		}
+	}
+}
+
+// WithPasskeyService attaches a passkey.Service for WebAuthn / Passkey endpoints.
+func WithPasskeyService(ps *passkey.Service) Option {
+	return func(h *Handler) {
+		if ps != nil {
+			h.passkeySvc = ps
 		}
 	}
 }
@@ -441,6 +452,26 @@ func (h *Handler) registerRoutes() {
 			h.mux.Handle("GET /auth/audit-logs", sessionWrap(ah.ListAuditLogs))
 			h.mux.Handle("GET /api/auth/audit-logs", sessionWrap(ah.ListAuditLogs))
 		}
+		if h.passkeySvc != nil {
+			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
+			h.mux.Handle("POST /auth/passkeys/register/begin", sessionWrap(ph.BeginRegistration))
+			h.mux.Handle("POST /auth/passkeys/register/finish", sessionWrap(ph.FinishRegistration))
+			h.mux.Handle("GET /auth/passkeys", sessionWrap(ph.ListCredentials))
+			h.mux.Handle("DELETE /auth/passkeys/{id}", sessionWrap(ph.DeleteCredential))
+			h.mux.Handle("POST /api/auth/passkeys/register/begin", sessionWrap(ph.BeginRegistration))
+			h.mux.Handle("POST /api/auth/passkeys/register/finish", sessionWrap(ph.FinishRegistration))
+			h.mux.Handle("GET /api/auth/passkeys", sessionWrap(ph.ListCredentials))
+			h.mux.Handle("DELETE /api/auth/passkeys/{id}", sessionWrap(ph.DeleteCredential))
+		}
+	}
+	if h.passkeySvc != nil {
+		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
+		preAuthCsrf := csrf.PreAuthMiddleware(&h.cfg)
+		preAuthWrap := func(hf http.HandlerFunc) http.Handler { return preAuthCsrf(hf) }
+		h.mux.Handle("POST /auth/passkeys/login/begin", preAuthWrap(ph.BeginLogin))
+		h.mux.Handle("POST /auth/passkeys/login/finish", preAuthWrap(ph.FinishLogin))
+		h.mux.Handle("POST /api/auth/passkeys/login/begin", preAuthWrap(ph.BeginLogin))
+		h.mux.Handle("POST /api/auth/passkeys/login/finish", preAuthWrap(ph.FinishLogin))
 	}
 
 	// An attached registry without a service still mounts the

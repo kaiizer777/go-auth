@@ -25,6 +25,7 @@ import (
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/oauth"
+	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
@@ -52,6 +53,8 @@ type Auth struct {
 
 	// Audit is the security audit log service.
 	Audit audit.Service
+	// Passkey is the WebAuthn / Passkey service (nil when WebAuthn is disabled).
+	Passkey *passkey.Service
 
 	oauth oauth.Service
 	totp  totp.Service
@@ -317,6 +320,14 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, err
 	}
 
+	var passkeySvc *passkey.Service
+	if cfg.WebAuthn.Enabled {
+		passkeySvc, err = passkey.NewService(cfg.WebAuthn, store, hookDispatcher, &o.hooks, auditSvc)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	type hookSetter interface {
 		SetHookDispatcher(*hooks.Dispatcher)
 	}
@@ -417,6 +428,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithSessionHandler(sessHandler),
 		handler.WithUserService(userSvc),
 		handler.WithAuditService(auditSvc),
+		handler.WithPasskeyService(passkeySvc),
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithResendLimiters(resendLimiter),
@@ -446,6 +458,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		Session:         sessionSvc,
 		User:            userSvc,
 		Audit:           auditSvc,
+		Passkey:         passkeySvc,
 		oauth:           oauthSvc,
 		totp:            totpSvc,
 		SessionHandler:  sessHandler,
