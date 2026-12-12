@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/totp"
+	"github.com/kaiizer777/go-auth/user"
 )
 
 // Auth is the main entry point for the authentication library.
@@ -44,6 +46,12 @@ type Auth struct {
 
 	// Session is the session management service.
 	Session session.Service
+
+	// User is the self-service user management service.
+	User user.Service
+
+	// Audit is the security audit log service.
+	Audit audit.Service
 
 	oauth oauth.Service
 	totp  totp.Service
@@ -299,6 +307,16 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, err
 	}
 
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		return nil, err
+	}
+
+	userSvc, err := user.NewService(store, auditSvc, hookDispatcher, o.hooks)
+	if err != nil {
+		return nil, err
+	}
+
 	type hookSetter interface {
 		SetHookDispatcher(*hooks.Dispatcher)
 	}
@@ -424,6 +442,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		Handler:         h,
 		Auth:            authSvc,
 		Session:         sessionSvc,
+		User:            userSvc,
+		Audit:           auditSvc,
 		oauth:           oauthSvc,
 		totp:            totpSvc,
 		SessionHandler:  sessHandler,
