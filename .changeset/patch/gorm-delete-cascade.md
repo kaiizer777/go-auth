@@ -1,0 +1,1 @@
+GORM user deletion now sweeps every user-owned child row (OAuth accounts, TOTP secrets and used codes, verification and reset tokens, two-factor tokens, sessions, claims) in the delete transaction, matching Mongo and memstore on schemas without foreign-key cascades.

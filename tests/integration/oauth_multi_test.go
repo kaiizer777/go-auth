@@ -78,6 +78,30 @@ func setupMultiOAuthDB(t *testing.T) (*gorm.DB, db.Store) {
 		user_agent TEXT NOT NULL DEFAULT '', credential_version INTEGER NOT NULL DEFAULT 0,
 		last_active_at DATETIME NOT NULL, absolute_expires_at DATETIME NOT NULL, created_at DATETIME,
 		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+	);
+	CREATE TABLE IF NOT EXISTS totp_secrets (
+		id TEXT PRIMARY KEY,
+		user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		encrypted_secret BLOB NOT NULL,
+		backup_codes TEXT NOT NULL DEFAULT '[]',
+		secret_kid TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME,
+		updated_at DATETIME
+	);
+	CREATE TABLE IF NOT EXISTS totp_used_codes (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		code_hash BLOB NOT NULL,
+		used_at DATETIME NOT NULL,
+		CONSTRAINT uq_totp_used_codes_user_code UNIQUE (user_id, code_hash)
+	);
+	CREATE TABLE IF NOT EXISTS two_factor_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		token_hash BLOB UNIQUE NOT NULL,
+		expires_at DATETIME NOT NULL,
+		attempts INTEGER NOT NULL DEFAULT 0
 	);`
 	if err := database.Exec(ddl).Error; err != nil {
 		t.Fatalf("schema error: %v", err)
@@ -179,8 +203,9 @@ func TestIntegration_MultiProviderLinkageAndHardDeleteCascade(t *testing.T) {
 		t.Fatalf("expected 0 linked accounts after cascade delete, got %d", totalLinks)
 	}
 
-	// The explicit claim release must fire too: this schema has no foreign key on
-	// claimed_emails, so only the store's sweep removes them.
+	// Claims must be gone too: this schema defines ON DELETE CASCADE on
+	// claimed_emails (above), and the store's explicit sweep removes them
+	// regardless of schema.
 	var claims int64
 	if err := database.Model(&db.ClaimedEmail{}).Where("owner_user_id = ?", user.ID).Count(&claims).Error; err != nil {
 		t.Fatalf("count claims after delete: %v", err)
