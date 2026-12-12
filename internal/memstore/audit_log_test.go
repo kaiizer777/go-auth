@@ -2,11 +2,13 @@ package memstore
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 )
 
@@ -95,11 +97,92 @@ func TestAuditLogStoreCreateAndList(t *testing.T) {
 		t.Fatalf("want newest event first, got %q", byUser[0].EventType)
 	}
 
-	byEvent, err := s.AuditLogs().List(ctx, db.AuditLogFilter{EventType: "login_success"})
+	byUserEvent, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, EventType: "login_success"})
 	if err != nil {
-		t.Fatalf("list by event: %v", err)
+		t.Fatalf("list by user and event: %v", err)
 	}
-	if len(byEvent) != 2 {
-		t.Fatalf("want 2 login_success logs, got %d", len(byEvent))
+	if len(byUserEvent) != 1 || byUserEvent[0].UserID != u1 {
+		t.Fatalf("want 1 login_success log for u1, got %v", byUserEvent)
+	}
+	if byUserEvent[0].ID == uuid.Nil || byUserEvent[0].CreatedAt != base {
+		t.Fatalf("preset created_at and auto-filled id not preserved: %+v", byUserEvent[0])
+	}
+	for _, e := range entries {
+		if e.ID == uuid.Nil || e.CreatedAt.IsZero() {
+			t.Fatalf("caller entry not auto-filled: %+v", e)
+		}
+	}
+
+	noUser, err := s.AuditLogs().List(ctx, db.AuditLogFilter{EventType: "login_success"})
+	if err == nil || noUser != nil {
+		t.Fatalf("nil-user list want error and no rows, got rows=%v err=%v", noUser, err)
+	}
+	var ae *autherr.Error
+	if !errors.As(err, &ae) || ae.Code() != autherr.CodeValidationError {
+		t.Fatalf("nil-user list want validation error, got %v", err)
+	}
+
+	if err := s.AuditLogs().Create(ctx, nil); err == nil {
+		t.Fatal("nil entry create want error")
+	} else if !errors.As(err, &ae) || ae.Code() != autherr.CodeValidationError {
+		t.Fatalf("nil entry create want validation error, got %v", err)
+	}
+
+	dupID := uuid.New()
+	dup := &db.AuditLog{ID: dupID, UserID: u1, EventType: "login_success", CreatedAt: base}
+	if err := s.AuditLogs().Create(ctx, dup); err != nil {
+		t.Fatalf("create preset id: %v", err)
+	}
+	if dup.ID != dupID || dup.CreatedAt != base {
+		t.Fatalf("preset id/created_at not preserved: %+v", dup)
+	}
+	again := &db.AuditLog{ID: dupID, UserID: u1, EventType: "login_success"}
+	if err := s.AuditLogs().Create(ctx, again); !errors.Is(err, autherr.ErrDuplicateKey) {
+		t.Fatalf("duplicate id want ErrDuplicateKey, got %v", err)
+	}
+	afterDup, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1})
+	if err != nil {
+		t.Fatalf("list after duplicate: %v", err)
+	}
+	if len(afterDup) != 3 {
+		t.Fatalf("want 3 logs for u1 after duplicate rejection, got %d", len(afterDup))
+	}
+
+	emptyAtOffset, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, Offset: 100})
+	if err != nil {
+		t.Fatalf("list offset past end: %v", err)
+	}
+	if emptyAtOffset == nil || len(emptyAtOffset) != 0 {
+		t.Fatalf("want empty non-nil page past end, got %v", emptyAtOffset)
+	}
+	window, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: u1, Limit: 1, Offset: 1})
+	if err != nil {
+		t.Fatalf("list offset window: %v", err)
+	}
+	if len(window) != 1 {
+		t.Fatalf("want offset window of 1, got %d", len(window))
+	}
+}
+
+func TestAuditLogStoreTieBreakByIDDescending(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := New()
+	uid := uuid.New()
+	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	low := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	high := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	for _, id := range []uuid.UUID{low, high} {
+		e := &db.AuditLog{ID: id, UserID: uid, EventType: "login_success", CreatedAt: ts}
+		if err := s.AuditLogs().Create(ctx, e); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	got, err := s.AuditLogs().List(ctx, db.AuditLogFilter{UserID: uid})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != high || got[1].ID != low {
+		t.Fatalf("want id-descending tie-break, got %v", got)
 	}
 }
