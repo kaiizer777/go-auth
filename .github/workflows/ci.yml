@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        go-version: ['1.26.11']
+        go-version: ['1.26.12']
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -51,7 +51,7 @@ jobs:
         run: go test -v -race -shuffle=on -count=1 -timeout=10m -coverprofile coverage.out -covermode=atomic ./...
 
       - name: Upload coverage to Codecov
-        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.12'
         uses: codecov/codecov-action@v7
         with:
           files: ./coverage.out
@@ -59,14 +59,14 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload coverage artifact
-        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.12'
         uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.out
 
       - name: Coverage threshold (79%)
-        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.go-version == '1.26.12'
         shell: bash
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}' | tr -d '%')
@@ -125,7 +125,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -165,7 +165,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -202,7 +202,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -307,7 +307,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -428,7 +428,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -457,7 +457,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 
@@ -522,7 +522,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: "**/go.sum"
 

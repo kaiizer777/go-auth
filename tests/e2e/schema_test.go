@@ -43,7 +43,7 @@ func TestE2E_SQLiteSchemaMatchesModels(t *testing.T) {
 	for _, model := range []any{
 		&gormstore.User{}, &gormstore.Session{}, &gormstore.VerificationToken{}, &gormstore.PasswordResetToken{},
 		&gormstore.OAuthAccount{}, &gormstore.TOTPSecret{}, &gormstore.TOTPUsedCode{}, &gormstore.TwoFactorToken{},
-		&gormstore.ClaimedEmail{},
+		&gormstore.ClaimedEmail{}, &gormstore.AuditLog{},
 	} {
 		parsed, err := schema.Parse(model, cache, namer)
 		if err != nil {

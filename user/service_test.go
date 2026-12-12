@@ -75,10 +75,10 @@ func (s *stubAuditStore) Create(_ context.Context, _ *db.AuditLog) error { retur
 
 type stubStore struct {
 	db.Store
-	users   *stubUserStore
+	users    *stubUserStore
 	sessions *stubSessionStore
-	claims  *stubClaimedEmailStore
-	audits  *stubAuditStore
+	claims   *stubClaimedEmailStore
+	audits   *stubAuditStore
 }
 
 func (s *stubStore) Users() db.UserStore                 { return s.users }
@@ -170,6 +170,42 @@ func TestUserService_ProfileAndDelete(t *testing.T) {
 
 	if err := svc.DeleteAccount(ctx, u1); err != nil {
 		t.Fatalf("DeleteAccount: %v", err)
+	}
+	if !hookCalled.Load() {
+		t.Fatal("expected OnSessionInvalidated hook to be called")
+	}
+	if _, err := svc.GetProfile(ctx, u1); err == nil {
+		t.Fatal("expected GetProfile to fail after DeleteAccount")
+	}
+}
+
+func TestUserService_DeleteAccountWithErrorHook(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+
+	var hookCalled atomic.Bool
+	h := hooks.Hooks{
+		OnSessionInvalidated: func(ctx context.Context, ev hooks.Event) error {
+			hookCalled.Store(true)
+			return errors.New("hook failed")
+		},
+	}
+	dispatcher := hooks.NewDispatcher(h, hooks.ModeBlocking, 0, slog.Default())
+
+	svc, err := user.NewService(store, auditSvc, dispatcher, h)
+	if err != nil {
+		t.Fatalf("user.NewService: %v", err)
+	}
+
+	ctx := context.Background()
+	u1 := seedUser(t, store, "carol@example.com")
+
+	if err := svc.DeleteAccount(ctx, u1); err != nil {
+		t.Fatalf("DeleteAccount with error hook: %v", err)
 	}
 	if !hookCalled.Load() {
 		t.Fatal("expected OnSessionInvalidated hook to be called")

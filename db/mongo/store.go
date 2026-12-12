@@ -593,7 +593,7 @@ func (s *userStore) List(ctx context.Context, limit, offset int) ([]*db.User, er
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(s.store.resolveCtx(ctx)) }()
 
 	var docs []UserDoc
 	if err := cursor.All(s.store.resolveCtx(ctx), &docs); err != nil {
@@ -1711,7 +1711,7 @@ func (s *auditLogStore) List(ctx context.Context, filter db.AuditLogFilter) ([]*
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(s.store.resolveCtx(ctx)) }()
 
 	var docs []AuditLogDoc
 	if err := cursor.All(s.store.resolveCtx(ctx), &docs); err != nil {

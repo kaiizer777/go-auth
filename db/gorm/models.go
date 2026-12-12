@@ -379,7 +379,7 @@ type AuditLog struct {
 	EventType string    `gorm:"type:varchar(128);not null;index:idx_audit_logs_event_type"`
 	IPAddress string    `gorm:"type:varchar(64);not null;default:''"`
 	UserAgent string    `gorm:"type:varchar(512);not null;default:''"`
-	Metadata  string    `gorm:"type:text;not null;default:''"`
+	Metadata  string    `gorm:"type:text;not null"`
 	CreatedAt time.Time `gorm:"not null;index:idx_audit_logs_user_created,priority:2,sort:desc"`
 }
 
