@@ -16,6 +16,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
 const (
@@ -25,12 +26,18 @@ const (
 
 // Service provides WebAuthn / Passkey registration, authentication, and credential management.
 type Service struct {
-	wa      *webauthn.WebAuthn
-	store   db.Store
-	cfg     config.WebAuthnConfig
-	hooks   *hooks.Dispatcher
-	hookCfg *hooks.Hooks
-	audit   audit.Service
+	wa         *webauthn.WebAuthn
+	store      db.Store
+	cfg        config.WebAuthnConfig
+	hooks      *hooks.Dispatcher
+	hookCfg    *hooks.Hooks
+	audit      audit.Service
+	ipResolver *ratelimit.IPResolver
+}
+
+// SetIPResolver sets the IP resolver used for passkey audit events.
+func (s *Service) SetIPResolver(r *ratelimit.IPResolver) {
+	s.ipResolver = r
 }
 
 // NewService creates a passkey Service configured with cfg and backed by store.
@@ -116,6 +123,9 @@ func (s *Service) FinishRegistration(
 	if userID == uuid.Nil {
 		return nil, autherr.New(autherr.CodeValidationError, "user_id is required", nil)
 	}
+	if len(name) > 128 {
+		return nil, autherr.New(autherr.CodeValidationError, "passkey name must be at most 128 characters", nil)
+	}
 	parsed, err := protocol.ParseCredentialCreationResponse(r)
 	if err != nil {
 		return nil, autherr.New(autherr.CodeValidationError, "invalid passkey registration response", err)
@@ -184,25 +194,8 @@ func (s *Service) FinishRegistration(
 // it starts a discoverable login ceremony so account existence is not leaked.
 func (s *Service) BeginLogin(
 	ctx context.Context,
-	email string,
+	_ string,
 ) (*protocol.CredentialAssertion, error) {
-	if email != "" {
-		user, err := s.store.Users().GetByEmail(ctx, email)
-		if err == nil && user != nil {
-			creds, credErr := s.store.WebAuthn().ListCredentialsByUserID(ctx, user.ID)
-			if credErr == nil && len(creds) > 0 {
-				waUser := newWebAuthnUser(user, creds)
-				options, session, loginErr := s.wa.BeginLogin(waUser)
-				if loginErr != nil {
-					return nil, autherr.New(autherr.CodeInternalError, "failed to begin passkey login", loginErr)
-				}
-				if saveErr := s.saveChallenge(ctx, &user.ID, ceremonyLogin, session); saveErr != nil {
-					return nil, saveErr
-				}
-				return options, nil
-			}
-		}
-	}
 	options, session, err := s.wa.BeginDiscoverableLogin()
 	if err != nil {
 		return nil, autherr.New(autherr.CodeInternalError, "failed to begin passkey login", err)
@@ -255,9 +248,29 @@ func (s *Service) FinishLogin(
 		matchedUser = u
 		return newWebAuthnUser(u, creds), nil
 	}
-	cred, err := s.wa.ValidateDiscoverableLogin(handler, session, parsed)
+	var cred *webauthn.Credential
+	if ch.UserID != nil {
+		u, uErr := s.store.Users().GetByID(ctx, *ch.UserID)
+		if uErr != nil {
+			return nil, autherr.New(autherr.CodeInvalidCredentials, "passkey login verification failed", uErr)
+		}
+		creds, cErr := s.store.WebAuthn().ListCredentialsByUserID(ctx, *ch.UserID)
+		if cErr != nil {
+			return nil, cErr
+		}
+		matchedUser = u
+		cred, err = s.wa.ValidateLogin(newWebAuthnUser(u, creds), session, parsed)
+	} else {
+		cred, err = s.wa.ValidateDiscoverableLogin(handler, session, parsed)
+	}
 	if err != nil || matchedUser == nil {
 		return nil, autherr.New(autherr.CodeInvalidCredentials, "passkey login verification failed", err)
+	}
+	var existingCloneWarning bool
+	var existingSignCount uint32
+	if existing, getErr := s.store.WebAuthn().GetCredentialByID(ctx, cred.ID); getErr == nil {
+		existingCloneWarning = existing.CloneWarning
+		existingSignCount = existing.SignCount
 	}
 	if cred.Authenticator.CloneWarning {
 		_ = s.store.WebAuthn().UpdateSignCount(ctx, cred.ID, cred.Authenticator.SignCount, true)
@@ -267,8 +280,10 @@ func (s *Service) FinishLogin(
 		}
 		return nil, autherr.New(autherr.CodeInvalidCredentials, "passkey clone detected", nil)
 	}
-	if err := s.store.WebAuthn().UpdateSignCount(ctx, cred.ID, cred.Authenticator.SignCount, false); err != nil {
-		return nil, err
+	if cred.Authenticator.SignCount > existingSignCount {
+		if err := s.store.WebAuthn().UpdateSignCount(ctx, cred.ID, cred.Authenticator.SignCount, existingCloneWarning); err != nil {
+			return nil, err
+		}
 	}
 	s.emitAudit(ctx, matchedUser.ID, "passkey.login", r)
 	if s.hookCfg != nil {
@@ -337,7 +352,11 @@ func (s *Service) emitAudit(ctx context.Context, userID uuid.UUID, eventType str
 	}
 	var ip, ua string
 	if r != nil {
-		ip = r.RemoteAddr
+		if s.ipResolver != nil {
+			ip = s.ipResolver.Resolve(r)
+		} else {
+			ip = r.RemoteAddr
+		}
 		ua = r.UserAgent()
 	}
 	_ = s.audit.Record(ctx, &db.AuditLog{
@@ -360,7 +379,11 @@ func (s *Service) emitHook(
 	}
 	var ip, ua string
 	if r != nil {
-		ip = r.RemoteAddr
+		if s.ipResolver != nil {
+			ip = s.ipResolver.Resolve(r)
+		} else {
+			ip = r.RemoteAddr
+		}
 		ua = r.UserAgent()
 	}
 	_ = s.hooks.Dispatch(ctx, name, fn, hooks.Event{
