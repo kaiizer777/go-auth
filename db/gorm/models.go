@@ -423,7 +423,7 @@ type WebAuthnCredential struct {
 	CredentialID    []byte    `gorm:"not null;uniqueIndex"`
 	PublicKey       []byte    `gorm:"not null"`
 	AttestationType string    `gorm:"type:varchar(64);not null;default:''"`
-	AAGUID          []byte    `gorm:""`
+	AAGUID          []byte    `gorm:"column:aaguid"`
 	SignCount       uint32    `gorm:"not null;default:0"`
 	CloneWarning    bool      `gorm:"not null;default:false"`
 	BackupEligible  bool      `gorm:"not null;default:false"`
