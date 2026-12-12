@@ -198,8 +198,8 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 		ExpiresAt: tok.ExpiresAt,
 	})
 
+	_ = s.hookDispatcher.OnSignup(ctx, hooks.Event{UserID: user.ID.String()})
 	waitRemaining(ctx, start, signupEqualizeFloor)
-	s.hookDispatcher.OnSignup(ctx, hooks.Event{UserID: user.ID.String()})
 	return user.View(), nil
 }
 
