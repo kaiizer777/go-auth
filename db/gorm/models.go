@@ -420,7 +420,6 @@ func (a *AuditLog) toDomain() *db.AuditLog {
 type WebAuthnCredential struct {
 	ID              uuid.UUID `gorm:"type:uuid;primaryKey"`
 	UserID          uuid.UUID `gorm:"type:uuid;not null;index"`
-	User            *User     `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
 	CredentialID    []byte    `gorm:"size:1024;not null;uniqueIndex"`
 	PublicKey       []byte    `gorm:"not null"`
 	AttestationType string    `gorm:"type:varchar(64);not null;default:''"`
@@ -443,7 +442,6 @@ type WebAuthnChallenge struct {
 	ID          uuid.UUID  `gorm:"type:uuid;primaryKey"`
 	Challenge   string     `gorm:"type:varchar(255);not null;uniqueIndex"`
 	UserID      *uuid.UUID `gorm:"type:uuid;index"`
-	User        *User      `gorm:"foreignKey:UserID;references:ID;constraint:OnDelete:CASCADE"`
 	Ceremony    string     `gorm:"type:varchar(32);not null"`
 	SessionData []byte     `gorm:"not null"`
 	ExpiresAt   time.Time  `gorm:"not null;index"`

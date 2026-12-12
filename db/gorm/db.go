@@ -301,6 +301,7 @@ func isDuplicateKeyError(err error) bool {
 		strings.Contains(msg, "unique constraint")
 }
 
+// NormalizeMySQLError translates database-specific constraint errors to domain error sentinels.
 func NormalizeMySQLError(err error) error {
 	if err == nil {
 		return nil
