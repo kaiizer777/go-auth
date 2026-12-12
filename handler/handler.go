@@ -449,6 +449,7 @@ func (h *Handler) registerRoutes() {
 
 		if h.userSvc != nil {
 			uh := NewUserHandler(h.userSvc, h.ipResolver,
+				WithUserConfig(&h.cfg),
 				WithUserProfileLimiters(h.profileLimiter),
 				WithUserProfileIPLimiters(h.profileIPLimiter),
 			)

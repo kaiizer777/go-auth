@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/user"
@@ -167,6 +168,100 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	}
 	if deleted["status"] != "deleted" {
 		t.Fatalf("DeleteAccount body mismatch: %v", deleted)
+	}
+}
+
+func clearedCookies(rec *httptest.ResponseRecorder) map[string]*http.Cookie {
+	out := map[string]*http.Cookie{}
+	for _, c := range rec.Result().Cookies() {
+		out[c.Name] = c
+	}
+	return out
+}
+
+// Both cookies expire on a successful delete, using the configured
+// names. The request carries no cookies (bearer-shaped), which must
+// not change the outcome.
+func TestUserHandler_DeleteAccountClearsCookies(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.SessionCookieName = "sid"
+	cfg.CSRFCookieName = "csrf_token"
+	uh := NewUserHandler(&stubUserSvc{}, nil, WithUserConfig(&cfg))
+
+	req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).
+		WithContext(userContext(uuid.New()))
+	rec := httptest.NewRecorder()
+	uh.DeleteAccount(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	cleared := clearedCookies(rec)
+	for _, name := range []string{"sid", "csrf_token"} {
+		c, ok := cleared[name]
+		if !ok {
+			t.Errorf("cookie %q not cleared", name)
+			continue
+		}
+		if c.MaxAge != -1 {
+			t.Errorf("cookie %q MaxAge = %d, want -1", name, c.MaxAge)
+		}
+	}
+}
+
+// No config option: the defaulted config must clear the default-named
+// cookies instead of panicking on a nil config.
+func TestUserHandler_DeleteAccountNilConfigClearsDefaultCookies(t *testing.T) {
+	t.Parallel()
+	uh := NewUserHandler(&stubUserSvc{}, nil)
+	def := config.DefaultConfig()
+
+	req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).
+		WithContext(userContext(uuid.New()))
+	rec := httptest.NewRecorder()
+	uh.DeleteAccount(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	cleared := clearedCookies(rec)
+	for _, name := range []string{
+		def.SessionCookieName, def.CSRFCookieName,
+	} {
+		c, ok := cleared[name]
+		if !ok {
+			t.Errorf("cookie %q not cleared", name)
+			continue
+		}
+		if c.MaxAge != -1 {
+			t.Errorf("cookie %q MaxAge = %d, want -1", name, c.MaxAge)
+		}
+	}
+}
+
+// A failed delete leaves the live session alone: no cookie clearing.
+func TestUserHandler_DeleteAccountErrorKeepsCookies(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.SessionCookieName = "sid"
+	cfg.CSRFCookieName = "csrf_token"
+	stub := &stubUserSvc{err: errors.New("boom")}
+	uh := NewUserHandler(stub, nil, WithUserConfig(&cfg))
+
+	req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).
+		WithContext(userContext(uuid.New()))
+	rec := httptest.NewRecorder()
+	uh.DeleteAccount(rec, req)
+
+	if rec.Code == http.StatusOK {
+		t.Fatal("expected error status on failed delete")
+	}
+	cleared := clearedCookies(rec)
+	for _, name := range []string{"sid", "csrf_token"} {
+		if _, ok := cleared[name]; ok {
+			t.Errorf("cookie %q cleared on failed delete", name)
+		}
 	}
 }
 

@@ -8,14 +8,18 @@ import (
 	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
+	"github.com/kaiizer777/go-auth/session"
 	"github.com/kaiizer777/go-auth/user"
 )
 
 // UserHandler serves self-service user profile and account lifecycle endpoints.
 type UserHandler struct {
 	svc              user.Service
+	cfg              *config.Config
 	ipResolver       *ratelimit.IPResolver
 	profileLimiter   ratelimit.RateLimiter
 	profileIPLimiter ratelimit.RateLimiter
@@ -23,6 +27,13 @@ type UserHandler struct {
 
 // UserOption configures optional dependencies for UserHandler.
 type UserOption func(*UserHandler)
+
+// WithUserConfig configures the runtime configuration for UserHandler.
+func WithUserConfig(cfg *config.Config) UserOption {
+	return func(h *UserHandler) {
+		h.cfg = cfg
+	}
+}
 
 // WithUserProfileLimiters configures the dedicated user-tier rate limiter
 // for UpdateProfile.
@@ -46,6 +57,12 @@ func NewUserHandler(svc user.Service, resolver *ratelimit.IPResolver, opts ...Us
 	h := &UserHandler{svc: svc, ipResolver: resolver}
 	for _, opt := range opts {
 		opt(h)
+	}
+	// ClearSessionCookie dereferences cfg, so a handler built without
+	// one must fall back to defaults rather than panic on delete.
+	if h.cfg == nil {
+		defaultCfg := config.DefaultConfig()
+		h.cfg = &defaultCfg
 	}
 	for _, l := range []*ratelimit.RateLimiter{&h.profileLimiter, &h.profileIPLimiter} {
 		if nilcheck.IsNil(*l) {
@@ -128,6 +145,8 @@ func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
+	session.ClearSessionCookie(w, uh.cfg)
+	csrf.ClearCookie(w, uh.cfg)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
