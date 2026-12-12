@@ -15,6 +15,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/passkey"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -225,5 +226,28 @@ func TestPasskeyRoutes_FinishInvalidPayloads(t *testing.T) {
 	h.ServeHTTP(recLogin, reqLogin)
 	if recLogin.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid login/finish, got %d: %s", recLogin.Code, recLogin.Body.String())
+	}
+}
+
+func TestPasskeyHandler_CheckIPLimitNilResolver(t *testing.T) {
+	limiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer limiter.Close()
+	ph := NewPasskeyHandler(nil, nil, &config.Config{}, limiter, nil)
+
+	req1 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
+	req1.RemoteAddr = "192.0.2.1:1234"
+	rec1 := httptest.NewRecorder()
+	if !ph.checkIPLimit(rec1, req1) {
+		t.Fatal("expected first request to pass")
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
+	req2.RemoteAddr = "192.0.2.1:1234"
+	rec2 := httptest.NewRecorder()
+	if ph.checkIPLimit(rec2, req2) {
+		t.Fatal("expected second request to be rate-limited even when ipResolver is nil")
+	}
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", rec2.Code)
 	}
 }

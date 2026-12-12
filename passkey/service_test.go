@@ -291,3 +291,52 @@ func TestUpdateSignCount_CloneWarning(t *testing.T) {
 		t.Fatalf("expected CloneWarning=true, got %+v", creds)
 	}
 }
+
+func TestBeginLogin_IndistinguishableOptions(t *testing.T) {
+	store := memstore.New()
+	svc, err := NewService(testWebAuthnConfig(), store, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	ctx := context.Background()
+
+	user := &db.User{ID: uuid.New(), Email: "known@example.com"}
+	if err := store.Users().Create(ctx, user); err != nil {
+		t.Fatalf("Users.Create: %v", err)
+	}
+	if err := store.WebAuthn().CreateCredential(ctx, &db.WebAuthnCredential{
+		ID:           uuid.New(),
+		UserID:       user.ID,
+		CredentialID: []byte("cred-known"),
+		PublicKey:    []byte("pk"),
+	}); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	knownOpts, err := svc.BeginLogin(ctx, "known@example.com")
+	if err != nil {
+		t.Fatalf("BeginLogin(known): %v", err)
+	}
+	unknownOpts, err := svc.BeginLogin(ctx, "unknown@example.com")
+	if err != nil {
+		t.Fatalf("BeginLogin(unknown): %v", err)
+	}
+	if len(knownOpts.Response.AllowedCredentials) != 0 || len(unknownOpts.Response.AllowedCredentials) != 0 {
+		t.Fatalf("expected empty AllowedCredentials for both, got known=%d unknown=%d",
+			len(knownOpts.Response.AllowedCredentials), len(unknownOpts.Response.AllowedCredentials))
+	}
+}
+
+func TestFinishRegistration_RejectsLongNameBeforeChallenge(t *testing.T) {
+	store := memstore.New()
+	svc, err := NewService(testWebAuthnConfig(), store, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	longName := string(bytes.Repeat([]byte("a"), 129))
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/register/finish", bytes.NewBufferString(`{}`))
+	_, err = svc.FinishRegistration(context.Background(), uuid.New(), longName, req)
+	if err == nil {
+		t.Fatal("expected error for long passkey name")
+	}
+}
