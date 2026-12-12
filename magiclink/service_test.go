@@ -24,6 +24,7 @@ import (
 type testEnv struct {
 	cfg        *config.Config
 	store      *memstore.Store
+	sessSvc    session.Service
 	svc        Service
 	lastEmail  *email.MagicLinkEmailPayload
 	hookEvents []string
@@ -86,6 +87,7 @@ func newTestEnv(t *testing.T, enabled bool, totpSvc totp.Service) *testEnv {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	env.sessSvc = sessSvc
 	env.svc = svc
 	return env
 }
@@ -382,5 +384,139 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 				t.Fatalf("audit metadata = %q, want reason %q", meta, tc.wantReason)
 			}
 		})
+	}
+}
+
+type stubTOTP struct {
+	enabled   bool
+	challenge string
+	statusID  uuid.UUID
+}
+
+func (s *stubTOTP) Enroll(context.Context, uuid.UUID) (*totp.EnrollmentResponse, error) {
+	return nil, nil
+}
+
+func (s *stubTOTP) ConfirmEnrollment(context.Context, uuid.UUID, string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *stubTOTP) CreateChallengeToken(_ context.Context, userID uuid.UUID) (string, error) {
+	s.statusID = userID
+	return s.challenge, nil
+}
+
+func (s *stubTOTP) ValidateChallengeToken(context.Context, string) (*db.TwoFactorToken, error) {
+	return nil, nil
+}
+
+func (s *stubTOTP) RecordTokenAttempt(context.Context, string) (int, error) { return 0, nil }
+
+func (s *stubTOTP) VerifyCode(context.Context, uuid.UUID, string, string) error { return nil }
+
+func (s *stubTOTP) VerifyBackupCode(context.Context, uuid.UUID, string, string) error { return nil }
+
+func (s *stubTOTP) ConsumeChallengeToken(context.Context, string) (*db.UserView, error) {
+	return nil, nil
+}
+
+func (s *stubTOTP) DisableTOTP(context.Context, uuid.UUID, string, string) error { return nil }
+
+func (s *stubTOTP) Status(_ context.Context, userID uuid.UUID) (bool, error) {
+	s.statusID = userID
+	return s.enabled, nil
+}
+
+func TestMagicLink_VerifyClaimsMailboxOnce(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, true, nil)
+	ctx := context.Background()
+	user := seedUser(t, env.store, "dave@example.com", false)
+
+	_, oldRaw, err := env.sessSvc.CreateSession(ctx, user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if err := env.store.OAuthAccounts().Create(ctx, &db.OAuthAccount{
+		ID:             uuid.New(),
+		UserID:         user.ID,
+		ProviderID:     "google",
+		ProviderUserID: "google-1",
+		Email:          user.Email,
+		Verified:       false,
+	}); err != nil {
+		t.Fatalf("OAuthAccounts().Create: %v", err)
+	}
+
+	if err := env.svc.Request(ctx, "dave@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	if _, err := env.svc.Verify(ctx, env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+
+	reloaded, err := env.store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if !reloaded.EmailVerified {
+		t.Fatal("expected EmailVerified after magic link verification")
+	}
+	if reloaded.CredentialVersion != 1 {
+		t.Fatalf("CredentialVersion = %d, want 1", reloaded.CredentialVersion)
+	}
+	if _, err := env.sessSvc.GetSession(ctx, oldRaw); err == nil {
+		t.Fatal("expected prior session to be invalidated")
+	}
+	links, err := env.store.OAuthAccounts().GetByUserID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("OAuthAccounts().GetByUserID: %v", err)
+	}
+	if len(links) != 0 {
+		t.Fatalf("unverified oauth links = %d, want 0", len(links))
+	}
+
+	// A second login must not rotate the credential again.
+	if err := env.svc.Request(ctx, "dave@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("second Request: %v", err)
+	}
+	if _, err := env.svc.Verify(ctx, env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("second Verify: %v", err)
+	}
+	again, err := env.store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if again.CredentialVersion != 1 {
+		t.Fatalf("CredentialVersion after second login = %d, want 1", again.CredentialVersion)
+	}
+}
+
+func TestMagicLink_VerifyTOTPAfterClaim(t *testing.T) {
+	t.Parallel()
+	totpStub := &stubTOTP{enabled: true, challenge: "challenge-token"}
+	env := newTestEnv(t, true, totpStub)
+	ctx := context.Background()
+	user := seedUser(t, env.store, "erin@example.com", false)
+
+	if err := env.svc.Request(ctx, "erin@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	res, err := env.svc.Verify(ctx, env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !res.RequiresTOTP || res.ChallengeToken != "challenge-token" {
+		t.Fatalf("Verify result = %+v, want TOTP challenge", res)
+	}
+	if totpStub.statusID != user.ID {
+		t.Fatalf("TOTP status user = %v, want %v", totpStub.statusID, user.ID)
+	}
+	reloaded, err := env.store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if reloaded.CredentialVersion != 1 {
+		t.Fatalf("CredentialVersion = %d, want 1", reloaded.CredentialVersion)
 	}
 }

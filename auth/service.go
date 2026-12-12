@@ -308,7 +308,7 @@ func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (
 		if _, err := txStore.Users().IncrementCredentialVersion(ctx, tok.UserID); err != nil {
 			return err
 		}
-		if err := purgeUnverifiedLinks(ctx, txStore, tok.UserID); err != nil {
+		if err := db.PurgeUnverifiedLinks(ctx, txStore, tok.UserID); err != nil {
 			return err
 		}
 		if err := txStore.VerificationTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
@@ -578,7 +578,7 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 			return err
 		}
 
-		if err := purgeUnverifiedLinks(ctx, txStore, tok.UserID); err != nil {
+		if err := db.PurgeUnverifiedLinks(ctx, txStore, tok.UserID); err != nil {
 			return err
 		}
 
@@ -621,30 +621,6 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 
 	_ = s.hookDispatcher.OnPasswordReset(ctx, hooks.Event{UserID: resetUser.ID.String()})
 	return resetUser.View(), nil
-}
-
-// purgeUnverifiedLinks deletes the oauth links whose provider never attested the
-// address. It runs when the account's address becomes locally proven: from then
-// on an unverified link is untrusted, so it is removed instead of left behind to
-// be rejected on its next callback. Attested links are legitimate login methods
-// and are never touched.
-func purgeUnverifiedLinks(ctx context.Context, store db.Store, userID uuid.UUID) error {
-	links, err := store.OAuthAccounts().GetByUserID(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, link := range links {
-		if link == nil || link.Verified {
-			continue
-		}
-		if err := store.OAuthAccounts().Delete(ctx, link.ID); err != nil {
-			return err
-		}
-		if err := db.ReleaseLinkClaim(ctx, store, *link); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *authService) dispatchVerificationEmail(ctx context.Context, payload email.VerificationEmailPayload) error {

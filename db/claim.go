@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/kaiizer777/go-auth/autherr"
 )
 
@@ -66,3 +68,26 @@ func ClaimKey(email string) (string, error) {
 }
 
 const claimKeyMaxLength = 255
+
+// PurgeUnverifiedLinks deletes the oauth links whose provider never attested the
+// user's address, releasing the claim each held. It runs when the account's
+// address becomes locally proven: an unverified link is untrusted from then on.
+// Attested links are legitimate login methods and are never touched.
+func PurgeUnverifiedLinks(ctx context.Context, store Store, userID uuid.UUID) error {
+	links, err := store.OAuthAccounts().GetByUserID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		if link == nil || link.Verified {
+			continue
+		}
+		if err := store.OAuthAccounts().Delete(ctx, link.ID); err != nil {
+			return err
+		}
+		if err := ReleaseLinkClaim(ctx, store, *link); err != nil {
+			return err
+		}
+	}
+	return nil
+}

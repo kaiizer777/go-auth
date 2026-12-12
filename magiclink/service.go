@@ -185,10 +185,12 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 	}
 
 	if !user.EmailVerified {
-		if err := s.store.Users().SetEmailVerified(ctx, user.ID, true); err != nil {
+		verified, err := s.completeMailboxProof(ctx, user.ID)
+		if err != nil {
+			s.emitFailure(ctx, &user.ID, "verification_failed", ip, userAgent, now)
 			return nil, err
 		}
-		user.EmailVerified = true
+		user = verified
 	}
 
 	if s.totpSvc != nil {
@@ -237,6 +239,53 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		Session:         sess,
 		RawSessionToken: rawSess,
 	}, nil
+}
+
+// completeMailboxProof runs the same account-claim transition as email
+// verification: the redeemed link proves the mailbox, so the address is
+// claimed, the credential version rotates (revoking earlier sessions), and
+// tokens and sessions minted for the unproven account are purged.
+func (s *service) completeMailboxProof(ctx context.Context, userID uuid.UUID) (*db.User, error) {
+	var verified *db.User
+	err := s.store.Transaction(ctx, func(tx db.Store) error {
+		owner, err := tx.Users().GetByIDExclusive(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if err := tx.Users().SetEmailVerified(ctx, owner.ID, true); err != nil {
+			return err
+		}
+		// Promotion, never takeover: the claim is this account's, and a
+		// claim another account already proved fails the whole transition.
+		if err := tx.ClaimedEmails().Claim(ctx, owner.Email, owner.ID, true); err != nil {
+			return err
+		}
+		if _, err := tx.Users().IncrementCredentialVersion(ctx, owner.ID); err != nil {
+			return err
+		}
+		if err := db.PurgeUnverifiedLinks(ctx, tx, owner.ID); err != nil {
+			return err
+		}
+		if err := tx.MagicLinkTokens().DeleteByUserID(ctx, owner.ID); err != nil {
+			return err
+		}
+		if err := tx.VerificationTokens().DeleteByUserID(ctx, owner.ID); err != nil {
+			return err
+		}
+		if err := tx.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
+			return err
+		}
+		u, err := tx.Users().GetByID(ctx, owner.ID)
+		if err != nil {
+			return err
+		}
+		verified = u
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return verified, nil
 }
 
 func (s *service) emitFailure(ctx context.Context, userID *uuid.UUID, reason, ip, userAgent string, now time.Time) {
