@@ -428,7 +428,7 @@ type WebAuthnCredential struct {
 	CloneWarning    bool      `gorm:"not null;default:false"`
 	BackupEligible  bool      `gorm:"not null;default:false"`
 	BackupState     bool      `gorm:"not null;default:false"`
-	Transports      string    `gorm:"type:text;not null;default:'[]'"`
+	Transports      string    `gorm:"type:text;not null"`
 	Name            string    `gorm:"type:varchar(128);not null;default:''"`
 	CreatedAt       time.Time `gorm:"not null"`
 	UpdatedAt       time.Time `gorm:"not null"`
