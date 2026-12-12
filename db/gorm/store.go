@@ -218,14 +218,32 @@ func (s *userStore) List(ctx context.Context, limit, offset int) ([]*db.User, er
 
 func (s *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 	// One transaction so a failure cannot release the account's addresses while
-	// the account survives. The schema FK already cascades; the explicit delete
-	// keeps the invariant true for a store whose schema was built by AutoMigrate,
-	// which creates no foreign keys.
+	// the account survives. The schema FK already cascades; the explicit sweep
+	// keeps the invariant true for a store whose schema was built by
+	// AutoMigrate, which creates no foreign keys. audit_logs is retained on
+	// every adapter, so it is deliberately not swept.
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", id).Delete(&User{}).Error; err != nil {
+		children := []any{
+			&Session{},
+			&VerificationToken{},
+			&PasswordResetToken{},
+			&OAuthAccount{},
+			&TOTPSecret{},
+			&TOTPUsedCode{},
+			&TwoFactorToken{},
+		}
+		for _, child := range children {
+			err := tx.Where("user_id = ?", id).
+				Delete(child).Error
+			if err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("owner_user_id = ?", id).
+			Delete(&ClaimedEmail{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("owner_user_id = ?", id).Delete(&ClaimedEmail{}).Error
+		return tx.Where("id = ?", id).Delete(&User{}).Error
 	})
 }
 

@@ -1973,6 +1973,192 @@ func TestUserStore_DeleteReleasesEveryClaim(t *testing.T) {
 	}
 }
 
+// seedUserChildren inserts one row in every user-owned child table.
+func seedUserChildren(t *testing.T, database *gormdriver.DB, userID uuid.UUID) {
+	t.Helper()
+	now := time.Now().UTC()
+	uid := userID.String()
+	rows := []any{
+		&Session{
+			ID: uuid.New(), UserID: userID,
+			IDHash: "hash-" + uid, UserAgent: "ua",
+			LastActiveAt: now, AbsoluteExpiresAt: now.Add(time.Hour),
+			CreatedAt: now,
+		},
+		&VerificationToken{
+			TokenHash: []byte("vtok-" + uid), UserID: userID,
+			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+		},
+		&PasswordResetToken{
+			TokenHash: []byte("rtok-" + uid), UserID: userID,
+			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+		},
+		&OAuthAccount{
+			ID: uuid.New(), UserID: userID,
+			ProviderID: "google", ProviderUserID: "p-" + uid,
+			CreatedAt: now, UpdatedAt: now,
+		},
+		&TOTPSecret{
+			ID: uuid.New(), UserID: userID,
+			EncryptedSecret: []byte("secret"), CreatedAt: now,
+			UpdatedAt: now,
+		},
+		&TOTPUsedCode{
+			ID: uuid.New(), UserID: userID,
+			CodeHash: []byte("code-" + uid), UsedAt: now,
+		},
+		&TwoFactorToken{
+			ID: uuid.New(), UserID: userID,
+			TokenHash: []byte("2fa-" + uid),
+			ExpiresAt: now.Add(time.Hour),
+		},
+		&AuditLog{
+			ID: uuid.New(), UserID: userID,
+			EventType: "audit.user_deleted", Metadata: "{}",
+			CreatedAt: now,
+		},
+	}
+	for _, row := range rows {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatalf("seed child %T: %v", row, err)
+		}
+	}
+}
+
+func countUserRows(
+	t *testing.T,
+	database *gormdriver.DB,
+	dest any,
+	column string,
+	userID uuid.UUID,
+) int64 {
+	t.Helper()
+	var n int64
+	err := database.Model(dest).
+		Where(column+" = ?", userID).
+		Count(&n).Error
+	if err != nil {
+		t.Fatalf("count %T: %v", dest, err)
+	}
+	return n
+}
+
+func TestUserStore_DeleteSweepsEveryChild(t *testing.T) {
+	database, store := setupTestDB(t)
+	ctx := context.Background()
+	users := seedClaimUsers(
+		t, store, "gone@example.com", "kept@example.com",
+	)
+	gone, kept := users[0], users[1]
+	seedUserChildren(t, database, gone.ID)
+	seedUserChildren(t, database, kept.ID)
+	if err := store.ClaimedEmails().Claim(
+		ctx, "gone@example.com", gone.ID, true,
+	); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+
+	if err := store.Users().Delete(ctx, gone.ID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+
+	children := []struct {
+		name   string
+		dest   any
+		column string
+	}{
+		{"sessions", &Session{}, "user_id"},
+		{"verification_tokens", &VerificationToken{}, "user_id"},
+		{"password_reset_tokens", &PasswordResetToken{}, "user_id"},
+		{"oauth_accounts", &OAuthAccount{}, "user_id"},
+		{"totp_secrets", &TOTPSecret{}, "user_id"},
+		{"totp_used_codes", &TOTPUsedCode{}, "user_id"},
+		{"two_factor_tokens", &TwoFactorToken{}, "user_id"},
+		{"audit_logs", &AuditLog{}, "user_id"},
+	}
+	for _, c := range children {
+		// Audit rows survive deletion on every adapter.
+		wantGone := int64(1)
+		if c.name != "audit_logs" {
+			wantGone = 0
+		}
+		if n := countUserRows(
+			t, database, c.dest, c.column, gone.ID,
+		); n != wantGone {
+			t.Errorf("%s for deleted user = %d, want %d",
+				c.name, n, wantGone)
+		}
+		if n := countUserRows(
+			t, database, c.dest, c.column, kept.ID,
+		); n != 1 {
+			t.Errorf("%s for surviving user = %d, want 1",
+				c.name, n)
+		}
+	}
+	if _, err := store.Users().GetByID(ctx, gone.ID); !errors.Is(err, autherr.ErrNotFound) {
+		t.Errorf("deleted user lookup err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUserStore_DeleteCancelledContextDeletesNothing(t *testing.T) {
+	database, store := setupTestDB(t)
+	ctx := context.Background()
+	user := seedClaimUsers(t, store, "held@example.com")[0]
+	seedUserChildren(t, database, user.ID)
+	if err := store.ClaimedEmails().Claim(
+		ctx, "held@example.com", user.ID, true,
+	); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := store.Users().Delete(cancelled, user.ID); err == nil {
+		t.Fatal("delete with cancelled context succeeded")
+	}
+	if _, err := store.Users().GetByID(ctx, user.ID); err != nil {
+		t.Errorf("user lost after cancelled delete: %v", err)
+	}
+	if n := countUserRows(
+		t, database, &Session{}, "user_id", user.ID,
+	); n != 1 {
+		t.Errorf("sessions after cancelled delete = %d, want 1", n)
+	}
+	if _, err := store.ClaimedEmails().Get(
+		ctx, "held@example.com",
+	); err != nil {
+		t.Errorf("claim lost after cancelled delete: %v", err)
+	}
+}
+
+// Delete joins an outer transaction as a savepoint: rolling the outer
+// transaction back must restore the user and every swept child.
+func TestUserStore_DeleteJoinsOuterTransactionRollback(t *testing.T) {
+	database, store := setupTestDB(t)
+	ctx := context.Background()
+	user := seedClaimUsers(t, store, "outer@example.com")[0]
+	seedUserChildren(t, database, user.ID)
+	boom := errors.New("boom")
+
+	err := store.Transaction(ctx, func(tx db.Store) error {
+		if err := tx.Users().Delete(ctx, user.ID); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("outer transaction err = %v, want boom", err)
+	}
+	if _, err := store.Users().GetByID(ctx, user.ID); err != nil {
+		t.Errorf("user lost after outer rollback: %v", err)
+	}
+	if n := countUserRows(
+		t, database, &TOTPSecret{}, "user_id", user.ID,
+	); n != 1 {
+		t.Errorf("totp_secrets after outer rollback = %d, want 1", n)
+	}
+}
+
 // lockingUserStore records whether the owner row was read with the row lock.
 type lockingUserStore struct {
 	inner  db.UserStore
