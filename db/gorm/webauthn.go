@@ -51,7 +51,7 @@ func (w *webauthnStore) CreateCredential(ctx context.Context, cred *db.WebAuthnC
 		UpdatedAt:       cred.UpdatedAt,
 	}
 	if err := w.db.WithContext(ctx).Create(rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
+		if isDuplicateKeyError(err) {
 			return autherr.New(autherr.CodeWebAuthnCredentialExists, "webauthn credential already exists", err)
 		}
 		return autherr.New(autherr.CodeDatabaseError, "failed to create webauthn credential", err)

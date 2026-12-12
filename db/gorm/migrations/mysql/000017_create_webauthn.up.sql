@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS webauthn_credentials (
     id CHAR(36) PRIMARY KEY,
     user_id CHAR(36) NOT NULL,
-    credential_id VARBINARY(512) NOT NULL,
+    credential_id VARBINARY(1024) NOT NULL,
     public_key BLOB NOT NULL,
     attestation_type VARCHAR(64) NOT NULL DEFAULT '',
     aaguid VARBINARY(32),
@@ -20,10 +20,10 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
 
 CREATE TABLE IF NOT EXISTS webauthn_challenges (
     id CHAR(36) PRIMARY KEY,
-    challenge VARCHAR(255) NOT NULL,
+    challenge VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     user_id CHAR(36) NULL,
     ceremony VARCHAR(32) NOT NULL,
-    session_data BLOB NOT NULL,
+    session_data MEDIUMBLOB NOT NULL,
     expires_at DATETIME(6) NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     UNIQUE KEY uq_webauthn_challenges_challenge (challenge),
