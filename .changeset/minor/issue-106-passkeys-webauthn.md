@@ -1,0 +1,1 @@
+Add Passkeys / WebAuthn passwordless authentication support, including registration and login ceremonies, credential management endpoints, GORM/MongoDB/SQL storage adapters, and security audit/hook integration.
