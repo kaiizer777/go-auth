@@ -420,7 +420,7 @@ func (a *AuditLog) toDomain() *db.AuditLog {
 type WebAuthnCredential struct {
 	ID              uuid.UUID `gorm:"type:uuid;primaryKey"`
 	UserID          uuid.UUID `gorm:"type:uuid;not null;index"`
-	CredentialID    []byte    `gorm:"not null;uniqueIndex"`
+	CredentialID    []byte    `gorm:"size:1024;not null;uniqueIndex"`
 	PublicKey       []byte    `gorm:"not null"`
 	AttestationType string    `gorm:"type:varchar(64);not null;default:''"`
 	AAGUID          []byte    `gorm:"column:aaguid"`
