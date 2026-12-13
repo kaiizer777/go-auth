@@ -17,6 +17,7 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
@@ -867,6 +868,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	profileIP := &stubRateLimiter{allowResp: true}
 	del := &stubRateLimiter{allowResp: true}
 	delIP := &stubRateLimiter{allowResp: true}
+	sessLim := &stubRateLimiter{allowResp: true}
+	sessIPLimiter := &stubRateLimiter{allowResp: true}
 	oauthIP := &stubRateLimiter{allowResp: true}
 	totpLim := &stubRateLimiter{allowResp: true}
 
@@ -881,6 +884,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		WithProfileIPRateLimiters(profileIP),
 		WithDeleteRateLimiters(del),
 		WithDeleteIPRateLimiters(delIP),
+		WithSessionRateLimiters(sessLim),
+		WithSessionIPRateLimiters(sessIPLimiter),
 		WithOAuthIPLimiter(oauthIP),
 		WithTOTPLimiter(totpLim),
 	)
@@ -903,6 +908,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	}
 	if a.deleteLimiter != del || a.deleteIPLimiter != delIP {
 		t.Fatal("delete limiters were not injected")
+	}
+	if a.sessionLimiter != sessLim || a.sessionIPLimiter != sessIPLimiter {
+		t.Fatal("session limiters were not injected")
 	}
 	if a.oauthIPLimiter != oauthIP {
 		t.Fatal("oauth IP limiter was not injected")
@@ -934,6 +942,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		WithProfileIPRateLimiters(typedNil),
 		WithDeleteRateLimiters(typedNil),
 		WithDeleteIPRateLimiters(typedNil),
+		WithSessionRateLimiters(typedNil),
+		WithSessionIPRateLimiters(typedNil),
 		WithOAuthIPLimiter(typedNil),
 		WithTOTPLimiter(typedNil),
 	)
@@ -954,8 +964,84 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.deleteLimiter == nil || a.deleteIPLimiter == nil {
 		t.Fatal("expected default delete limiters when typed-nil options are passed")
 	}
-	if len(a.ownedLimiters) != 13 {
-		t.Fatalf("ownedLimiters = %d, want 13 default limiters", len(a.ownedLimiters))
+	if a.sessionLimiter == nil || a.sessionIPLimiter == nil {
+		t.Fatal("expected default session limiters when typed-nil options are passed")
+	}
+	if len(a.ownedLimiters) != 15 {
+		t.Fatalf("ownedLimiters = %d, want 15 default limiters", len(a.ownedLimiters))
+	}
+}
+
+func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://example.com"
+	store := memstore.New()
+	custom := ratelimit.NewLimiter(time.Minute, 1)
+
+	a, err := NewWithStore(store, cfg, WithSessionRateLimiters(custom))
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	if a.sessionLimiter != ratelimit.RateLimiter(custom) {
+		t.Fatal("custom session limiter was not injected")
+	}
+	if a.sessionIPLimiter == nil {
+		t.Fatal("expected default session IP limiter")
+	}
+
+	uid := uuid.New()
+	if err := store.Users().Create(context.Background(), &db.User{
+		ID: uid, Email: uid.String() + "@seed.example", PasswordHash: "hash",
+	}); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	_, rawID, err := a.Session.CreateSession(
+		context.Background(), uid, 0, db.SessionTypeCookie, "127.0.0.1", "ua",
+	)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	csrfTok, err := csrf.GenerateToken()
+	if err != nil {
+		t.Fatalf("csrf.GenerateToken: %v", err)
+	}
+	rotate := func(sessID, tok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
+		req.AddCookie(&http.Cookie{Name: a.cfg.SessionCookieName, Value: sessID})
+		req.AddCookie(&http.Cookie{Name: a.cfg.CSRFCookieName, Value: tok})
+		req.Header.Set(a.cfg.CSRFHeaderName, tok)
+		rec := httptest.NewRecorder()
+		a.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+	cookieVal := func(rec *httptest.ResponseRecorder, name string) string {
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == name {
+				return c.Value
+			}
+		}
+		return ""
+	}
+
+	rec := rotate(rawID, csrfTok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first rotate: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	sid := cookieVal(rec, a.cfg.SessionCookieName)
+	tok := cookieVal(rec, a.cfg.CSRFCookieName)
+	if sid == "" || tok == "" {
+		t.Fatal("first rotate must set fresh session+csrf cookies")
+	}
+	rec = rotate(sid, tok)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second rotate: expected 429, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 429")
+	}
+	if _, err := a.Session.GetSession(context.Background(), sid); err != nil {
+		t.Fatalf("session must stay valid after block: %v", err)
 	}
 }
 
