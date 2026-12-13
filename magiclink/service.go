@@ -3,6 +3,7 @@ package magiclink
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -132,9 +133,18 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 		ExpiresAt: tok.ExpiresAt,
 	}
 	if err := s.emailDispatcher.DispatchMagicLink(ctx, payload); err != nil {
-		// Never let delivery state reveal whether the account exists: log the
-		// failure, drop the unusable token, and answer exactly like a send.
-		slog.ErrorContext(ctx, "magic link email dispatch failed", "user_id", user.ID.String(), "err", err)
+		// Never let delivery state reveal whether the account exists: log only
+		// a safe classification (the hook error can embed the token/URL), drop
+		// the unusable token, and answer exactly like a send.
+		code := autherr.CodeEmailDispatchFailed
+		var appErr *autherr.Error
+		if errors.As(err, &appErr) && appErr.Code() != "" {
+			code = appErr.Code()
+		}
+		slog.ErrorContext(ctx, "magic link email dispatch failed",
+			"user_id", user.ID.String(),
+			"code", string(code),
+			"error_type", fmt.Sprintf("%T", err))
 		if delErr := s.magicLinkStore.DeleteByHash(ctx, tok.TokenHash); delErr != nil {
 			slog.WarnContext(ctx, "magic link token cleanup failed", "user_id", user.ID.String(), "err", delErr)
 		}

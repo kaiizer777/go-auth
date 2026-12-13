@@ -1,1 +1,1 @@
-Add passwordless magic link authentication with anti-enumeration initiation, single-use token verification, TOTP 2FA handoff, rate limiting, and fragment-based landing shell. Mailbox proof rechecks the token address and prior completion inside the transaction.
+Add passwordless magic link authentication with anti-enumeration initiation, single-use token verification, TOTP 2FA handoff, rate limiting, and fragment-based landing shell. Mailbox proof rechecks the token address and prior completion inside the transaction. Dispatch failures log only a safe code and error type.
