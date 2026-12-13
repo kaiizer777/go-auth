@@ -534,6 +534,9 @@ func (u *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 	maps.DeleteFunc(u.s.data.twoFactorTokens, func(_ uuid.UUID, tok *db.TwoFactorToken) bool {
 		return tok.UserID == id
 	})
+	maps.DeleteFunc(u.s.data.magicLinkTokens, func(_ string, tok *db.MagicLinkToken) bool {
+		return tok.UserID == id
+	})
 	maps.DeleteFunc(u.s.data.webauthnCredentials, func(_ uuid.UUID, cred *db.WebAuthnCredential) bool {
 		return cred.UserID == id
 	})

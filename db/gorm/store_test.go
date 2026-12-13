@@ -2128,6 +2128,23 @@ func seedUserChildren(t *testing.T, database *gormdriver.DB, userID uuid.UUID) {
 			TokenHash: []byte("2fa-" + uid),
 			ExpiresAt: now.Add(time.Hour),
 		},
+		&MagicLinkToken{
+			ID: uuid.New(), UserID: userID,
+			TokenHash: []byte("ml-" + uid),
+			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+		},
+		&WebAuthnCredential{
+			ID: uuid.New(), UserID: userID,
+			CredentialID: []byte("cred-" + uid),
+			PublicKey:    []byte("pk"), Transports: "usb",
+			CreatedAt: now, UpdatedAt: now,
+		},
+		&WebAuthnChallenge{
+			ID: uuid.New(), UserID: &userID,
+			Challenge: "chal-" + uid, Ceremony: "create",
+			SessionData: []byte("sd"),
+			ExpiresAt:   now.Add(time.Hour), CreatedAt: now,
+		},
 		&AuditLog{
 			ID: uuid.New(), UserID: userID,
 			EventType: "audit.user_deleted", Metadata: "{}",
@@ -2190,6 +2207,9 @@ func TestUserStore_DeleteSweepsEveryChild(t *testing.T) {
 		{"totp_secrets", &TOTPSecret{}, "user_id"},
 		{"totp_used_codes", &TOTPUsedCode{}, "user_id"},
 		{"two_factor_tokens", &TwoFactorToken{}, "user_id"},
+		{"magic_link_tokens", &MagicLinkToken{}, "user_id"},
+		{"webauthn_credentials", &WebAuthnCredential{}, "user_id"},
+		{"webauthn_challenges", &WebAuthnChallenge{}, "user_id"},
 		{"audit_logs", &AuditLog{}, "user_id"},
 	}
 	for _, c := range children {

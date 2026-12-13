@@ -329,6 +329,13 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 		if err := s.TOTP().CreateTwoFactorToken(ctx, &db.TwoFactorToken{UserID: u.ID, TokenHash: []byte("2fa-" + u.ID.String())}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+			UserID:    u.ID,
+			TokenHash: []byte("ml-" + u.ID.String()),
+			ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if err := s.Users().Delete(ctx, target.ID); err != nil {
@@ -351,6 +358,13 @@ func TestUserDeleteCascadesAndCountHelpers(t *testing.T) {
 	}
 	if _, err := s.TOTP().GetTwoFactorToken(ctx, []byte("2fa-"+target.ID.String())); !errors.Is(err, autherr.ErrNotFound) {
 		t.Fatalf("expected target 2FA token deleted, got %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := s.MagicLinkTokens().ConsumeByHash(ctx, []byte("ml-"+target.ID.String()), now); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("expected target magic link token deleted, got %v", err)
+	}
+	if _, err := s.MagicLinkTokens().ConsumeByHash(ctx, []byte("ml-"+other.ID.String()), now); err != nil {
+		t.Fatalf("expected other magic link token kept, got %v", err)
 	}
 }
 

@@ -231,6 +231,9 @@ func (s *userStore) Delete(ctx context.Context, id uuid.UUID) error {
 			&TOTPSecret{},
 			&TOTPUsedCode{},
 			&TwoFactorToken{},
+			&MagicLinkToken{},
+			&WebAuthnCredential{},
+			&WebAuthnChallenge{},
 		}
 		for _, child := range children {
 			err := tx.Where("user_id = ?", id).
