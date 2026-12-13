@@ -1,0 +1,1 @@
+Session handler responses now carry `Cache-Control: no-store`, including guard/service errors and rate-limit responses, so session metadata and rotated bearer tokens are never stored by shared caches.
