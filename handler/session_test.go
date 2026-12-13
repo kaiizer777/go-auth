@@ -77,6 +77,9 @@ func TestSessionHandler_GetCurrentSession(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 
 	var res struct {
 		Session struct {
@@ -112,6 +115,9 @@ func TestSessionHandler_GetCurrentSession_MissingContext(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestSessionHandler_Logout(t *testing.T) {
@@ -138,6 +144,9 @@ func TestSessionHandler_Logout(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 
 	// Verify server-side invalidation
@@ -212,6 +221,9 @@ func TestSessionHandler_ListSessions(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 
 	var res struct {
 		Sessions []struct {
@@ -266,6 +278,9 @@ func TestSessionHandler_ListSessions_MissingContext(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized on ListSessions without user context, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
@@ -289,6 +304,9 @@ func TestSessionHandler_InvalidateAllSessions(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 
 	// Verify both sessions invalidated
 	if _, err := sessSvc.GetSession(context.Background(), rawID1); err == nil {
@@ -311,6 +329,9 @@ func TestSessionHandler_InvalidateAllSessions_MissingContext(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized on InvalidateAllSessions without user context, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
 
@@ -351,6 +372,9 @@ func TestSessionHandler_RotateSession(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 
 	// Old session must be invalid
@@ -472,6 +496,9 @@ func TestSessionHandler_RotateSession_BearerReturnsToken(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 
 	var respBody struct {
 		Token     string `json:"token"`
@@ -501,6 +528,9 @@ func TestRotateSession_NilSessionService_ReturnsInternalError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 Internal Server Error on nil sessionSvc, got %d", rec.Code)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestSessionHandler_ListSessions_NilSessionService_ReturnsInternalError(t *testing.T) {
@@ -514,6 +544,9 @@ func TestSessionHandler_ListSessions_NilSessionService_ReturnsInternalError(t *t
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 Internal Server Error on nil sessionSvc, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
 
@@ -604,6 +637,9 @@ func assertRateLimited(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("expected Retry-After header on 429")
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 	if code := decodeErrCode(t, rec); code != autherr.CodeRateLimitExceeded {
 		t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
@@ -966,6 +1002,9 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 				if rec.Code != http.StatusOK {
 					t.Fatalf("first rotate: expected 200, got %d (%s)",
 						rec.Code, rec.Body.String())
+				}
+				if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+					t.Errorf("Cache-Control = %q, want no-store", got)
 				}
 				if sid == "" || tok == "" {
 					t.Fatal("first rotate must set fresh session+csrf cookies")
