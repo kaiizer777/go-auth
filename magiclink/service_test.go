@@ -626,6 +626,200 @@ func TestMagicLink_VerifyTOTPAfterClaim(t *testing.T) {
 	}
 }
 
+type serviceHarness struct {
+	svc       Service
+	lastEmail email.MagicLinkEmailPayload
+}
+
+func newServiceHarness(t *testing.T, store db.Store, auditSvc audit.Service) *serviceHarness {
+	t.Helper()
+	h := &serviceHarness{}
+	cfg := config.DefaultConfig()
+	cfg.MagicLink.Enabled = true
+
+	disp := email.NewAsyncDispatcher(email.DispatcherConfig{
+		BaseURL:                   "https://app.example.com",
+		DisableAsyncEmailDispatch: true,
+		SendMagicLinkEmail: func(_ context.Context, p email.MagicLinkEmailPayload) error {
+			h.lastEmail = p
+			return nil
+		},
+	}, nil)
+	t.Cleanup(func() { _ = disp.Shutdown(context.Background()) })
+
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	hookDisp := hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil)
+	t.Cleanup(func() { _ = hookDisp.Shutdown(context.Background()) })
+
+	h.svc, err = NewService(Dependencies{
+		Config:          &cfg,
+		Store:           store,
+		MagicLinkStore:  store.MagicLinkTokens(),
+		SessionSvc:      sessSvc,
+		EmailDispatcher: disp,
+		HookDispatcher:  hookDisp,
+		AuditSvc:        auditSvc,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	return h
+}
+
+// addressChangingStore commits an address change right after the unlocked
+// read, simulating a concurrent profile update before the proof transaction.
+type addressChangingStore struct {
+	db.Store
+	newEmail string
+	changed  bool
+}
+
+func (s *addressChangingStore) Users() db.UserStore {
+	return &addressChangingUserStore{UserStore: s.Store.Users(), parent: s}
+}
+
+type addressChangingUserStore struct {
+	db.UserStore
+	parent *addressChangingStore
+}
+
+func (u *addressChangingUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	user, err := u.UserStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.parent.changed {
+		return user, nil
+	}
+	u.parent.changed = true
+	stale := *user
+	user.Email = db.NormalizeEmail(u.parent.newEmail)
+	user.EmailVerified = false
+	if err := u.parent.Store.Users().Update(ctx, user); err != nil {
+		return nil, err
+	}
+	return &stale, nil
+}
+
+func TestMagicLink_VerifyRechecksAddressInsideProof(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := memstore.New()
+	user := seedUser(t, base, "gina@example.com", false)
+	auditCapture := &capturingAudit{}
+	h := newServiceHarness(t, base, auditCapture)
+
+	if err := h.svc.Request(ctx, "gina@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+
+	raced := &addressChangingStore{Store: base, newEmail: "mallory@example.com"}
+	racedSvc := newServiceHarness(t, raced, auditCapture)
+	if _, err := racedSvc.svc.Verify(ctx, h.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua"); !errors.Is(err, autherr.New(autherr.CodeMagicLinkTokenInvalid, "", nil)) {
+		t.Fatalf("Verify() error = %v, want CodeMagicLinkTokenInvalid", err)
+	}
+
+	reloaded, err := base.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if reloaded.EmailVerified {
+		t.Fatal("address-changed proof must not verify the mailbox")
+	}
+	if reloaded.CredentialVersion != 0 {
+		t.Fatalf("CredentialVersion = %d, want 0", reloaded.CredentialVersion)
+	}
+	var sawAddressChanged bool
+	for _, entry := range auditCapture.entries {
+		if strings.Contains(entry.Metadata, `"reason":"address_changed"`) {
+			sawAddressChanged = true
+		}
+	}
+	if !sawAddressChanged {
+		t.Fatal("expected address_changed failure audit")
+	}
+}
+
+// staleReadStore makes the next unlocked user read look like it happened
+// before another proof committed, without requiring a real database race.
+type staleReadStore struct {
+	db.Store
+	stale *db.User
+	used  bool
+}
+
+func (s *staleReadStore) Users() db.UserStore {
+	return &staleReadUserStore{UserStore: s.Store.Users(), parent: s}
+}
+
+type staleReadUserStore struct {
+	db.UserStore
+	parent *staleReadStore
+}
+
+func (u *staleReadUserStore) GetByID(ctx context.Context, id uuid.UUID) (*db.User, error) {
+	if !u.parent.used {
+		u.parent.used = true
+		stale := *u.parent.stale
+		return &stale, nil
+	}
+	return u.UserStore.GetByID(ctx, id)
+}
+
+func TestMagicLink_SecondProofDoesNotRotateOrPurge(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, true, nil)
+	ctx := context.Background()
+	user := seedUser(t, env.store, "hank@example.com", false)
+
+	createToken := func() string {
+		t.Helper()
+		raw, hash, err := crypto.GenerateToken()
+		if err != nil {
+			t.Fatalf("GenerateToken: %v", err)
+		}
+		if err := env.store.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+			ID:        uuid.New(),
+			UserID:    user.ID,
+			Email:     user.Email,
+			TokenHash: hash[:],
+			ExpiresAt: time.Now().Add(time.Minute),
+			CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("Create token: %v", err)
+		}
+		return raw
+	}
+
+	first, err := env.svc.Verify(ctx, createToken(), db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("first Verify: %v", err)
+	}
+	if first.RawSessionToken == "" {
+		t.Fatal("expected first proof to create a session")
+	}
+
+	stale := &db.User{ID: user.ID, Email: user.Email, EmailVerified: false}
+	staleSvc := newServiceHarness(t, &staleReadStore{Store: env.store, stale: stale}, nil)
+	if _, err := staleSvc.svc.Verify(ctx, createToken(), db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("second Verify: %v", err)
+	}
+
+	again, err := env.store.Users().GetByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if again.CredentialVersion != 1 {
+		t.Fatalf("CredentialVersion = %d, want 1 after two proofs", again.CredentialVersion)
+	}
+	if _, err := env.sessSvc.GetSession(ctx, first.RawSessionToken); err != nil {
+		t.Fatalf("first session was purged by the second proof: %v", err)
+	}
+}
+
 func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, true, nil)

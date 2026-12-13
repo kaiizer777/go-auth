@@ -192,8 +192,12 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 	}
 
 	if !user.EmailVerified {
-		verified, err := s.completeMailboxProof(ctx, user.ID)
+		verified, err := s.completeMailboxProof(ctx, user.ID, db.NormalizeEmail(tok.Email))
 		if err != nil {
+			if errors.Is(err, errMailboxAddressChanged) {
+				s.emitFailure(ctx, &user.ID, "address_changed", ip, userAgent, now)
+				return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", nil)
+			}
 			s.emitFailure(ctx, &user.ID, "verification_failed", ip, userAgent, now)
 			return nil, mailboxProofError(err)
 		}
@@ -267,16 +271,32 @@ func mailboxProofError(err error) error {
 	return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to complete mailbox proof")
 }
 
+// errMailboxAddressChanged rejects a proof whose token was minted for an
+// address the account no longer owns. The caller maps it to the same
+// invalid-token answer as any other spent-token outcome.
+var errMailboxAddressChanged = errors.New("mailbox address changed during proof")
+
 // completeMailboxProof runs the same account-claim transition as email
 // verification: the redeemed link proves the mailbox, so the address is
 // claimed, the credential version rotates (revoking earlier sessions), and
 // tokens and sessions minted for the unproven account are purged.
-func (s *service) completeMailboxProof(ctx context.Context, userID uuid.UUID) (*db.User, error) {
+func (s *service) completeMailboxProof(ctx context.Context, userID uuid.UUID, tokenEmail string) (*db.User, error) {
 	var verified *db.User
 	err := s.store.Transaction(ctx, func(tx db.Store) error {
 		owner, err := tx.Users().GetByIDExclusive(ctx, userID)
 		if err != nil {
 			return err
+		}
+		// Recheck under the lock: the address read before the transaction can
+		// be stale, and the link only proves the mailbox it was sent to.
+		if db.NormalizeEmail(owner.Email) != tokenEmail {
+			return errMailboxAddressChanged
+		}
+		// Another proof already completed the transition; return without
+		// rotating again or deleting the sessions it just created.
+		if owner.EmailVerified {
+			verified = owner
+			return nil
 		}
 		if err := tx.Users().SetEmailVerified(ctx, owner.ID, true); err != nil {
 			return err
