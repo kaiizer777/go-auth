@@ -100,6 +100,12 @@ jobs:
         shell: bash
         run: go test -v -race -shuffle=on -count=1 -timeout=10m ./...
 
+      - name: Build & Vet examples/quickstart-api
+        working-directory: examples/quickstart-api
+        run: |
+          go build ./...
+          go vet ./...
+
   integration:
     name: Integration Tests
     runs-on: ubuntu-latest
