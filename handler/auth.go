@@ -818,6 +818,7 @@ const emailLinkScript = `(function () {
       codeEl.focus();
     }
     setStatus("Enter the code from your authenticator app.");
+    var TERMINAL_CODES = ["TWO_FACTOR_TOKEN_INVALID", "TWO_FACTOR_TOKEN_EXPIRED", "TWO_FACTOR_MAX_ATTEMPTS_EXCEEDED"];
     var submitting = false;
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -834,7 +835,14 @@ const emailLinkScript = `(function () {
       post("/auth/totp/verify", { challenge_token: challengeToken, code: code }).then(function () {
         form.hidden = true;
         setStatus("You are now signed in.");
-      }).catch(function () {
+      }).catch(function (err) {
+        var errorCode = (err && err.code) || "";
+        if (TERMINAL_CODES.indexOf(errorCode) !== -1) {
+          form.hidden = true;
+          codeEl.disabled = true;
+          setStatus("That code is invalid or has expired. Request a new magic link.");
+          return;
+        }
         submitting = false;
         setStatus("That code is invalid or has expired.");
       });

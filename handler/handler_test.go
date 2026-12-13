@@ -873,6 +873,83 @@ func TestEmailLinkScriptExecution(t *testing.T) {
 		}
 	})
 
+	runTOTPResult := func(t *testing.T, totpOK bool, totpBody string) *goja.Runtime {
+		t.Helper()
+		vm := runScenario(
+			t,
+			"magic-link",
+			"/auth/magic-link/verify",
+			"#token=ml-tok",
+			fmt.Sprintf(`
+			function fetch(url, opts) {
+				__fetchCalls.push({ url: url, opts: opts || {} });
+				if (url === "/auth/csrf") {
+					return makePromise({ ok: true, json: function() { return makePromise({ csrf_token: "csrf-2fa" }, false); } }, false);
+				}
+				if (url === "/auth/magic-link/verify") {
+					return makePromise({ ok: true, json: function() { return makePromise({ two_factor_required: true, challenge_token: "chal-secret" }, false); } }, false);
+				}
+				if (url === "/auth/totp/verify") {
+					return makePromise({ ok: %t, json: function() { return makePromise(%s, false); } }, false);
+				}
+				throw new Error("unexpected fetch url: " + url);
+			}
+			`, totpOK, totpBody),
+		)
+		if _, err := vm.RunString(`__listeners["action:click"]()`); err != nil {
+			t.Fatalf("magic link click failed: %v", err)
+		}
+		if _, err := vm.RunString(`__elements["totp-code"].value = "123456"`); err != nil {
+			t.Fatalf("set code: %v", err)
+		}
+		if _, err := vm.RunString(`__listeners["totp-form:submit"]({ preventDefault: function() {} })`); err != nil {
+			t.Fatalf("totp submit failed: %v", err)
+		}
+		return vm
+	}
+
+	inspectTOTP := func(t *testing.T, vm *goja.Runtime) (hidden, disabled bool, status string) {
+		t.Helper()
+		res, err := vm.RunString(`JSON.stringify({ hidden: __elements["totp-form"].hidden, disabled: __elements["totp-code"].disabled === true, status: __elements["status"].textContent })`)
+		if err != nil {
+			t.Fatalf("inspect totp result: %v", err)
+		}
+		var out struct {
+			Hidden   bool   `json:"hidden"`
+			Disabled bool   `json:"disabled"`
+			Status   string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(res.String()), &out); err != nil {
+			t.Fatalf("unmarshal totp result: %v", err)
+		}
+		return out.Hidden, out.Disabled, out.Status
+	}
+
+	t.Run("magic link 2FA terminal error", func(t *testing.T) {
+		vm := runTOTPResult(t, false, `{ code: "TWO_FACTOR_TOKEN_EXPIRED" }`)
+		hidden, disabled, status := inspectTOTP(t, vm)
+		if !hidden || !disabled {
+			t.Fatalf("terminal error must hide and disable the form (hidden=%t disabled=%t)", hidden, disabled)
+		}
+		if !strings.Contains(status, "new magic link") {
+			t.Fatalf("status = %q, want request-new-link message", status)
+		}
+		if strings.Contains(status, "chal-secret") {
+			t.Fatal("challenge token leaked into the page")
+		}
+	})
+
+	t.Run("magic link 2FA retryable error", func(t *testing.T) {
+		vm := runTOTPResult(t, false, `{ code: "TOTP_CODE_INVALID" }`)
+		hidden, disabled, status := inspectTOTP(t, vm)
+		if hidden || disabled {
+			t.Fatalf("retryable error must keep the form usable (hidden=%t disabled=%t)", hidden, disabled)
+		}
+		if !strings.Contains(status, "invalid or has expired") {
+			t.Fatalf("status = %q, want invalid-code message", status)
+		}
+	})
+
 	t.Run("missing fragment", func(t *testing.T) {
 		vm := runScenario(t, "verify", "/auth/verify/email", "", `
 			function fetch() { throw new Error("fetch should not be called"); }
