@@ -330,7 +330,10 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		}
 	}
 	if h.ipResolver == nil && len(h.cfg.TrustedProxies) > 0 {
-		ipResolver, err := ratelimit.NewIPResolver(h.cfg.TrustedProxies)
+		ipResolver, err := ratelimit.NewIPResolverWithHeader(
+			h.cfg.TrustedProxies,
+			ratelimit.ProxyHeader(h.cfg.TrustedProxyHeader),
+		)
 		if err != nil {
 			slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
 			ipResolver = &ratelimit.IPResolver{}

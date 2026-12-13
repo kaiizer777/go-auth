@@ -514,6 +514,35 @@ func TestSessionHandler_ListSessions_NilSessionService_ReturnsInternalError(t *t
 	}
 }
 
+func TestNewSessionHandler_HonorsTrustedProxyHeader(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{"auto prefers X-Forwarded-For", "", "198.51.100.2"},
+		{"X-Forwarded-For", "X-Forwarded-For", "198.51.100.2"},
+		{"Forwarded", "Forwarded", "192.0.2.60"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.TrustedProxies = []string{"203.0.113.9"}
+			cfg.TrustedProxyHeader = tt.header
+			h := NewSessionHandler(nil, &cfg)
+
+			req := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
+			req.RemoteAddr = "203.0.113.9:12345"
+			req.Header.Set("X-Forwarded-For", "198.51.100.2")
+			req.Header.Set("Forwarded", "for=192.0.2.60")
+
+			if got := h.clientIP(req); got != tt.want {
+				t.Fatalf("resolved IP = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNewSessionHandler_InvalidTrustedProxies_FallsBackToSocketPeer(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.TrustedProxies = []string{"not-a-cidr"}

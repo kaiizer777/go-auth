@@ -125,6 +125,22 @@ func TestNewHandler_HealthEndpoint_MethodNotAllowed(t *testing.T) {
 	}
 }
 
+func TestNewHandler_FallbackResolverHonorsTrustedProxyHeader(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.TrustedProxies = []string{"203.0.113.9"}
+	cfg.TrustedProxyHeader = "Forwarded"
+	h := New(cfg, nil, WithPinger(&pingStore{healthy: true}))
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.RemoteAddr = "203.0.113.9:5432"
+	req.Header.Set("X-Forwarded-For", "198.51.100.2")
+	req.Header.Set("Forwarded", "for=192.0.2.60")
+
+	if got := h.ipResolver.Resolve(req); got != "192.0.2.60" {
+		t.Fatalf("resolved IP = %q, want configured Forwarded header 192.0.2.60", got)
+	}
+}
+
 func TestNewHandler_NotFound(t *testing.T) {
 	cfg := config.DefaultConfig()
 	h := New(cfg, nil)

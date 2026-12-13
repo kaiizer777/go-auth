@@ -32,7 +32,10 @@ func NewSessionHandler(sessionSvc session.Service, cfg *config.Config) *SessionH
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg
 	}
-	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+	ipResolver, err := ratelimit.NewIPResolverWithHeader(
+		cfg.TrustedProxies,
+		ratelimit.ProxyHeader(cfg.TrustedProxyHeader),
+	)
 	if err != nil {
 		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
 		ipResolver = &ratelimit.IPResolver{}

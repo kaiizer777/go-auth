@@ -85,13 +85,21 @@ func hasSessionCookie(r *http.Request, name string) bool {
 	return err == nil && c.Value != ""
 }
 
-func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) http.Handler {
-	cfg = ensureConfig(cfg)
-	ipResolver, err := ratelimit.NewIPResolver(cfg.TrustedProxies)
+func newIPResolver(cfg *config.Config) *ratelimit.IPResolver {
+	ipResolver, err := ratelimit.NewIPResolverWithHeader(
+		cfg.TrustedProxies,
+		ratelimit.ProxyHeader(cfg.TrustedProxyHeader),
+	)
 	if err != nil {
 		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
-		ipResolver = &ratelimit.IPResolver{}
+		return &ratelimit.IPResolver{}
 	}
+	return ipResolver
+}
+
+func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) http.Handler {
+	cfg = ensureConfig(cfg)
+	ipResolver := newIPResolver(cfg)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			bearerAuth := bearerExemption && hasBearerAuth(r)

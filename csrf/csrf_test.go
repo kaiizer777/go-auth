@@ -18,6 +18,34 @@ func testConfig() *config.Config {
 	return &cfg
 }
 
+func TestNewIPResolver_HonorsTrustedProxyHeader(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{"auto prefers X-Forwarded-For", "", "198.51.100.2"},
+		{"X-Forwarded-For", "X-Forwarded-For", "198.51.100.2"},
+		{"Forwarded", "Forwarded", "192.0.2.60"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.TrustedProxies = []string{"203.0.113.9"}
+			cfg.TrustedProxyHeader = tt.header
+
+			req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+			req.RemoteAddr = "203.0.113.9:12345"
+			req.Header.Set("X-Forwarded-For", "198.51.100.2")
+			req.Header.Set("Forwarded", "for=192.0.2.60")
+
+			if got := newIPResolver(cfg).Resolve(req); got != tt.want {
+				t.Fatalf("resolved IP = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func dummyHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
