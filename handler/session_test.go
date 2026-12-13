@@ -10,9 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
 
@@ -541,6 +543,327 @@ func TestNewSessionHandler_HonorsTrustedProxyHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sessionCookieValue(rec *httptest.ResponseRecorder, cfg *config.Config) string {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == cfg.SessionCookieName {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func hasClearedSessionCookie(rec *httptest.ResponseRecorder, cfg *config.Config) bool {
+	for _, c := range rec.Result().Cookies() {
+		if c.MaxAge == -1 &&
+			(c.Name == cfg.SessionCookieName || c.Name == cfg.CSRFCookieName) {
+			return true
+		}
+	}
+	return false
+}
+
+func doRotate(
+	h *SessionHandler, cfg *config.Config,
+	rawID string, userID uuid.UUID, remoteAddr string,
+) (*httptest.ResponseRecorder, string) {
+	req := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
+	req.RemoteAddr = remoteAddr
+	ctx := context.WithValue(req.Context(), contextKeyRawID, rawID)
+	if userID != uuid.Nil {
+		ctx = context.WithValue(ctx, contextKeyUserID, userID)
+	}
+	req = req.WithContext(ctx)
+	rec := httptest.NewRecorder()
+	h.RotateSession(rec, req)
+	return rec, sessionCookieValue(rec, cfg)
+}
+
+func seedCookieSession(
+	t *testing.T, store db.Store,
+	sessSvc session.Service, userID uuid.UUID,
+) string {
+	t.Helper()
+	seedSessionTestUser(t, store, userID)
+	_, rawID, err := sessSvc.CreateSession(
+		context.Background(), userID, 0,
+		db.SessionTypeCookie, "127.0.0.1", "ua",
+	)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	return rawID
+}
+
+func assertRateLimited(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 429")
+	}
+	if code := decodeErrCode(t, rec); code != autherr.CodeRateLimitExceeded {
+		t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
+	}
+}
+
+func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
+	const addrA = "198.51.100.9:1234"
+	const addrB = "203.0.113.9:1234"
+
+	t.Run("user tier blocks rotate", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		userLim := ratelimit.NewLimiter(time.Minute, 2)
+		h := NewSessionHandler(sessSvc, cfg, WithSessionLimiters(userLim))
+		uid := uuid.New()
+		cur := seedCookieSession(t, store, sessSvc, uid)
+
+		for i := 1; i <= 2; i++ {
+			rec, next := doRotate(h, cfg, cur, uid, addrA)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("rotate %d: expected 200, got %d", i, rec.Code)
+			}
+			cur = next
+		}
+		rec, next := doRotate(h, cfg, cur, uid, addrA)
+		assertRateLimited(t, rec)
+		if next != "" {
+			t.Fatal("blocked rotate must not set a session cookie")
+		}
+		if _, err := sessSvc.GetSession(context.Background(), cur); err != nil {
+			t.Fatalf("old session must stay valid after blocked rotate: %v", err)
+		}
+	})
+
+	t.Run("IP tier blocks across users", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		ipLim := ratelimit.NewLimiter(time.Minute, 2)
+		h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+
+		uidA, uidB := uuid.New(), uuid.New()
+		curA := seedCookieSession(t, store, sessSvc, uidA)
+		rawB := seedCookieSession(t, store, sessSvc, uidB)
+		for i := 1; i <= 2; i++ {
+			rec, next := doRotate(h, cfg, curA, uidA, addrA)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("rotate A %d: expected 200, got %d", i, rec.Code)
+			}
+			curA = next
+		}
+		rec, next := doRotate(h, cfg, rawB, uidB, addrA)
+		assertRateLimited(t, rec)
+		if next != "" {
+			t.Fatal("blocked rotate must not set a session cookie")
+		}
+		if _, err := sessSvc.GetSession(context.Background(), rawB); err != nil {
+			t.Fatalf("session B must stay valid after IP block: %v", err)
+		}
+		rec, _ = doRotate(h, cfg, rawB, uidB, addrB)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("different IP: expected 200, got %d", rec.Code)
+		}
+	})
+
+	t.Run("nil limiters stay unthrottled", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		h := NewSessionHandler(sessSvc, cfg)
+		uid := uuid.New()
+		cur := seedCookieSession(t, store, sessSvc, uid)
+		for i := 0; i < 5; i++ {
+			rec, next := doRotate(h, cfg, cur, uid, addrA)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("rotate %d: expected 200, got %d", i, rec.Code)
+			}
+			cur = next
+		}
+	})
+
+	t.Run("typed-nil limiters stay unthrottled", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		var typedNil *ratelimit.Limiter
+		h := NewSessionHandler(sessSvc, cfg,
+			WithSessionLimiters(typedNil),
+			WithSessionIPLimiters(typedNil),
+		)
+		uid := uuid.New()
+		cur := seedCookieSession(t, store, sessSvc, uid)
+		for i := 0; i < 3; i++ {
+			rec, next := doRotate(h, cfg, cur, uid, addrA)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("rotate %d: expected 200, got %d", i, rec.Code)
+			}
+			cur = next
+		}
+	})
+
+	t.Run("guards run before limiter", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		h := NewSessionHandler(sessSvc, cfg,
+			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		)
+		uid := uuid.New()
+		cur := seedCookieSession(t, store, sessSvc, uid)
+		if rec, _ := doRotate(h, cfg, cur, uid, addrA); rec.Code != http.StatusOK {
+			t.Fatalf("first rotate: expected 200, got %d", rec.Code)
+		}
+		// Exhausted buckets: empty rawID guard still wins (401, not 429).
+		req := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
+		req.RemoteAddr = addrA
+		ctx := context.WithValue(req.Context(), contextKeyUserID, uid)
+		rec := httptest.NewRecorder()
+		h.RotateSession(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("empty rawID + exhausted: expected 401, got %d", rec.Code)
+		}
+		// Nil service guard still wins (500, not 429).
+		ipLim := ratelimit.NewLimiter(time.Minute, 1)
+		userLim := ratelimit.NewLimiter(time.Minute, 1)
+		_ = ipLim.Allow("session_rotate_ip:192.0.2.1")
+		_ = userLim.Allow("session_rotate_user:" + uid.String())
+		nilH := NewSessionHandler(nil, cfg,
+			WithSessionLimiters(userLim),
+			WithSessionIPLimiters(ipLim),
+		)
+		req2 := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
+		ctx2 := context.WithValue(req2.Context(), contextKeyRawID, "raw-value")
+		ctx2 = context.WithValue(ctx2, contextKeyUserID, uid)
+		rec2 := httptest.NewRecorder()
+		nilH.RotateSession(rec2, req2.WithContext(ctx2))
+		if rec2.Code != http.StatusInternalServerError {
+			t.Fatalf("nil svc + exhausted: expected 500, got %d", rec2.Code)
+		}
+	})
+
+	t.Run("nil uid skips user tier but IP tier applies", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		uid := uuid.New()
+		raw := seedCookieSession(t, store, sessSvc, uid)
+
+		userOnly := NewSessionHandler(sessSvc, cfg,
+			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		)
+		cur := raw
+		for i := 0; i < 3; i++ {
+			rec, next := doRotate(userOnly, cfg, cur, uuid.Nil, addrA)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("nil-uid rotate %d: expected 200, got %d", i, rec.Code)
+			}
+			cur = next
+		}
+
+		ipOnly := NewSessionHandler(sessSvc, cfg,
+			WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		)
+		rec, next := doRotate(ipOnly, cfg, cur, uuid.Nil, addrA)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("nil-uid IP first: expected 200, got %d", rec.Code)
+		}
+		rec, _ = doRotate(ipOnly, cfg, next, uuid.Nil, addrA)
+		assertRateLimited(t, rec)
+	})
+}
+
+func TestSessionHandler_InvalidateAndLogout_RateLimit(t *testing.T) {
+	const addr = "198.51.100.9:1234"
+
+	t.Run("invalidate user tier blocks, cookies kept", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		userLim := ratelimit.NewLimiter(time.Minute, 1)
+		uid := uuid.New()
+		raw := seedCookieSession(t, store, sessSvc, uid)
+		_ = userLim.Allow("session_invalidate_user:" + uid.String())
+		h := NewSessionHandler(sessSvc, cfg, WithSessionLimiters(userLim))
+
+		req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
+		req.RemoteAddr = addr
+		ctx := context.WithValue(req.Context(), contextKeyUserID, uid)
+		rec := httptest.NewRecorder()
+		h.InvalidateAllSessions(rec, req.WithContext(ctx))
+		assertRateLimited(t, rec)
+		if hasClearedSessionCookie(rec, cfg) {
+			t.Fatal("throttled invalidate must not clear cookies")
+		}
+		if _, err := sessSvc.GetSession(context.Background(), raw); err != nil {
+			t.Fatalf("session must stay valid after blocked invalidate: %v", err)
+		}
+	})
+
+	t.Run("logout IP tier blocks, cookies kept", func(t *testing.T) {
+		store := setupSessionTestStore(t)
+		cfg := testSessionConfig()
+		sessSvc := mustNewSessionService(t, store, cfg)
+		ipLim := ratelimit.NewLimiter(time.Minute, 1)
+		uid := uuid.New()
+		raw := seedCookieSession(t, store, sessSvc, uid)
+		_ = ipLim.Allow("session_logout_ip:198.51.100.9")
+		h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+
+		req := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
+		req.RemoteAddr = addr
+		ctx := context.WithValue(req.Context(), contextKeyRawID, raw)
+		ctx = context.WithValue(ctx, contextKeyUserID, uid)
+		rec := httptest.NewRecorder()
+		h.Logout(rec, req.WithContext(ctx))
+		assertRateLimited(t, rec)
+		if hasClearedSessionCookie(rec, cfg) {
+			t.Fatal("throttled logout must not clear cookies")
+		}
+		if _, err := sessSvc.GetSession(context.Background(), raw); err != nil {
+			t.Fatalf("session must stay valid after blocked logout: %v", err)
+		}
+	})
+}
+
+func TestSessionHandler_ReadEndpoints_IPRateLimit(t *testing.T) {
+	store := setupSessionTestStore(t)
+	cfg := testSessionConfig()
+	sessSvc := mustNewSessionService(t, store, cfg)
+	ipLim := ratelimit.NewLimiter(time.Minute, 1)
+	h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+
+	uid := uuid.New()
+	seedSessionTestUser(t, store, uid)
+	sess, rawID, err := sessSvc.CreateSession(
+		context.Background(), uid, 0,
+		db.SessionTypeCookie, "127.0.0.1", "ua",
+	)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	mkReq := func(method, path string) *http.Request {
+		req := httptest.NewRequest(method, path, nil)
+		ctx := context.WithValue(req.Context(), contextKeySession, sess)
+		ctx = context.WithValue(ctx, contextKeyRawID, rawID)
+		ctx = context.WithValue(ctx, contextKeyUserID, uid)
+		return req.WithContext(ctx)
+	}
+
+	rec := httptest.NewRecorder()
+	h.GetCurrentSession(rec, mkReq(http.MethodGet, "/auth/session"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get session: expected 200, got %d", rec.Code)
+	}
+	// Get and List share the read IP bucket.
+	rec = httptest.NewRecorder()
+	h.ListSessions(rec, mkReq(http.MethodGet, "/auth/sessions"))
+	assertRateLimited(t, rec)
 }
 
 func TestNewSessionHandler_InvalidTrustedProxies_FallsBackToSocketPeer(t *testing.T) {

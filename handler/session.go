@@ -11,23 +11,80 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
 
 // SessionHandler exposes HTTP endpoints for session querying and revocation.
 type SessionHandler struct {
-	sessionSvc session.Service
-	cfg        *config.Config
-	ipResolver *ratelimit.IPResolver
+	sessionSvc       session.Service
+	cfg              *config.Config
+	ipResolver       *ratelimit.IPResolver
+	sessionLimiter   ratelimit.RateLimiter
+	sessionIPLimiter ratelimit.RateLimiter
+}
+
+// SessionOption configures optional dependencies for SessionHandler.
+type SessionOption func(*SessionHandler)
+
+// WithSessionLimiters configures the dedicated user-tier rate limiter.
+func WithSessionLimiters(limiter ratelimit.RateLimiter) SessionOption {
+	return func(h *SessionHandler) {
+		h.sessionLimiter = limiter
+	}
+}
+
+// WithSessionIPLimiters configures the dedicated IP-tier rate limiter.
+func WithSessionIPLimiters(limiter ratelimit.RateLimiter) SessionOption {
+	return func(h *SessionHandler) {
+		h.sessionIPLimiter = limiter
+	}
 }
 
 func (h *SessionHandler) clientIP(r *http.Request) string {
 	return h.ipResolver.Resolve(r)
 }
 
+// checkLimit runs the IP tier, then the user tier when userPrefix is set
+// and userID is non-Nil. It writes the 429 response and returns false
+// when blocked.
+func (h *SessionHandler) checkLimit(
+	w http.ResponseWriter, r *http.Request, ip string,
+	userID uuid.UUID, ipPrefix, userPrefix string,
+) bool {
+	if h.sessionIPLimiter != nil {
+		ipKey := ipPrefix + ip
+		if !h.sessionIPLimiter.Allow(ipKey) {
+			slog.WarnContext(r.Context(), "rate_limit_exceeded",
+				"ip", ip,
+				"endpoint", r.URL.Path,
+			)
+			ratelimit.WriteRateLimitError(w, h.sessionIPLimiter.RetryAfter(ipKey))
+			return false
+		}
+	}
+	if userPrefix == "" || userID == uuid.Nil || h.sessionLimiter == nil {
+		return true
+	}
+	userKey := userPrefix + userID.String()
+	if !h.sessionLimiter.Allow(userKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+			"user_id", userID.String(),
+		)
+		ratelimit.WriteRateLimitError(w, h.sessionLimiter.RetryAfter(userKey))
+		return false
+	}
+	return true
+}
+
 // NewSessionHandler constructs a SessionHandler backed by sessionSvc.
-func NewSessionHandler(sessionSvc session.Service, cfg *config.Config) *SessionHandler {
+// Nil limiters leave session endpoints unthrottled.
+func NewSessionHandler(
+	sessionSvc session.Service, cfg *config.Config, opts ...SessionOption,
+) *SessionHandler {
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
 		cfg = &defaultCfg
@@ -40,11 +97,22 @@ func NewSessionHandler(sessionSvc session.Service, cfg *config.Config) *SessionH
 		slog.Warn("invalid trusted proxies; falling back to socket peer", "error", err)
 		ipResolver = &ratelimit.IPResolver{}
 	}
-	return &SessionHandler{
+	h := &SessionHandler{
 		sessionSvc: sessionSvc,
 		cfg:        cfg,
 		ipResolver: ipResolver,
 	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.sessionLimiter, &h.sessionIPLimiter,
+	} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
+	}
+	return h
 }
 
 // sessionWireResponse is the wire JSON shape for session endpoints.
@@ -75,6 +143,10 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
+	ip := h.clientIP(r)
+	if !h.checkLimit(w, r, ip, uuid.Nil, "session_read_ip:", "") {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{"session": toWireResponse(sess)})
@@ -85,6 +157,12 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	rawID := rawIDFromContext(r.Context())
 	userID := userIDFromContext(r.Context())
 	ip := h.clientIP(r)
+
+	if !h.checkLimit(
+		w, r, ip, userID, "session_logout_ip:", "session_logout_user:",
+	) {
+		return
+	}
 
 	if h.sessionSvc != nil && rawID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), rawID); err != nil {
@@ -117,6 +195,11 @@ func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 	if h.sessionSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
+		return
+	}
+
+	ip := h.clientIP(r)
+	if !h.checkLimit(w, r, ip, uuid.Nil, "session_read_ip:", "") {
 		return
 	}
 
@@ -160,6 +243,12 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 	}
 	ip := h.clientIP(r)
 
+	if !h.checkLimit(
+		w, r, ip, userID, "session_invalidate_ip:", "session_invalidate_user:",
+	) {
+		return
+	}
+
 	if h.sessionSvc != nil {
 		if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
 			autherr.WriteHTTP(w, err)
@@ -194,6 +283,12 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := h.clientIP(r)
+	userID := userIDFromContext(r.Context())
+	if !h.checkLimit(
+		w, r, ip, userID, "session_rotate_ip:", "session_rotate_user:",
+	) {
+		return
+	}
 	ua := r.UserAgent()
 
 	newSess, newRawID, err := h.sessionSvc.RotateSession(r.Context(), oldRawID, ip, ua)
