@@ -165,6 +165,40 @@ func setupSQLiteAdapter(t *testing.T) TestAdapter {
 		verified INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME,
 		updated_at DATETIME
+	);
+	CREATE TABLE IF NOT EXISTS magic_link_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email VARCHAR(320) NOT NULL DEFAULT '',
+		token_hash BLOB NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		consumed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE IF NOT EXISTS webauthn_credentials (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		credential_id BLOB NOT NULL UNIQUE,
+		public_key BLOB NOT NULL,
+		attestation_type TEXT NOT NULL DEFAULT '',
+		aaguid BLOB,
+		sign_count INTEGER NOT NULL DEFAULT 0,
+		clone_warning INTEGER NOT NULL DEFAULT 0,
+		backup_eligible INTEGER NOT NULL DEFAULT 0,
+		backup_state INTEGER NOT NULL DEFAULT 0,
+		transports TEXT NOT NULL DEFAULT '[]',
+		name TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE IF NOT EXISTS webauthn_challenges (
+		id TEXT PRIMARY KEY,
+		challenge TEXT NOT NULL UNIQUE,
+		user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+		ceremony TEXT NOT NULL,
+		session_data BLOB NOT NULL,
+		expires_at DATETIME NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);`
 	if err := database.Exec(ddl).Error; err != nil {
 		t.Fatalf("failed to execute sqlite ddl: %v", err)
@@ -199,6 +233,9 @@ func truncateSQLTables(database *gorm.DB) {
 		return
 	}
 	tables := []string{
+		"webauthn_challenges",
+		"webauthn_credentials",
+		"magic_link_tokens",
 		"claimed_emails",
 		"two_factor_tokens",
 		"totp_used_codes",
