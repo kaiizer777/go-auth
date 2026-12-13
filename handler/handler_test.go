@@ -15,6 +15,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -22,6 +23,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
 )
@@ -1468,4 +1470,124 @@ func TestNew_TypedNilLimitersNormalized(t *testing.T) {
 			t.Errorf("limiter[%d] = %v, want untyped nil", i, l)
 		}
 	}
+}
+
+func TestNew_CSRFRegistrationMatrix(t *testing.T) {
+	newPasskey := func(t *testing.T, cfg config.Config) *passkey.Service {
+		t.Helper()
+		store := memstore.New()
+		auditSvc, err := audit.NewService(store)
+		if err != nil {
+			t.Fatalf("audit.NewService: %v", err)
+		}
+		svc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+		if err != nil {
+			t.Fatalf("passkey.NewService: %v", err)
+		}
+		return svc
+	}
+	newCfg := func() config.Config {
+		cfg := config.DefaultConfig()
+		cfg.WebAuthn = config.WebAuthnConfig{
+			Enabled:          true,
+			RPID:             "localhost",
+			RPDisplayName:    "Test App",
+			RPOrigins:        []string{"http://localhost:8080"},
+			ChallengeTTL:     5 * time.Minute,
+			UserVerification: "preferred",
+		}
+		return cfg
+	}
+	assertShared := func(t *testing.T, h *Handler, want int) {
+		t.Helper()
+		for _, path := range []string{"/auth/csrf", "/api/auth/csrf"} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != want {
+				t.Errorf("GET %s = %d, want %d", path, rec.Code, want)
+				continue
+			}
+			if want == http.StatusOK {
+				var body struct {
+					CSRFToken string `json:"csrf_token"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Errorf("GET %s decode: %v", path, err)
+				} else if body.CSRFToken == "" {
+					t.Errorf("GET %s empty csrf_token", path)
+				}
+			}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/email-link.js", nil))
+		if rec.Code != want {
+			t.Errorf("GET /auth/email-link.js = %d, want %d", rec.Code, want)
+		}
+	}
+
+	cells := []struct {
+		name    string
+		auth    bool
+		magic   bool
+		passkey bool
+	}{
+		{name: "A0M0P0"},
+		{name: "A0M0P1", passkey: true},
+		{name: "A0M1P0", magic: true},
+		{name: "A0M1P1", magic: true, passkey: true},
+		{name: "A1M0P0", auth: true},
+		{name: "A1M0P1", auth: true, passkey: true},
+		{name: "A1M1P0", auth: true, magic: true},
+		{name: "A1M1P1", auth: true, magic: true, passkey: true},
+	}
+	for _, tc := range cells {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newCfg()
+			var authSvc auth.Service
+			if tc.auth {
+				authSvc = &mockAuthService{}
+			}
+			opts := []Option{}
+			if tc.magic {
+				opts = append(opts, WithMagicLinkService(&stubMagicLinkService{}))
+			}
+			if tc.passkey {
+				opts = append(opts, WithPasskeyService(newPasskey(t, cfg)))
+			}
+			h := New(cfg, authSvc, opts...)
+			want := http.StatusOK
+			if !tc.auth && !tc.magic && !tc.passkey {
+				want = http.StatusNotFound
+			}
+			assertShared(t, h, want)
+		})
+	}
+
+	t.Run("typed-nil auth with magic", func(t *testing.T) {
+		var nilAuth *mockAuthService
+		h := New(newCfg(), nilAuth, WithMagicLinkService(&stubMagicLinkService{}))
+		assertShared(t, h, http.StatusOK)
+	})
+
+	t.Run("typed-nil magic with passkey", func(t *testing.T) {
+		cfg := newCfg()
+		var nilMagic *stubMagicLinkService
+		h := New(cfg, nil,
+			WithMagicLinkService(nilMagic),
+			WithPasskeyService(newPasskey(t, cfg)),
+		)
+		assertShared(t, h, http.StatusOK)
+	})
+
+	t.Run("typed-nil magic alone", func(t *testing.T) {
+		var nilMagic *stubMagicLinkService
+		h := New(newCfg(), nil, WithMagicLinkService(nilMagic))
+		assertShared(t, h, http.StatusNotFound)
+	})
+
+	t.Run("nil passkey option", func(t *testing.T) {
+		var nilPasskey *passkey.Service
+		h := New(newCfg(), nil, WithPasskeyService(nilPasskey))
+		assertShared(t, h, http.StatusNotFound)
+	})
 }
