@@ -1335,11 +1335,67 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("valid custom session cookie path", func(t *testing.T) {
-		cfg := baseCfg()
-		cfg.SessionCookiePath = "/api/v1/auth"
-		if err := cfg.Validate(); err != nil {
-			t.Errorf("Validate() unexpected err = %v", err)
+	t.Run("session path must cover mounted prefixes", func(t *testing.T) {
+		narrowPaths := []string{
+			"/auth", "/api/auth", "/sessions",
+			"/api/v1/auth", "/auth/oauth", "//",
+		}
+		for _, p := range narrowPaths {
+			cfg := baseCfg()
+			cfg.SessionCookiePath = p
+			err := cfg.Validate()
+			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
+				t.Errorf("Validate(path=%q) err = %v; "+
+					"want ErrSessionCookiePathInvalid", p, err)
+			}
+			if !errors.Is(err, autherr.ErrInvalidCookiePath) {
+				t.Errorf("Validate(path=%q) err = %v; "+
+					"want ErrInvalidCookiePath alias", p, err)
+			}
+		}
+	})
+
+	t.Run("valid session cookie path", func(t *testing.T) {
+		for _, p := range []string{"/", ""} {
+			cfg := baseCfg()
+			cfg.SessionCookiePath = p
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("Validate(path=%q) unexpected err = %v", p, err)
+			}
+			if cfg.SessionCookiePath != "/" {
+				t.Errorf("path=%q normalized to %q; want %q",
+					p, cfg.SessionCookiePath, "/")
+			}
+		}
+	})
+
+	t.Run("oauth path must cover mounted prefixes", func(t *testing.T) {
+		narrowPaths := []string{
+			"/auth", "/api/auth", "/sessions",
+			"/api/v1/auth", "/auth/oauth", "//",
+		}
+		for _, p := range narrowPaths {
+			cfg := baseCfg()
+			cfg.OAuth.StateCookiePath = p
+			err := cfg.Validate()
+			if !errors.Is(err, autherr.ErrOAuthStateCookiePathInvalid) {
+				t.Errorf("Validate(state path=%q) err = %v; "+
+					"want ErrOAuthStateCookiePathInvalid", p, err)
+			}
+		}
+	})
+
+	t.Run("valid oauth state cookie path", func(t *testing.T) {
+		for _, p := range []string{"/", ""} {
+			cfg := baseCfg()
+			cfg.OAuth.StateCookiePath = p
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("Validate(state path=%q) unexpected err = %v", p, err)
+			}
+			if cfg.OAuth.StateCookiePath != "/" {
+				t.Errorf("state path=%q normalized to %q; want %q",
+					p, cfg.OAuth.StateCookiePath, "/")
+			}
 		}
 	})
 
