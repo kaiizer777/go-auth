@@ -220,6 +220,12 @@ func TestMagicLinkDispatchFailureLogRedacted(t *testing.T) {
 	if strings.Contains(logs, "smtp rejected") {
 		t.Fatal("dispatch failure log leaked the hook error text")
 	}
+	if !strings.Contains(logs, "code=EMAIL_DISPATCH_FAILED") {
+		t.Fatal("dispatch failure log must keep the safe error code")
+	}
+	if !strings.Contains(logs, "error_type=") {
+		t.Fatal("dispatch failure log must keep the error type")
+	}
 
 	if w := postJSON("/auth/magic-link/verify", map[string]string{"token": capturedToken}); w.Code == http.StatusOK {
 		t.Fatal("undelivered token must be unusable after cleanup")

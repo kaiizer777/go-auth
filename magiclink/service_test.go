@@ -673,8 +673,9 @@ func newServiceHarness(t *testing.T, store db.Store, auditSvc audit.Service) *se
 // read, simulating a concurrent profile update before the proof transaction.
 type addressChangingStore struct {
 	db.Store
-	newEmail string
-	changed  bool
+	newEmail     string
+	markVerified bool
+	changed      bool
 }
 
 func (s *addressChangingStore) Users() db.UserStore {
@@ -697,7 +698,7 @@ func (u *addressChangingUserStore) GetByID(ctx context.Context, id uuid.UUID) (*
 	u.parent.changed = true
 	stale := *user
 	user.Email = db.NormalizeEmail(u.parent.newEmail)
-	user.EmailVerified = false
+	user.EmailVerified = u.parent.markVerified
 	if err := u.parent.Store.Users().Update(ctx, user); err != nil {
 		return nil, err
 	}
@@ -740,6 +741,43 @@ func TestMagicLink_VerifyRechecksAddressInsideProof(t *testing.T) {
 	}
 	if !sawAddressChanged {
 		t.Fatal("expected address_changed failure audit")
+	}
+}
+
+func TestMagicLink_VerifyRejectsVerifiedOwnerWithChangedAddress(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := memstore.New()
+	user := seedUser(t, base, "gina@example.com", false)
+	auditCapture := &capturingAudit{}
+	h := newServiceHarness(t, base, auditCapture)
+
+	if err := h.svc.Request(ctx, "gina@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+
+	// The unlocked read still says unverified, so the proof transaction runs;
+	// under the lock the owner is already verified for a different address.
+	raced := &addressChangingStore{
+		Store:        base,
+		newEmail:     "mallory@example.com",
+		markVerified: true,
+	}
+	racedSvc := newServiceHarness(t, raced, auditCapture)
+	res, err := racedSvc.svc.Verify(ctx, h.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if !errors.Is(err, autherr.New(autherr.CodeMagicLinkTokenInvalid, "", nil)) {
+		t.Fatalf("Verify() error = %v, want CodeMagicLinkTokenInvalid", err)
+	}
+	if res != nil {
+		t.Fatalf("Verify() result = %+v, want nil (no session)", res)
+	}
+
+	sessions, err := base.Sessions().ListByUserID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("ListByUserID: %v", err)
+	}
+	if len(sessions) != 0 {
+		t.Fatalf("sessions = %d, want 0", len(sessions))
 	}
 }
 
