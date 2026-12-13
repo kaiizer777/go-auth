@@ -910,7 +910,8 @@ func (c *Config) validate(requireDB bool) error {
 	if !isToken(c.SessionCookieName) {
 		return autherr.ErrSessionCookieNameInvalid
 	}
-	if !isCookiePath(c.SessionCookiePath) {
+	if !isCookiePath(c.SessionCookiePath) ||
+		!cookiePathCoversMounts(c.SessionCookiePath) {
 		return autherr.ErrSessionCookiePathInvalid
 	}
 	if !isCookieDomain(c.SessionCookieDomain) {
@@ -1027,7 +1028,8 @@ func (c *Config) validate(requireDB bool) error {
 	if c.OAuth.StateCookieName == c.SessionCookieName || c.OAuth.StateCookieName == c.CSRFCookieName {
 		return autherr.ErrOAuthStateCookieNameCollision
 	}
-	if !isCookiePath(c.OAuth.StateCookiePath) {
+	if !isCookiePath(c.OAuth.StateCookiePath) ||
+		!cookiePathCoversMounts(c.OAuth.StateCookiePath) {
 		return autherr.ErrOAuthStateCookiePathInvalid
 	}
 	// Normalized entries land in a fresh map: writing back into the map under
@@ -1309,6 +1311,35 @@ func isCookiePath(s string) bool {
 		}
 	}
 	return true
+}
+
+// Mounted route families (handler/handler.go). A cookie Path is sent per
+// RFC 6265 path-match only to request paths it covers, so a narrow Path
+// silently drops the cookie on the other families. Only "/" covers all
+// three disjoint roots; "/auth" alone covers just one.
+var mountedPathPrefixes = []string{"/auth", "/api/auth", "/sessions"}
+
+func cookiePathCoversMounts(path string) bool {
+	for _, prefix := range mountedPathPrefixes {
+		if !cookiePathMatches(path, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func cookiePathMatches(path, requestPath string) bool {
+	if path == requestPath {
+		return true
+	}
+	if !strings.HasPrefix(requestPath, path) {
+		return false
+	}
+	if strings.HasSuffix(path, "/") {
+		return true
+	}
+	return len(requestPath) > len(path) &&
+		requestPath[len(path)] == '/'
 }
 
 func isCookieDomain(s string) bool {
