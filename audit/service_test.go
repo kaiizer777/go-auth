@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
@@ -218,27 +219,68 @@ func TestAuditService_ListFailingStore(t *testing.T) {
 
 func TestAuditService_RecordValidation(t *testing.T) {
 	t.Parallel()
+	store := &stubStore{audits: &stubAuditStore{}}
+	svc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	entry := &db.AuditLog{
+		UserID:    uuid.New(),
+		EventType: strings.Repeat("a", audit.MaxEventTypeBytes+1),
+	}
+	if err := svc.Record(context.Background(), entry); err == nil {
+		t.Fatal("expected validation error for oversized event_type")
+	}
+	if len(store.audits.logs) != 0 {
+		t.Fatalf("expected zero rows, got %d", len(store.audits.logs))
+	}
+}
 
+func TestAuditService_RecordAnonymousActor(t *testing.T) {
+	t.Parallel()
+	store := &stubStore{audits: &stubAuditStore{}}
+	svc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if err := svc.Record(context.Background(), &db.AuditLog{EventType: "magiclink.failed"}); err != nil {
+		t.Fatalf("Record anonymous: %v", err)
+	}
+	if len(store.audits.logs) != 1 || store.audits.logs[0].UserID != uuid.Nil {
+		t.Fatalf("anonymous entry not persisted: %+v", store.audits.logs)
+	}
+}
+
+func TestAuditService_RecordTruncatesMetadata(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
-		name  string
-		entry func(uid uuid.UUID) *db.AuditLog
+		name   string
+		ip     string
+		ua     string
+		wantIP string
+		wantUA string
 	}{
-		{"nil user", func(uuid.UUID) *db.AuditLog {
-			return &db.AuditLog{EventType: "audit.test"}
-		}},
-		{"event over limit", func(uid uuid.UUID) *db.AuditLog {
-			return &db.AuditLog{UserID: uid, EventType: strings.Repeat("a", 129)}
-		}},
-		{"ip over limit", func(uid uuid.UUID) *db.AuditLog {
-			return &db.AuditLog{UserID: uid, EventType: "audit.test", IPAddress: strings.Repeat("a", 65)}
-		}},
-		{"user agent over limit", func(uid uuid.UUID) *db.AuditLog {
-			return &db.AuditLog{UserID: uid, EventType: "audit.test", UserAgent: strings.Repeat("a", 513)}
-		}},
-		{"ip multibyte over limit", func(uid uuid.UUID) *db.AuditLog {
-			// 33 runes, 66 bytes: byte-length semantics reject it.
-			return &db.AuditLog{UserID: uid, EventType: "audit.test", IPAddress: strings.Repeat("é", 33)}
-		}},
+		{
+			name:   "exact max",
+			ip:     strings.Repeat("b", audit.MaxIPAddressBytes),
+			ua:     strings.Repeat("c", audit.MaxUserAgentBytes),
+			wantIP: strings.Repeat("b", audit.MaxIPAddressBytes),
+			wantUA: strings.Repeat("c", audit.MaxUserAgentBytes),
+		},
+		{
+			name:   "one over max",
+			ip:     strings.Repeat("a", audit.MaxIPAddressBytes+1),
+			ua:     strings.Repeat("a", audit.MaxUserAgentBytes+1),
+			wantIP: strings.Repeat("a", audit.MaxIPAddressBytes),
+			wantUA: strings.Repeat("a", audit.MaxUserAgentBytes),
+		},
+		{
+			name:   "multibyte cut",
+			ip:     strings.Repeat("é", 33),  // 66 bytes
+			ua:     strings.Repeat("é", 257), // 514 bytes
+			wantIP: strings.Repeat("é", 32),
+			wantUA: strings.Repeat("é", 256),
+		},
 	}
 
 	for _, tt := range tests {
@@ -249,11 +291,26 @@ func TestAuditService_RecordValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewService: %v", err)
 			}
-			if err := svc.Record(context.Background(), tt.entry(uuid.New())); err == nil {
-				t.Fatal("expected validation error")
+			err = svc.Record(context.Background(), &db.AuditLog{
+				UserID:    uuid.New(),
+				EventType: "audit.test",
+				IPAddress: tt.ip,
+				UserAgent: tt.ua,
+			})
+			if err != nil {
+				t.Fatalf("Record: %v", err)
 			}
-			if len(store.audits.logs) != 0 {
-				t.Fatalf("expected zero rows, got %d", len(store.audits.logs))
+			if len(store.audits.logs) != 1 {
+				t.Fatalf("expected 1 row, got %d", len(store.audits.logs))
+			}
+			got := store.audits.logs[0]
+			if got.IPAddress != tt.wantIP || got.UserAgent != tt.wantUA {
+				t.Fatalf("stored ip/ua = %q/%q, want %q/%q",
+					got.IPAddress, got.UserAgent, tt.wantIP, tt.wantUA)
+			}
+			if !utf8.ValidString(got.IPAddress) || !utf8.ValidString(got.UserAgent) {
+				t.Fatalf("stored metadata is not valid UTF-8: %q/%q",
+					got.IPAddress, got.UserAgent)
 			}
 		})
 	}
@@ -361,9 +418,9 @@ func TestAuditService_RecordTx(t *testing.T) {
 		t.Fatalf("expected auto-filled identity, got %+v", entry)
 	}
 
-	bad := &db.AuditLog{EventType: "audit.test"}
+	bad := &db.AuditLog{UserID: uuid.New()}
 	if err := svc.RecordTx(ctx, txStore, bad); err == nil {
-		t.Fatal("expected validation error for nil user in RecordTx")
+		t.Fatal("expected validation error for empty event type in RecordTx")
 	}
 	if len(txStore.logs) != 1 {
 		t.Fatalf("expected no new rows after rejection, got %d", len(txStore.logs))

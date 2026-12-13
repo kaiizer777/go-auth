@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/autherr"
@@ -82,9 +83,8 @@ func prepareEntry(entry *db.AuditLog) error {
 	if entry == nil || entry.EventType == "" {
 		return autherr.New(autherr.CodeValidationError, "audit log entry and event_type are required", nil)
 	}
-	if entry.UserID == uuid.Nil {
-		return autherr.New(autherr.CodeValidationError, "user_id is required", nil)
-	}
+	entry.IPAddress = truncateUTF8(entry.IPAddress, MaxIPAddressBytes)
+	entry.UserAgent = truncateUTF8(entry.UserAgent, MaxUserAgentBytes)
 	if len(entry.EventType) > MaxEventTypeBytes {
 		return autherr.New(autherr.CodeValidationError, "event_type exceeds 128 bytes", nil)
 	}
@@ -101,6 +101,18 @@ func prepareEntry(entry *db.AuditLog) error {
 		entry.CreatedAt = time.Now().UTC()
 	}
 	return nil
+}
+
+// truncateUTF8 cuts s to at most max bytes without splitting a rune.
+func truncateUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func logRecorded(ctx context.Context, entry *db.AuditLog) {

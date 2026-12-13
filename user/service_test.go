@@ -536,6 +536,25 @@ func TestUserService_UpdateProfilePersistsAuditRow(t *testing.T) {
 	}
 }
 
+func TestUserService_UpdateProfileBoundsOversizedUserAgentAudit(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	svc := newAuditTestService(t, store, nil)
+	ctx := context.Background()
+	uid := seedUser(t, store, "alice@example.com")
+
+	longUA := strings.Repeat("a", 1024)
+	if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{}, "203.0.113.9", longUA); err != nil {
+		t.Fatalf("UpdateProfile with oversized user agent: %v", err)
+	}
+	if len(store.audits.logs) != 1 {
+		t.Fatalf("expected 1 audit row, got %d", len(store.audits.logs))
+	}
+	if got := len(store.audits.logs[0].UserAgent); got != audit.MaxUserAgentBytes {
+		t.Fatalf("stored user agent = %d bytes, want %d", got, audit.MaxUserAgentBytes)
+	}
+}
+
 func TestUserService_DeleteAccountPersistsAuditRow(t *testing.T) {
 	t.Parallel()
 	store := newTestStore()

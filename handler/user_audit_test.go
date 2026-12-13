@@ -665,28 +665,22 @@ func TestUserHandler_TrustedProxyIP(t *testing.T) {
 	}
 }
 
-func TestUserHandler_OverLengthUserAgentRejected(t *testing.T) {
+func TestUserHandler_OverLengthUserAgentPassedThrough(t *testing.T) {
 	t.Parallel()
 	uid := uuid.New()
-	longUA := strings.Repeat("a", 513)
-	stub := &stubUserSvc{
-		view: &db.UserView{ID: uid, Email: "alice@example.com"},
-		err:  autherr.New(autherr.CodeValidationError, "user_agent exceeds 512 bytes", nil),
-	}
+	longUA := strings.Repeat("a", 1024)
+	stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
 	uh := NewUserHandler(stub, nil)
 
 	req := httptest.NewRequest(http.MethodPatch, "/auth/user", bytes.NewBufferString(`{}`)).WithContext(userContext(uid))
 	req.Header.Set("User-Agent", longUA)
 	rec := httptest.NewRecorder()
 	uh.UpdateProfile(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
 	if stub.updateUA != longUA {
 		t.Fatalf("expected stub to receive the over-length UA, got %d bytes", len(stub.updateUA))
-	}
-	if got := decodeErrorMessage(t, rec.Body.Bytes()); got != "user_agent exceeds 512 bytes" {
-		t.Fatalf("unexpected error message %q", got)
 	}
 }
 

@@ -323,6 +323,26 @@ func (s errorMagicLinkStore) ConsumeByHash(context.Context, []byte, time.Time) (
 	return nil, s.err
 }
 
+type recordingAuditLogs struct {
+	entries []*db.AuditLog
+}
+
+func (r *recordingAuditLogs) Create(_ context.Context, entry *db.AuditLog) error {
+	r.entries = append(r.entries, entry)
+	return nil
+}
+
+func (r *recordingAuditLogs) List(context.Context, db.AuditLogFilter) ([]*db.AuditLog, error) {
+	return r.entries, nil
+}
+
+type auditRecordingStore struct {
+	db.Store
+	logs *recordingAuditLogs
+}
+
+func (s *auditRecordingStore) AuditLogs() db.AuditLogStore { return s.logs }
+
 type capturingAudit struct {
 	entries []*db.AuditLog
 }
@@ -370,7 +390,11 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 			t.Cleanup(func() { _ = disp.Shutdown(context.Background()) })
 			hookDisp := hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil)
 			t.Cleanup(func() { _ = hookDisp.Shutdown(context.Background()) })
-			auditCapture := &capturingAudit{}
+			auditLogs := &recordingAuditLogs{}
+			auditSvc, err := audit.NewService(&auditRecordingStore{Store: store, logs: auditLogs})
+			if err != nil {
+				t.Fatalf("audit.NewService: %v", err)
+			}
 
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
@@ -379,7 +403,7 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 				SessionSvc:      sessSvc,
 				EmailDispatcher: disp,
 				HookDispatcher:  hookDisp,
-				AuditSvc:        auditCapture,
+				AuditSvc:        auditSvc,
 			})
 			if err != nil {
 				t.Fatalf("NewService: %v", err)
@@ -398,10 +422,14 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 			if errors.Is(tc.storeErr, storeErr) && !errors.Is(err, storeErr) {
 				t.Fatalf("Verify() error = %v, want original cause preserved", err)
 			}
-			if len(auditCapture.entries) != 1 {
-				t.Fatalf("audit entries = %d, want 1", len(auditCapture.entries))
+			if len(auditLogs.entries) != 1 {
+				t.Fatalf("audit entries = %d, want 1", len(auditLogs.entries))
 			}
-			if meta := auditCapture.entries[0].Metadata; !strings.Contains(meta, tc.wantReason) {
+			entry := auditLogs.entries[0]
+			if entry.UserID != uuid.Nil {
+				t.Fatalf("failure audit user = %s, want anonymous", entry.UserID)
+			}
+			if meta := entry.Metadata; !strings.Contains(meta, tc.wantReason) {
 				t.Fatalf("audit metadata = %q, want reason %q", meta, tc.wantReason)
 			}
 		})
