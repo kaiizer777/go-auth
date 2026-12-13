@@ -69,6 +69,8 @@ type Handler struct {
 	profileIPLimiter   ratelimit.RateLimiter
 	deleteLimiter      ratelimit.RateLimiter
 	deleteIPLimiter    ratelimit.RateLimiter
+	sessionLimiter     ratelimit.RateLimiter
+	sessionIPLimiter   ratelimit.RateLimiter
 	oauthIPLimiter     ratelimit.RateLimiter
 	totpSvc            totp.Service
 	userSvc            user.Service
@@ -256,6 +258,23 @@ func WithDeleteIPLimiters(delIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithSessionLimiters attaches a dedicated user-tier rate limiter for
+// the session routes. A non-nil limiter overwrites any limiter supplied
+// to the SessionHandler constructor; nil preserves it.
+func WithSessionLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.sessionLimiter = limiter
+	}
+}
+
+// WithSessionIPLimiters attaches a dedicated IP-tier rate limiter for
+// the session routes.
+func WithSessionIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.sessionIPLimiter = ipLimiter
+	}
+}
+
 // WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
@@ -320,6 +339,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.profileIPLimiter,
 		&h.deleteLimiter,
 		&h.deleteIPLimiter,
+		&h.sessionLimiter,
+		&h.sessionIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
 		&h.magicLinkLimiter,
@@ -502,6 +523,12 @@ func (h *Handler) registerRoutes() {
 		csrfMw := csrf.Middleware(&h.cfg)
 		sessionWrap := func(hf http.HandlerFunc) http.Handler {
 			return csrfMw(authMw(hf))
+		}
+		if h.sessionLimiter != nil {
+			h.sessHandler.sessionLimiter = h.sessionLimiter
+		}
+		if h.sessionIPLimiter != nil {
+			h.sessHandler.sessionIPLimiter = h.sessionIPLimiter
 		}
 
 		// Canonical session routes:

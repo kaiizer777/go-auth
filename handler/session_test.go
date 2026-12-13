@@ -12,6 +12,7 @@ import (
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -618,7 +619,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		userLim := ratelimit.NewLimiter(time.Minute, 2)
-		h := NewSessionHandler(sessSvc, cfg, WithSessionLimiters(userLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerLimiters(userLim))
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
 
@@ -644,7 +645,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		ipLim := ratelimit.NewLimiter(time.Minute, 2)
-		h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
 
 		uidA, uidB := uuid.New(), uuid.New()
 		curA := seedCookieSession(t, store, sessSvc, uidA)
@@ -692,8 +693,8 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		sessSvc := mustNewSessionService(t, store, cfg)
 		var typedNil *ratelimit.Limiter
 		h := NewSessionHandler(sessSvc, cfg,
-			WithSessionLimiters(typedNil),
-			WithSessionIPLimiters(typedNil),
+			WithSessionHandlerLimiters(typedNil),
+			WithSessionHandlerIPLimiters(typedNil),
 		)
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
@@ -711,8 +712,8 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		h := NewSessionHandler(sessSvc, cfg,
-			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-			WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
 		)
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
@@ -734,8 +735,8 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		_ = ipLim.Allow("session_rotate_ip:192.0.2.1")
 		_ = userLim.Allow("session_rotate_user:" + uid.String())
 		nilH := NewSessionHandler(nil, cfg,
-			WithSessionLimiters(userLim),
-			WithSessionIPLimiters(ipLim),
+			WithSessionHandlerLimiters(userLim),
+			WithSessionHandlerIPLimiters(ipLim),
 		)
 		req2 := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
 		ctx2 := context.WithValue(req2.Context(), contextKeyRawID, "raw-value")
@@ -755,7 +756,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		raw := seedCookieSession(t, store, sessSvc, uid)
 
 		userOnly := NewSessionHandler(sessSvc, cfg,
-			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
 		)
 		cur := raw
 		for i := 0; i < 3; i++ {
@@ -767,7 +768,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		}
 
 		ipOnly := NewSessionHandler(sessSvc, cfg,
-			WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
 		)
 		rec, next := doRotate(ipOnly, cfg, cur, uuid.Nil, addrA)
 		if rec.Code != http.StatusOK {
@@ -789,7 +790,7 @@ func TestSessionHandler_InvalidateAndLogout_RateLimit(t *testing.T) {
 		uid := uuid.New()
 		raw := seedCookieSession(t, store, sessSvc, uid)
 		_ = userLim.Allow("session_invalidate_user:" + uid.String())
-		h := NewSessionHandler(sessSvc, cfg, WithSessionLimiters(userLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerLimiters(userLim))
 
 		req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
 		req.RemoteAddr = addr
@@ -813,7 +814,7 @@ func TestSessionHandler_InvalidateAndLogout_RateLimit(t *testing.T) {
 		uid := uuid.New()
 		raw := seedCookieSession(t, store, sessSvc, uid)
 		_ = ipLim.Allow("session_logout_ip:198.51.100.9")
-		h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
 
 		req := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 		req.RemoteAddr = addr
@@ -836,7 +837,7 @@ func TestSessionHandler_ReadEndpoints_IPRateLimit(t *testing.T) {
 	cfg := testSessionConfig()
 	sessSvc := mustNewSessionService(t, store, cfg)
 	ipLim := ratelimit.NewLimiter(time.Minute, 1)
-	h := NewSessionHandler(sessSvc, cfg, WithSessionIPLimiters(ipLim))
+	h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
 
 	uid := uuid.New()
 	seedSessionTestUser(t, store, uid)
@@ -864,6 +865,157 @@ func TestSessionHandler_ReadEndpoints_IPRateLimit(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ListSessions(rec, mkReq(http.MethodGet, "/auth/sessions"))
 	assertRateLimited(t, rec)
+}
+
+type sessionMuxFixture struct {
+	cfg     *config.Config
+	handler http.Handler
+	sessSvc session.Service
+	rawID   string
+	csrfTok string
+}
+
+func newSessionMuxFixture(
+	t *testing.T, sessOpts []SessionOption, handlerOpts []Option,
+) *sessionMuxFixture {
+	t.Helper()
+	store := setupSessionTestStore(t)
+	cfg := testSessionConfig()
+	sessSvc := mustNewSessionService(t, store, cfg)
+	uid := uuid.New()
+	rawID := seedCookieSession(t, store, sessSvc, uid)
+	csrfTok, err := csrf.GenerateToken()
+	if err != nil {
+		t.Fatalf("csrf.GenerateToken: %v", err)
+	}
+	sessH := NewSessionHandler(sessSvc, cfg, sessOpts...)
+	opts := []Option{
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(sessH),
+	}
+	opts = append(opts, handlerOpts...)
+	return &sessionMuxFixture{
+		cfg: cfg, handler: New(*cfg, nil, opts...),
+		sessSvc: sessSvc, rawID: rawID, csrfTok: csrfTok,
+	}
+}
+
+func (f *sessionMuxFixture) rotate(
+	t *testing.T, path, sessID, csrfTok string,
+) (*httptest.ResponseRecorder, string, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.AddCookie(&http.Cookie{Name: f.cfg.SessionCookieName, Value: sessID})
+	req.AddCookie(&http.Cookie{Name: f.cfg.CSRFCookieName, Value: csrfTok})
+	req.Header.Set(f.cfg.CSRFHeaderName, csrfTok)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	newCSRF := ""
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == f.cfg.CSRFCookieName {
+			newCSRF = c.Value
+		}
+	}
+	return rec, sessionCookieValue(rec, f.cfg), newCSRF
+}
+
+func TestSessionMux_RotateRateLimit(t *testing.T) {
+	paths := []string{
+		"/auth/session/rotate",
+		"/api/auth/session/rotate",
+		"/sessions/rotate",
+	}
+	channels := []struct {
+		name        string
+		sessOpts    func() []SessionOption
+		handlerOpts func() []Option
+	}{
+		{
+			name: "session option",
+			sessOpts: func() []SessionOption {
+				return []SessionOption{
+					WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+					WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+				}
+			},
+		},
+		{
+			name: "handler option transfer",
+			handlerOpts: func() []Option {
+				return []Option{
+					WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+					WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+				}
+			},
+		},
+	}
+	for _, ch := range channels {
+		for _, path := range paths {
+			t.Run(ch.name+" "+path, func(t *testing.T) {
+				var sessOpts []SessionOption
+				if ch.sessOpts != nil {
+					sessOpts = ch.sessOpts()
+				}
+				var handlerOpts []Option
+				if ch.handlerOpts != nil {
+					handlerOpts = ch.handlerOpts()
+				}
+				f := newSessionMuxFixture(t, sessOpts, handlerOpts)
+				rec, sid, tok := f.rotate(t, path, f.rawID, f.csrfTok)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("first rotate: expected 200, got %d (%s)",
+						rec.Code, rec.Body.String())
+				}
+				if sid == "" || tok == "" {
+					t.Fatal("first rotate must set fresh session+csrf cookies")
+				}
+				if _, err := f.sessSvc.GetSession(context.Background(), sid); err != nil {
+					t.Fatalf("rotated session invalid: %v", err)
+				}
+				rec, sid2, _ := f.rotate(t, path, sid, tok)
+				assertRateLimited(t, rec)
+				if sid2 != "" {
+					t.Fatal("blocked rotate must not set a session cookie")
+				}
+				if _, err := f.sessSvc.GetSession(context.Background(), sid); err != nil {
+					t.Fatalf("session must stay valid after block: %v", err)
+				}
+			})
+		}
+	}
+
+	t.Run("handler limiter overwrites ctor limiter", func(t *testing.T) {
+		f := newSessionMuxFixture(t,
+			[]SessionOption{
+				WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			},
+			[]Option{
+				WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 10)),
+			},
+		)
+		rec, sid, tok := f.rotate(t, "/auth/session/rotate", f.rawID, f.csrfTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("first rotate: expected 200, got %d", rec.Code)
+		}
+		rec, _, _ = f.rotate(t, "/auth/session/rotate", sid, tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("second rotate under handler limiter: expected 200, got %d (%s)",
+				rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("aliases share one bucket", func(t *testing.T) {
+		f := newSessionMuxFixture(t, nil, []Option{
+			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+		})
+		rec, sid, tok := f.rotate(t, "/auth/session/rotate", f.rawID, f.csrfTok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("first rotate: expected 200, got %d", rec.Code)
+		}
+		rec, _, _ = f.rotate(t, "/sessions/rotate", sid, tok)
+		assertRateLimited(t, rec)
+	})
 }
 
 func TestNewSessionHandler_InvalidTrustedProxies_FallsBackToSocketPeer(t *testing.T) {
