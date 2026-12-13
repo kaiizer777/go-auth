@@ -388,7 +388,7 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 			if !errors.As(err, &appErr) || appErr.Code() != tc.wantCode {
 				t.Fatalf("Verify() error = %v, want code %s", err, tc.wantCode)
 			}
-			if tc.storeErr == storeErr && !errors.Is(err, storeErr) {
+			if errors.Is(tc.storeErr, storeErr) && !errors.Is(err, storeErr) {
 				t.Fatalf("Verify() error = %v, want original cause preserved", err)
 			}
 			if len(auditCapture.entries) != 1 {
