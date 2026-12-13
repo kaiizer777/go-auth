@@ -138,6 +138,7 @@ func toWireResponse(s *session.Session) sessionWireResponse {
 
 // GetCurrentSession returns the metadata of the currently authenticated session.
 func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	sess := sessionFromContext(r.Context())
 	if sess == nil {
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
@@ -154,6 +155,7 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 
 // Logout invalidates the active session on the server and clears the session cookie.
 func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	rawID := rawIDFromContext(r.Context())
 	userID := userIDFromContext(r.Context())
 	ip := h.clientIP(r)
@@ -186,6 +188,7 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 // ListSessions returns all active, non-expired sessions belonging to the authenticated user.
 func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
@@ -236,6 +239,7 @@ func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 // InvalidateAllSessions revokes every session belonging to the user and clears the cookie.
 func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
@@ -271,6 +275,7 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 
 // RotateSession generates a fresh session identifier and invalidates the old one.
 func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	oldRawID := rawIDFromContext(r.Context())
 	if oldRawID == "" {
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
