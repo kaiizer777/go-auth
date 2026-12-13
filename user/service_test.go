@@ -818,6 +818,68 @@ func TestUserService_DeleteNonexistentWritesNoAuditRow(t *testing.T) {
 	}
 }
 
+func TestUserService_NilUserIDRejectedWithoutMutation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		call func(user.Service) error
+	}{
+		{
+			name: "GetProfile",
+			call: func(svc user.Service) error {
+				_, err := svc.GetProfile(ctx, uuid.Nil)
+				return err
+			},
+		},
+		{
+			name: "UpdateProfile",
+			call: func(svc user.Service) error {
+				email := "new@example.com"
+				_, err := svc.UpdateProfile(ctx, uuid.Nil,
+					user.UpdateProfileRequest{Email: &email}, "127.0.0.1", "test-agent")
+				return err
+			},
+		},
+		{
+			name: "DeleteAccount",
+			call: func(svc user.Service) error {
+				return svc.DeleteAccount(ctx, uuid.Nil, "127.0.0.1", "test-agent")
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newTestStore()
+			svc := newAuditTestService(t, store, nil)
+			// No real store holds a nil-ID row; seeding one makes the
+			// no-mutation assertions discriminate if a guard is dropped.
+			store.users.users[uuid.Nil] = &db.User{ID: uuid.Nil, Email: "nil@example.com", EmailVerified: true}
+			store.claims.claims["nil@example.com"] = uuid.Nil
+			usersBefore := len(store.users.users)
+			claimsBefore := len(store.claims.claims)
+			auditsBefore := len(store.audits.logs)
+
+			err := tc.call(svc)
+
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeValidationError {
+				t.Fatalf("err = %v; want CodeValidationError", err)
+			}
+			if got := len(store.users.users); got != usersBefore {
+				t.Fatalf("users mutated: %d rows before, %d after", usersBefore, got)
+			}
+			if got := len(store.claims.claims); got != claimsBefore {
+				t.Fatalf("claims mutated: %d entries before, %d after", claimsBefore, got)
+			}
+			if got := len(store.audits.logs); got != auditsBefore {
+				t.Fatalf("audit rows mutated: %d before, %d after", auditsBefore, got)
+			}
+		})
+	}
+}
+
 // The invalidation hook fires exactly once per successful deletion:
 // a second delete fails at the exclusive lookup and must not re-fire.
 func TestUserService_DeleteAccountHookFiresExactlyOnce(t *testing.T) {
@@ -934,8 +996,8 @@ func TestUserService_ConcurrentEmailClaimExactlyOneWinner(t *testing.T) {
 		}
 	}
 
-	// Post-race verification is read-only: the 100ms timing floor makes any
-	// further mutating call overlap the competitors.
+	// Post-race verification is read-only: wg.Wait joined every competitor,
+	// so nothing can mutate the store while the assertions below run.
 	for i := range competitors {
 		u, err := store.Users().GetByID(ctx, ids[i])
 		if err != nil {
