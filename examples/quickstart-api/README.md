@@ -80,7 +80,8 @@ verified. The example's dev email hooks log the token and a ready-made
 link to the API stdout (`docker compose logs -f api`); verify with:
 
 ```bash
-curl -X POST "$BASE/auth/verify" -H 'Content-Type: application/json' \
+CSRF=$(curl -s -c "$JAR" -b "$JAR" "$BASE/auth/csrf" | sed -E 's/.*"csrf_token":"([^"]+)".*/\1/')
+curl -s -c "$JAR" -b "$JAR" -X POST "$BASE/auth/verify" -H 'Content-Type: application/json' \
   -H "X-CSRF-Token: $CSRF" -d '{"token":"<token from the log>"}'
 ```
 

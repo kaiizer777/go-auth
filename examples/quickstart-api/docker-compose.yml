@@ -23,7 +23,7 @@ services:
       # Inside compose the database host is the service name, not localhost.
       DATABASE_URL: postgres://${POSTGRES_USER:-goauth}:${POSTGRES_PASSWORD:-goauth-dev-password}@db:5432/${POSTGRES_DB:-goauth_quickstart}?sslmode=disable
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-8080}:${PORT:-8080}"
     depends_on:
       db:
         condition: service_healthy
