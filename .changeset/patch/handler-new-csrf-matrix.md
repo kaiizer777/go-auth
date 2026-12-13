@@ -1,1 +1,0 @@
-Added a constructor matrix test proving `handler.New` registers the CSRF bootstrap routes exactly once, and without panicking, for every combination of auth, magic-link, and passkey services, including typed-nil service combinations; the routes return 404 only when no auth, magic-link, or passkey service is present.
