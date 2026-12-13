@@ -1,0 +1,1 @@
+`SessionCookiePath` and `OAuth.StateCookiePath` must now cover every mounted route family (`/auth`, `/api/auth`, `/sessions`), which in practice means `/` (the default); narrower paths such as `/auth` are now rejected at validation instead of silently dropping the cookie on the other families.
