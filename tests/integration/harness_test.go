@@ -36,6 +36,7 @@ func resolveDatabaseURL() string {
 // in the target database survives, and a -run selection that never connects only
 // loses data this suite created anyway.
 var testSchemaTables = []string{
+	"magic_link_tokens",
 	"webauthn_challenges",
 	"webauthn_credentials",
 	"audit_logs",

@@ -46,6 +46,9 @@ func (s *closeTrackingStore) TOTP() db.TOTPStore                  { return s.inn
 func (s *closeTrackingStore) ClaimedEmails() db.ClaimedEmailStore { return s.inner.ClaimedEmails() }
 func (s *closeTrackingStore) AuditLogs() db.AuditLogStore         { return s.inner.AuditLogs() }
 func (s *closeTrackingStore) WebAuthn() db.WebAuthnStore          { return s.inner.WebAuthn() }
+func (s *closeTrackingStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return s.inner.MagicLinkTokens()
+}
 func (s *closeTrackingStore) Transaction(ctx context.Context, fn func(txStore db.Store) error) error {
 	return s.inner.Transaction(ctx, fn)
 }
@@ -953,5 +956,16 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	}
 	if len(a.ownedLimiters) != 13 {
 		t.Fatalf("ownedLimiters = %d, want 13 default limiters", len(a.ownedLimiters))
+	}
+}
+
+func TestNewWithStore_MagicLinkRequiresEmailHook(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+	cfg.BaseURL = "https://auth.example.com"
+	cfg.MagicLink.Enabled = true
+
+	if _, err := NewWithStore(memstore.New(), cfg); err == nil {
+		t.Fatal("expected error when magic link is enabled without SendMagicLinkEmail")
 	}
 }

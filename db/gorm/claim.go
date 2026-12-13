@@ -96,6 +96,7 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&AuditLog{},
 			&WebAuthnCredential{},
 			&WebAuthnChallenge{},
+			&MagicLinkToken{},
 		}
 	}
 	migrateDB, err := isolatedMigrateDB(database)

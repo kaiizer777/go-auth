@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"slices"
@@ -35,6 +36,7 @@ type storeData struct {
 	auditLogs           []*db.AuditLog
 	webauthnCredentials map[uuid.UUID]*db.WebAuthnCredential
 	webauthnChallenges  map[string]*db.WebAuthnChallenge
+	magicLinkTokens     map[string]*db.MagicLinkToken
 }
 
 func newStoreData() *storeData {
@@ -50,6 +52,7 @@ func newStoreData() *storeData {
 		claimedEmails:       make(map[db.ClaimKeyValue]*db.ClaimedEmail),
 		webauthnCredentials: make(map[uuid.UUID]*db.WebAuthnCredential),
 		webauthnChallenges:  make(map[string]*db.WebAuthnChallenge),
+		magicLinkTokens:     make(map[string]*db.MagicLinkToken),
 	}
 }
 
@@ -67,6 +70,7 @@ func (d *storeData) clone() *storeData {
 		auditLogs:           make([]*db.AuditLog, len(d.auditLogs)),
 		webauthnCredentials: make(map[uuid.UUID]*db.WebAuthnCredential, len(d.webauthnCredentials)),
 		webauthnChallenges:  make(map[string]*db.WebAuthnChallenge, len(d.webauthnChallenges)),
+		magicLinkTokens:     make(map[string]*db.MagicLinkToken, len(d.magicLinkTokens)),
 	}
 	for k, v := range d.users {
 		cp.users[k] = cloneUser(v)
@@ -79,6 +83,9 @@ func (d *storeData) clone() *storeData {
 	}
 	for k, v := range d.passwordResetTokens {
 		cp.passwordResetTokens[k] = clonePasswordResetToken(v)
+	}
+	for k, v := range d.magicLinkTokens {
+		cp.magicLinkTokens[k] = cloneMagicLinkToken(v)
 	}
 	for k, v := range d.oauthAccounts {
 		cp.oauthAccounts[k] = cloneOAuthAccount(v)
@@ -134,6 +141,7 @@ var (
 	_ db.ClaimedEmailStore       = (*claimedEmailStore)(nil)
 	_ db.AuditLogStore           = (*auditLogStore)(nil)
 	_ db.WebAuthnStore           = (*webauthnStore)(nil)
+	_ db.MagicLinkTokenStore     = (*magicLinkTokenStore)(nil)
 )
 
 // New constructs an empty in-memory db.Store.
@@ -173,6 +181,9 @@ func (s *Store) ClaimedEmails() db.ClaimedEmailStore { return &claimedEmailStore
 
 // AuditLogs returns the in-memory AuditLogStore.
 func (s *Store) AuditLogs() db.AuditLogStore { return &auditLogStore{s: s} }
+
+// MagicLinkTokens returns the in-memory MagicLinkTokenStore.
+func (s *Store) MagicLinkTokens() db.MagicLinkTokenStore { return &magicLinkTokenStore{s: s} }
 
 // WebAuthn returns the in-memory WebAuthnStore.
 func (s *Store) WebAuthn() db.WebAuthnStore { return &webauthnStore{s: s} }
@@ -264,6 +275,13 @@ func cloneVerificationToken(t *db.VerificationToken) *db.VerificationToken {
 func clonePasswordResetToken(t *db.PasswordResetToken) *db.PasswordResetToken {
 	cp := *t
 	cp.TokenHash = bytes.Clone(t.TokenHash)
+	return &cp
+}
+
+func cloneMagicLinkToken(t *db.MagicLinkToken) *db.MagicLinkToken {
+	cp := *t
+	cp.TokenHash = bytes.Clone(t.TokenHash)
+	cp.ConsumedAt = cloneTimePtr(t.ConsumedAt)
 	return &cp
 }
 
@@ -903,6 +921,93 @@ func (p *passwordResetTokenStore) DeleteExpired(ctx context.Context, now time.Ti
 		return false
 	})
 	return count, nil
+}
+
+// --- MagicLinkTokenStore ---
+
+type magicLinkTokenStore struct{ s *Store }
+
+func (m *magicLinkTokenStore) Create(ctx context.Context, token *db.MagicLinkToken) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	if token == nil || len(token.TokenHash) == 0 {
+		return errors.New("magic link token hash must not be empty")
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	key := string(token.TokenHash)
+	if _, exists := m.s.data.magicLinkTokens[key]; exists {
+		return autherr.ErrDuplicateKey
+	}
+	if token.CreatedAt.IsZero() {
+		token.CreatedAt = time.Now().UTC()
+	}
+	m.s.data.magicLinkTokens[key] = cloneMagicLinkToken(token)
+	return nil
+}
+
+func (m *magicLinkTokenStore) ConsumeByHash(ctx context.Context, tokenHash []byte, now time.Time) (*db.MagicLinkToken, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	if len(tokenHash) == 0 {
+		return nil, autherr.ErrNotFound
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	tok, ok := m.s.data.magicLinkTokens[string(tokenHash)]
+	if !ok || tok.ConsumedAt != nil || !tok.ExpiresAt.After(now) {
+		return nil, autherr.ErrNotFound
+	}
+	consumedAt := now.UTC()
+	tok.ConsumedAt = &consumedAt
+	return cloneMagicLinkToken(tok), nil
+}
+
+func (m *magicLinkTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
+	if err := checkCtx(ctx); err != nil {
+		return 0, err
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	cutoff := now.UTC()
+	var count int64
+	maps.DeleteFunc(m.s.data.magicLinkTokens, func(_ string, tok *db.MagicLinkToken) bool {
+		if !tok.ExpiresAt.After(cutoff) {
+			count++
+			return true
+		}
+		return false
+	})
+	return count, nil
+}
+
+func (m *magicLinkTokenStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	delete(m.s.data.magicLinkTokens, string(tokenHash))
+	return nil
+}
+
+func (m *magicLinkTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+	if err := checkCtx(ctx); err != nil {
+		return err
+	}
+	m.s.mu.Lock()
+	defer m.s.mu.Unlock()
+
+	maps.DeleteFunc(m.s.data.magicLinkTokens, func(_ string, tok *db.MagicLinkToken) bool {
+		return tok.UserID == userID
+	})
+	return nil
 }
 
 // --- OAuthAccountStore ---

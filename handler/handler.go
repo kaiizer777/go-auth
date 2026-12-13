@@ -16,6 +16,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/hooks"
 	"github.com/kaiizer777/go-auth/internal/nilcheck"
+	"github.com/kaiizer777/go-auth/magiclink"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -47,41 +48,59 @@ type OAuthRegistry interface {
 // Handler is a pure HTTP router and middleware assembler for authentication,
 // session, OAuth, and TOTP endpoints.
 type Handler struct {
-	mux              *http.ServeMux
-	chain            http.Handler
-	pinger           Pinger
-	cfg              config.Config
-	authSvc          auth.Service
-	sessionSvc       session.Service
-	oauthSvc         OAuthService
-	oauthRegistry    OAuthRegistry
-	sessHandler      *SessionHandler
-	loginLimiter     ratelimit.RateLimiter
-	signupLimiter    ratelimit.RateLimiter
-	resetLimiter     ratelimit.RateLimiter
-	loginIPLimiter   ratelimit.RateLimiter
-	signupIPLimiter  ratelimit.RateLimiter
-	resetIPLimiter   ratelimit.RateLimiter
-	resendLimiter    ratelimit.RateLimiter
-	resendIPLimiter  ratelimit.RateLimiter
-	profileLimiter   ratelimit.RateLimiter
-	profileIPLimiter ratelimit.RateLimiter
-	deleteLimiter    ratelimit.RateLimiter
-	deleteIPLimiter  ratelimit.RateLimiter
-	oauthIPLimiter   ratelimit.RateLimiter
-	totpSvc          totp.Service
-	userSvc          user.Service
-	auditSvc         audit.Service
-	passkeySvc       *passkey.Service
-	totpLimiter      ratelimit.RateLimiter
-	ipResolver       *ratelimit.IPResolver
-	hookDispatcher   *hooks.Dispatcher
+	mux                *http.ServeMux
+	chain              http.Handler
+	pinger             Pinger
+	cfg                config.Config
+	authSvc            auth.Service
+	sessionSvc         session.Service
+	oauthSvc           OAuthService
+	oauthRegistry      OAuthRegistry
+	sessHandler        *SessionHandler
+	loginLimiter       ratelimit.RateLimiter
+	signupLimiter      ratelimit.RateLimiter
+	resetLimiter       ratelimit.RateLimiter
+	loginIPLimiter     ratelimit.RateLimiter
+	signupIPLimiter    ratelimit.RateLimiter
+	resetIPLimiter     ratelimit.RateLimiter
+	resendLimiter      ratelimit.RateLimiter
+	resendIPLimiter    ratelimit.RateLimiter
+	profileLimiter     ratelimit.RateLimiter
+	profileIPLimiter   ratelimit.RateLimiter
+	deleteLimiter      ratelimit.RateLimiter
+	deleteIPLimiter    ratelimit.RateLimiter
+	oauthIPLimiter     ratelimit.RateLimiter
+	totpSvc            totp.Service
+	userSvc            user.Service
+	auditSvc           audit.Service
+	passkeySvc         *passkey.Service
+	magicLinkSvc       magiclink.Service
+	totpLimiter        ratelimit.RateLimiter
+	magicLinkLimiter   ratelimit.RateLimiter
+	magicLinkIPLimiter ratelimit.RateLimiter
+	ipResolver         *ratelimit.IPResolver
+	hookDispatcher     *hooks.Dispatcher
 }
 
 // WithHookDispatcher injects a lifecycle hook dispatcher into Handler.
 func WithHookDispatcher(d *hooks.Dispatcher) Option {
 	return func(h *Handler) {
 		h.hookDispatcher = d
+	}
+}
+
+// WithMagicLinkService attaches a magic link service to the Handler.
+func WithMagicLinkService(svc magiclink.Service) Option {
+	return func(h *Handler) {
+		h.magicLinkSvc = svc
+	}
+}
+
+// WithMagicLinkLimiters attaches email and IP rate limiters for magic link initiation.
+func WithMagicLinkLimiters(emailLimiter, ipLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.magicLinkLimiter = emailLimiter
+		h.magicLinkIPLimiter = ipLimiter
 	}
 }
 
@@ -285,6 +304,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
 	}
+	if nilcheck.IsNil(h.magicLinkSvc) {
+		h.magicLinkSvc = nil
+	}
 	for _, l := range []*ratelimit.RateLimiter{
 		&h.loginLimiter,
 		&h.signupLimiter,
@@ -300,6 +322,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.deleteIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
+		&h.magicLinkLimiter,
+		&h.magicLinkIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -445,6 +469,31 @@ func (h *Handler) registerRoutes() {
 		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
 	}
 
+	// Pre-auth routes shared by every pre-auth feature. Registered once so a
+	// handler mounting both magic link and passkey with a nil auth service
+	// cannot register the same ServeMux pattern twice (which panics).
+	if h.authSvc == nil && (h.magicLinkSvc != nil || h.passkeySvc != nil) {
+		h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
+		h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
+		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+	}
+
+	if h.magicLinkSvc != nil {
+		mlH := NewMagicLinkHandler(h.magicLinkSvc,
+			WithMagicLinkHandlerConfig(&h.cfg),
+			WithMagicLinkHandlerLimiters(h.magicLinkLimiter, h.magicLinkIPLimiter),
+			WithMagicLinkHandlerIPResolver(h.ipResolver),
+		)
+		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
+		wrap := func(hf http.HandlerFunc) http.Handler { return csrfMw(hf) }
+
+		h.mux.Handle("POST /auth/magic-link", wrap(mlH.Initiate))
+		h.mux.Handle("POST /api/auth/magic-link", wrap(mlH.Initiate))
+		h.mux.HandleFunc("GET /auth/magic-link/verify", h.ServeMagicLinkLanding)
+		h.mux.Handle("POST /auth/magic-link/verify", wrap(mlH.Verify))
+		h.mux.Handle("POST /api/auth/magic-link/verify", wrap(mlH.Verify))
+	}
+
 	if h.sessHandler != nil && h.sessionSvc != nil {
 		authMw := RequireAuth(h.sessionSvc, &h.cfg)
 		csrfMw := csrf.Middleware(&h.cfg)
@@ -513,10 +562,6 @@ func (h *Handler) registerRoutes() {
 	if h.passkeySvc != nil {
 		if h.ipResolver != nil {
 			h.passkeySvc.SetIPResolver(h.ipResolver)
-		}
-		if h.authSvc == nil {
-			h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
-			h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
 		}
 		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
 		preAuthCsrf := csrf.PreAuthMiddleware(&h.cfg)

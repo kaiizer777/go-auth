@@ -398,11 +398,12 @@ func (s *storeEmailFault) VerificationTokens() db.VerificationTokenStore {
 func (s *storeEmailFault) PasswordResetTokens() db.PasswordResetTokenStore {
 	return s.Store.PasswordResetTokens()
 }
-func (s *storeEmailFault) OAuthAccounts() db.OAuthAccountStore { return s.Store.OAuthAccounts() }
-func (s *storeEmailFault) TOTP() db.TOTPStore                  { return s.Store.TOTP() }
-func (s *storeEmailFault) ClaimedEmails() db.ClaimedEmailStore { return s.Store.ClaimedEmails() }
-func (s *storeEmailFault) AuditLogs() db.AuditLogStore         { return s.Store.AuditLogs() }
-func (s *storeEmailFault) WebAuthn() db.WebAuthnStore          { return s.Store.WebAuthn() }
+func (s *storeEmailFault) OAuthAccounts() db.OAuthAccountStore     { return s.Store.OAuthAccounts() }
+func (s *storeEmailFault) TOTP() db.TOTPStore                      { return s.Store.TOTP() }
+func (s *storeEmailFault) ClaimedEmails() db.ClaimedEmailStore     { return s.Store.ClaimedEmails() }
+func (s *storeEmailFault) AuditLogs() db.AuditLogStore             { return s.Store.AuditLogs() }
+func (s *storeEmailFault) WebAuthn() db.WebAuthnStore              { return s.Store.WebAuthn() }
+func (s *storeEmailFault) MagicLinkTokens() db.MagicLinkTokenStore { return s.Store.MagicLinkTokens() }
 func (s *storeEmailFault) Transaction(ctx context.Context, fn func(db.Store) error) error {
 	return s.Store.Transaction(ctx, func(tx db.Store) error {
 		return fn(&wrappedTxStore{Store: tx, users: &faultEmailUserStore{UserStore: tx.Users(), err: s.err}})

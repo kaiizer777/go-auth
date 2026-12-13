@@ -246,3 +246,27 @@ func (d *Dispatcher) OnSessionInvalidated(ctx context.Context, e Event) error {
 	}
 	return nil
 }
+
+// OnMagicLinkRequested dispatches the OnMagicLinkRequested lifecycle hook.
+func (d *Dispatcher) OnMagicLinkRequested(ctx context.Context, e Event) error {
+	if d != nil {
+		return d.Dispatch(ctx, "OnMagicLinkRequested", d.hooks.OnMagicLinkRequested, e)
+	}
+	return nil
+}
+
+// OnMagicLinkVerified dispatches the OnMagicLinkVerified lifecycle hook.
+func (d *Dispatcher) OnMagicLinkVerified(ctx context.Context, e Event) error {
+	if d != nil {
+		return d.Dispatch(ctx, "OnMagicLinkVerified", d.hooks.OnMagicLinkVerified, e)
+	}
+	return nil
+}
+
+// OnMagicLinkFailed dispatches the OnMagicLinkFailed lifecycle hook.
+func (d *Dispatcher) OnMagicLinkFailed(ctx context.Context, e Event) error {
+	if d != nil {
+		return d.Dispatch(ctx, "OnMagicLinkFailed", d.hooks.OnMagicLinkFailed, e)
+	}
+	return nil
+}

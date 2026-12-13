@@ -172,6 +172,34 @@ func TestDocumentSerialization_RoundTrip(t *testing.T) {
 		}
 	})
 
+	t.Run("MagicLinkTokenDoc", func(t *testing.T) {
+		userID := uuid.New()
+		tok := &db.MagicLinkToken{
+			ID:        uuid.New(),
+			UserID:    userID,
+			Email:     "bound@example.com",
+			TokenHash: []byte("magic_token_hash_32bytes_value!"),
+			ExpiresAt: now.Add(15 * time.Minute),
+			CreatedAt: now,
+		}
+
+		data, err := bson.Marshal(magicLinkTokenDocFromDomain(tok))
+		if err != nil {
+			t.Fatalf("bson.Marshal failed: %v", err)
+		}
+		var unmarshaled MagicLinkTokenDoc
+		if err := bson.Unmarshal(data, &unmarshaled); err != nil {
+			t.Fatalf("bson.Unmarshal failed: %v", err)
+		}
+		roundTripped := unmarshaled.toDomain()
+		if roundTripped.ID != tok.ID || roundTripped.UserID != tok.UserID ||
+			roundTripped.Email != tok.Email ||
+			string(roundTripped.TokenHash) != string(tok.TokenHash) ||
+			!roundTripped.ExpiresAt.Equal(tok.ExpiresAt) {
+			t.Fatalf("roundtrip mismatch: got %+v, want %+v", roundTripped, tok)
+		}
+	})
+
 	t.Run("OAuthAccountDoc", func(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()

@@ -230,6 +230,65 @@ func (t TOTPConfig) String() string {
 // GoString implements fmt.GoStringer so %#v masks EncryptionKey.
 func (t TOTPConfig) GoString() string { return "config." + t.String() }
 
+// MagicLinkConfig groups configuration settings for passwordless magic link authentication.
+type MagicLinkConfig struct {
+	Enabled         bool          // Enables passwordless magic link login
+	TokenTTL        time.Duration // Default: 15m; valid range: 5m–60m
+	RateLimitWindow time.Duration // Sliding window duration; default: 15m
+	RateLimitMax    int           // Max requests per email in window; default: 5
+	RateLimitIPMax  int           // Max requests per IP in window; default: 20
+}
+
+// DefaultMagicLinkConfig returns safe production defaults for magic link configuration.
+func DefaultMagicLinkConfig() MagicLinkConfig {
+	return MagicLinkConfig{
+		TokenTTL:        15 * time.Minute,
+		RateLimitWindow: 15 * time.Minute,
+		RateLimitMax:    5,
+		RateLimitIPMax:  20,
+	}
+}
+
+// Validate checks MagicLinkConfig invariants and applies safe defaults.
+func (m *MagicLinkConfig) Validate() error {
+	if m.TokenTTL == 0 {
+		m.TokenTTL = 15 * time.Minute
+	}
+	if m.RateLimitWindow == 0 {
+		m.RateLimitWindow = 15 * time.Minute
+	}
+	if m.RateLimitMax == 0 {
+		m.RateLimitMax = 5
+	}
+	if m.RateLimitIPMax == 0 {
+		m.RateLimitIPMax = 20
+	}
+	if m.TokenTTL < 5*time.Minute || m.TokenTTL > 60*time.Minute {
+		return autherr.New(autherr.CodeInvalidConfig, "magic_link token_ttl must be between 5m and 60m", nil)
+	}
+	if m.RateLimitWindow < 0 {
+		return autherr.New(autherr.CodeInvalidConfig, "magic_link rate_limit_window must be non-negative", nil)
+	}
+	if m.RateLimitMax < 0 {
+		return autherr.New(autherr.CodeInvalidConfig, "magic_link rate_limit_max must be non-negative", nil)
+	}
+	if m.RateLimitIPMax < 0 {
+		return autherr.New(autherr.CodeInvalidConfig, "magic_link rate_limit_ip_max must be non-negative", nil)
+	}
+	return nil
+}
+
+// LogValue implements slog.LogValuer for structured logging.
+func (m MagicLinkConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", m.Enabled),
+		slog.Duration("token_ttl", m.TokenTTL),
+		slog.Duration("rate_limit_window", m.RateLimitWindow),
+		slog.Int("rate_limit_max", m.RateLimitMax),
+		slog.Int("rate_limit_ip_max", m.RateLimitIPMax),
+	)
+}
+
 // WebAuthnConfig groups configuration settings for WebAuthn / Passkey authentication.
 type WebAuthnConfig struct {
 	Enabled          bool          // Enables WebAuthn / Passkey registration and login
@@ -457,6 +516,9 @@ type Config struct {
 	// WebAuthn holds WebAuthn / Passkey authentication configuration.
 	WebAuthn WebAuthnConfig
 
+	// MagicLink holds passwordless magic link authentication configuration.
+	MagicLink MagicLinkConfig
+
 	// Rate limiting
 	RateLimitLoginWindow  time.Duration // sliding window duration; default 15m
 	RateLimitLoginMax     int           // max attempts in window; default 10
@@ -543,7 +605,8 @@ func DefaultConfig() Config {
 
 		TOTP: DefaultTOTPConfig(),
 
-		WebAuthn: DefaultWebAuthnConfig(),
+		WebAuthn:  DefaultWebAuthnConfig(),
+		MagicLink: DefaultMagicLinkConfig(),
 
 		// Rate limiting
 		RateLimitLoginWindow:  15 * time.Minute,
@@ -1110,6 +1173,9 @@ func (c *Config) validate(requireDB bool) error {
 	if err := c.WebAuthn.Validate(); err != nil {
 		return err
 	}
+	if err := c.MagicLink.Validate(); err != nil {
+		return err
+	}
 	if !c.RequireEmailVerification {
 		slog.Warn("RequireEmailVerification is false — password login is permitted before the email address is verified")
 	}
@@ -1367,6 +1433,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("csrf_cookie_name", c.CSRFCookieName),
 		slog.String("csrf_header_name", c.CSRFHeaderName),
 		slog.Any("webauthn", c.WebAuthn.LogValue()),
+		slog.Any("magic_link", c.MagicLink.LogValue()),
 	}
 	if len(c.OAuth.Providers) > 0 {
 		oauthAttrs := make([]slog.Attr, 0, len(c.OAuth.Providers))

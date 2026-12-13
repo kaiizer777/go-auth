@@ -48,4 +48,7 @@ type Hooks struct {
 	OnPasskeyDeleted         Func
 	OnPasskeyLogin           Func
 	OnPasskeyCloneDetected   Func
+	OnMagicLinkRequested     Func
+	OnMagicLinkVerified      Func
+	OnMagicLinkFailed        Func
 }

@@ -19,6 +19,7 @@ import (
 type Dispatcher interface {
 	DispatchVerification(ctx context.Context, payload VerificationEmailPayload) error
 	DispatchPasswordReset(ctx context.Context, payload PasswordResetEmailPayload) error
+	DispatchMagicLink(ctx context.Context, payload MagicLinkEmailPayload) error
 	Shutdown(ctx context.Context) error
 }
 
@@ -38,6 +39,7 @@ type AsyncDispatcher struct {
 	baseURL           string
 	sendVerification  SendVerificationEmailFunc
 	sendPasswordReset SendPasswordResetEmailFunc
+	sendMagicLink     SendMagicLinkEmailFunc
 	timeout           time.Duration
 	async             bool
 	logger            *slog.Logger
@@ -65,6 +67,7 @@ func NewAsyncDispatcher(opts DispatcherConfig, logger *slog.Logger) *AsyncDispat
 	}
 	d.sendVerification = opts.SendVerificationEmail
 	d.sendPasswordReset = opts.SendPasswordResetEmail
+	d.sendMagicLink = opts.SendMagicLinkEmail
 	if opts.EmailDispatchTimeout != 0 {
 		d.timeout = opts.EmailDispatchTimeout
 	}
@@ -114,6 +117,33 @@ func (d *AsyncDispatcher) DispatchVerification(ctx context.Context, payload Veri
 	payload.URL = BuildVerificationURL(d.baseURL, payload.Token)
 	return d.dispatch(ctx, "verification", func(c context.Context) error {
 		return d.sendVerification(c, payload)
+	})
+}
+
+// DispatchMagicLink dispatches a magic link email hook. It returns nil once
+// the hook ran or was queued, and a non-nil error when the email was not queued.
+func (d *AsyncDispatcher) DispatchMagicLink(ctx context.Context, payload MagicLinkEmailPayload) error {
+	d.mu.RLock()
+	closed := d.closed
+	d.mu.RUnlock()
+	if closed {
+		d.logger.Warn("email dispatch ignored: dispatcher is closed", "op", "magic_link")
+		return ErrDispatcherClosed
+	}
+
+	if containsControl(payload.To) {
+		d.logger.Error("email dispatch rejected: invalid recipient address", "op", "magic_link", "code", string(autherr.CodeInvalidEmail))
+		return autherr.New(autherr.CodeInvalidEmail, "email dispatch rejected: invalid recipient address", nil)
+	}
+
+	if d.sendMagicLink == nil {
+		d.logger.Warn("email hook is nil", "op", "magic_link", "code", string(autherr.CodeEmailHookNil))
+		return autherr.New(autherr.CodeEmailHookNil, "email hook is nil", nil)
+	}
+
+	payload.URL = BuildMagicLinkURL(d.baseURL, payload.Token)
+	return d.dispatch(ctx, "magic_link", func(c context.Context) error {
+		return d.sendMagicLink(c, payload)
 	})
 }
 

@@ -691,6 +691,29 @@ const emailVerifyShell = `<!DOCTYPE html>
 </html>
 `
 
+const magicLinkVerifyShell = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in with magic link</title>
+</head>
+<body data-flow="magic-link">
+<main>
+<h1>Sign in with magic link</h1>
+<p id="status">Confirm your sign-in.</p>
+<button id="action" type="button">Sign in</button>
+<form id="totp-form" hidden>
+<label for="totp-code">Authentication code</label>
+<input id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required>
+<button id="totp-submit" type="submit">Verify code</button>
+</form>
+</main>
+<script src="/auth/email-link.js"></script>
+</body>
+</html>
+`
+
 const emailResetShell = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -766,15 +789,62 @@ const emailLinkScript = `(function () {
         body: JSON.stringify(payload)
       });
     }).then(function (response) {
-      if (response.ok) {
-        return;
-      }
       return response.json().catch(function () {
         return {};
       }).then(function (body) {
+        if (response.ok) {
+          return body || {};
+        }
         var err = new Error("request");
         err.code = (body && body.code) || "";
         throw err;
+      });
+    });
+  }
+
+  function startTOTP(challengeToken) {
+    var form = document.getElementById("totp-form");
+    var codeEl = document.getElementById("totp-code");
+    var actionButton = document.getElementById("action");
+    if (!form || !codeEl) {
+      setStatus("Additional verification is required.");
+      return;
+    }
+    if (actionButton) {
+      actionButton.hidden = true;
+    }
+    form.hidden = false;
+    if (codeEl.focus) {
+      codeEl.focus();
+    }
+    setStatus("Enter the code from your authenticator app.");
+    var TERMINAL_CODES = ["TWO_FACTOR_TOKEN_INVALID", "TWO_FACTOR_TOKEN_EXPIRED", "TWO_FACTOR_MAX_ATTEMPTS_EXCEEDED"];
+    var submitting = false;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (submitting) {
+        return;
+      }
+      var code = codeEl.value.replace(/\s/g, "");
+      if (!/^[0-9]{6}$/.test(code)) {
+        setStatus("Enter a 6-digit code.");
+        return;
+      }
+      submitting = true;
+      setStatus("Verifying...");
+      post("/auth/totp/verify", { challenge_token: challengeToken, code: code }).then(function () {
+        form.hidden = true;
+        setStatus("You are now signed in.");
+      }).catch(function (err) {
+        var errorCode = (err && err.code) || "";
+        if (TERMINAL_CODES.indexOf(errorCode) !== -1) {
+          form.hidden = true;
+          codeEl.disabled = true;
+          setStatus("That code is invalid or has expired. Request a new magic link.");
+          return;
+        }
+        submitting = false;
+        setStatus("That code is invalid or has expired.");
       });
     });
   }
@@ -842,6 +912,21 @@ const emailLinkScript = `(function () {
   }
   button.addEventListener("click", function () {
     button.disabled = true;
+    if (flow === "magic-link") {
+      setStatus("Signing in...");
+      post("/auth/magic-link/verify", { token: token }).then(function (body) {
+        if (body && body.two_factor_required) {
+          startTOTP(body.challenge_token);
+          return;
+        }
+        setStatus("You are now signed in.");
+      }).catch(function () {
+        setStatus("This link is invalid or has expired.");
+        button.disabled = false;
+      });
+      return;
+    }
+
     setStatus("Verifying your email...");
     post("/auth/verify", { token: token }).then(function () {
       setStatus("Your email has been verified.");
@@ -862,6 +947,11 @@ func (h *Handler) ServeEmailVerificationLanding(w http.ResponseWriter, r *http.R
 // the new password and posts it to the existing CSRF-protected route.
 func (h *Handler) ServePasswordResetLanding(w http.ResponseWriter, r *http.Request) {
 	writeEmailShell(w, emailResetShell)
+}
+
+// ServeMagicLinkLanding serves the token-free magic link verification shell.
+func (h *Handler) ServeMagicLinkLanding(w http.ResponseWriter, r *http.Request) {
+	writeEmailShell(w, magicLinkVerifyShell)
 }
 
 func writeEmailShell(w http.ResponseWriter, body string) {

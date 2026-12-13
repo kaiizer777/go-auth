@@ -67,6 +67,42 @@ func setupPasskeyHandlerTest(t *testing.T) (*Handler, db.Store, *db.User, string
 	return h, store, user, token
 }
 
+func TestPreAuthSharedRoutes_MagicLinkAndPasskeyWithNilAuth(t *testing.T) {
+	store := memstore.New()
+	cfg := config.DefaultConfig()
+	cfg.WebAuthn = config.WebAuthnConfig{
+		Enabled:          true,
+		RPID:             "localhost",
+		RPDisplayName:    "Test App",
+		RPOrigins:        []string{"http://localhost:8080"},
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	pkSvc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+	if err != nil {
+		t.Fatalf("passkey.NewService: %v", err)
+	}
+
+	// New panics on a duplicate ServeMux pattern, so construction is the assertion.
+	h := New(cfg, nil,
+		WithMagicLinkService(&stubMagicLinkService{}),
+		WithPasskeyService(pkSvc),
+	)
+
+	for _, path := range []string{"/auth/csrf", "/api/auth/csrf", "/auth/email-link.js"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, rec.Code)
+		}
+	}
+}
+
 func TestPasskeyRoutes_AuthAndCSRF(t *testing.T) {
 	t.Parallel()
 	h, _, _, token := setupPasskeyHandlerTest(t)
