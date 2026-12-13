@@ -332,6 +332,13 @@ func (c *capturingAudit) Record(_ context.Context, entry *db.AuditLog) error {
 	return nil
 }
 
+func (c *capturingAudit) RecordTx(_ context.Context, _ db.AuditLogStore, entry *db.AuditLog) error {
+	c.entries = append(c.entries, entry)
+	return nil
+}
+
+func (c *capturingAudit) LogRecorded(_ context.Context, _ *db.AuditLog) {}
+
 func (c *capturingAudit) List(context.Context, db.AuditLogFilter) ([]*db.AuditLog, error) {
 	return c.entries, nil
 }
