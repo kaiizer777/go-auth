@@ -94,6 +94,8 @@ func AutoMigrate(database *gorm.DB, models ...any) error {
 			&TwoFactorToken{},
 			&ClaimedEmail{},
 			&AuditLog{},
+			&WebAuthnCredential{},
+			&WebAuthnChallenge{},
 		}
 	}
 	migrateDB, err := isolatedMigrateDB(database)
@@ -222,7 +224,7 @@ func applyDialectColumnTypes(database *gorm.DB, models []any) error {
 			return err
 		}
 		for _, field := range stmt.Schema.Fields {
-			if field.FieldType == uuidType {
+			if field.FieldType == uuidType || field.FieldType == reflect.PointerTo(uuidType) {
 				if isPostgres {
 					field.DataType = schema.DataType("uuid")
 				} else {

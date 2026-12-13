@@ -283,6 +283,25 @@ func runMySQLMigrations(databaseURL, migrationsPath string) error {
 
 // NormalizeMySQLError maps database driver constraint violations (MySQL and PostgreSQL)
 // to domain error sentinels, or returns the original error if unmapped.
+func isDuplicateKeyError(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var myErr *mysqlDriver.MySQLError
+	if errors.As(err, &myErr) && myErr.Number == 1062 {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "unique constraint")
+}
+
+// NormalizeMySQLError translates database-specific constraint errors to domain error sentinels.
 func NormalizeMySQLError(err error) error {
 	if err == nil {
 		return nil
@@ -305,12 +324,7 @@ func NormalizeMySQLError(err error) error {
 	// duplicate value can embed the FK codes (1452/23503), so bare numeric
 	// substrings must never classify an error. Only structured codes above
 	// and anchored duplicate phrases below may mark a duplicate.
-	isDup := errors.Is(err, gorm.ErrDuplicatedKey) ||
-		(errors.As(err, &myErr) && myErr.Number == 1062) ||
-		(errors.As(err, &pgErr) && pgErr.Code == "23505") ||
-		strings.Contains(msg, "duplicate entry") ||
-		strings.Contains(msg, "duplicate key") ||
-		strings.Contains(msg, "unique constraint")
+	isDup := isDuplicateKeyError(err)
 	if !isDup {
 		if strings.Contains(msg, "foreign key constraint fails") ||
 			strings.Contains(msg, "violates foreign key constraint") ||

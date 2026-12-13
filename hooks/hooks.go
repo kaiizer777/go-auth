@@ -44,4 +44,8 @@ type Hooks struct {
 	OnTOTPVerified           Func
 	OnSessionCreated         Func
 	OnSessionInvalidated     Func
+	OnPasskeyRegistered      Func
+	OnPasskeyDeleted         Func
+	OnPasskeyLogin           Func
+	OnPasskeyCloneDetected   Func
 }

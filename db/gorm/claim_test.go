@@ -274,3 +274,55 @@ func TestCloneDialectorWithConn_GuardsAndCloning(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyDialectColumnTypes_NullableUUID(t *testing.T) {
+	tests := []struct {
+		name      string
+		dialector gorm.Dialector
+		wantType  string
+	}{
+		{
+			name:      "sqlite maps *uuid.UUID to varchar(36)",
+			dialector: sqlite.Open(":memory:"),
+			wantType:  "varchar(36)",
+		},
+		{
+			name:      "mysql maps *uuid.UUID to varchar(36)",
+			dialector: mysql.New(mysql.Config{DSN: "user:pass@tcp(localhost:3306)/db", SkipInitializeWithVersion: true}),
+			wantType:  "varchar(36)",
+		},
+		{
+			name:      "postgres maps *uuid.UUID to uuid",
+			dialector: postgres.New(postgres.Config{DSN: "postgres://localhost/test"}),
+			wantType:  "uuid",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, err := gorm.Open(tt.dialector, &gorm.Config{
+				DryRun:               true,
+				DisableAutomaticPing: true,
+				Logger:               logger.Discard,
+			})
+			if err != nil {
+				t.Fatalf("gorm.Open failed: %v", err)
+			}
+			if err := applyDialectColumnTypes(db, []any{&WebAuthnChallenge{}}); err != nil {
+				t.Fatalf("applyDialectColumnTypes failed: %v", err)
+			}
+
+			stmt := &gorm.Statement{DB: db}
+			if err := stmt.Parse(&WebAuthnChallenge{}); err != nil {
+				t.Fatalf("stmt.Parse failed: %v", err)
+			}
+			field := stmt.Schema.LookUpField("UserID")
+			if field == nil {
+				t.Fatal("UserID field not found on WebAuthnChallenge")
+			}
+			if string(field.DataType) != tt.wantType {
+				t.Fatalf("UserID DataType = %q, want %q", field.DataType, tt.wantType)
+			}
+		})
+	}
+}

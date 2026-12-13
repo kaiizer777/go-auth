@@ -521,3 +521,30 @@ func (d *AuditLogDoc) toDomain() *db.AuditLog {
 		CreatedAt: d.CreatedAt.UTC(),
 	}
 }
+
+type webauthnCredentialDoc struct {
+	ID              string    `bson:"_id"`
+	UserID          string    `bson:"user_id"`
+	CredentialID    []byte    `bson:"credential_id"`
+	PublicKey       []byte    `bson:"public_key"`
+	AttestationType string    `bson:"attestation_type"`
+	AAGUID          []byte    `bson:"aaguid,omitempty"`
+	SignCount       uint32    `bson:"sign_count"`
+	CloneWarning    bool      `bson:"clone_warning"`
+	BackupEligible  bool      `bson:"backup_eligible"`
+	BackupState     bool      `bson:"backup_state"`
+	Transports      []string  `bson:"transports"`
+	Name            string    `bson:"name"`
+	CreatedAt       time.Time `bson:"created_at"`
+	UpdatedAt       time.Time `bson:"updated_at"`
+}
+
+type webauthnChallengeDoc struct {
+	ID          string    `bson:"_id"`
+	Challenge   string    `bson:"challenge"`
+	UserID      string    `bson:"user_id,omitempty"`
+	Ceremony    string    `bson:"ceremony"`
+	SessionData []byte    `bson:"session_data"`
+	ExpiresAt   time.Time `bson:"expires_at"`
+	CreatedAt   time.Time `bson:"created_at"`
+}
