@@ -401,6 +401,97 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 	}
 }
 
+type failingClaimStore struct {
+	db.Store
+	err error
+}
+
+func (s failingClaimStore) ClaimedEmails() db.ClaimedEmailStore {
+	return &failingClaim{ClaimedEmailStore: s.Store.ClaimedEmails(), err: s.err}
+}
+
+func (s failingClaimStore) Transaction(ctx context.Context, fn func(tx db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		return fn(failingClaimStore{Store: tx, err: s.err})
+	})
+}
+
+type failingClaim struct {
+	db.ClaimedEmailStore
+	err error
+}
+
+func (f *failingClaim) Claim(context.Context, string, uuid.UUID, bool) error { return f.err }
+
+func TestMagicLink_VerifyMailboxProofErrorShape(t *testing.T) {
+	t.Parallel()
+
+	storeErr := errors.New("connection reset by peer")
+	cases := []struct {
+		name     string
+		claimErr error
+		wantCode autherr.Code
+		wantIs   error
+	}{
+		{"address claimed", autherr.ErrEmailClaimed, autherr.CodeEmailAlreadyExists, autherr.ErrEmailClaimed},
+		{"database outage", storeErr, autherr.CodeDatabaseError, storeErr},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.MagicLink.Enabled = true
+			store := memstore.New()
+			user := seedUser(t, store, "dana@example.com", false)
+
+			sessSvc, err := session.NewServiceWithStore(store, &cfg)
+			if err != nil {
+				t.Fatalf("session.NewServiceWithStore: %v", err)
+			}
+			disp := email.NewAsyncDispatcher(email.DispatcherConfig{BaseURL: "https://app.example.com"}, nil)
+			t.Cleanup(func() { _ = disp.Shutdown(context.Background()) })
+			hookDisp := hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil)
+			t.Cleanup(func() { _ = hookDisp.Shutdown(context.Background()) })
+
+			svc, err := NewService(Dependencies{
+				Config:          &cfg,
+				Store:           failingClaimStore{Store: store, err: tc.claimErr},
+				MagicLinkStore:  store.MagicLinkTokens(),
+				SessionSvc:      sessSvc,
+				EmailDispatcher: disp,
+				HookDispatcher:  hookDisp,
+			})
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+
+			rawToken, hash, err := crypto.GenerateToken()
+			if err != nil {
+				t.Fatalf("GenerateToken: %v", err)
+			}
+			if err := store.MagicLinkTokens().Create(context.Background(), &db.MagicLinkToken{
+				ID:        uuid.New(),
+				UserID:    user.ID,
+				Email:     user.Email,
+				TokenHash: hash[:],
+				ExpiresAt: time.Now().Add(time.Minute),
+				CreatedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+
+			_, err = svc.Verify(context.Background(), rawToken, db.SessionTypeCookie, "127.0.0.1", "ua")
+			var appErr *autherr.Error
+			if !errors.As(err, &appErr) || appErr.Code() != tc.wantCode {
+				t.Fatalf("Verify() error = %v, want code %s", err, tc.wantCode)
+			}
+			if !errors.Is(err, tc.wantIs) {
+				t.Fatalf("Verify() error = %v, want %v in chain", err, tc.wantIs)
+			}
+		})
+	}
+}
+
 type stubTOTP struct {
 	enabled   bool
 	challenge string

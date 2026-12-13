@@ -170,8 +170,7 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		// outcome collapses into one indistinguishable invalid-token answer.
 		// Anything else is an outage and must surface as a 5xx, not a 400.
 		if errors.Is(err, autherr.ErrNotFound) ||
-			errors.Is(err, autherr.ErrUserNotFound) ||
-			errors.Is(err, autherr.New(autherr.CodeTokenExpired, "", nil)) {
+			errors.Is(err, autherr.ErrUserNotFound) {
 			s.emitFailure(ctx, nil, "invalid_or_replayed", ip, userAgent, now)
 			return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid or already used magic link token", err)
 		}
@@ -196,7 +195,7 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		verified, err := s.completeMailboxProof(ctx, user.ID)
 		if err != nil {
 			s.emitFailure(ctx, &user.ID, "verification_failed", ip, userAgent, now)
-			return nil, err
+			return nil, mailboxProofError(err)
 		}
 		user = verified
 	}
@@ -247,6 +246,25 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		Session:         sess,
 		RawSessionToken: rawSess,
 	}, nil
+}
+
+// mailboxProofError gives the claim-transition failure a stable shape. The
+// token is already spent, so a domain conflict or legacy-data problem keeps its
+// typed error, while an unexpected failure becomes a database error that
+// preserves the cause for logs instead of leaking it to the caller.
+func mailboxProofError(err error) error {
+	if errors.Is(err, autherr.ErrEmailClaimed) {
+		return autherr.ErrEmailClaimed
+	}
+	if errors.Is(err, autherr.ErrInvalidEmail) {
+		return err
+	}
+	var appErr *autherr.Error
+	if errors.As(err, &appErr) &&
+		(appErr.Code() == autherr.CodeInvalidToken || appErr.Code() == autherr.CodeTokenExpired) {
+		return err
+	}
+	return autherr.Wrap(err, autherr.CodeDatabaseError, "failed to complete mailbox proof")
 }
 
 // completeMailboxProof runs the same account-claim transition as email
