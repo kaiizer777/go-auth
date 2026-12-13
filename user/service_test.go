@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,6 +169,7 @@ type stubStore struct {
 	audits      *stubAuditStore
 	verifTokens *stubVerificationTokenStore
 	resetTokens *stubPasswordResetTokenStore
+	txCalls     atomic.Int32
 }
 
 func (s *stubStore) Users() db.UserStore                           { return s.users }
@@ -179,6 +181,7 @@ func (s *stubStore) PasswordResetTokens() db.PasswordResetTokenStore {
 	return s.resetTokens
 }
 func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) error {
+	s.txCalls.Add(1)
 	users := make(map[uuid.UUID]*db.User, len(s.users.users))
 	for id, u := range s.users.users {
 		cp := *u
@@ -858,7 +861,7 @@ func TestUserService_NilUserIDRejectedWithoutMutation(t *testing.T) {
 			store.users.users[uuid.Nil] = &db.User{ID: uuid.Nil, Email: "nil@example.com", EmailVerified: true}
 			store.claims.claims["nil@example.com"] = uuid.Nil
 			usersBefore := len(store.users.users)
-			claimsBefore := len(store.claims.claims)
+			claimsBefore := maps.Clone(store.claims.claims)
 			auditsBefore := len(store.audits.logs)
 
 			err := tc.call(svc)
@@ -867,11 +870,14 @@ func TestUserService_NilUserIDRejectedWithoutMutation(t *testing.T) {
 			if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeValidationError {
 				t.Fatalf("err = %v; want CodeValidationError", err)
 			}
+			if got := store.txCalls.Load(); got != 0 {
+				t.Fatalf("transaction entered %d times for nil user ID; want 0", got)
+			}
 			if got := len(store.users.users); got != usersBefore {
 				t.Fatalf("users mutated: %d rows before, %d after", usersBefore, got)
 			}
-			if got := len(store.claims.claims); got != claimsBefore {
-				t.Fatalf("claims mutated: %d entries before, %d after", claimsBefore, got)
+			if !maps.Equal(claimsBefore, store.claims.claims) {
+				t.Fatalf("claims mutated: %v before, %v after", claimsBefore, store.claims.claims)
 			}
 			if got := len(store.audits.logs); got != auditsBefore {
 				t.Fatalf("audit rows mutated: %d before, %d after", auditsBefore, got)
