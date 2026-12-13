@@ -99,9 +99,12 @@ func run() error {
 	mux.Handle("/", app.Handler)
 
 	// --- 5. Middleware ----------------------------------------------------------
-	// Order matters and mirrors the library's own session routes:
-	// CSRF (outer) -> RequireAuth (inner) -> handler.
+	// Order matters: CORS (outermost, so preflight OPTIONS short-circuits
+	// before auth) -> CSRF -> RequireAuth (inner) -> handler, mirroring
+	// the library's own chain for /auth/* routes.
 	// app.CSRF/app.RequireAuth read the validated config from the Auth value.
+	// CORS must wrap this route explicitly: app.Handler's CORS only
+	// covers the library's own routes, not routes added here.
 	protected := app.CSRF(app.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := handler.UserIDFromContext(r.Context())
 		if !ok {
@@ -114,7 +117,10 @@ func run() error {
 			"user_id": userID.String(),
 		})
 	})))
-	mux.Handle("GET /protected", protected)
+	mux.Handle("GET /protected", handler.CORS(cfg)(protected))
+	// Preflight never reaches the GET pattern above; CORS short-circuits
+	// it before CSRF/auth, exactly as inside app.Handler.
+	mux.Handle("OPTIONS /protected", handler.CORS(cfg)(protected))
 
 	// Recovery is outermost: it turns handler panics into a JSON 500
 	// instead of a dropped connection.
@@ -122,6 +128,9 @@ func run() error {
 		Addr:              ":" + envOr("PORT", "8080"),
 		Handler:           handler.Recovery(slog.Default())(mux),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Bound the whole request read including the body, not just
+		// headers, so a stalled body cannot hold a handler forever.
+		ReadTimeout: 30 * time.Second,
 	}
 
 	// --- 6. Serve until SIGINT/SIGTERM, then drain ----------------------------

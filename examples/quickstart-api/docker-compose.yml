@@ -22,6 +22,13 @@ services:
     environment:
       # Inside compose the database host is the service name, not localhost.
       DATABASE_URL: postgres://${POSTGRES_USER:-goauth}:${POSTGRES_PASSWORD:-goauth-dev-password}@db:5432/${POSTGRES_DB:-goauth_quickstart}?sslmode=disable
+      # Same interpolation as the port mapping below, so the container
+      # listens on the published port even when the shell PORT differs
+      # from the env_file value (environment overrides env_file).
+      PORT: "${PORT:-8080}"
+    # Cover the 15s HTTP drain in main.go plus app.Close() cleanup;
+    # Compose's default 10s would SIGKILL mid-drain.
+    stop_grace_period: 30s
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     depends_on:

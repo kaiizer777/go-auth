@@ -19,7 +19,18 @@ curl http://localhost:8080/health
 ```
 
 Without Docker: run Postgres yourself, set `DATABASE_URL` to a
-`localhost` URL in `.env`, then `go run .`.
+`localhost` URL in `.env` (host `localhost`, not `db`), then load
+`.env` into your shell before running — `go run .` reads only the
+process environment, not the file, so editing `.env` alone leaves
+`DATABASE_URL` empty and startup fails. Sourcing loads every key
+(`SESSION_COOKIE_SECURE`, `REQUIRE_EMAIL_VERIFICATION`, …), not just
+`DATABASE_URL`:
+
+```bash
+cp .env.example .env   # then edit DATABASE_URL: @db:5432 -> @localhost:5432
+set -a; . ./.env; set +a
+go run .
+```
 
 ## Try it with curl
 
@@ -99,9 +110,12 @@ then log in again. In production, replace the logging hooks in
   `sid`/`csrf_token` cookies back over plain `http://localhost`, and
   every request looks unauthenticated. Local dev sets it to `false`;
   production must serve HTTPS and keep it `true`.
-- **Middleware order on your own routes:** CSRF outside, RequireAuth
-  inside — `app.CSRF(app.RequireAuth(handler))`. Safe methods (GET)
-  pass CSRF but still need a valid session inside RequireAuth.
+- **Middleware order on your own routes:** CORS outside (so preflight
+  `OPTIONS` short-circuits before auth), then CSRF, then RequireAuth
+  inside — `handler.CORS(cfg)(app.CSRF(app.RequireAuth(handler)))`.
+  `app.Handler`'s CORS covers only the library's `/auth/*` routes, not
+  routes you add. Safe methods (GET) pass CSRF but still need a valid
+  session inside RequireAuth.
 - **Do not re-wrap `app.Handler`.** It already has CSRF, rate limiting,
   CORS, and security headers wired for `/auth/*` routes. Apply middleware
   only to routes you add yourself.
