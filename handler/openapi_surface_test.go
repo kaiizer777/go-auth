@@ -17,6 +17,7 @@ func openAPIPathMethods(t *testing.T, content string) map[string]bool {
 	inPaths := false
 	var path string
 	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if !inPaths {
 			if line == "paths:" {
 				inPaths = true
