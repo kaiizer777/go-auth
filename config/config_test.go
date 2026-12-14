@@ -1337,7 +1337,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 
 	t.Run("session path must cover mounted prefixes", func(t *testing.T) {
 		narrowPaths := []string{
-			"/auth", "/api/auth", "/sessions",
+			"/api/auth", "/sessions",
 			"/api/v1/auth", "/auth/oauth", "//",
 		}
 		for _, p := range narrowPaths {
@@ -1356,22 +1356,26 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 	})
 
 	t.Run("valid session cookie path", func(t *testing.T) {
-		for _, p := range []string{"/", ""} {
+		for _, p := range []string{"/", "", "/auth"} {
 			cfg := baseCfg()
 			cfg.SessionCookiePath = p
 			if err := cfg.Validate(); err != nil {
 				t.Errorf("Validate(path=%q) unexpected err = %v", p, err)
 			}
-			if cfg.SessionCookiePath != "/" {
+			want := p
+			if want == "" {
+				want = "/"
+			}
+			if cfg.SessionCookiePath != want {
 				t.Errorf("path=%q normalized to %q; want %q",
-					p, cfg.SessionCookiePath, "/")
+					p, cfg.SessionCookiePath, want)
 			}
 		}
 	})
 
 	t.Run("oauth path must cover mounted prefixes", func(t *testing.T) {
 		narrowPaths := []string{
-			"/auth", "/api/auth", "/sessions",
+			"/api/auth", "/sessions",
 			"/api/v1/auth", "/auth/oauth", "//",
 		}
 		for _, p := range narrowPaths {
@@ -1386,15 +1390,19 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 	})
 
 	t.Run("valid oauth state cookie path", func(t *testing.T) {
-		for _, p := range []string{"/", ""} {
+		for _, p := range []string{"/", "", "/auth"} {
 			cfg := baseCfg()
 			cfg.OAuth.StateCookiePath = p
 			if err := cfg.Validate(); err != nil {
 				t.Errorf("Validate(state path=%q) unexpected err = %v", p, err)
 			}
-			if cfg.OAuth.StateCookiePath != "/" {
+			want := p
+			if want == "" {
+				want = "/"
+			}
+			if cfg.OAuth.StateCookiePath != want {
 				t.Errorf("state path=%q normalized to %q; want %q",
-					p, cfg.OAuth.StateCookiePath, "/")
+					p, cfg.OAuth.StateCookiePath, want)
 			}
 		}
 	})

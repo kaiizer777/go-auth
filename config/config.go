@@ -113,7 +113,7 @@ type OAuthConfig struct {
 	Discord         *DiscordConfig   `json:"discord,omitempty"`
 	X               *XConfig         `json:"x,omitempty"`
 	StateCookieName string           // Default: "oauth_state"
-	StateCookiePath string           // Default: "/" (ensures cookies are sent on /auth/oauth/* and /api/auth/oauth/*)
+	StateCookiePath string           // Default: "/" (ensures cookies are sent on /auth/oauth/*)
 	StateTTL        time.Duration    // Default: 10 * time.Minute
 	StateSecret     string           // Required when any OAuth provider is enabled; empty fails closed at startup. Min 32 bytes.
 	// TokenKEK is the comma-separated `kid:base64key` keyring that encrypts
@@ -1313,11 +1313,12 @@ func isCookiePath(s string) bool {
 	return true
 }
 
-// Mounted route families (handler/handler.go). A cookie Path is sent per
+// Mounted route family (handler/handler.go). A cookie Path is sent per
 // RFC 6265 path-match only to request paths it covers, so a narrow Path
-// silently drops the cookie on the other families. Only "/" covers all
-// three disjoint roots; "/auth" alone covers just one.
-var mountedPathPrefixes = []string{"/auth", "/api/auth", "/sessions"}
+// silently drops the cookie on the mounted family. "/auth" is the sole
+// mount root, so "/auth" alone covers every cookie-bearing route;
+// "GET /health" sets no cookie and is excluded.
+var mountedPathPrefixes = []string{"/auth"}
 
 func cookiePathCoversMounts(path string) bool {
 	for _, prefix := range mountedPathPrefixes {
