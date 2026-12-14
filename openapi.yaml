@@ -1,0 +1,866 @@
+openapi: 3.1.0
+info:
+  title: go-auth
+  version: 0.5.0
+  description: |
+    HTTP surface of the go-auth handler: the /auth route family plus
+    GET /health. State-changing requests carry the session cookie
+    (default name sid) where authentication is required, and a CSRF
+    cookie/header pair (defaults csrf_token / X-CSRF-Token) unless
+    bearer-authenticated. Every error response uses the single Error
+    schema with code and message fields.
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Report database reachability
+      responses:
+        '200':
+          description: Database reachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/signup:
+    post:
+      operationId: signup
+      summary: Register a new account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/login:
+    post:
+      operationId: login
+      summary: Log in with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Log out and clear cookies
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/verify:
+    post:
+      operationId: verifyEmail
+      summary: Verify an email address from a token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/verify/resend:
+    post:
+      operationId: resendVerification
+      summary: Resend the verification email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/password/reset-request:
+    post:
+      operationId: requestPasswordReset
+      summary: Request a password reset email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/password/reset:
+    post:
+      operationId: resetPassword
+      summary: Reset the password from a token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      operationId: passwordResetLanding
+      summary: Serve the password reset page
+      responses:
+        '200':
+          description: Password reset page
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/verify/email:
+    get:
+      operationId: emailVerificationLanding
+      summary: Serve the email verification page
+      responses:
+        '200':
+          description: Email verification page
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/email-link.js:
+    get:
+      operationId: emailLinkScript
+      summary: Serve the email-link exchange script
+      responses:
+        '200':
+          description: Email-link exchange script
+          content:
+            application/javascript:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/csrf:
+    get:
+      operationId: getCSRFToken
+      summary: Issue a CSRF cookie and token pair
+      responses:
+        '200':
+          description: CSRF token issued
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/magic-link:
+    post:
+      operationId: initiateMagicLink
+      summary: Email a magic sign-in link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/magic-link/verify:
+    get:
+      operationId: magicLinkLanding
+      summary: Serve the magic-link landing page
+      responses:
+        '200':
+          description: Magic-link landing page
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      operationId: verifyMagicLink
+      summary: Exchange a magic-link token for a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/session:
+    get:
+      operationId: getCurrentSession
+      summary: Return the current session
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Current session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session:
+                    $ref: '#/components/schemas/SessionWireResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      operationId: deleteCurrentSession
+      summary: Invalidate the current session
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/sessions:
+    get:
+      operationId: listSessions
+      summary: List active sessions for the user
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SessionListItem'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      operationId: invalidateAllSessions
+      summary: Invalidate every session for the user
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/session/rotate:
+    post:
+      operationId: rotateSession
+      summary: Rotate the current session identifier
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/user:
+    get:
+      operationId: getProfile
+      summary: Return the authenticated user's profile
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    patch:
+      operationId: updateProfile
+      summary: Update the authenticated user's profile
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Updated user profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      operationId: deleteAccount
+      summary: Delete the authenticated user's account
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/audit-logs:
+    get:
+      operationId: listAuditLogs
+      summary: List audit events for the authenticated user
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: event_type
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditLog'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys/register/begin:
+    post:
+      operationId: beginPasskeyRegistration
+      summary: Begin passkey registration
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Registration options
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys/register/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      summary: Finish passkey registration
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys:
+    get:
+      operationId: listPasskeys
+      summary: List passkey credentials
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Passkey credentials
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys/{id}:
+    delete:
+      operationId: deletePasskey
+      summary: Delete a passkey credential
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys/login/begin:
+    post:
+      operationId: beginPasskeyLogin
+      summary: Begin passkey login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Login options
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/passkeys/login/finish:
+    post:
+      operationId: finishPasskeyLogin
+      summary: Finish passkey login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/oauth/{provider}:
+    get:
+      operationId: oauthInitiate
+      summary: Start an OAuth authorization flow
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the provider
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/oauth/{provider}/callback:
+    get:
+      operationId: oauthCallbackGet
+      summary: Handle the OAuth provider callback
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect after callback handling
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      operationId: oauthCallbackPost
+      summary: Handle the OAuth provider form callback
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect after callback handling
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/enroll:
+    post:
+      operationId: enrollTOTP
+      summary: Begin TOTP enrollment
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Enrollment material
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/confirm:
+    post:
+      operationId: confirmTOTP
+      summary: Confirm TOTP enrollment with a code
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/disable:
+    post:
+      operationId: disableTOTP
+      summary: Disable TOTP with password or code
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  format: password
+                code:
+                  type: string
+                totp_code:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp:
+    delete:
+      operationId: deleteTOTP
+      summary: Disable TOTP
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/status:
+    get:
+      operationId: totpStatus
+      summary: Report TOTP enrollment status
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: TOTP status
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/verify:
+    post:
+      operationId: verifyTOTP
+      summary: Verify a TOTP code for a pending login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, code]
+              properties:
+                challenge_token:
+                  type: string
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/backup:
+    post:
+      operationId: verifyTOTPBackupCode
+      summary: Verify a backup code for a pending login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, backup_code]
+              properties:
+                challenge_token:
+                  type: string
+                backup_code:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /auth/totp/backup-code:
+    post:
+      operationId: verifyTOTPBackupCodeAlt
+      summary: Verify a backup code for a pending login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, backup_code]
+              properties:
+                challenge_token:
+                  type: string
+                backup_code:
+                  type: string
+      responses:
+        '200':
+          description: Request completed
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sid
+  responses:
+    ErrorResponse:
+      description: Error response
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    LoginResponse:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+    UserView:
+      type: object
+      properties:
+        ID:
+          type: string
+          format: uuid
+        Email:
+          type: string
+        CredentialVersion:
+          type: integer
+          format: uint32
+        EmailVerified:
+          type: boolean
+        CreatedAt:
+          type: string
+          format: date-time
+        UpdatedAt:
+          type: string
+          format: date-time
+    AuditLog:
+      type: object
+      properties:
+        ID:
+          type: string
+          format: uuid
+        UserID:
+          type: string
+          format: uuid
+        EventType:
+          type: string
+        IPAddress:
+          type: string
+        UserAgent:
+          type: string
+        Metadata:
+          type: string
+        CreatedAt:
+          type: string
+          format: date-time
+    Session:
+      type: object
+      properties:
+        ID:
+          type: string
+          format: uuid
+        UserID:
+          type: string
+          format: uuid
+        IDHash:
+          type: string
+        Type:
+          type: string
+        IPAddress:
+          type: string
+        UserAgent:
+          type: string
+        CredentialVersion:
+          type: integer
+          format: uint32
+        LastActiveAt:
+          type: string
+          format: date-time
+        AbsoluteExpiresAt:
+          type: string
+          format: date-time
+        CreatedAt:
+          type: string
+          format: date-time
+    SessionWireResponse:
+      type: object
+      properties:
+        session_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_active_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        session_type:
+          type: string
+    SessionListItem:
+      allOf:
+        - $ref: '#/components/schemas/SessionWireResponse'
+        - type: object
+          required: [is_current]
+          properties:
+            is_current:
+              type: boolean
