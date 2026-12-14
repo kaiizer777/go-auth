@@ -661,15 +661,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                password:
-                  type: string
-                  format: password
-                code:
-                  type: string
-                totp_code:
-                  type: string
+              $ref: '#/components/schemas/TOTPDisableRequest'
       responses:
         '200':
           description: Request completed
@@ -681,6 +673,12 @@ paths:
       summary: Disable TOTP
       security:
         - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TOTPDisableRequest'
       responses:
         '200':
           description: Request completed
@@ -802,6 +800,16 @@ components:
         user_id:
           type: string
           format: uuid
+    TOTPDisableRequest:
+      type: object
+      properties:
+        password:
+          type: string
+          format: password
+        code:
+          type: string
+        totp_code:
+          type: string
     OAuthCallbackBearerResponse:
       type: object
       required: [user_id, token, expires_at]
