@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Adds a self-service resend-verification endpoint for still-unverified addresses, recovering accounts stranded when signup mail fails to dispatch. `POST /auth/verify/resend` (plus alias `POST /api/auth/verify-email/resend`) rotates the verification token and re-sends the email; verified, nonexistent, and unverified addresses return the same generic 200 response. The endpoint carries dedicated account- and IP-tier rate limiters sized from the reset window so resend traffic cannot exhaust reset quota or vice versa.
+- Adds a self-service resend-verification endpoint for still-unverified addresses, recovering accounts stranded when signup mail fails to dispatch. `POST /auth/verify/resend` rotates the verification token and re-sends the email; verified, nonexistent, and unverified addresses return the same generic 200 response. The endpoint carries dedicated account- and IP-tier rate limiters sized from the reset window so resend traffic cannot exhaust reset quota or vice versa.
 
 ### Fixed
 

@@ -93,7 +93,7 @@ func TestPreAuthSharedRoutes_MagicLinkAndPasskeyWithNilAuth(t *testing.T) {
 		WithPasskeyService(pkSvc),
 	)
 
-	for _, path := range []string{"/auth/csrf", "/api/auth/csrf", "/auth/email-link.js"} {
+	for _, path := range []string{"/auth/csrf", "/auth/email-link.js"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

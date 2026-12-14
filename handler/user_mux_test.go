@@ -47,7 +47,7 @@ func (f *userMuxFixture) addCSRF(req *http.Request) {
 	req.Header.Set(f.cfg.CSRFHeaderName, f.csrfToken)
 }
 
-var userMuxPrefixes = []string{"/auth", "/api/auth"}
+var userMuxPrefixes = []string{"/auth"}
 
 func newUserMuxFixture(
 	t *testing.T,
@@ -99,7 +99,7 @@ func newUserMuxFixture(
 	return f
 }
 
-func TestUserMux_CanonicalAndAliasReachStubs(t *testing.T) {
+func TestUserMux_CanonicalReachStubs(t *testing.T) {
 	t.Parallel()
 	f := newUserMuxFixture(t, true, true, true, true)
 

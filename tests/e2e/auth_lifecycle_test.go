@@ -106,31 +106,31 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 	}
 }
 
-func TestAuthLifecycle_VerificationAliasRoute(t *testing.T) {
+func TestAuthLifecycle_VerificationRoute(t *testing.T) {
 	server, client, capture, _ := setupE2EServer(t)
 
-	email := "alias-verify@example.com"
+	email := "verify-route@example.com"
 	password := "Password123-Safe-Phrase!"
 
-	// Signup via /api/auth/signup alias
-	resp, _ := postJSON(t, client, server.URL+"/api/auth/signup", map[string]string{
+	// Signup via canonical route
+	resp, _ := postJSON(t, client, server.URL+"/auth/signup", map[string]string{
 		"email":    email,
 		"password": password,
 	})
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on /api/auth/signup, got %d", resp.StatusCode)
+		t.Fatalf("expected 200 on /auth/signup, got %d", resp.StatusCode)
 	}
 
 	token := capture.nextVerificationToken(t, 2*time.Second)
 
-	// Verify via /api/auth/verify-email alias
-	resp, body := postJSON(t, client, server.URL+"/api/auth/verify-email", map[string]string{
+	// Verify via canonical route
+	resp, body := postJSON(t, client, server.URL+"/auth/verify", map[string]string{
 		"token": token,
 	})
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on /api/auth/verify-email alias, got %d: %v", resp.StatusCode, body)
+		t.Fatalf("expected 200 on /auth/verify, got %d: %v", resp.StatusCode, body)
 	}
 	if msg, ok := body["message"].(string); !ok || msg != "email verified" {
 		t.Fatalf("expected 'email verified', got %v", body)

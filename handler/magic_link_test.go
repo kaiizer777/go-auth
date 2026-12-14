@@ -117,8 +117,8 @@ func TestMagicLinkHandler_Initiate(t *testing.T) {
 		t.Fatalf("expected normalized email user@example.com, got %q", calledEmail)
 	}
 
-	// 5. Second request hits rate limit (alias route).
-	w = sendWithCSRF(http.MethodPost, "/api/auth/magic-link", `{"email":"user@example.com"}`)
+	// 5. Second request hits rate limit.
+	w = sendWithCSRF(http.MethodPost, "/auth/magic-link", `{"email":"user@example.com"}`)
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 on rate limit, got %d", w.Code)
 	}
@@ -220,7 +220,7 @@ func TestMagicLinkHandler_LandingAndVerify(t *testing.T) {
 	}
 
 	// 4. TOTP challenge -> 200 with two_factor_required.
-	w = postVerify("/api/auth/magic-link/verify", map[string]string{"token": "totp-token"})
+	w = postVerify("/auth/magic-link/verify", map[string]string{"token": "totp-token"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for totp token, got %d: %s", w.Code, w.Body.String())
 	}

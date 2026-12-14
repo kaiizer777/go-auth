@@ -28,7 +28,7 @@ When the handler is constructed with an auth service, it mounts:
 | `GET` | `/auth/password/reset` | static reset shell (HTML) with a new-password form |
 | `GET` | `/auth/email-link.js` | same-origin exchange script |
 
-There are no `/api/auth/...` aliases for these routes, and no new POST routes.
+No new POST routes are added for these shells.
 The shells are identical for every token value, contain no token, and return
 `Cache-Control: no-store`; the script asset is also `no-store` because its body
 depends on the configured CSRF header name. `HEAD` is served by the same `GET`
@@ -76,7 +76,7 @@ use no inline script or style; the only script is the same-origin asset.
   deploys fail with the generic expired-link message and expire within the
   token TTL; no transitional fallback is kept.
 - `POST /auth/verify`, `POST /auth/password/reset`,
-  `POST /auth/password/reset-request`, and their `/api/auth/...` aliases keep
-  their paths, request bodies, status codes, and response bodies.
+  `POST /auth/password/reset-request` keep their paths, request bodies,
+  status codes, and response bodies.
 - The exchange script honours a renamed `CSRFHeaderName`; the CSRF cookie name
   is handled by the browser.

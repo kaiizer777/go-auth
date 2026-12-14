@@ -132,14 +132,14 @@ func TestPasswordReset_AntiEnumerationUnknownEmail(t *testing.T) {
 	}
 }
 
-func TestPasswordReset_AliasRoutesAndValidation(t *testing.T) {
+func TestPasswordReset_RoutesAndValidation(t *testing.T) {
 	server, client, capture, _ := setupE2EServer(t)
 
-	email := "alias-reset@example.com"
+	email := "pw-reset@example.com"
 	password := "InitialPass123!"
 	newPassword := "ChangedPass456!"
 
-	resp, _ := postJSON(t, client, server.URL+"/api/auth/signup", map[string]string{
+	resp, _ := postJSON(t, client, server.URL+"/auth/signup", map[string]string{
 		"email":    email,
 		"password": password,
 	})
@@ -149,24 +149,24 @@ func TestPasswordReset_AliasRoutesAndValidation(t *testing.T) {
 	}
 	verifyTok := capture.nextVerificationToken(t, 2*time.Second)
 
-	respVerifyAlias, _ := postJSON(t, client, server.URL+"/api/auth/verify-email", map[string]string{
+	respVerify, _ := postJSON(t, client, server.URL+"/auth/verify", map[string]string{
 		"token": verifyTok,
 	})
-	_ = respVerifyAlias.Body.Close()
+	_ = respVerify.Body.Close()
 
-	// Reset request via alias route /api/auth/request-password-reset
-	respReq, bodyReq := postJSON(t, client, server.URL+"/api/auth/request-password-reset", map[string]string{
+	// Reset request via canonical route
+	respReq, bodyReq := postJSON(t, client, server.URL+"/auth/password/reset-request", map[string]string{
 		"email": email,
 	})
 	_ = respReq.Body.Close()
 	if respReq.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on alias reset request, got %d: %v", respReq.StatusCode, bodyReq)
+		t.Fatalf("expected 200 on reset request, got %d: %v", respReq.StatusCode, bodyReq)
 	}
 
 	resetTok := capture.nextResetToken(t, 2*time.Second)
 
 	// Validation: Empty new password -> 400 VALIDATION_ERROR
-	respEmptyPass, bodyEmptyPass := postJSON(t, client, server.URL+"/api/auth/reset-password", map[string]string{
+	respEmptyPass, bodyEmptyPass := postJSON(t, client, server.URL+"/auth/password/reset", map[string]string{
 		"token":        resetTok,
 		"new_password": "",
 	})
@@ -179,7 +179,7 @@ func TestPasswordReset_AliasRoutesAndValidation(t *testing.T) {
 	}
 
 	// Validation: Invalid token format -> 400 INVALID_TOKEN
-	respBadTok, bodyBadTok := postJSON(t, client, server.URL+"/api/auth/reset-password", map[string]string{
+	respBadTok, bodyBadTok := postJSON(t, client, server.URL+"/auth/password/reset", map[string]string{
 		"token":        "invalid-hex-token",
 		"new_password": newPassword,
 	})
@@ -191,14 +191,14 @@ func TestPasswordReset_AliasRoutesAndValidation(t *testing.T) {
 		t.Fatalf("expected INVALID_TOKEN, got %v", bodyBadTok)
 	}
 
-	// Confirm via alias route /api/auth/reset-password with valid token
-	respConfirm, bodyConfirm := postJSON(t, client, server.URL+"/api/auth/reset-password", map[string]string{
+	// Confirm via canonical route with valid token
+	respConfirm, bodyConfirm := postJSON(t, client, server.URL+"/auth/password/reset", map[string]string{
 		"token":        resetTok,
 		"new_password": newPassword,
 	})
 	_ = respConfirm.Body.Close()
 	if respConfirm.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on alias reset confirm, got %d: %v", respConfirm.StatusCode, bodyConfirm)
+		t.Fatalf("expected 200 on reset confirm, got %d: %v", respConfirm.StatusCode, bodyConfirm)
 	}
 	if bodyConfirm["message"] != "password reset successful" {
 		t.Fatalf("expected 'password reset successful', got %v", bodyConfirm)

@@ -485,7 +485,7 @@ func signupViaService(t *testing.T, database *gorm.DB, cfg config.Config, email,
 }
 
 func TestOAuthSecurity_CanonicalPostFormPostNoCSRF(t *testing.T) {
-	for _, path := range []string{"/auth/oauth/apple/callback", "/api/auth/oauth/apple/callback"} {
+	for _, path := range []string{"/auth/oauth/apple/callback"} {
 		t.Run(path, func(t *testing.T) {
 			m := oauthmock.New("apple", "apple-canon-1", "canon@example.com", true)
 			h, database, cfg := setupOAuthSecurityApp(t, map[string]*oauthmock.Mock{"apple": m})

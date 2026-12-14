@@ -1190,7 +1190,7 @@ func Test500InternalErrorMasking(t *testing.T) {
 	}
 }
 
-// Additional Routing & Alias Tests
+// Additional Routing Tests
 // TestSignupRejectsUnclaimableAddress is the end-to-end guard for the folded
 // length rule: an address whose normalised form exceeds the claim key limit is a
 // request error, and no user or claim row is created.
@@ -1218,7 +1218,7 @@ func TestSignupRejectsUnclaimableAddress(t *testing.T) {
 	}
 }
 
-func TestRoutingAndAliases(t *testing.T) {
+func TestRouting(t *testing.T) {
 	_, svc, h, _ := setupTestEnv(t)
 
 	// GET on POST-only route -> 405 Method Not Allowed
@@ -1266,47 +1266,11 @@ func TestRoutingAndAliases(t *testing.T) {
 		t.Fatalf("expected status 403 for unprotected logout, got %d", recLogout.Code)
 	}
 
-	// Alias route: POST /api/auth/logout -> 403 Forbidden
-	rawAPILogoutReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
-	recAPILogout := httptest.NewRecorder()
-	h.ServeHTTP(recAPILogout, rawAPILogoutReq)
-	if recAPILogout.Code != http.StatusForbidden {
-		t.Fatalf("expected status 403 on alias for unprotected logout, got %d", recAPILogout.Code)
-	}
-
 	// In legacy mode (nil session service), logout returns 200 OK
 	legacyH := New(testConfig(), svc)
 	recLegacyLogout := executeRequest(t, legacyH, http.MethodPost, "/auth/logout", nil)
 	if recLegacyLogout.Code != http.StatusOK {
 		t.Fatalf("expected status 200 on legacy logout, got %d", recLegacyLogout.Code)
-	}
-	recLegacyAPILogout := executeRequest(t, legacyH, http.MethodPost, "/api/auth/logout", nil)
-	if recLegacyAPILogout.Code != http.StatusOK {
-		t.Fatalf("expected status 200 on legacy alias logout, got %d", recLegacyAPILogout.Code)
-	}
-
-	// Alias routes: verify they accept identical requests
-	recAPISignup := executeRequest(t, h, http.MethodPost, "/api/auth/signup", auth.SignupRequest{
-		Email:    "alias@example.com",
-		Password: "validpassword123",
-	})
-	if recAPISignup.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /api/auth/signup, got %d", recAPISignup.Code)
-	}
-
-	recAPILogin := executeRequest(t, h, http.MethodPost, "/api/auth/login", auth.LoginRequest{
-		Email:    "alias@example.com",
-		Password: "validpassword123",
-	})
-	if recAPILogin.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /api/auth/login, got %d", recAPILogin.Code)
-	}
-
-	recAPIResetReq := executeRequest(t, h, http.MethodPost, "/api/auth/request-password-reset", auth.PasswordResetRequest{
-		Email: "alias@example.com",
-	})
-	if recAPIResetReq.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /api/auth/request-password-reset, got %d", recAPIResetReq.Code)
 	}
 }
 

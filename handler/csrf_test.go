@@ -118,31 +118,6 @@ func TestGetCSRFToken_CookieNameCollisionRejected(t *testing.T) {
 	}
 }
 
-func TestGetCSRFToken_AliasMatches(t *testing.T) {
-	_, _, h, _ := setupTestEnv(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var body struct {
-		CSRFToken string `json:"csrf_token"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	matched := false
-	for _, c := range rec.Result().Cookies() {
-		if c.Value == body.CSRFToken {
-			matched = true
-		}
-	}
-	if !matched || len(body.CSRFToken) != 64 {
-		t.Fatal("alias did not issue matching 64-char pair")
-	}
-}
-
 func TestGetCSRFToken_ReusesValidCookie(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 	cookie, token := csrfPair(t, h)
@@ -191,9 +166,6 @@ func TestStateChangingRoutes_RejectMissingCSRF(t *testing.T) {
 	routes := []string{
 		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
-		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
-		"/api/auth/verify-email/resend",
-		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {
 		t.Run(route, func(t *testing.T) {
@@ -212,7 +184,7 @@ func TestStateChangingRoutes_RejectMissingCSRF(t *testing.T) {
 
 func TestStateChangingRoutes_RejectMismatch(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
-	for _, route := range []string{"/auth/verify", "/api/auth/verify-email"} {
+	for _, route := range []string{"/auth/verify"} {
 		t.Run(route, func(t *testing.T) {
 			cookie, _ := csrfPair(t, h)
 			req := httptest.NewRequest(http.MethodPost, route, nil)

@@ -170,7 +170,7 @@ func TestASVS_EmailLinkLanding(t *testing.T) {
 	})
 }
 
-// V4.2: Double Submit Cookie enforced on all canonical + alias routes,
+// V4.2: Double Submit Cookie enforced on all routes,
 // token endpoint issuance/reuse, bearer exemption, ambiguous-transport
 // rejection, and CSRF cookie clearing on logout.
 func TestASVS_CSRF_Boundary(t *testing.T) {
@@ -179,9 +179,6 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	routes := []string{
 		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
-		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
-		"/api/auth/verify-email/resend",
-		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {
 		t.Run("403 without pair "+route, func(t *testing.T) {
@@ -198,7 +195,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 
 	t.Run("mismatch rejected", func(t *testing.T) {
 		cookie, _ := csrfPairForLogin(t, app)
-		for _, route := range []string{"/auth/login", "/api/auth/login"} {
+		for _, route := range []string{"/auth/login"} {
 			rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, route, "",
 				auth.LoginRequest{Email: "ghost@example.com", Password: "WrongPass000!"},
 				cookie, strings.Repeat("0", 64), nil)
@@ -222,7 +219,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	})
 
 	t.Run("token endpoint issuance and reuse", func(t *testing.T) {
-		for _, path := range []string{"/auth/csrf", "/api/auth/csrf"} {
+		for _, path := range []string{"/auth/csrf"} {
 			rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, path, "", nil, nil, "", nil)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s: expected 200, got %d", path, rec.Code)

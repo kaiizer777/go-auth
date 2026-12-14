@@ -80,8 +80,6 @@ curl -s -c "$JAR" -b "$JAR" -X POST "$BASE/auth/logout" \
 # {"message":"Logged out successfully"}
 ```
 
-All routes also exist under `/api/auth/...` (e.g. `POST /api/auth/login`).
-
 ## Email verification
 
 `REQUIRE_EMAIL_VERIFICATION=false` in `.env.example`, so step 3 works

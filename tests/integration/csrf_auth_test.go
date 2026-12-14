@@ -90,14 +90,11 @@ func TestCSRFAuth_SignupEnforcedThenSucceeds(t *testing.T) {
 	}
 }
 
-func TestCSRFAuth_AllRoutesAndAliasesEnforce(t *testing.T) {
+func TestCSRFAuth_AllRoutesEnforce(t *testing.T) {
 	app, _, _ := setupIntegrationApp(t)
 	routes := []string{
 		"/auth/signup", "/auth/login", "/auth/verify", "/auth/verify/resend",
 		"/auth/password/reset-request", "/auth/password/reset",
-		"/api/auth/signup", "/api/auth/login", "/api/auth/verify-email",
-		"/api/auth/verify-email/resend",
-		"/api/auth/request-password-reset", "/api/auth/reset-password",
 	}
 	for _, route := range routes {
 		t.Run(route, func(t *testing.T) {
@@ -108,9 +105,9 @@ func TestCSRFAuth_AllRoutesAndAliasesEnforce(t *testing.T) {
 		})
 	}
 
-	// Mismatched pair on canonical + alias.
+	// Mismatched pair.
 	cookie, _ := fetchCSRFPair(t, app.Handler)
-	for _, route := range []string{"/auth/password/reset-request", "/api/auth/request-password-reset"} {
+	for _, route := range []string{"/auth/password/reset-request"} {
 		t.Run(route+" mismatch", func(t *testing.T) {
 			rec := postJSON(app.Handler, route,
 				auth.PasswordResetRequest{Email: "nobody@example.com"}, cookie, "z", nil)
@@ -160,7 +157,7 @@ func TestCSRFAuth_LoginBearerExemptAndAmbiguous(t *testing.T) {
 	}
 }
 
-func TestCSRFAuth_TokenEndpointReuseAndAlias(t *testing.T) {
+func TestCSRFAuth_TokenEndpointReuse(t *testing.T) {
 	app, _, _ := setupIntegrationApp(t)
 	cookie, token := fetchCSRFPair(t, app.Handler)
 
@@ -174,13 +171,6 @@ func TestCSRFAuth_TokenEndpointReuseAndAlias(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.CSRFToken != token {
 		t.Fatalf("expected reused token %q, got %q err=%v", token, body.CSRFToken, err)
-	}
-
-	// Alias issues a valid pair.
-	aliasRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(aliasRec, httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil))
-	if aliasRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on alias, got %d", aliasRec.Code)
 	}
 }
 

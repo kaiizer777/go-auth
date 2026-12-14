@@ -404,16 +404,16 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 	}
 }
 
-// 4. TestE2E_TOTPCSRFAndAliasEnforcement:
-// Double Submit Cookie CSRF protection across /auth/totp/* and /api/auth/totp/* aliases.
-func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
+// 4. TestE2E_TOTPCSRFEnforcement:
+// Double Submit Cookie CSRF protection on /auth/totp/* routes.
+func TestE2E_TOTPCSRFEnforcement(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
 		cfg.RequireEmailVerification = false
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
 
-	email := "e2e_csrf_aliases@example.com"
+	email := "e2e_csrf_totp@example.com"
 	password := "SecureE2ECSRF#2026!"
 
 	// Signup, Verify Email & Login to obtain session
@@ -423,7 +423,6 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 
 	endpoints := []string{
 		"/auth/totp/enroll",
-		"/api/auth/totp/enroll",
 	}
 
 	for _, ep := range endpoints {
@@ -470,8 +469,8 @@ func TestE2E_TOTPCSRFAndAliasEnforcement(t *testing.T) {
 		}
 	}
 
-	// Status GET endpoints work without CSRF headers on both canonical and alias
-	for _, statusPath := range []string{"/auth/totp/status", "/api/auth/totp/status"} {
+	// Status GET endpoint works without CSRF headers
+	for _, statusPath := range []string{"/auth/totp/status"} {
 		resp, data := getJSON(t, client, server.URL+statusPath)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {

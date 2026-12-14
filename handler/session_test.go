@@ -959,7 +959,6 @@ func (f *sessionMuxFixture) rotate(
 func TestSessionMux_RotateRateLimit(t *testing.T) {
 	paths := []string{
 		"/auth/session/rotate",
-		"/api/auth/session/rotate",
 	}
 	channels := []struct {
 		name        string
@@ -1041,18 +1040,6 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 			t.Fatalf("second rotate under handler limiter: expected 200, got %d (%s)",
 				rec.Code, rec.Body.String())
 		}
-	})
-
-	t.Run("aliases share one bucket", func(t *testing.T) {
-		f := newSessionMuxFixture(t, nil, []Option{
-			WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-		})
-		rec, sid, tok := f.rotate(t, "/auth/session/rotate", f.rawID, f.csrfTok)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("first rotate: expected 200, got %d", rec.Code)
-		}
-		rec, _, _ = f.rotate(t, "/api/auth/session/rotate", sid, tok)
-		assertRateLimited(t, rec)
 	})
 }
 

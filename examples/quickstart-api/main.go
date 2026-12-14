@@ -90,8 +90,8 @@ func run() error {
 	defer func() { _ = app.Close() }()
 
 	// --- 4. Router / handler mount --------------------------------------------
-	// app.Handler is the library's complete router: /auth/* and /api/auth/*
-	// aliases, /health, CSRF, rate limiting, CORS, and security headers are
+	// app.Handler is the library's complete router: /auth/* and /health
+	// only; CSRF, rate limiting, CORS, and security headers are
 	// already wired inside it. Mount it as-is; do not wrap it in CSRF or
 	// RequireAuth again. Only this example's own routes get explicit
 	// middleware (section 5).

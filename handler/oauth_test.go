@@ -178,14 +178,6 @@ func TestOAuthInitiateRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("alias initiates identically", func(t *testing.T) {
-		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
-		_, _, loc := driveInitiate(t, h, "/api/auth/oauth/google")
-		if !strings.Contains(loc, "https://provider.example/auth") {
-			t.Fatalf("alias Location = %q", loc)
-		}
-	})
-
 	t.Run("non-canonical casing dispatches", func(t *testing.T) {
 		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/GOOGLE")
@@ -259,7 +251,7 @@ func TestOAuthInitiateRoute(t *testing.T) {
 
 	t.Run("unknown provider 404s", func(t *testing.T) {
 		_, h := oauthTestEnv(t, &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "s", Email: "a@b.c", EmailVerified: true})
-		for _, path := range []string{"/auth/oauth/discord", "/api/auth/oauth/microsoft"} {
+		for _, path := range []string{"/auth/oauth/discord", "/auth/oauth/microsoft"} {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -430,13 +422,13 @@ func TestOAuthCallbackRoute(t *testing.T) {
 
 	t.Run("form_post callback succeeds without CSRF tokens", func(t *testing.T) {
 		_, h := oauthTestEnv(t, callbackInfo())
-		// POST alias route with urlencoded body; no CSRF cookie/header attached.
-		state, cookies, _ := driveInitiate(t, h, "/api/auth/oauth/apple")
+		// POST route with urlencoded body; no CSRF cookie/header attached.
+		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/apple")
 		sc := stateCookie(t, cookies)
 		if sc.SameSite != http.SameSiteNoneMode || !sc.Secure {
 			t.Fatalf("form_post state cookie SameSite=%v Secure=%v; want None/true", sc.SameSite, sc.Secure)
 		}
-		req := httptest.NewRequest(http.MethodPost, "https://example.com/api/auth/oauth/apple/callback",
+		req := httptest.NewRequest(http.MethodPost, "https://example.com/auth/oauth/apple/callback",
 			strings.NewReader(url.Values{"code": {"c"}, "state": {state}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		attachBrowserCookies(req, cookies)
@@ -886,9 +878,9 @@ func TestOAuthTransportSelection(t *testing.T) {
 				map[string]string{"Accept": "application/json"}, "", false, true},
 			{"both selectors", http.MethodGet, "/auth/oauth/google/callback?type=bearer",
 				map[string]string{"Accept": "application/json"}, "", true, true},
-			{"post form_post bearer query", http.MethodPost, "/api/auth/oauth/apple/callback?type=bearer",
+			{"post form_post bearer query", http.MethodPost, "/auth/oauth/apple/callback?type=bearer",
 				map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, "code=c", true, true},
-			{"post form_post body type ignored", http.MethodPost, "/api/auth/oauth/apple/callback",
+			{"post form_post body type ignored", http.MethodPost, "/auth/oauth/apple/callback",
 				map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, "code=c&type=bearer", false, false},
 		}
 		for _, tc := range cases {
@@ -914,8 +906,8 @@ func TestOAuthTransportSelection(t *testing.T) {
 	t.Run("post form_post bearer query mints bearer session", func(t *testing.T) {
 		store, h := oauthTestEnv(t,
 			&oauth.OAuthUser{ProviderID: "apple", ProviderUserID: "sub-post-bearer", Email: "post-bearer@example.com", EmailVerified: true})
-		state, cookies, _ := driveInitiate(t, h, "/api/auth/oauth/apple")
-		req := httptest.NewRequest(http.MethodPost, "https://example.com/api/auth/oauth/apple/callback?type=bearer",
+		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/apple")
+		req := httptest.NewRequest(http.MethodPost, "https://example.com/auth/oauth/apple/callback?type=bearer",
 			strings.NewReader(url.Values{"code": {"c"}, "state": {state}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		attachBrowserCookies(req, cookies)

@@ -456,7 +456,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 }
 
-func TestTOTPHandler_DisableAndAliases(t *testing.T) {
+func TestTOTPHandler_Disable(t *testing.T) {
 	t.Parallel()
 	app, dbConn, cfg := setupTotpTestApp(t)
 
@@ -480,13 +480,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 	_ = sess
 	sidCookie := &http.Cookie{Name: cfg.SessionCookieName, Value: rawID}
 
-	// 1. Check alias /api/auth/totp/status
-	aliasStatus := doRequest(app.Handler, http.MethodGet, "/api/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
-	if aliasStatus.Code != http.StatusOK {
-		t.Fatalf("expected 200 on alias status, got %d", aliasStatus.Code)
-	}
-
-	// 2. Disable with empty credentials -> 401
+	// 1. Disable with empty credentials -> 401
 	emptyRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
@@ -494,7 +488,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 		t.Fatalf("expected 401 with empty credentials, got %d", emptyRec.Code)
 	}
 
-	// 3. Disable with wrong password and wrong code -> 401
+	// 2. Disable with wrong password and wrong code -> 401
 	wrongCreds := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
 		"password": "wrongpassword",
 		"code":     "000000",
@@ -505,7 +499,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 		t.Fatalf("expected 401 with wrong credentials, got %d", wrongCreds.Code)
 	}
 
-	// 4. Disable with valid password via DELETE /auth/totp
+	// 3. Disable with valid password via DELETE /auth/totp
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/totp", bytes.NewReader([]byte(fmt.Sprintf(`{"password": %q}`, rawPass))))
 	delReq.Header.Set("Content-Type", "application/json")
 	delReq.Header.Set("X-CSRF-Token", csrfToken)
@@ -517,7 +511,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 		t.Fatalf("expected 200 on DELETE /auth/totp with password, got %d: %s", delRec.Code, delRec.Body.String())
 	}
 
-	// 5. Status is now false
+	// 4. Status is now false
 	statusRec := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
 	var statusBody map[string]any
 	_ = json.Unmarshal(statusRec.Body.Bytes(), &statusBody)
@@ -525,7 +519,7 @@ func TestTOTPHandler_DisableAndAliases(t *testing.T) {
 		t.Fatalf("expected enabled=false after disable, got %v", statusBody["enabled"])
 	}
 
-	// 6. Normal password login now succeeds without 2FA interception
+	// 5. Normal password login now succeeds without 2FA interception
 	normalLogin := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
