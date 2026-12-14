@@ -1,1 +1,1 @@
-The quickstart API example now writes unauthenticated responses with the canonical `{"code","message"}` error envelope (`autherr.WriteJSON` with `autherr.ErrUnauthenticated`) instead of an ad-hoc `{"error":...}` body.
+The quickstart API example's `/protected` handler fallback now writes the canonical `{"code","message"}` error envelope (`autherr.WriteJSON` with `autherr.ErrUnauthenticated`) instead of an ad-hoc `{"error":...}` body when a request reaches the handler without a user ID; ordinary unauthenticated requests are rejected by `RequireAuth` before the handler runs.
