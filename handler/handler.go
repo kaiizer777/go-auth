@@ -423,99 +423,114 @@ func MethodNotAllowedHandler() http.Handler {
 	})
 }
 
-// registerRoutes configures default and endpoint routes on the internal multiplexer.
+// registerRoutes configures default and endpoint routes on the
+// internal multiplexer from one declarative route table. Entries are
+// appended only inside the gate that constructs their handler, so the
+// nil-service wiring matrix is unchanged.
 func (h *Handler) registerRoutes() {
-	// Base routes mounted in Phase 1; additional auth routes mount in subsequent phases.
-	h.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if h.pinger == nil {
-			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
-			return
-		}
-		if err := h.pinger.Ping(r.Context()); err != nil {
-			autherr.WriteJSON(w, autherr.New(autherr.CodeDatabaseUnavailable, "database unavailable", nil))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
+	type route struct {
+		pattern string
+		handler http.Handler
+	}
+	var routes []route
+	add := func(pattern string, handler http.Handler) {
+		routes = append(routes, route{
+			pattern: pattern,
+			handler: handler,
+		})
+	}
+
+	add("GET /health", http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h.pinger == nil {
+				autherr.WriteJSON(w, autherr.New(
+					autherr.CodeDatabaseUnavailable,
+					"database unavailable", nil))
+				return
+			}
+			if err := h.pinger.Ping(r.Context()); err != nil {
+				autherr.WriteJSON(w, autherr.New(
+					autherr.CodeDatabaseUnavailable,
+					"database unavailable", nil))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		}))
 
 	if h.authSvc != nil {
 		authH := NewAuthHandler(h.authSvc,
 			WithAuthSessionService(h.sessionSvc),
 			WithAuthTOTPService(h.totpSvc),
 			WithAuthConfig(&h.cfg),
-			WithAuthLimiters(h.loginLimiter, h.signupLimiter, h.resetLimiter),
-			WithAuthIPLimiters(h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
+			WithAuthLimiters(
+				h.loginLimiter, h.signupLimiter, h.resetLimiter),
+			WithAuthIPLimiters(
+				h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
 			WithAuthResendLimiters(h.resendLimiter),
 			WithAuthResendIPLimiters(h.resendIPLimiter),
 			WithAuthIPResolver(h.ipResolver),
 			WithAuthHookDispatcher(h.hookDispatcher),
 		)
-		// Pre-auth handlers never consume the Authorization header, so the
-		// bearer exemption must not apply here (login CSRF bypass).
+		// Pre-auth handlers never consume the Authorization
+		// header, so the bearer exemption must not apply here
+		// (login CSRF bypass).
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
-		wrap := func(hf http.HandlerFunc) http.Handler { return csrfMw(hf) }
+		wrap := func(hf http.HandlerFunc) http.Handler {
+			return csrfMw(hf)
+		}
 
-		// Canonical routes:
-		h.mux.Handle("POST /auth/signup", wrap(authH.Signup))
-		h.mux.Handle("POST /auth/login", wrap(authH.Login))
+		add("POST /auth/signup", wrap(authH.Signup))
+		add("POST /auth/login", wrap(authH.Login))
 		if h.sessHandler == nil || h.sessionSvc == nil {
 			logoutWrap := csrf.Middleware(&h.cfg)
-			h.mux.Handle("POST /auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
+			add("POST /auth/logout",
+				logoutWrap(http.HandlerFunc(authH.Logout)))
 		}
-		h.mux.Handle("POST /auth/verify", wrap(authH.VerifyEmail))
-		h.mux.Handle("POST /auth/verify/resend", wrap(authH.ResendVerification))
-		h.mux.Handle("POST /auth/password/reset-request", wrap(authH.RequestPasswordReset))
-		h.mux.Handle("POST /auth/password/reset", wrap(authH.ResetPassword))
+		add("POST /auth/verify", wrap(authH.VerifyEmail))
+		add("POST /auth/verify/resend",
+			wrap(authH.ResendVerification))
+		add("POST /auth/password/reset-request",
+			wrap(authH.RequestPasswordReset))
+		add("POST /auth/password/reset", wrap(authH.ResetPassword))
 
-		// Email links target these GET routes. The token rides in the URL
-		// fragment, which is never sent to the server, so the shells stay
-		// token-free and side-effect free until the page posts above.
-		h.mux.HandleFunc("GET /auth/verify/email", h.ServeEmailVerificationLanding)
-		h.mux.HandleFunc("GET /auth/password/reset", h.ServePasswordResetLanding)
-		h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
-
-		// Aliases:
-		h.mux.Handle("POST /api/auth/signup", wrap(authH.Signup))
-		h.mux.Handle("POST /api/auth/login", wrap(authH.Login))
-		if h.sessHandler == nil || h.sessionSvc == nil {
-			logoutWrap := csrf.Middleware(&h.cfg)
-			h.mux.Handle("POST /api/auth/logout", logoutWrap(http.HandlerFunc(authH.Logout)))
-		}
-		h.mux.Handle("POST /api/auth/verify-email", wrap(authH.VerifyEmail))
-		h.mux.Handle("POST /api/auth/verify-email/resend", wrap(authH.ResendVerification))
-		h.mux.Handle("POST /api/auth/request-password-reset", wrap(authH.RequestPasswordReset))
-		h.mux.Handle("POST /api/auth/reset-password", wrap(authH.ResetPassword))
-
-		// Pre-auth token acquisition for SPA clients:
-		h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
-		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+		// Email links target these GET routes. The token rides
+		// in the URL fragment, which is never sent to the
+		// server, so the shells stay token-free and
+		// side-effect free until the page posts above.
+		add("GET /auth/verify/email",
+			http.HandlerFunc(h.ServeEmailVerificationLanding))
+		add("GET /auth/password/reset",
+			http.HandlerFunc(h.ServePasswordResetLanding))
 	}
 
-	// Pre-auth routes shared by every pre-auth feature. Registered once so a
-	// handler mounting both magic link and passkey with a nil auth service
-	// cannot register the same ServeMux pattern twice (which panics).
-	if h.authSvc == nil && (h.magicLinkSvc != nil || h.passkeySvc != nil) {
-		h.mux.HandleFunc("GET /auth/email-link.js", h.ServeEmailLinkScript)
-		h.mux.HandleFunc("GET /auth/csrf", h.GetCSRFToken)
-		h.mux.HandleFunc("GET /api/auth/csrf", h.GetCSRFToken)
+	// Pre-auth token and email-link script shared by every
+	// pre-auth feature; one entry each under the combined gate
+	// so no wiring cell registers a pattern twice.
+	if h.authSvc != nil || h.magicLinkSvc != nil ||
+		h.passkeySvc != nil {
+		add("GET /auth/email-link.js",
+			http.HandlerFunc(h.ServeEmailLinkScript))
+		add("GET /auth/csrf", http.HandlerFunc(h.GetCSRFToken))
 	}
 
 	if h.magicLinkSvc != nil {
 		mlH := NewMagicLinkHandler(h.magicLinkSvc,
 			WithMagicLinkHandlerConfig(&h.cfg),
-			WithMagicLinkHandlerLimiters(h.magicLinkLimiter, h.magicLinkIPLimiter),
+			WithMagicLinkHandlerLimiters(
+				h.magicLinkLimiter, h.magicLinkIPLimiter),
 			WithMagicLinkHandlerIPResolver(h.ipResolver),
 		)
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
-		wrap := func(hf http.HandlerFunc) http.Handler { return csrfMw(hf) }
+		wrap := func(hf http.HandlerFunc) http.Handler {
+			return csrfMw(hf)
+		}
 
-		h.mux.Handle("POST /auth/magic-link", wrap(mlH.Initiate))
-		h.mux.Handle("POST /api/auth/magic-link", wrap(mlH.Initiate))
-		h.mux.HandleFunc("GET /auth/magic-link/verify", h.ServeMagicLinkLanding)
-		h.mux.Handle("POST /auth/magic-link/verify", wrap(mlH.Verify))
-		h.mux.Handle("POST /api/auth/magic-link/verify", wrap(mlH.Verify))
+		add("POST /auth/magic-link", wrap(mlH.Initiate))
+		add("GET /auth/magic-link/verify",
+			http.HandlerFunc(h.ServeMagicLinkLanding))
+		add("POST /auth/magic-link/verify", wrap(mlH.Verify))
 	}
 
 	if h.sessHandler != nil && h.sessionSvc != nil {
@@ -531,25 +546,20 @@ func (h *Handler) registerRoutes() {
 			h.sessHandler.sessionIPLimiter = h.sessionIPLimiter
 		}
 
-		// Canonical session routes:
-		h.mux.Handle("GET /auth/session", sessionWrap(h.sessHandler.GetCurrentSession))
-		h.mux.Handle("DELETE /auth/session", sessionWrap(h.sessHandler.Logout))
+		add("GET /auth/session",
+			sessionWrap(h.sessHandler.GetCurrentSession))
+		add("DELETE /auth/session",
+			sessionWrap(h.sessHandler.Logout))
 		if h.authSvc != nil {
-			h.mux.Handle("POST /auth/logout", sessionWrap(h.sessHandler.Logout))
+			add("POST /auth/logout",
+				sessionWrap(h.sessHandler.Logout))
 		}
-		h.mux.Handle("GET /auth/sessions", sessionWrap(h.sessHandler.ListSessions))
-		h.mux.Handle("DELETE /auth/sessions", sessionWrap(h.sessHandler.InvalidateAllSessions))
-		h.mux.Handle("POST /auth/session/rotate", sessionWrap(h.sessHandler.RotateSession))
-
-		// Aliases:
-		h.mux.Handle("GET /api/auth/session", sessionWrap(h.sessHandler.GetCurrentSession))
-		h.mux.Handle("DELETE /api/auth/session", sessionWrap(h.sessHandler.Logout))
-		if h.authSvc != nil {
-			h.mux.Handle("POST /api/auth/logout", sessionWrap(h.sessHandler.Logout))
-		}
-		h.mux.Handle("GET /api/auth/sessions", sessionWrap(h.sessHandler.ListSessions))
-		h.mux.Handle("DELETE /api/auth/sessions", sessionWrap(h.sessHandler.InvalidateAllSessions))
-		h.mux.Handle("POST /api/auth/session/rotate", sessionWrap(h.sessHandler.RotateSession))
+		add("GET /auth/sessions",
+			sessionWrap(h.sessHandler.ListSessions))
+		add("DELETE /auth/sessions",
+			sessionWrap(h.sessHandler.InvalidateAllSessions))
+		add("POST /auth/session/rotate",
+			sessionWrap(h.sessHandler.RotateSession))
 
 		if h.userSvc != nil {
 			uh := NewUserHandler(h.userSvc, h.ipResolver,
@@ -559,55 +569,59 @@ func (h *Handler) registerRoutes() {
 				WithUserDeleteLimiters(h.deleteLimiter),
 				WithUserDeleteIPLimiters(h.deleteIPLimiter),
 			)
-			h.mux.Handle("GET /auth/user", sessionWrap(uh.GetProfile))
-			h.mux.Handle("PATCH /auth/user", sessionWrap(uh.UpdateProfile))
-			h.mux.Handle("DELETE /auth/user", sessionWrap(uh.DeleteAccount))
-			h.mux.Handle("GET /api/auth/user", sessionWrap(uh.GetProfile))
-			h.mux.Handle("PATCH /api/auth/user", sessionWrap(uh.UpdateProfile))
-			h.mux.Handle("DELETE /api/auth/user", sessionWrap(uh.DeleteAccount))
+			add("GET /auth/user", sessionWrap(uh.GetProfile))
+			add("PATCH /auth/user",
+				sessionWrap(uh.UpdateProfile))
+			add("DELETE /auth/user",
+				sessionWrap(uh.DeleteAccount))
 		}
 		if h.auditSvc != nil {
 			ah := NewAuditHandler(h.auditSvc)
-			h.mux.Handle("GET /auth/audit-logs", sessionWrap(ah.ListAuditLogs))
-			h.mux.Handle("GET /api/auth/audit-logs", sessionWrap(ah.ListAuditLogs))
+			add("GET /auth/audit-logs",
+				sessionWrap(ah.ListAuditLogs))
 		}
 		if h.passkeySvc != nil {
-			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
-			h.mux.Handle("POST /auth/passkeys/register/begin", sessionWrap(ph.BeginRegistration))
-			h.mux.Handle("POST /auth/passkeys/register/finish", sessionWrap(ph.FinishRegistration))
-			h.mux.Handle("GET /auth/passkeys", sessionWrap(ph.ListCredentials))
-			h.mux.Handle("DELETE /auth/passkeys/{id}", sessionWrap(ph.DeleteCredential))
-			h.mux.Handle("POST /api/auth/passkeys/register/begin", sessionWrap(ph.BeginRegistration))
-			h.mux.Handle("POST /api/auth/passkeys/register/finish", sessionWrap(ph.FinishRegistration))
-			h.mux.Handle("GET /api/auth/passkeys", sessionWrap(ph.ListCredentials))
-			h.mux.Handle("DELETE /api/auth/passkeys/{id}", sessionWrap(ph.DeleteCredential))
+			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
+				&h.cfg, h.loginIPLimiter, h.ipResolver)
+			add("POST /auth/passkeys/register/begin",
+				sessionWrap(ph.BeginRegistration))
+			add("POST /auth/passkeys/register/finish",
+				sessionWrap(ph.FinishRegistration))
+			add("GET /auth/passkeys",
+				sessionWrap(ph.ListCredentials))
+			add("DELETE /auth/passkeys/{id}",
+				sessionWrap(ph.DeleteCredential))
 		}
 	}
 	if h.passkeySvc != nil {
 		if h.ipResolver != nil {
 			h.passkeySvc.SetIPResolver(h.ipResolver)
 		}
-		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc, &h.cfg, h.loginIPLimiter, h.ipResolver)
+		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
+			&h.cfg, h.loginIPLimiter, h.ipResolver)
 		preAuthCsrf := csrf.PreAuthMiddleware(&h.cfg)
-		preAuthWrap := func(hf http.HandlerFunc) http.Handler { return preAuthCsrf(hf) }
-		h.mux.Handle("POST /auth/passkeys/login/begin", preAuthWrap(ph.BeginLogin))
-		h.mux.Handle("POST /auth/passkeys/login/finish", preAuthWrap(ph.FinishLogin))
-		h.mux.Handle("POST /api/auth/passkeys/login/begin", preAuthWrap(ph.BeginLogin))
-		h.mux.Handle("POST /api/auth/passkeys/login/finish", preAuthWrap(ph.FinishLogin))
+		preAuthWrap := func(hf http.HandlerFunc) http.Handler {
+			return preAuthCsrf(hf)
+		}
+		add("POST /auth/passkeys/login/begin",
+			preAuthWrap(ph.BeginLogin))
+		add("POST /auth/passkeys/login/finish",
+			preAuthWrap(ph.FinishLogin))
 	}
 
 	// An attached registry without a service still mounts the
-	// routes so the nil-service 500 reports the wiring bug instead of a 404.
+	// routes so the nil-service 500 reports the wiring bug
+	// instead of a 404. Mounted RAW outside
+	// csrf.Middleware/PreAuthMiddleware: Apple form_post
+	// callbacks carry no CSRF cookie+header, and RFC 6749
+	// state validation in HandleCallback is the CSRF defense.
 	if h.oauthSvc != nil || h.oauthRegistry != nil {
-		// Mounted RAW outside csrf.Middleware/PreAuthMiddleware: Apple
-		// form_post callbacks carry no CSRF cookie+header, and RFC 6749
-		// state validation in HandleCallback is the CSRF defense.
-		h.mux.HandleFunc("GET /auth/oauth/{provider}", h.OAuthInitiate)
-		h.mux.HandleFunc("GET /auth/oauth/{provider}/callback", h.OAuthCallback)
-		h.mux.HandleFunc("POST /auth/oauth/{provider}/callback", h.OAuthCallback)
-		h.mux.HandleFunc("GET /api/auth/oauth/{provider}", h.OAuthInitiate)
-		h.mux.HandleFunc("GET /api/auth/oauth/{provider}/callback", h.OAuthCallback)
-		h.mux.HandleFunc("POST /api/auth/oauth/{provider}/callback", h.OAuthCallback)
+		add("GET /auth/oauth/{provider}",
+			http.HandlerFunc(h.OAuthInitiate))
+		add("GET /auth/oauth/{provider}/callback",
+			http.HandlerFunc(h.OAuthCallback))
+		add("POST /auth/oauth/{provider}/callback",
+			http.HandlerFunc(h.OAuthCallback))
 	}
 
 	if h.totpSvc != nil {
@@ -622,28 +636,27 @@ func (h *Handler) registerRoutes() {
 			return preAuthCsrfMw(hf)
 		}
 
-		// Authenticated endpoints
-		h.mux.Handle("POST /auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
-		h.mux.Handle("POST /auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
-		h.mux.Handle("POST /auth/totp/disable", authedWrap(h.HandleTOTPDisable))
-		h.mux.Handle("DELETE /auth/totp", authedWrap(h.HandleTOTPDisable))
-		h.mux.Handle("GET /auth/totp/status", authedWrap(h.HandleTOTPStatus))
+		add("POST /auth/totp/enroll",
+			authedWrap(h.HandleTOTPEnroll))
+		add("POST /auth/totp/confirm",
+			authedWrap(h.HandleTOTPConfirm))
+		add("POST /auth/totp/disable",
+			authedWrap(h.HandleTOTPDisable))
+		add("DELETE /auth/totp",
+			authedWrap(h.HandleTOTPDisable))
+		add("GET /auth/totp/status",
+			authedWrap(h.HandleTOTPStatus))
 
-		// Pre-auth challenge endpoints
-		h.mux.Handle("POST /auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
-		h.mux.Handle("POST /auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
-		h.mux.Handle("POST /auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
+		add("POST /auth/totp/verify",
+			preAuthWrap(h.HandleTOTPVerify))
+		add("POST /auth/totp/backup",
+			preAuthWrap(h.HandleTOTPBackup))
+		add("POST /auth/totp/backup-code",
+			preAuthWrap(h.HandleTOTPBackup))
+	}
 
-		// Aliases
-		h.mux.Handle("POST /api/auth/totp/enroll", authedWrap(h.HandleTOTPEnroll))
-		h.mux.Handle("POST /api/auth/totp/confirm", authedWrap(h.HandleTOTPConfirm))
-		h.mux.Handle("POST /api/auth/totp/disable", authedWrap(h.HandleTOTPDisable))
-		h.mux.Handle("DELETE /api/auth/totp", authedWrap(h.HandleTOTPDisable))
-		h.mux.Handle("GET /api/auth/totp/status", authedWrap(h.HandleTOTPStatus))
-
-		h.mux.Handle("POST /api/auth/totp/verify", preAuthWrap(h.HandleTOTPVerify))
-		h.mux.Handle("POST /api/auth/totp/backup", preAuthWrap(h.HandleTOTPBackup))
-		h.mux.Handle("POST /api/auth/totp/backup-code", preAuthWrap(h.HandleTOTPBackup))
+	for _, r := range routes {
+		h.mux.Handle(r.pattern, r.handler)
 	}
 }
 
