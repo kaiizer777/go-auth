@@ -220,6 +220,98 @@ func TestNewHandler_RemovedSessionsRoutes_NotFound(t *testing.T) {
 	})
 }
 
+func TestNewHandler_RemovedAPIAuthRoutes_NotFound(t *testing.T) {
+	wiring := routeSurfaceWiring{
+		auth: true, sessHandler: true, sessionSvc: true,
+		user: true, audit: true, passkey: true, magic: true,
+		totp: true, oauthSvc: true, oauthRegistry: true,
+	}
+	h := buildRouteSurfaceHandler(t, wiring)
+
+	removed := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/auth/signup"},
+		{http.MethodPost, "/api/auth/login"},
+		{http.MethodPost, "/api/auth/logout"},
+		{http.MethodPost, "/api/auth/verify-email"},
+		{http.MethodPost, "/api/auth/verify-email/resend"},
+		{http.MethodPost, "/api/auth/request-password-reset"},
+		{http.MethodPost, "/api/auth/reset-password"},
+		{http.MethodGet, "/api/auth/csrf"},
+		{http.MethodPost, "/api/auth/magic-link"},
+		{http.MethodPost, "/api/auth/magic-link/verify"},
+		{http.MethodGet, "/api/auth/session"},
+		{http.MethodDelete, "/api/auth/session"},
+		{http.MethodGet, "/api/auth/sessions"},
+		{http.MethodDelete, "/api/auth/sessions"},
+		{http.MethodPost, "/api/auth/session/rotate"},
+		{http.MethodGet, "/api/auth/user"},
+		{http.MethodPatch, "/api/auth/user"},
+		{http.MethodDelete, "/api/auth/user"},
+		{http.MethodGet, "/api/auth/audit-logs"},
+		{http.MethodPost, "/api/auth/passkeys/register/begin"},
+		{http.MethodPost, "/api/auth/passkeys/register/finish"},
+		{http.MethodGet, "/api/auth/passkeys"},
+		{http.MethodDelete, "/api/auth/passkeys/{id}"},
+		{http.MethodPost, "/api/auth/passkeys/login/begin"},
+		{http.MethodPost, "/api/auth/passkeys/login/finish"},
+		{http.MethodGet, "/api/auth/oauth/{provider}"},
+		{http.MethodGet, "/api/auth/oauth/{provider}/callback"},
+		{http.MethodPost, "/api/auth/oauth/{provider}/callback"},
+		{http.MethodPost, "/api/auth/totp/enroll"},
+		{http.MethodPost, "/api/auth/totp/confirm"},
+		{http.MethodPost, "/api/auth/totp/disable"},
+		{http.MethodDelete, "/api/auth/totp"},
+		{http.MethodGet, "/api/auth/totp/status"},
+		{http.MethodPost, "/api/auth/totp/verify"},
+		{http.MethodPost, "/api/auth/totp/backup"},
+		{http.MethodPost, "/api/auth/totp/backup-code"},
+	}
+	if len(removed) != 36 {
+		t.Fatalf("removed paths = %d, want 36", len(removed))
+	}
+	for _, tc := range removed {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(
+				tc.method, routeSurfacePath(tc.path), nil)
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected status %d, got %d (%s)",
+					http.StatusNotFound, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("expected Content-Type application/json, got %q", got)
+			}
+			wantBody := `{"code":"NOT_FOUND","message":"not found"}`
+			if body := strings.TrimSpace(rec.Body.String()); body != wantBody {
+				t.Errorf("expected body %q, got %q", wantBody, body)
+			}
+			for _, name := range []string{
+				"Location", "Deprecation", "Sunset",
+			} {
+				if got := rec.Header().Get(name); got != "" {
+					t.Errorf("expected empty %s header, got %q", name, got)
+				}
+			}
+		})
+	}
+
+	t.Run("canonical route retained", func(t *testing.T) {
+		status, code := routeSurfaceProbe(
+			h, http.MethodPut, "/auth/signup", false)
+		if status != http.StatusMethodNotAllowed ||
+			code != string(autherr.CodeMethodNotAllowed) {
+			t.Fatalf("PUT /auth/signup = %d/%s, want 405 METHOD_NOT_ALLOWED",
+				status, code)
+		}
+	})
+}
+
 func TestStandaloneHandlers(t *testing.T) {
 	t.Run("NotFoundHandler", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -486,13 +578,6 @@ func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 		"/auth/verify/resend",
 		"/auth/password/reset-request",
 		"/auth/password/reset",
-		"/api/auth/signup",
-		"/api/auth/login",
-		"/api/auth/logout",
-		"/api/auth/verify-email",
-		"/api/auth/verify-email/resend",
-		"/api/auth/request-password-reset",
-		"/api/auth/reset-password",
 	}
 
 	for _, route := range authRoutes {
@@ -568,63 +653,35 @@ func routeSurfaceEntries() []routeSurfaceEntry {
 		{http.MethodGet, "/auth/verify/email", "RAW", "auth"},
 		{http.MethodGet, "/auth/password/reset", "RAW", "auth"},
 		{http.MethodGet, "/auth/email-link.js", "RAW", "shared"},
-		{http.MethodPost, "/api/auth/signup", "PA", "auth"},
-		{http.MethodPost, "/api/auth/login", "PA", "auth"},
-		{http.MethodPost, "/api/auth/logout", "AU", "logout"},
-		{http.MethodPost, "/api/auth/verify-email", "PA", "auth"},
-		{http.MethodPost, "/api/auth/verify-email/resend", "PA", "auth"},
-		{http.MethodPost, "/api/auth/request-password-reset", "PA", "auth"},
-		{http.MethodPost, "/api/auth/reset-password", "PA", "auth"},
 		{http.MethodGet, "/auth/csrf", "RAW", "shared"},
-		{http.MethodGet, "/api/auth/csrf", "RAW", "shared"},
 
 		{http.MethodPost, "/auth/magic-link", "PA", "magic"},
-		{http.MethodPost, "/api/auth/magic-link", "PA", "magic"},
 		{http.MethodGet, "/auth/magic-link/verify", "RAW", "magic"},
 		{http.MethodPost, "/auth/magic-link/verify", "PA", "magic"},
-		{http.MethodPost, "/api/auth/magic-link/verify", "PA", "magic"},
 
 		{http.MethodGet, "/auth/session", "AU", "session"},
 		{http.MethodDelete, "/auth/session", "AU", "session"},
 		{http.MethodGet, "/auth/sessions", "AU", "session"},
 		{http.MethodDelete, "/auth/sessions", "AU", "session"},
 		{http.MethodPost, "/auth/session/rotate", "AU", "session"},
-		{http.MethodGet, "/api/auth/session", "AU", "session"},
-		{http.MethodDelete, "/api/auth/session", "AU", "session"},
-		{http.MethodGet, "/api/auth/sessions", "AU", "session"},
-		{http.MethodDelete, "/api/auth/sessions", "AU", "session"},
-		{http.MethodPost, "/api/auth/session/rotate", "AU", "session"},
 
 		{http.MethodGet, "/auth/user", "AU", "user"},
 		{http.MethodPatch, "/auth/user", "AU", "user"},
 		{http.MethodDelete, "/auth/user", "AU", "user"},
-		{http.MethodGet, "/api/auth/user", "AU", "user"},
-		{http.MethodPatch, "/api/auth/user", "AU", "user"},
-		{http.MethodDelete, "/api/auth/user", "AU", "user"},
 
 		{http.MethodGet, "/auth/audit-logs", "AU", "audit"},
-		{http.MethodGet, "/api/auth/audit-logs", "AU", "audit"},
 
 		{http.MethodPost, "/auth/passkeys/register/begin", "AU", "passkey-authed"},
 		{http.MethodPost, "/auth/passkeys/register/finish", "AU", "passkey-authed"},
 		{http.MethodGet, "/auth/passkeys", "AU", "passkey-authed"},
 		{http.MethodDelete, "/auth/passkeys/{id}", "AU", "passkey-authed"},
-		{http.MethodPost, "/api/auth/passkeys/register/begin", "AU", "passkey-authed"},
-		{http.MethodPost, "/api/auth/passkeys/register/finish", "AU", "passkey-authed"},
-		{http.MethodGet, "/api/auth/passkeys", "AU", "passkey-authed"},
-		{http.MethodDelete, "/api/auth/passkeys/{id}", "AU", "passkey-authed"},
 
 		{http.MethodPost, "/auth/passkeys/login/begin", "PA", "passkey-login"},
 		{http.MethodPost, "/auth/passkeys/login/finish", "PA", "passkey-login"},
-		{http.MethodPost, "/api/auth/passkeys/login/begin", "PA", "passkey-login"},
-		{http.MethodPost, "/api/auth/passkeys/login/finish", "PA", "passkey-login"},
 
 		{http.MethodGet, "/auth/oauth/{provider}", "RAW", "oauth"},
 		{http.MethodGet, "/auth/oauth/{provider}/callback", "RAW", "oauth"},
 		{http.MethodPost, "/auth/oauth/{provider}/callback", "RAW", "oauth"},
-		{http.MethodGet, "/api/auth/oauth/{provider}", "RAW", "oauth"},
-		{http.MethodGet, "/api/auth/oauth/{provider}/callback", "RAW", "oauth"},
-		{http.MethodPost, "/api/auth/oauth/{provider}/callback", "RAW", "oauth"},
 
 		{http.MethodPost, "/auth/totp/enroll", "AU", "totp"},
 		{http.MethodPost, "/auth/totp/confirm", "AU", "totp"},
@@ -634,14 +691,6 @@ func routeSurfaceEntries() []routeSurfaceEntry {
 		{http.MethodPost, "/auth/totp/verify", "PA", "totp"},
 		{http.MethodPost, "/auth/totp/backup", "PA", "totp"},
 		{http.MethodPost, "/auth/totp/backup-code", "PA", "totp"},
-		{http.MethodPost, "/api/auth/totp/enroll", "AU", "totp"},
-		{http.MethodPost, "/api/auth/totp/confirm", "AU", "totp"},
-		{http.MethodPost, "/api/auth/totp/disable", "AU", "totp"},
-		{http.MethodDelete, "/api/auth/totp", "AU", "totp"},
-		{http.MethodGet, "/api/auth/totp/status", "AU", "totp"},
-		{http.MethodPost, "/api/auth/totp/verify", "PA", "totp"},
-		{http.MethodPost, "/api/auth/totp/backup", "PA", "totp"},
-		{http.MethodPost, "/api/auth/totp/backup-code", "PA", "totp"},
 	}
 }
 
@@ -777,8 +826,8 @@ func buildRouteSurfaceHandler(
 
 func TestRouteSurface_Maximal(t *testing.T) {
 	entries := routeSurfaceEntries()
-	if len(entries) != 77 {
-		t.Fatalf("route surface entries = %d, want 77", len(entries))
+	if len(entries) != 41 {
+		t.Fatalf("route surface entries = %d, want 41", len(entries))
 	}
 
 	seen := make(map[string]bool, len(entries))
@@ -791,7 +840,7 @@ func TestRouteSurface_Maximal(t *testing.T) {
 		seen[key] = true
 		classCounts[entry.class]++
 	}
-	for class, want := range map[string]int{"PA": 26, "AU": 38, "RAW": 13} {
+	for class, want := range map[string]int{"PA": 13, "AU": 19, "RAW": 9} {
 		if classCounts[class] != want {
 			t.Errorf("maximal class %s = %d, want %d", class, classCounts[class], want)
 		}
@@ -845,23 +894,23 @@ func routeSurfaceVariants() []routeSurfaceVariant {
 	noAuth.auth = false
 
 	return []routeSurfaceVariant{
-		{name: "maximal", wiring: all, want: 77, logout: "AU"},
+		{name: "maximal", wiring: all, want: 41, logout: "AU"},
 		{name: "none", wiring: routeSurfaceWiring{}, want: 1},
-		{name: "auth-only", wiring: routeSurfaceWiring{auth: true}, want: 20, logout: "CS"},
+		{name: "auth-only", wiring: routeSurfaceWiring{auth: true}, want: 12, logout: "CS"},
 		{
 			name:   "auth-session",
 			wiring: routeSurfaceWiring{auth: true, sessHandler: true, sessionSvc: true},
-			want:   30, logout: "AU",
+			want:   17, logout: "AU",
 		},
-		{name: "trio-magic", wiring: routeSurfaceWiring{magic: true}, want: 9},
-		{name: "trio-passkey", wiring: routeSurfaceWiring{passkey: true}, want: 8},
-		{name: "trio-both", wiring: routeSurfaceWiring{magic: true, passkey: true}, want: 13},
-		{name: "no-session-handler", wiring: noSessHandler, want: 51, logout: "CS"},
-		{name: "no-session-service", wiring: noSessHandlerSvc, want: 51, logout: "CS"},
-		{name: "no-auth-rest", wiring: noAuth, want: 61},
-		{name: "oauth-service-only", wiring: routeSurfaceWiring{oauthSvc: true}, want: 7},
-		{name: "oauth-registry-only", wiring: routeSurfaceWiring{oauthRegistry: true}, want: 7},
-		{name: "totp-alone", wiring: routeSurfaceWiring{totp: true}, want: 17},
+		{name: "trio-magic", wiring: routeSurfaceWiring{magic: true}, want: 6},
+		{name: "trio-passkey", wiring: routeSurfaceWiring{passkey: true}, want: 5},
+		{name: "trio-both", wiring: routeSurfaceWiring{magic: true, passkey: true}, want: 8},
+		{name: "no-session-handler", wiring: noSessHandler, want: 28, logout: "CS"},
+		{name: "no-session-service", wiring: noSessHandlerSvc, want: 28, logout: "CS"},
+		{name: "no-auth-rest", wiring: noAuth, want: 32},
+		{name: "oauth-service-only", wiring: routeSurfaceWiring{oauthSvc: true}, want: 4},
+		{name: "oauth-registry-only", wiring: routeSurfaceWiring{oauthRegistry: true}, want: 4},
+		{name: "totp-alone", wiring: routeSurfaceWiring{totp: true}, want: 9},
 	}
 }
 
@@ -2060,7 +2109,7 @@ func TestNew_CSRFRegistrationMatrix(t *testing.T) {
 	}
 	assertShared := func(t *testing.T, h *Handler, want int) {
 		t.Helper()
-		for _, path := range []string{"/auth/csrf", "/api/auth/csrf"} {
+		for _, path := range []string{"/auth/csrf"} {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 			if rec.Code != want {
