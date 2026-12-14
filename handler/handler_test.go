@@ -813,7 +813,7 @@ func TestRouteSurface_Maximal(t *testing.T) {
 				t.Errorf("PUT %s = %d/%s, want 405 METHOD_NOT_ALLOWED", path, status, code)
 			}
 
-			status, code = routeSurfaceProbe(h, entry.method, path, false)
+			_, code = routeSurfaceProbe(h, entry.method, path, false)
 			if code == string(autherr.CodeNotFound) {
 				t.Errorf("%s %s = mux 404 NOT_FOUND, want registered", entry.method, path)
 			}
