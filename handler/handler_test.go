@@ -23,6 +23,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -511,6 +512,313 @@ func TestNewHandler_NilAuthService_RoutesIsolated(t *testing.T) {
 			wantBody := `{"code":"NOT_FOUND","message":"not found"}`
 			if body := strings.TrimSpace(rec.Body.String()); body != wantBody {
 				t.Errorf("expected body %q, got %q", wantBody, body)
+			}
+		})
+	}
+}
+
+// Probing cannot detect a brand-new path outside this candidate universe;
+// the net is the PUT probe plus the cross-variant matrix and negatives below.
+type routeSurfaceEntry struct {
+	method string
+	path   string
+	class  string
+	family string
+}
+
+type routeSurfaceWiring struct {
+	auth          bool
+	sessHandler   bool
+	sessionSvc    bool
+	user          bool
+	audit         bool
+	passkey       bool
+	magic         bool
+	totp          bool
+	oauthSvc      bool
+	oauthRegistry bool
+}
+
+type routeSurfaceOAuthService struct{}
+
+func (*routeSurfaceOAuthService) InitiateFlow(
+	_ http.ResponseWriter, _ *http.Request, _ string,
+) (string, error) {
+	return "", errors.New("route surface oauth stub")
+}
+
+func (*routeSurfaceOAuthService) HandleCallback(
+	_ context.Context, _ http.ResponseWriter, _ *http.Request,
+	_, _, _ string, _ db.SessionType,
+) (*session.Session, string, string, error) {
+	return nil, "", "", errors.New("route surface oauth stub")
+}
+
+func routeSurfaceEntries() []routeSurfaceEntry {
+	return []routeSurfaceEntry{
+		{http.MethodGet, "/health", "RAW", "health"},
+
+		{http.MethodPost, "/auth/signup", "PA", "auth"},
+		{http.MethodPost, "/auth/login", "PA", "auth"},
+		{http.MethodPost, "/auth/logout", "AU", "logout"},
+		{http.MethodPost, "/auth/verify", "PA", "auth"},
+		{http.MethodPost, "/auth/verify/resend", "PA", "auth"},
+		{http.MethodPost, "/auth/password/reset-request", "PA", "auth"},
+		{http.MethodPost, "/auth/password/reset", "PA", "auth"},
+		{http.MethodGet, "/auth/verify/email", "RAW", "auth"},
+		{http.MethodGet, "/auth/password/reset", "RAW", "auth"},
+		{http.MethodGet, "/auth/email-link.js", "RAW", "shared"},
+		{http.MethodPost, "/api/auth/signup", "PA", "auth"},
+		{http.MethodPost, "/api/auth/login", "PA", "auth"},
+		{http.MethodPost, "/api/auth/logout", "AU", "logout"},
+		{http.MethodPost, "/api/auth/verify-email", "PA", "auth"},
+		{http.MethodPost, "/api/auth/verify-email/resend", "PA", "auth"},
+		{http.MethodPost, "/api/auth/request-password-reset", "PA", "auth"},
+		{http.MethodPost, "/api/auth/reset-password", "PA", "auth"},
+		{http.MethodGet, "/auth/csrf", "RAW", "shared"},
+		{http.MethodGet, "/api/auth/csrf", "RAW", "shared"},
+
+		{http.MethodPost, "/auth/magic-link", "PA", "magic"},
+		{http.MethodPost, "/api/auth/magic-link", "PA", "magic"},
+		{http.MethodGet, "/auth/magic-link/verify", "RAW", "magic"},
+		{http.MethodPost, "/auth/magic-link/verify", "PA", "magic"},
+		{http.MethodPost, "/api/auth/magic-link/verify", "PA", "magic"},
+
+		{http.MethodGet, "/auth/session", "AU", "session"},
+		{http.MethodDelete, "/auth/session", "AU", "session"},
+		{http.MethodGet, "/auth/sessions", "AU", "session"},
+		{http.MethodDelete, "/auth/sessions", "AU", "session"},
+		{http.MethodPost, "/auth/session/rotate", "AU", "session"},
+		{http.MethodGet, "/api/auth/session", "AU", "session"},
+		{http.MethodDelete, "/api/auth/session", "AU", "session"},
+		{http.MethodGet, "/api/auth/sessions", "AU", "session"},
+		{http.MethodDelete, "/api/auth/sessions", "AU", "session"},
+		{http.MethodPost, "/api/auth/session/rotate", "AU", "session"},
+
+		{http.MethodGet, "/auth/user", "AU", "user"},
+		{http.MethodPatch, "/auth/user", "AU", "user"},
+		{http.MethodDelete, "/auth/user", "AU", "user"},
+		{http.MethodGet, "/api/auth/user", "AU", "user"},
+		{http.MethodPatch, "/api/auth/user", "AU", "user"},
+		{http.MethodDelete, "/api/auth/user", "AU", "user"},
+
+		{http.MethodGet, "/auth/audit-logs", "AU", "audit"},
+		{http.MethodGet, "/api/auth/audit-logs", "AU", "audit"},
+
+		{http.MethodPost, "/auth/passkeys/register/begin", "AU", "passkey-authed"},
+		{http.MethodPost, "/auth/passkeys/register/finish", "AU", "passkey-authed"},
+		{http.MethodGet, "/auth/passkeys", "AU", "passkey-authed"},
+		{http.MethodDelete, "/auth/passkeys/{id}", "AU", "passkey-authed"},
+		{http.MethodPost, "/api/auth/passkeys/register/begin", "AU", "passkey-authed"},
+		{http.MethodPost, "/api/auth/passkeys/register/finish", "AU", "passkey-authed"},
+		{http.MethodGet, "/api/auth/passkeys", "AU", "passkey-authed"},
+		{http.MethodDelete, "/api/auth/passkeys/{id}", "AU", "passkey-authed"},
+
+		{http.MethodPost, "/auth/passkeys/login/begin", "PA", "passkey-login"},
+		{http.MethodPost, "/auth/passkeys/login/finish", "PA", "passkey-login"},
+		{http.MethodPost, "/api/auth/passkeys/login/begin", "PA", "passkey-login"},
+		{http.MethodPost, "/api/auth/passkeys/login/finish", "PA", "passkey-login"},
+
+		{http.MethodGet, "/auth/oauth/{provider}", "RAW", "oauth"},
+		{http.MethodGet, "/auth/oauth/{provider}/callback", "RAW", "oauth"},
+		{http.MethodPost, "/auth/oauth/{provider}/callback", "RAW", "oauth"},
+		{http.MethodGet, "/api/auth/oauth/{provider}", "RAW", "oauth"},
+		{http.MethodGet, "/api/auth/oauth/{provider}/callback", "RAW", "oauth"},
+		{http.MethodPost, "/api/auth/oauth/{provider}/callback", "RAW", "oauth"},
+
+		{http.MethodPost, "/auth/totp/enroll", "AU", "totp"},
+		{http.MethodPost, "/auth/totp/confirm", "AU", "totp"},
+		{http.MethodPost, "/auth/totp/disable", "AU", "totp"},
+		{http.MethodDelete, "/auth/totp", "AU", "totp"},
+		{http.MethodGet, "/auth/totp/status", "AU", "totp"},
+		{http.MethodPost, "/auth/totp/verify", "PA", "totp"},
+		{http.MethodPost, "/auth/totp/backup", "PA", "totp"},
+		{http.MethodPost, "/auth/totp/backup-code", "PA", "totp"},
+		{http.MethodPost, "/api/auth/totp/enroll", "AU", "totp"},
+		{http.MethodPost, "/api/auth/totp/confirm", "AU", "totp"},
+		{http.MethodPost, "/api/auth/totp/disable", "AU", "totp"},
+		{http.MethodDelete, "/api/auth/totp", "AU", "totp"},
+		{http.MethodGet, "/api/auth/totp/status", "AU", "totp"},
+		{http.MethodPost, "/api/auth/totp/verify", "PA", "totp"},
+		{http.MethodPost, "/api/auth/totp/backup", "PA", "totp"},
+		{http.MethodPost, "/api/auth/totp/backup-code", "PA", "totp"},
+	}
+}
+
+func routeSurfacePath(template string) string {
+	path := strings.ReplaceAll(template, "{provider}", "bogusprovider")
+	return strings.ReplaceAll(path, "{id}", "inert-id")
+}
+
+func routeSurfacePresent(entry routeSurfaceEntry, w routeSurfaceWiring) bool {
+	switch entry.family {
+	case "health":
+		return true
+	case "auth", "logout":
+		return w.auth
+	case "shared":
+		return w.auth || w.magic || w.passkey
+	case "magic":
+		return w.magic
+	case "session":
+		return w.sessHandler && w.sessionSvc
+	case "user":
+		return w.sessHandler && w.sessionSvc && w.user
+	case "audit":
+		return w.sessHandler && w.sessionSvc && w.audit
+	case "passkey-authed":
+		return w.sessHandler && w.sessionSvc && w.passkey
+	case "passkey-login":
+		return w.passkey
+	case "oauth":
+		return w.oauthSvc || w.oauthRegistry
+	case "totp":
+		return w.totp
+	}
+	return false
+}
+
+func routeSurfaceClass(entry routeSurfaceEntry, w routeSurfaceWiring) string {
+	if entry.family == "logout" {
+		if w.sessHandler && w.sessionSvc {
+			return "AU"
+		}
+		return "CS"
+	}
+	return entry.class
+}
+
+func routeSurfaceProbe(
+	h http.Handler, method, path string, bearer bool,
+) (int, string) {
+	req := httptest.NewRequest(method, path, nil)
+	if bearer {
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("0", 32))
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var body struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return rec.Code, body.Code
+}
+
+func buildRouteSurfaceHandler(
+	t *testing.T, w routeSurfaceWiring,
+) *Handler {
+	t.Helper()
+
+	cfg := config.DefaultConfig()
+	cfg.WebAuthn = config.WebAuthnConfig{
+		Enabled:          true,
+		RPID:             "localhost",
+		RPDisplayName:    "Test App",
+		RPOrigins:        []string{"http://localhost:8080"},
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+	store := memstore.New()
+	opts := []Option{WithPinger(&pingStore{healthy: true})}
+
+	var sessSvc session.Service
+	if w.sessionSvc {
+		svc, err := session.NewServiceWithStore(store, &cfg)
+		if err != nil {
+			t.Fatalf("session.NewServiceWithStore: %v", err)
+		}
+		sessSvc = svc
+		opts = append(opts, WithSessionService(svc))
+	}
+	if w.sessHandler {
+		opts = append(opts, WithSessionHandler(NewSessionHandler(sessSvc, &cfg)))
+	}
+	if w.user {
+		opts = append(opts, WithUserService(&stubUserSvc{view: &db.UserView{}}))
+	}
+	if w.audit {
+		opts = append(opts, WithAuditService(&stubAuditSvc{}))
+	}
+	if w.passkey {
+		auditSvc, err := audit.NewService(store)
+		if err != nil {
+			t.Fatalf("audit.NewService: %v", err)
+		}
+		pkSvc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+		if err != nil {
+			t.Fatalf("passkey.NewService: %v", err)
+		}
+		opts = append(opts, WithPasskeyService(pkSvc))
+	}
+	if w.magic {
+		opts = append(opts, WithMagicLinkService(&stubMagicLinkService{}))
+	}
+	if w.totp {
+		opts = append(opts, WithTOTPService(&mockTotpService{}))
+	}
+	if w.oauthSvc || w.oauthRegistry {
+		var oauthSvc OAuthService
+		if w.oauthSvc {
+			oauthSvc = &routeSurfaceOAuthService{}
+		}
+		var registry OAuthRegistry
+		if w.oauthRegistry {
+			registry = oauth.NewRegistry()
+		}
+		opts = append(opts, WithOAuthRegistry(oauthSvc, registry))
+	}
+
+	var authSvc auth.Service
+	if w.auth {
+		authSvc = &mockAuthService{}
+	}
+	return New(cfg, authSvc, opts...)
+}
+
+func TestRouteSurface_Maximal(t *testing.T) {
+	entries := routeSurfaceEntries()
+	if len(entries) != 77 {
+		t.Fatalf("route surface entries = %d, want 77", len(entries))
+	}
+
+	seen := make(map[string]bool, len(entries))
+	classCounts := map[string]int{}
+	for _, entry := range entries {
+		key := entry.method + " " + entry.path
+		if seen[key] {
+			t.Fatalf("duplicate route surface entry %s", key)
+		}
+		seen[key] = true
+		classCounts[entry.class]++
+	}
+	for class, want := range map[string]int{"PA": 26, "AU": 38, "RAW": 13} {
+		if classCounts[class] != want {
+			t.Errorf("maximal class %s = %d, want %d", class, classCounts[class], want)
+		}
+	}
+
+	wiring := routeSurfaceWiring{
+		auth: true, sessHandler: true, sessionSvc: true,
+		user: true, audit: true, passkey: true, magic: true,
+		totp: true, oauthSvc: true, oauthRegistry: true,
+	}
+	h := buildRouteSurfaceHandler(t, wiring)
+
+	for _, entry := range entries {
+		t.Run(entry.method+" "+entry.path, func(t *testing.T) {
+			path := routeSurfacePath(entry.path)
+
+			status, code := routeSurfaceProbe(h, http.MethodPut, path, false)
+			if status != http.StatusMethodNotAllowed || code != string(autherr.CodeMethodNotAllowed) {
+				t.Errorf("PUT %s = %d/%s, want 405 METHOD_NOT_ALLOWED", path, status, code)
+			}
+
+			status, code = routeSurfaceProbe(h, entry.method, path, false)
+			if code == string(autherr.CodeNotFound) {
+				t.Errorf("%s %s = mux 404 NOT_FOUND, want registered", entry.method, path)
+			}
+			if entry.family == "oauth" && code != string(autherr.CodeOAuthProviderNotFound) {
+				t.Errorf("%s %s code = %s, want OAUTH_PROVIDER_NOT_FOUND", entry.method, path, code)
 			}
 		})
 	}
