@@ -484,8 +484,12 @@ paths:
             schema:
               type: object
       responses:
-        '200':
-          description: Request completed
+        '201':
+          description: Passkey credential created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyCredentialResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
   /auth/passkeys:
@@ -512,8 +516,8 @@ paths:
           schema:
             type: string
       responses:
-        '200':
-          description: Request completed
+        '204':
+          description: Credential deleted
         default:
           $ref: '#/components/responses/ErrorResponse'
   /auth/passkeys/login/begin:
@@ -774,6 +778,26 @@ components:
         user_id:
           type: string
           format: uuid
+    PasskeyCredentialResponse:
+      type: object
+      required: [id, name, backup_eligible, backup_state, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        backup_eligible:
+          type: boolean
+        backup_state:
+          type: boolean
+        transports:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
     LoginChallengeResponse:
       type: object
       required: [two_factor_required, challenge_token, expires_in]
