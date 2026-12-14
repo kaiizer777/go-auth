@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/db"
 )
 
@@ -22,7 +23,7 @@ func NewAuditHandler(svc audit.Service) *AuditHandler {
 func (ah *AuditHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
 		return
 	}
 
@@ -30,7 +31,7 @@ func (ah *AuditHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed <= 0 || parsed > audit.MaxLimit {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 100"})
+			autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "limit must be between 1 and 100", nil))
 			return
 		}
 		limit = parsed
@@ -40,7 +41,7 @@ func (ah *AuditHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("offset"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset must be a non-negative integer"})
+			autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "offset must be a non-negative integer", nil))
 			return
 		}
 		offset = parsed

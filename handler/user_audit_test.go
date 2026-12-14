@@ -85,13 +85,18 @@ func userContext(uid uuid.UUID) context.Context {
 	return context.WithValue(context.Background(), contextKeyUserID, uid)
 }
 
-func decodeErrorMessage(t *testing.T, body []byte) string {
+func decodeErrorResponse(t *testing.T, body []byte) autherr.Response {
 	t.Helper()
 	var decoded map[string]string
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatalf("unmarshal error body %q: %v", body, err)
 	}
-	return decoded["error"]
+	code, hasCode := decoded["code"]
+	message, hasMessage := decoded["message"]
+	if len(decoded) != 2 || !hasCode || !hasMessage {
+		t.Fatalf("error body = %s, want exactly code and message keys", body)
+	}
+	return autherr.Response{Code: autherr.Code(code), Message: message}
 }
 
 func TestUserHandler_Unauthenticated(t *testing.T) {
@@ -220,8 +225,13 @@ func TestUserHandler_UpdateProfileBodyGuards(t *testing.T) {
 				t.Fatalf("updateCalls=%d, want %d", stub.updateCalls, tt.wantCalls)
 			}
 			if tt.wantCode == http.StatusBadRequest {
-				if got := decodeErrorMessage(t, rec.Body.Bytes()); got != "invalid request body" {
-					t.Fatalf("error = %q, want invalid request body", got)
+				got := decodeErrorResponse(t, rec.Body.Bytes())
+				want := autherr.Response{
+					Code:    autherr.CodeValidationError,
+					Message: "bad request",
+				}
+				if got != want {
+					t.Fatalf("error = %+v, want %+v", got, want)
 				}
 			}
 		})
@@ -328,22 +338,24 @@ func TestUserAuditHandlers_ServiceErrorMapping(t *testing.T) {
 	cause := errors.New(marker)
 
 	tests := []struct {
-		name       string
-		err        error
-		wantStatus int
-		wantErr    string
+		name        string
+		err         error
+		wantStatus  int
+		wantCode    autherr.Code
+		wantMessage string
 	}{
-		{"plain error", errors.New(marker), http.StatusInternalServerError, genericServerErrorMessage},
-		{"email claimed", autherr.ErrEmailClaimed, http.StatusConflict, "email address is claimed by another account"},
-		{"wrapped email claimed", fmt.Errorf("wrap: %w", autherr.ErrEmailClaimed), http.StatusConflict, "email address is claimed by another account"},
-		{"user not found", autherr.ErrUserNotFound, http.StatusNotFound, "user not found"},
-		{"code not found", autherr.New(autherr.CodeNotFound, "record not found", nil), http.StatusNotFound, "record not found"},
-		{"unauthenticated", autherr.New(autherr.CodeUnauthenticated, "authentication required", nil), http.StatusUnauthorized, "authentication required"},
-		{"validation", autherr.New(autherr.CodeValidationError, "validation failed", nil), http.StatusBadRequest, "validation failed"},
-		{"invalid email", autherr.New(autherr.CodeInvalidEmail, "invalid email address", nil), http.StatusBadRequest, "invalid email address"},
-		{"cause at 4xx", autherr.New(autherr.CodeValidationError, "validation failed", cause), http.StatusBadRequest, "validation failed"},
-		{"cause at 5xx", autherr.New(autherr.CodeDatabaseError, "database exploded", cause), http.StatusInternalServerError, genericServerErrorMessage},
-		{"empty message at 4xx", autherr.New(autherr.CodeNotFound, "", nil), http.StatusNotFound, "not found"},
+		{"plain error", errors.New(marker), http.StatusInternalServerError, autherr.CodeInternalError, "internal server error"},
+		{"email claimed", autherr.ErrEmailClaimed, http.StatusConflict, autherr.CodeEmailAlreadyExists, "conflict"},
+		{"wrapped email claimed", fmt.Errorf("wrap: %w", autherr.ErrEmailClaimed), http.StatusConflict, autherr.CodeEmailAlreadyExists, "conflict"},
+		{"user not found", autherr.ErrUserNotFound, http.StatusNotFound, autherr.CodeUserNotFound, "not found"},
+		{"code not found", autherr.New(autherr.CodeNotFound, "record not found", nil), http.StatusNotFound, autherr.CodeNotFound, "not found"},
+		{"unauthenticated", autherr.New(autherr.CodeUnauthenticated, "authentication required", nil), http.StatusUnauthorized, autherr.CodeUnauthenticated, "unauthorized"},
+		{"validation", autherr.New(autherr.CodeValidationError, "validation failed", nil), http.StatusBadRequest, autherr.CodeValidationError, "bad request"},
+		{"invalid email", autherr.New(autherr.CodeInvalidEmail, "invalid email address", nil), http.StatusBadRequest, autherr.CodeInvalidEmail, "bad request"},
+		{"cause at 4xx", autherr.New(autherr.CodeValidationError, "validation failed", cause), http.StatusBadRequest, autherr.CodeValidationError, "bad request"},
+		{"cause at 5xx", autherr.New(autherr.CodeDatabaseError, "database exploded", cause), http.StatusInternalServerError, autherr.CodeDatabaseError, "internal server error"},
+		{"empty message at 4xx", autherr.New(autherr.CodeNotFound, "", nil), http.StatusNotFound, autherr.CodeNotFound, "not found"},
+		{"not implemented", autherr.ErrTransactionUnsupported, http.StatusNotImplemented, autherr.CodeTransactionUnsupported, "not implemented"},
 	}
 
 	for _, tt := range tests {
@@ -391,8 +403,9 @@ func TestUserAuditHandlers_ServiceErrorMapping(t *testing.T) {
 				if status != tt.wantStatus {
 					t.Errorf("%s: expected status %d, got %d (body %s)", ep.name, tt.wantStatus, status, body)
 				}
-				if got := decodeErrorMessage(t, body); got != tt.wantErr {
-					t.Errorf("%s: expected error %q, got %q (body %s)", ep.name, tt.wantErr, got, body)
+				want := autherr.Response{Code: tt.wantCode, Message: tt.wantMessage}
+				if got := decodeErrorResponse(t, body); got != want {
+					t.Errorf("%s: expected error %+v, got %+v (body %s)", ep.name, want, got, body)
 				}
 				if strings.Contains(string(body), marker) {
 					t.Errorf("%s: body leaked marker text: %s", ep.name, body)
@@ -495,23 +508,22 @@ func TestAuditHandler_LimitOffsetBoundaries(t *testing.T) {
 		wantStatus int
 		wantLimit  int
 		wantOffset int
-		wantErr    string
 	}{
-		{"absent", "", http.StatusOK, audit.DefaultLimit, 0, ""},
-		{"limit 1", "?limit=1", http.StatusOK, 1, 0, ""},
-		{"limit 100", "?limit=100", http.StatusOK, 100, 0, ""},
-		{"offset 0", "?offset=0", http.StatusOK, audit.DefaultLimit, 0, ""},
-		{"offset 10", "?offset=10", http.StatusOK, audit.DefaultLimit, 10, ""},
-		{"limit 0", "?limit=0", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
-		{"limit -1", "?limit=-1", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
-		{"limit 101", "?limit=101", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
-		{"limit 999", "?limit=999", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
-		{"limit abc", "?limit=abc", http.StatusBadRequest, 0, 0, "limit must be between 1 and 100"},
-		{"offset -1", "?offset=-1", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
-		{"offset -999", "?offset=-999", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
-		{"offset abc", "?offset=abc", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
-		{"offset 1.5", "?offset=1.5", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
-		{"offset overflow", "?offset=99999999999999999999", http.StatusBadRequest, 0, 0, "offset must be a non-negative integer"},
+		{"absent", "", http.StatusOK, audit.DefaultLimit, 0},
+		{"limit 1", "?limit=1", http.StatusOK, 1, 0},
+		{"limit 100", "?limit=100", http.StatusOK, 100, 0},
+		{"offset 0", "?offset=0", http.StatusOK, audit.DefaultLimit, 0},
+		{"offset 10", "?offset=10", http.StatusOK, audit.DefaultLimit, 10},
+		{"limit 0", "?limit=0", http.StatusBadRequest, 0, 0},
+		{"limit -1", "?limit=-1", http.StatusBadRequest, 0, 0},
+		{"limit 101", "?limit=101", http.StatusBadRequest, 0, 0},
+		{"limit 999", "?limit=999", http.StatusBadRequest, 0, 0},
+		{"limit abc", "?limit=abc", http.StatusBadRequest, 0, 0},
+		{"offset -1", "?offset=-1", http.StatusBadRequest, 0, 0},
+		{"offset -999", "?offset=-999", http.StatusBadRequest, 0, 0},
+		{"offset abc", "?offset=abc", http.StatusBadRequest, 0, 0},
+		{"offset 1.5", "?offset=1.5", http.StatusBadRequest, 0, 0},
+		{"offset overflow", "?offset=99999999999999999999", http.StatusBadRequest, 0, 0},
 	}
 
 	for _, tt := range tests {
@@ -539,8 +551,12 @@ func TestAuditHandler_LimitOffsetBoundaries(t *testing.T) {
 			if svc.calls != 0 {
 				t.Fatalf("service must not be called on rejected input, got %d calls", svc.calls)
 			}
-			if got := decodeErrorMessage(t, rec.Body.Bytes()); got != tt.wantErr {
-				t.Fatalf("expected error %q, got %q", tt.wantErr, got)
+			want := autherr.Response{
+				Code:    autherr.CodeValidationError,
+				Message: "bad request",
+			}
+			if got := decodeErrorResponse(t, rec.Body.Bytes()); got != want {
+				t.Fatalf("expected error %+v, got %+v", want, got)
 			}
 		})
 	}

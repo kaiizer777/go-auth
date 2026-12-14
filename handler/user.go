@@ -2,11 +2,9 @@ package handler
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
@@ -103,7 +101,7 @@ func (uh *UserHandler) clientIP(r *http.Request) string {
 func (uh *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
 		return
 	}
 	view, err := uh.svc.GetProfile(r.Context(), uid)
@@ -118,7 +116,7 @@ func (uh *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
 		return
 	}
 	ip := uh.clientIP(r)
@@ -142,7 +140,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Body == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", nil))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -150,11 +148,11 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", nil))
 		return
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", nil))
 		return
 	}
 	view, err := uh.svc.UpdateProfile(r.Context(), uid, req, ip, r.UserAgent())
@@ -169,7 +167,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
 		return
 	}
 	ip := uh.clientIP(r)
@@ -201,30 +199,8 @@ func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-const genericServerErrorMessage = "internal server error"
-
-// writeServiceError writes a sanitized error response: canonical status for
-// autherr errors, and never raw error or cause text in the body.
+// writeServiceError writes err in the canonical envelope; WriteJSON
+// withholds internal detail on 5xx.
 func writeServiceError(w http.ResponseWriter, err error) {
-	status, message := statusAndMessageForErr(err)
-	writeJSON(w, status, map[string]string{"error": message})
-}
-
-func statusAndMessageForErr(err error) (int, string) {
-	var ae *autherr.Error
-	if !errors.As(err, &ae) || ae == nil {
-		return http.StatusInternalServerError, genericServerErrorMessage
-	}
-	status := ae.HTTPStatus()
-	if status >= 500 {
-		return status, genericServerErrorMessage
-	}
-	message := ae.Message()
-	if message == "" {
-		message = strings.ToLower(http.StatusText(status))
-		if message == "" {
-			message = "request failed"
-		}
-	}
-	return status, message
+	autherr.WriteJSON(w, err)
 }
