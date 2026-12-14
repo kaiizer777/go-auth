@@ -1,0 +1,1 @@
+Added `openapi.yaml` at the repository root describing the `/auth/*` route family and `GET /health`, with the canonical `{"code","message"}` error schema; a handler test freezes the specification's operations against the registered route surface.

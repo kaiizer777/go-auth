@@ -18,6 +18,7 @@ import (
 	"time"
 
 	goauth "github.com/kaiizer777/go-auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
 	"github.com/kaiizer777/go-auth/handler"
@@ -108,7 +109,7 @@ func run() error {
 	protected := app.CSRF(app.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := handler.UserIDFromContext(r.Context())
 		if !ok {
-			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			autherr.WriteJSON(w, autherr.ErrUnauthenticated)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

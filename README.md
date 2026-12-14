@@ -18,6 +18,7 @@
 
 <sub>
   <a href="https://pkg.go.dev/github.com/kaiizer777/go-auth"><strong>Docs</strong></a> •
+  <a href="openapi.yaml">OpenAPI</a> •
   <a href="CHANGELOG.md">Changelog</a> •
   <a href="CONTRIBUTING.md">Contributing</a> •
   <a href="SECURITY.md">Security</a>
@@ -52,3 +53,4 @@ go get github.com/kaiizer777/go-auth/db/gorm@v0.5.0
 ## 📖 Documentation
 
 - [Configuration & Lifecycle Hooks Reference](docs/configuration.md)
+- [OpenAPI Specification](openapi.yaml)

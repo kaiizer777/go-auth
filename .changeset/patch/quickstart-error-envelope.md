@@ -1,0 +1,1 @@
+The quickstart API example now writes unauthenticated responses with the canonical `{"code","message"}` error envelope (`autherr.WriteJSON` with `autherr.ErrUnauthenticated`) instead of an ad-hoc `{"error":...}` body.
