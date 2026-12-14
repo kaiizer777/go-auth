@@ -74,7 +74,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LoginResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/LoginResponse'
+                  - $ref: '#/components/schemas/LoginChallengeResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
   /auth/logout:
@@ -772,6 +774,17 @@ components:
         user_id:
           type: string
           format: uuid
+    LoginChallengeResponse:
+      type: object
+      required: [two_factor_required, challenge_token, expires_in]
+      properties:
+        two_factor_required:
+          type: boolean
+          const: true
+        challenge_token:
+          type: string
+        expires_in:
+          type: integer
     UserView:
       type: object
       properties:
