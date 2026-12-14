@@ -811,35 +811,6 @@ components:
         CreatedAt:
           type: string
           format: date-time
-    Session:
-      type: object
-      properties:
-        ID:
-          type: string
-          format: uuid
-        UserID:
-          type: string
-          format: uuid
-        IDHash:
-          type: string
-        Type:
-          type: string
-        IPAddress:
-          type: string
-        UserAgent:
-          type: string
-        CredentialVersion:
-          type: integer
-          format: uint32
-        LastActiveAt:
-          type: string
-          format: date-time
-        AbsoluteExpiresAt:
-          type: string
-          format: date-time
-        CreatedAt:
-          type: string
-          format: date-time
     SessionWireResponse:
       type: object
       properties:
