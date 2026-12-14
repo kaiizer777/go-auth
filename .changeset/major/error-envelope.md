@@ -1,0 +1,1 @@
+User and audit handler error responses now use the canonical `{"code","message"}` envelope via `autherr.WriteJSON`, replacing ad-hoc `{"error"}` bodies. HTTP statuses are preserved through the existing code mapping, and messages are the canonical status texts.
