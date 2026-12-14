@@ -576,6 +576,18 @@ paths:
           schema:
             type: string
       responses:
+        '200':
+          description: >
+            Callback completed with a JSON body. Explicit bearer wins on
+            the X-Auth-Type header or the type query parameter; Accept:
+            application/json alone only selects the JSON body shape, so a
+            pure-JSON cookie client never silently becomes bearer.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OAuthCallbackBearerResponse'
+                  - $ref: '#/components/schemas/OAuthCallbackCookieResponse'
         '302':
           description: Redirect after callback handling
         default:
@@ -590,6 +602,18 @@ paths:
           schema:
             type: string
       responses:
+        '200':
+          description: >
+            Callback completed with a JSON body. Explicit bearer wins on
+            the X-Auth-Type header or the type query parameter; Accept:
+            application/json alone only selects the JSON body shape, so a
+            pure-JSON cookie client never silently becomes bearer.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OAuthCallbackBearerResponse'
+                  - $ref: '#/components/schemas/OAuthCallbackCookieResponse'
         '302':
           description: Redirect after callback handling
         default:
@@ -778,6 +802,32 @@ components:
         user_id:
           type: string
           format: uuid
+    OAuthCallbackBearerResponse:
+      type: object
+      required: [user_id, token, expires_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    OAuthCallbackCookieResponse:
+      type: object
+      required: [user_id, csrf_token, expires_at, redirect_url]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        csrf_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        redirect_url:
+          type: string
     PasskeyCredentialResponse:
       type: object
       required: [id, name, backup_eligible, backup_state, created_at]
