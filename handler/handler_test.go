@@ -824,7 +824,14 @@ func TestRouteSurface_Maximal(t *testing.T) {
 	}
 }
 
-func TestRouteSurface_Variants(t *testing.T) {
+type routeSurfaceVariant struct {
+	name   string
+	wiring routeSurfaceWiring
+	want   int
+	logout string
+}
+
+func routeSurfaceVariants() []routeSurfaceVariant {
 	all := routeSurfaceWiring{
 		auth: true, sessHandler: true, sessionSvc: true,
 		user: true, audit: true, passkey: true, magic: true,
@@ -837,12 +844,7 @@ func TestRouteSurface_Variants(t *testing.T) {
 	noAuth := all
 	noAuth.auth = false
 
-	variants := []struct {
-		name   string
-		wiring routeSurfaceWiring
-		want   int
-		logout string
-	}{
+	return []routeSurfaceVariant{
 		{name: "maximal", wiring: all, want: 77, logout: "AU"},
 		{name: "none", wiring: routeSurfaceWiring{}, want: 1},
 		{name: "auth-only", wiring: routeSurfaceWiring{auth: true}, want: 20, logout: "CS"},
@@ -861,6 +863,15 @@ func TestRouteSurface_Variants(t *testing.T) {
 		{name: "oauth-registry-only", wiring: routeSurfaceWiring{oauthRegistry: true}, want: 7},
 		{name: "totp-alone", wiring: routeSurfaceWiring{totp: true}, want: 17},
 	}
+}
+
+func TestRouteSurface_Variants(t *testing.T) {
+	all := routeSurfaceWiring{
+		auth: true, sessHandler: true, sessionSvc: true,
+		user: true, audit: true, passkey: true, magic: true,
+		totp: true, oauthSvc: true, oauthRegistry: true,
+	}
+	variants := routeSurfaceVariants()
 
 	entries := routeSurfaceEntries()
 	for _, variant := range variants {
@@ -916,6 +927,94 @@ func TestRouteSurface_Variants(t *testing.T) {
 				status, code := routeSurfaceProbe(h, http.MethodPut, path, false)
 				if status != http.StatusNotFound || code != string(autherr.CodeNotFound) {
 					t.Errorf("PUT %s = %d/%s, want 404 NOT_FOUND", path, status, code)
+				}
+			}
+		})
+	}
+}
+
+// Bare POST to a RAW OAuth callback with a bogus provider returns handler
+// 404 OAUTH_PROVIDER_NOT_FOUND. Bearer CS logout reaches AuthHandler.Logout:
+// 200 when no session service is wired, else 401 SESSION_INVALID on lookup miss.
+func assertRouteSurfaceSignature(
+	t *testing.T, h http.Handler, entry routeSurfaceEntry, w routeSurfaceWiring,
+) {
+	t.Helper()
+
+	path := routeSurfacePath(entry.path)
+	class := routeSurfaceClass(entry, w)
+	label := entry.method + " " + path + " [" + class + "]"
+
+	if entry.method == http.MethodGet {
+		status, code := routeSurfaceProbe(h, entry.method, path, false)
+		switch class {
+		case "RAW":
+			if code == string(autherr.CodeNotFound) {
+				t.Errorf("%s = mux 404 NOT_FOUND, want handler response", label)
+			}
+		case "AU":
+			if w.sessionSvc {
+				if status != http.StatusUnauthorized || !strings.HasPrefix(code, "SESSION_") {
+					t.Errorf("%s = %d/%s, want 401 SESSION_*", label, status, code)
+				}
+			} else if status != http.StatusInternalServerError || code != string(autherr.CodeInternalError) {
+				t.Errorf("%s = %d/%s, want 500 INTERNAL_ERROR (nil session service)", label, status, code)
+			}
+		default:
+			t.Errorf("%s is a safe method with unexpected class %s", label, class)
+		}
+		return
+	}
+
+	status, code := routeSurfaceProbe(h, entry.method, path, false)
+	switch class {
+	case "PA", "CS", "AU":
+		if status != http.StatusForbidden || code != string(autherr.CodeCSRFTokenMissing) {
+			t.Errorf("bare %s = %d/%s, want 403 CSRF_TOKEN_MISSING", label, status, code)
+		}
+	case "RAW":
+		if code != string(autherr.CodeOAuthProviderNotFound) {
+			t.Errorf("bare %s = %d/%s, want OAUTH_PROVIDER_NOT_FOUND", label, status, code)
+		}
+	}
+
+	status, code = routeSurfaceProbe(h, entry.method, path, true)
+	switch class {
+	case "PA":
+		if status != http.StatusForbidden || code != string(autherr.CodeCSRFTokenMissing) {
+			t.Errorf("bearer %s = %d/%s, want 403 CSRF_TOKEN_MISSING", label, status, code)
+		}
+	case "CS":
+		if w.sessionSvc {
+			if status != http.StatusUnauthorized || !strings.HasPrefix(code, "SESSION_") {
+				t.Errorf("bearer %s = %d/%s, want 401 SESSION_*", label, status, code)
+			}
+		} else if status != http.StatusOK {
+			t.Errorf("bearer %s = %d/%s, want 200 from handler", label, status, code)
+		}
+	case "AU":
+		if w.sessionSvc {
+			if status != http.StatusUnauthorized || !strings.HasPrefix(code, "SESSION_") {
+				t.Errorf("bearer %s = %d/%s, want 401 SESSION_*", label, status, code)
+			}
+		} else if status != http.StatusInternalServerError || code != string(autherr.CodeInternalError) {
+			t.Errorf("bearer %s = %d/%s, want 500 INTERNAL_ERROR (nil session service)", label, status, code)
+		}
+	case "RAW":
+		if code != string(autherr.CodeOAuthProviderNotFound) {
+			t.Errorf("bearer %s = %d/%s, want OAUTH_PROVIDER_NOT_FOUND", label, status, code)
+		}
+	}
+}
+
+func TestRouteSurface_ClassSignatures(t *testing.T) {
+	entries := routeSurfaceEntries()
+	for _, variant := range routeSurfaceVariants() {
+		t.Run(variant.name, func(t *testing.T) {
+			h := buildRouteSurfaceHandler(t, variant.wiring)
+			for _, entry := range entries {
+				if routeSurfacePresent(entry, variant.wiring) {
+					assertRouteSurfaceSignature(t, h, entry, variant.wiring)
 				}
 			}
 		})
