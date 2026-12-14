@@ -7,7 +7,10 @@ info:
     GET /health. State-changing requests carry the session cookie
     (default name sid) where authentication is required, and a CSRF
     cookie/header pair (defaults csrf_token / X-CSRF-Token) unless
-    bearer-authenticated. Every error response uses the single Error
+    bearer-authenticated. Either credential may be used over its own
+    transport only: cookie sessions must be delivered via the session
+    cookie and bearer sessions via Authorization: Bearer, never
+    cross-transport. Every error response uses the single Error
     schema with code and message fields.
 paths:
   /health:
@@ -85,6 +88,7 @@ paths:
       summary: Log out and clear cookies
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Request completed
@@ -299,6 +303,7 @@ paths:
       summary: Return the current session
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Current session
@@ -317,6 +322,7 @@ paths:
       summary: Invalidate the current session
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Request completed
@@ -332,6 +338,7 @@ paths:
       summary: List active sessions for the user
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Active sessions
@@ -352,6 +359,7 @@ paths:
       summary: Invalidate every session for the user
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Request completed
@@ -367,6 +375,7 @@ paths:
       summary: Rotate the current session identifier
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Request completed
@@ -378,6 +387,7 @@ paths:
       summary: Return the authenticated user's profile
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: User profile
@@ -392,6 +402,7 @@ paths:
       summary: Update the authenticated user's profile
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -416,6 +427,7 @@ paths:
       summary: Delete the authenticated user's account
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Request completed
@@ -427,6 +439,7 @@ paths:
       summary: List audit events for the authenticated user
       security:
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - name: event_type
           in: query
@@ -460,6 +473,7 @@ paths:
       summary: Begin passkey registration
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -477,6 +491,7 @@ paths:
       summary: Finish passkey registration
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -498,6 +513,7 @@ paths:
       summary: List passkey credentials
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Passkey credentials
@@ -509,6 +525,7 @@ paths:
       summary: Delete a passkey credential
       security:
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - name: id
           in: path
@@ -624,6 +641,7 @@ paths:
       summary: Begin TOTP enrollment
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: Enrollment material
@@ -635,6 +653,7 @@ paths:
       summary: Confirm TOTP enrollment with a code
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -656,6 +675,7 @@ paths:
       summary: Disable TOTP with password or code
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -673,6 +693,7 @@ paths:
       summary: Disable TOTP
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -690,6 +711,7 @@ paths:
       summary: Report TOTP enrollment status
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         '200':
           description: TOTP status
@@ -764,6 +786,9 @@ components:
       type: apiKey
       in: cookie
       name: sid
+    bearerAuth:
+      type: http
+      scheme: bearer
   responses:
     ErrorResponse:
       description: Error response
