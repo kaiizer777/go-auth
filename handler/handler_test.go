@@ -824,6 +824,104 @@ func TestRouteSurface_Maximal(t *testing.T) {
 	}
 }
 
+func TestRouteSurface_Variants(t *testing.T) {
+	all := routeSurfaceWiring{
+		auth: true, sessHandler: true, sessionSvc: true,
+		user: true, audit: true, passkey: true, magic: true,
+		totp: true, oauthSvc: true, oauthRegistry: true,
+	}
+	noSessHandler := all
+	noSessHandler.sessHandler = false
+	noSessHandlerSvc := all
+	noSessHandlerSvc.sessionSvc = false
+	noAuth := all
+	noAuth.auth = false
+
+	variants := []struct {
+		name   string
+		wiring routeSurfaceWiring
+		want   int
+		logout string
+	}{
+		{name: "maximal", wiring: all, want: 77, logout: "AU"},
+		{name: "none", wiring: routeSurfaceWiring{}, want: 1},
+		{name: "auth-only", wiring: routeSurfaceWiring{auth: true}, want: 20, logout: "CS"},
+		{
+			name:   "auth-session",
+			wiring: routeSurfaceWiring{auth: true, sessHandler: true, sessionSvc: true},
+			want:   30, logout: "AU",
+		},
+		{name: "trio-magic", wiring: routeSurfaceWiring{magic: true}, want: 9},
+		{name: "trio-passkey", wiring: routeSurfaceWiring{passkey: true}, want: 8},
+		{name: "trio-both", wiring: routeSurfaceWiring{magic: true, passkey: true}, want: 13},
+		{name: "no-session-handler", wiring: noSessHandler, want: 51, logout: "CS"},
+		{name: "no-session-service", wiring: noSessHandlerSvc, want: 51, logout: "CS"},
+		{name: "no-auth-rest", wiring: noAuth, want: 61},
+		{name: "oauth-service-only", wiring: routeSurfaceWiring{oauthSvc: true}, want: 7},
+		{name: "oauth-registry-only", wiring: routeSurfaceWiring{oauthRegistry: true}, want: 7},
+		{name: "totp-alone", wiring: routeSurfaceWiring{totp: true}, want: 17},
+	}
+
+	entries := routeSurfaceEntries()
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			h := buildRouteSurfaceHandler(t, variant.wiring)
+
+			present := 0
+			for _, entry := range entries {
+				path := routeSurfacePath(entry.path)
+				status, code := routeSurfaceProbe(h, http.MethodPut, path, false)
+				if routeSurfacePresent(entry, variant.wiring) {
+					present++
+					if status != http.StatusMethodNotAllowed || code != string(autherr.CodeMethodNotAllowed) {
+						t.Errorf("PUT %s = %d/%s, want 405 METHOD_NOT_ALLOWED", path, status, code)
+					}
+					if entry.family == "logout" && routeSurfaceClass(entry, variant.wiring) != variant.logout {
+						t.Errorf("POST %s class = %s, want %s",
+							path, routeSurfaceClass(entry, variant.wiring), variant.logout)
+					}
+				} else if status != http.StatusNotFound || code != string(autherr.CodeNotFound) {
+					t.Errorf("PUT %s = %d/%s, want 404 NOT_FOUND", path, status, code)
+				}
+			}
+			if present != variant.want {
+				t.Errorf("present entries = %d, want %d", present, variant.want)
+			}
+		})
+	}
+
+	negatives := []string{
+		"/sessions/me",
+		"/sessions",
+		"/sessions/rotate",
+		"/sessions/me/rotate",
+		"/auth/sessions/me",
+		"/auth/never-registered",
+		"/api/auth/never-registered",
+		"/health/extra",
+		"/auth/oauth",
+		"/auth/totp/unknown",
+	}
+	negativeHandlers := []struct {
+		name   string
+		wiring routeSurfaceWiring
+	}{
+		{name: "maximal", wiring: all},
+		{name: "none", wiring: routeSurfaceWiring{}},
+	}
+	for _, nh := range negativeHandlers {
+		t.Run("negatives-"+nh.name, func(t *testing.T) {
+			h := buildRouteSurfaceHandler(t, nh.wiring)
+			for _, path := range negatives {
+				status, code := routeSurfaceProbe(h, http.MethodPut, path, false)
+				if status != http.StatusNotFound || code != string(autherr.CodeNotFound) {
+					t.Errorf("PUT %s = %d/%s, want 404 NOT_FOUND", path, status, code)
+				}
+			}
+		})
+	}
+}
+
 func TestEmailLinkLanding_VerificationShell(t *testing.T) {
 	cfg := config.DefaultConfig()
 	h := New(cfg, &mockAuthService{})
