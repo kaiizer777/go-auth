@@ -551,12 +551,6 @@ func (h *Handler) registerRoutes() {
 		h.mux.Handle("DELETE /api/auth/sessions", sessionWrap(h.sessHandler.InvalidateAllSessions))
 		h.mux.Handle("POST /api/auth/session/rotate", sessionWrap(h.sessHandler.RotateSession))
 
-		h.mux.Handle("GET /sessions/me", sessionWrap(h.sessHandler.GetCurrentSession))
-		h.mux.Handle("DELETE /sessions/me", sessionWrap(h.sessHandler.Logout))
-		h.mux.Handle("GET /sessions", sessionWrap(h.sessHandler.ListSessions))
-		h.mux.Handle("DELETE /sessions", sessionWrap(h.sessHandler.InvalidateAllSessions))
-		h.mux.Handle("POST /sessions/rotate", sessionWrap(h.sessHandler.RotateSession))
-
 		if h.userSvc != nil {
 			uh := NewUserHandler(h.userSvc, h.ipResolver,
 				WithUserConfig(&h.cfg),
