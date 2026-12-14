@@ -164,6 +164,61 @@ func TestNewHandler_NotFound(t *testing.T) {
 	}
 }
 
+func TestNewHandler_RemovedSessionsRoutes_NotFound(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t)
+
+	tests := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/sessions/me"},
+		{http.MethodDelete, "/sessions/me"},
+		{http.MethodGet, "/sessions"},
+		{http.MethodDelete, "/sessions"},
+		{http.MethodPost, "/sessions/rotate"},
+		{http.MethodGet, "/sessions/rotate"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected status %d, got %d (%s)",
+					http.StatusNotFound, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("expected Content-Type application/json, got %q", got)
+			}
+			wantBody := `{"code":"NOT_FOUND","message":"not found"}`
+			if body := strings.TrimSpace(rec.Body.String()); body != wantBody {
+				t.Errorf("expected body %q, got %q", wantBody, body)
+			}
+			for _, name := range []string{
+				"Location", "Deprecation", "Sunset",
+			} {
+				if got := rec.Header().Get(name); got != "" {
+					t.Errorf("expected empty %s header, got %q", name, got)
+				}
+			}
+		})
+	}
+
+	t.Run("canonical session route retained", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
+		rec := httptest.NewRecorder()
+
+		h.ServeHTTP(rec, req)
+
+		if rec.Code == http.StatusNotFound {
+			t.Fatalf("canonical GET /auth/session must not be 404, got %d",
+				rec.Code)
+		}
+	})
+}
+
 func TestStandaloneHandlers(t *testing.T) {
 	t.Run("NotFoundHandler", func(t *testing.T) {
 		rec := httptest.NewRecorder()

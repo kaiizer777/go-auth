@@ -960,7 +960,6 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 	paths := []string{
 		"/auth/session/rotate",
 		"/api/auth/session/rotate",
-		"/sessions/rotate",
 	}
 	channels := []struct {
 		name        string
@@ -1052,7 +1051,7 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("first rotate: expected 200, got %d", rec.Code)
 		}
-		rec, _, _ = f.rotate(t, "/sessions/rotate", sid, tok)
+		rec, _, _ = f.rotate(t, "/api/auth/session/rotate", sid, tok)
 		assertRateLimited(t, rec)
 	})
 }
