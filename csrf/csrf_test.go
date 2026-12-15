@@ -260,6 +260,49 @@ func TestCSRF_CookieFlags(t *testing.T) {
 	}
 }
 
+func TestCSRF_ClearCookiePath(t *testing.T) {
+	cfg := testConfig()
+
+	issueRec := httptest.NewRecorder()
+	setCSRFCookie(issueRec, "dummytoken", cfg)
+	issued := issueRec.Result().Cookies()
+	if len(issued) != 1 {
+		t.Fatalf("expected 1 issued cookie, got %d", len(issued))
+	}
+
+	rec := httptest.NewRecorder()
+	ClearCookie(rec, cfg)
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 clear cookie, got %d", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != cfg.CSRFCookieName {
+		t.Errorf("clear cookie Name = %q; want %q", c.Name, cfg.CSRFCookieName)
+	}
+	if c.Path != "/" || c.Path != issued[0].Path {
+		t.Errorf("clear cookie Path = %q; want %q (issuer path)", c.Path, issued[0].Path)
+	}
+	if c.Value != "" {
+		t.Errorf("clear cookie Value = %q; want empty", c.Value)
+	}
+	if c.MaxAge >= 0 {
+		t.Errorf("clear cookie MaxAge = %d; want negative", c.MaxAge)
+	}
+
+	t.Run("nil cfg still emits root path", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		ClearCookie(rec, nil)
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("expected 1 clear cookie, got %d", len(cookies))
+		}
+		if cookies[0].Path != "/" {
+			t.Errorf("nil cfg clear Path = %q; want /", cookies[0].Path)
+		}
+	})
+}
+
 func TestCSRF_TimingAttack(t *testing.T) {
 	if !secureCompare("abc", "abc") {
 		t.Errorf("expected secureCompare('abc', 'abc') == true")
