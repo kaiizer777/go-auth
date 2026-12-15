@@ -48,41 +48,43 @@ type OAuthRegistry interface {
 // Handler is a pure HTTP router and middleware assembler for authentication,
 // session, OAuth, and TOTP endpoints.
 type Handler struct {
-	mux                *http.ServeMux
-	chain              http.Handler
-	pinger             Pinger
-	cfg                config.Config
-	authSvc            auth.Service
-	sessionSvc         session.Service
-	oauthSvc           OAuthService
-	oauthRegistry      OAuthRegistry
-	sessHandler        *SessionHandler
-	loginLimiter       ratelimit.RateLimiter
-	signupLimiter      ratelimit.RateLimiter
-	resetLimiter       ratelimit.RateLimiter
-	loginIPLimiter     ratelimit.RateLimiter
-	signupIPLimiter    ratelimit.RateLimiter
-	resetIPLimiter     ratelimit.RateLimiter
-	resendLimiter      ratelimit.RateLimiter
-	resendIPLimiter    ratelimit.RateLimiter
-	profileLimiter     ratelimit.RateLimiter
-	profileIPLimiter   ratelimit.RateLimiter
-	deleteLimiter      ratelimit.RateLimiter
-	deleteIPLimiter    ratelimit.RateLimiter
-	sessionLimiter     ratelimit.RateLimiter
-	sessionIPLimiter   ratelimit.RateLimiter
-	oauthIPLimiter     ratelimit.RateLimiter
-	totpSvc            totp.Service
-	userSvc            user.Service
-	auditSvc           audit.Service
-	passkeySvc         *passkey.Service
-	magicLinkSvc       magiclink.Service
-	totpLimiter        ratelimit.RateLimiter
-	magicLinkLimiter   ratelimit.RateLimiter
-	magicLinkIPLimiter ratelimit.RateLimiter
-	ipResolver         *ratelimit.IPResolver
-	hookDispatcher     *hooks.Dispatcher
-	logger             *slog.Logger
+	mux                      *http.ServeMux
+	chain                    http.Handler
+	pinger                   Pinger
+	cfg                      config.Config
+	authSvc                  auth.Service
+	sessionSvc               session.Service
+	oauthSvc                 OAuthService
+	oauthRegistry            OAuthRegistry
+	sessHandler              *SessionHandler
+	loginLimiter             ratelimit.RateLimiter
+	signupLimiter            ratelimit.RateLimiter
+	resetLimiter             ratelimit.RateLimiter
+	loginIPLimiter           ratelimit.RateLimiter
+	signupIPLimiter          ratelimit.RateLimiter
+	resetIPLimiter           ratelimit.RateLimiter
+	resendLimiter            ratelimit.RateLimiter
+	resendIPLimiter          ratelimit.RateLimiter
+	profileLimiter           ratelimit.RateLimiter
+	profileIPLimiter         ratelimit.RateLimiter
+	deleteLimiter            ratelimit.RateLimiter
+	deleteIPLimiter          ratelimit.RateLimiter
+	sessionLimiter           ratelimit.RateLimiter
+	sessionIPLimiter         ratelimit.RateLimiter
+	oauthIPLimiter           ratelimit.RateLimiter
+	totpSvc                  totp.Service
+	userSvc                  user.Service
+	auditSvc                 audit.Service
+	passkeySvc               *passkey.Service
+	passkeyRegisterLimiter   ratelimit.RateLimiter
+	passkeyRegisterIPLimiter ratelimit.RateLimiter
+	magicLinkSvc             magiclink.Service
+	totpLimiter              ratelimit.RateLimiter
+	magicLinkLimiter         ratelimit.RateLimiter
+	magicLinkIPLimiter       ratelimit.RateLimiter
+	ipResolver               *ratelimit.IPResolver
+	hookDispatcher           *hooks.Dispatcher
+	logger                   *slog.Logger
 }
 
 // WithHookDispatcher injects a lifecycle hook dispatcher into Handler.
@@ -251,6 +253,22 @@ func WithProfileIPLimiters(profileIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithPasskeyRegisterLimiters attaches a dedicated user-tier rate limiter
+// for the passkey registration routes.
+func WithPasskeyRegisterLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.passkeyRegisterLimiter = limiter
+	}
+}
+
+// WithPasskeyRegisterIPLimiters attaches a dedicated IP-tier rate limiter
+// for the passkey registration routes.
+func WithPasskeyRegisterIPLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.passkeyRegisterIPLimiter = limiter
+	}
+}
+
 // WithDeleteLimiters attaches a dedicated user-tier rate limiter for the
 // account-deletion route.
 func WithDeleteLimiters(del ratelimit.RateLimiter) Option {
@@ -358,6 +376,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.totpLimiter,
 		&h.magicLinkLimiter,
 		&h.magicLinkIPLimiter,
+		&h.passkeyRegisterLimiter,
+		&h.passkeyRegisterIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -600,7 +620,9 @@ func (h *Handler) registerRoutes() {
 		}
 		if h.passkeySvc != nil {
 			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
-				&h.cfg, h.loginIPLimiter, h.ipResolver)
+				&h.cfg, h.loginIPLimiter, h.ipResolver,
+				WithPasskeyHandlerRegisterLimiters(h.passkeyRegisterLimiter),
+				WithPasskeyHandlerRegisterIPLimiters(h.passkeyRegisterIPLimiter))
 			add("POST /auth/passkeys/register/begin",
 				sessionWrap(ph.BeginRegistration))
 			add("POST /auth/passkeys/register/finish",
