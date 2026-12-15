@@ -533,3 +533,15 @@ func TestCORSMiddleware_Preflight_VaryHeaders(t *testing.T) {
 		t.Fatalf("expected Vary to contain Access-Control-Request-Headers, got %v", varyValues)
 	}
 }
+
+func TestCheckOrigin_DelegationPrecedence(t *testing.T) {
+	if got, creds := checkOrigin("https://app.example.com", []string{"*", "https://app.example.com"}); got != "https://app.example.com" || !creds {
+		t.Fatalf("explicit over wildcard: got (%q,%v)", got, creds)
+	}
+	if got, creds := checkOrigin("https://APP.EXAMPL\u212A.COM", []string{"*"}); got != "" || creds {
+		t.Fatalf("non-ascii wildcard must reject: got (%q,%v)", got, creds)
+	}
+	if got, creds := checkOrigin("https://any.example.com", []string{"*"}); got != "*" || creds {
+		t.Fatalf("wildcard preserved: got (%q,%v)", got, creds)
+	}
+}

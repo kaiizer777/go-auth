@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/csrf"
 )
 
 // CORS returns HTTP middleware that applies Cross-Origin Resource Sharing (CORS) headers
@@ -57,38 +58,14 @@ func isASCII(s string) bool {
 	return true
 }
 
-// equalASCIIFold reports whether s1 and s2 are equal under ASCII case-folding.
-func equalASCIIFold(s1, s2 string) bool {
-	if len(s1) != len(s2) {
-		return false
-	}
-	for i := 0; i < len(s1); i++ {
-		c1 := s1[i]
-		c2 := s2[i]
-		if c1 >= 'A' && c1 <= 'Z' {
-			c1 += 'a' - 'A'
-		}
-		if c2 >= 'A' && c2 <= 'Z' {
-			c2 += 'a' - 'A'
-		}
-		if c1 != c2 {
-			return false
-		}
-	}
-	return true
-}
-
 // checkOrigin evaluates the incoming origin against the configured allowlist using strict ASCII matching.
 // It returns the origin to reflect and whether credentials should be permitted.
 func checkOrigin(origin string, allowed []string) (allowedOrigin string, allowCredentials bool) {
 	if origin == "" || !isASCII(origin) {
 		return "", false
 	}
-	cleanOrigin := strings.TrimRight(origin, "/")
-	for _, o := range allowed {
-		if o != "*" && isASCII(o) && equalASCIIFold(cleanOrigin, strings.TrimRight(o, "/")) {
-			return origin, true
-		}
+	if csrf.OriginInAllowlist(origin, allowed) {
+		return origin, true
 	}
 	for _, o := range allowed {
 		if o == "*" {
