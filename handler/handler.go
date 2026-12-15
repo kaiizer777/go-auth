@@ -75,6 +75,8 @@ type Handler struct {
 	totpSvc                  totp.Service
 	userSvc                  user.Service
 	auditSvc                 audit.Service
+	auditLimiter             ratelimit.RateLimiter
+	auditIPLimiter           ratelimit.RateLimiter
 	passkeySvc               *passkey.Service
 	passkeyRegisterLimiter   ratelimit.RateLimiter
 	passkeyRegisterIPLimiter ratelimit.RateLimiter
@@ -253,6 +255,22 @@ func WithProfileIPLimiters(profileIP ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithAuditLimiters attaches a dedicated user-tier rate limiter for the
+// audit-log list route.
+func WithAuditLimiters(auditLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.auditLimiter = auditLimiter
+	}
+}
+
+// WithAuditIPLimiters attaches a dedicated IP-tier rate limiter for the
+// audit-log list route.
+func WithAuditIPLimiters(auditIPLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.auditIPLimiter = auditIPLimiter
+	}
+}
+
 // WithPasskeyRegisterLimiters attaches a dedicated user-tier rate limiter
 // for the passkey registration routes.
 func WithPasskeyRegisterLimiters(limiter ratelimit.RateLimiter) Option {
@@ -378,6 +396,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.magicLinkIPLimiter,
 		&h.passkeyRegisterLimiter,
 		&h.passkeyRegisterIPLimiter,
+		&h.auditLimiter,
+		&h.auditIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -614,7 +634,10 @@ func (h *Handler) registerRoutes() {
 				sessionWrap(uh.DeleteAccount))
 		}
 		if h.auditSvc != nil {
-			ah := NewAuditHandler(h.auditSvc)
+			ah := NewAuditHandler(h.auditSvc,
+				WithAuditHandlerIPResolver(h.ipResolver),
+				WithAuditHandlerLimiters(h.auditLimiter),
+				WithAuditHandlerIPLimiters(h.auditIPLimiter))
 			add("GET /auth/audit-logs",
 				sessionWrap(ah.ListAuditLogs))
 		}
