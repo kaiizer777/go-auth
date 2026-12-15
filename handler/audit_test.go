@@ -229,6 +229,49 @@ func TestAuditHandler_OffsetBoundAndNilLimiters(t *testing.T) {
 	}
 }
 
+func TestAuditLogsMux_NoStoreUnauthAndAuthed(t *testing.T) {
+	t.Parallel()
+	f := newUserMuxFixture(t, false, true, true, true)
+
+	assertOneNoStore := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		values := rec.Header().Values("Cache-Control")
+		if len(values) != 1 || values[0] != "no-store" {
+			t.Fatalf(
+				"Cache-Control = %v, want exactly [no-store]",
+				values,
+			)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d, want 401 (%s)",
+			rec.Code, rec.Body.String())
+	}
+	assertOneNoStore(rec)
+	if f.auditSvc.calls != 0 {
+		t.Fatalf("audit calls = %d, want 0", f.auditSvc.calls)
+	}
+
+	f.reset()
+	req = httptest.NewRequest(http.MethodGet, "/auth/audit-logs", nil)
+	f.addSessionCookie(req)
+	rec = httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authed status = %d, want 200 (%s)",
+			rec.Code, rec.Body.String())
+	}
+	assertOneNoStore(rec)
+	if f.auditSvc.filter.UserID != f.userID {
+		t.Fatalf("filter UserID = %s, want %s",
+			f.auditSvc.filter.UserID, f.userID)
+	}
+}
+
 func TestAuditHandler_TypedNilLimitersPassThrough(t *testing.T) {
 	t.Parallel()
 	uid := uuid.New()
