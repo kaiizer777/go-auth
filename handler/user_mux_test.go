@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
@@ -205,21 +206,45 @@ func TestUserMux_UnauthenticatedSafeAndUnsafe(t *testing.T) {
 		}
 	})
 
-	t.Run("unsafe without CSRF is 403 before auth", func(t *testing.T) {
-		// CSRF wraps RequireAuth, so no-CSRF wins over no-session.
-		for _, withSession := range []bool{false, true} {
+	t.Run("unsafe without CSRF checks auth before CSRF", func(t *testing.T) {
+		// RequireAuth wraps CSRF: no session wins over no-CSRF
+		// (401), while a valid session reaches CSRF (403).
+		for _, tc := range []struct {
+			withSession bool
+			wantStatus  int
+			wantCode    autherr.Code
+		}{
+			{false, http.StatusUnauthorized, autherr.CodeSessionInvalid},
+			{true, http.StatusForbidden, autherr.CodeCSRFTokenMissing},
+		} {
 			f.reset()
-			req := httptest.NewRequest(http.MethodPatch, "/auth/user", strings.NewReader(`{"email":"new@example.com"}`))
-			if withSession {
+			req := httptest.NewRequest(
+				http.MethodPatch, "/auth/user",
+				strings.NewReader(`{"email":"new@example.com"}`),
+			)
+			if tc.withSession {
 				f.addSessionCookie(req)
 			}
 			rec := httptest.NewRecorder()
 			f.handler.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden {
-				t.Errorf("withSession=%v: expected 403, got %d (%s)", withSession, rec.Code, rec.Body.String())
+			if rec.Code != tc.wantStatus {
+				t.Errorf(
+					"withSession=%v: expected %d, got %d (%s)",
+					tc.withSession, tc.wantStatus,
+					rec.Code, rec.Body.String(),
+				)
+			}
+			if code := decodeErrCode(t, rec); code != tc.wantCode {
+				t.Errorf(
+					"withSession=%v: expected code %s, got %s",
+					tc.withSession, tc.wantCode, code,
+				)
 			}
 			if g, u, d, a := f.calls(); g+u+d+a != 0 {
-				t.Errorf("withSession=%v: stubs called on 403: %v", withSession, []int{g, u, d, a})
+				t.Errorf(
+					"withSession=%v: stubs called on %d: %v",
+					tc.withSession, tc.wantStatus, []int{g, u, d, a},
+				)
 			}
 		}
 	})

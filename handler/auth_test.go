@@ -1257,13 +1257,20 @@ func TestRouting(t *testing.T) {
 		t.Fatalf("expected status 400 for empty body, got %d", recEmptyBody.Code)
 	}
 
-	// Logout route under session protection rejects requests without CSRF / auth -> 403 Forbidden
-	// Raw requests (no CSRF pair) preserve the original missing-token assertion.
+	// Logout under session protection authenticates before CSRF:
+	// a bare request (no session, no CSRF pair) gets 401 SESSION_INVALID.
 	rawLogoutReq := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	recLogout := httptest.NewRecorder()
 	h.ServeHTTP(recLogout, rawLogoutReq)
-	if recLogout.Code != http.StatusForbidden {
-		t.Fatalf("expected status 403 for unprotected logout, got %d", recLogout.Code)
+	if recLogout.Code != http.StatusUnauthorized {
+		t.Fatalf("expected status 401 for unprotected logout, got %d", recLogout.Code)
+	}
+	errLogout := decodeResponseBody[autherr.Response](t, recLogout)
+	if errLogout.Code != autherr.CodeSessionInvalid {
+		t.Errorf(
+			"expected code %s, got %s",
+			autherr.CodeSessionInvalid, errLogout.Code,
+		)
 	}
 
 	// In legacy mode (nil session service), logout returns 200 OK

@@ -1017,9 +1017,20 @@ func assertRouteSurfaceSignature(
 
 	status, code := routeSurfaceProbe(h, entry.method, path, false)
 	switch class {
-	case "PA", "CS", "AU":
+	case "PA", "CS":
 		if status != http.StatusForbidden || code != string(autherr.CodeCSRFTokenMissing) {
 			t.Errorf("bare %s = %d/%s, want 403 CSRF_TOKEN_MISSING", label, status, code)
+		}
+	case "AU":
+		if w.sessionSvc {
+			if status != http.StatusUnauthorized || !strings.HasPrefix(code, "SESSION_") {
+				t.Errorf("%s = %d/%s, want 401 SESSION_*", "bare "+label, status, code)
+			}
+		} else if status != http.StatusInternalServerError || code != string(autherr.CodeInternalError) {
+			t.Errorf(
+				"%s = %d/%s, want 500 INTERNAL_ERROR (nil session service)",
+				"bare "+label, status, code,
+			)
 		}
 	case "RAW":
 		if code != string(autherr.CodeOAuthProviderNotFound) {
