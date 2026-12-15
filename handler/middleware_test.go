@@ -1082,6 +1082,49 @@ func TestHandlerChain_PanickingSignupRecovers500(t *testing.T) {
 	}
 }
 
+func TestHandlerChain_Timeout503WithSecurityHeaders(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.RequestTimeout = 50 * time.Millisecond
+	exited := make(chan struct{})
+	mockSvc := &mockAuthService{
+		signupFn: func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
+			defer close(exited)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	h := New(cfg, mockSvc)
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup",
+		auth.SignupRequest{
+			Email:    "slow@example.com",
+			Password: "validpassword123",
+		})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d; want 503", rec.Code)
+	}
+	wantBody := `{"code":"INTERNAL_ERROR","message":"request timed out"}`
+	if rec.Body.String() != wantBody {
+		t.Fatalf("body = %q; want %q", rec.Body.String(), wantBody)
+	}
+	wantHeaders := map[string]string{
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options":        cfg.SecurityHeaders.FrameOptions,
+		"Referrer-Policy":        cfg.SecurityHeaders.ReferrerPolicy,
+		"Content-Security-Policy": cfg.SecurityHeaders.
+			ContentSecurityPolicy,
+	}
+	for name, want := range wantHeaders {
+		if got := rec.Header().Get(name); got != want {
+			t.Fatalf("%s = %q; want %q", name, got, want)
+		}
+	}
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking signup did not exit after timeout")
+	}
+}
+
 func TestRequireAuth_PreservesTypedCookieError(t *testing.T) {
 	cfg := config.DefaultConfig()
 	mockSvc := &mockSessionService{}
