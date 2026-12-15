@@ -93,7 +93,10 @@ func (h *PasskeyHandler) BeginRegistration(w http.ResponseWriter, r *http.Reques
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
-	if !h.checkRegisterLimit(w, r, userID) {
+	if !h.checkRegisterLimit(
+		w, r, userID,
+		"passkey_register_ip:", "passkey_register_user:",
+	) {
 		return
 	}
 	opts, err := h.svc.BeginRegistration(r.Context(), userID)
@@ -112,7 +115,10 @@ func (h *PasskeyHandler) FinishRegistration(w http.ResponseWriter, r *http.Reque
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
-	if !h.checkRegisterLimit(w, r, userID) {
+	if !h.checkRegisterLimit(
+		w, r, userID,
+		"passkey_register_finish_ip:", "passkey_register_finish_user:",
+	) {
 		return
 	}
 	name := r.URL.Query().Get("name")
@@ -260,10 +266,11 @@ func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request
 
 func (h *PasskeyHandler) checkRegisterLimit(
 	w http.ResponseWriter, r *http.Request, userID uuid.UUID,
+	ipPrefix, userPrefix string,
 ) bool {
 	ip := h.ipResolver.Resolve(r)
 	if h.registerIPLimiter != nil {
-		ipKey := "passkey_register_ip:" + ip
+		ipKey := ipPrefix + ip
 		if !h.registerIPLimiter.Allow(ipKey) {
 			slog.WarnContext(r.Context(), "rate_limit_exceeded",
 				"ip", ip,
@@ -277,7 +284,7 @@ func (h *PasskeyHandler) checkRegisterLimit(
 	if h.registerLimiter == nil {
 		return true
 	}
-	userKey := "passkey_register_user:" + userID.String()
+	userKey := userPrefix + userID.String()
 	if !h.registerLimiter.Allow(userKey) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
 			"ip", ip,
