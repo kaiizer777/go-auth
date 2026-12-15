@@ -153,6 +153,9 @@ func TestPasskeyRoutes_ListAndDelete(t *testing.T) {
 	if recList.Code != http.StatusOK {
 		t.Fatalf("expected 200 for GET /auth/passkeys, got %d", recList.Code)
 	}
+	if got := recList.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("200 Cache-Control = %q, want no-store", got)
+	}
 	var body struct {
 		Credentials []passkeyCredentialResponse `json:"credentials"`
 	}
@@ -339,5 +342,150 @@ func TestPasskeyHandler_CheckIPLimitNilResolver(t *testing.T) {
 	}
 	if rec2.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429, got %d", rec2.Code)
+	}
+}
+
+func passkeyReqWithUser(
+	method, path string, userID uuid.UUID,
+) *http.Request {
+	req := httptest.NewRequest(method, path, nil)
+	ctx := context.WithValue(req.Context(), contextKeyUserID, userID)
+	return req.WithContext(ctx)
+}
+
+func newDirectPasskeyHandler(
+	t *testing.T, opts ...PasskeyOption,
+) (*PasskeyHandler, uuid.UUID) {
+	t.Helper()
+	store := memstore.New()
+	cfg := config.DefaultConfig()
+	cfg.WebAuthn = config.WebAuthnConfig{
+		Enabled:          true,
+		RPID:             "localhost",
+		RPDisplayName:    "Test App",
+		RPOrigins:        []string{"http://localhost:8080"},
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	pkSvc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+	if err != nil {
+		t.Fatalf("passkey.NewService: %v", err)
+	}
+	userID := uuid.New()
+	user := &db.User{
+		ID:        userID,
+		Email:     "direct@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(context.Background(), user); err != nil {
+		t.Fatalf("Users().Create: %v", err)
+	}
+	ph := NewPasskeyHandler(
+		pkSvc, nil, &cfg, nil, nil, opts...)
+	return ph, userID
+}
+
+func TestPasskeyHandler_BeginRegistration_ExhaustedIPLimiter(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req1.RemoteAddr = "192.0.2.10:4000"
+	rec1 := httptest.NewRecorder()
+	ph.BeginRegistration(rec1, req1)
+	if rec1.Code == http.StatusTooManyRequests {
+		t.Fatal("first request must pass the IP tier")
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req2.RemoteAddr = "192.0.2.10:4000"
+	rec2 := httptest.NewRecorder()
+	ph.BeginRegistration(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_FinishRegistration_ExhaustedUserLimiter(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ph, userID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/finish", userID)
+	req1.RemoteAddr = "192.0.2.20:4000"
+	rec1 := httptest.NewRecorder()
+	ph.FinishRegistration(rec1, req1)
+	if rec1.Code == http.StatusTooManyRequests {
+		t.Fatal("first request must pass the user tier")
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/finish", userID)
+	req2.RemoteAddr = "192.0.2.20:4000"
+	rec2 := httptest.NewRecorder()
+	ph.FinishRegistration(rec2, req2)
+	// 429 (not the service's invalid-payload error) proves the
+	// service was not reached on the denied request.
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestPasskeyHandler_ListCredentialsNoStore(t *testing.T) {
+	ph := NewPasskeyHandler(nil, nil, &config.Config{}, nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/auth/passkeys", nil)
+	rec := httptest.NewRecorder()
+	ph.ListCredentials(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("401 Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestPasskeyHandler_RegisterUnauthenticatedConsumesNoQuota(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ph, userID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter))
+
+	req := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/register/begin", nil)
+	req.RemoteAddr = "192.0.2.30:4000"
+	rec := httptest.NewRecorder()
+	ph.BeginRegistration(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req2.RemoteAddr = "192.0.2.30:4000"
+	rec2 := httptest.NewRecorder()
+	ph.BeginRegistration(rec2, req2)
+	if rec2.Code == http.StatusTooManyRequests {
+		t.Fatal("unauthenticated request must consume no quota")
 	}
 }

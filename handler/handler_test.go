@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/google/uuid"
 
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/auth"
@@ -2210,4 +2211,76 @@ func TestNew_CSRFRegistrationMatrix(t *testing.T) {
 		h := New(newCfg(), nil, WithPasskeyService(nilPasskey))
 		assertShared(t, h, http.StatusNotFound)
 	})
+}
+
+func TestHandler_PasskeyRegisterLimiterWiring(t *testing.T) {
+	t.Parallel()
+	store := memstore.New()
+	cfg := config.DefaultConfig()
+	cfg.WebAuthn = config.WebAuthnConfig{
+		Enabled:          true,
+		RPID:             "localhost",
+		RPDisplayName:    "Test App",
+		RPOrigins:        []string{"http://localhost:8080"},
+		ChallengeTTL:     5 * time.Minute,
+		UserVerification: "preferred",
+	}
+	auditSvc, err := audit.NewService(store)
+	if err != nil {
+		t.Fatalf("audit.NewService: %v", err)
+	}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	pkSvc, err := passkey.NewService(cfg.WebAuthn, store, nil, nil, auditSvc)
+	if err != nil {
+		t.Fatalf("passkey.NewService: %v", err)
+	}
+	registerLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer registerLimiter.Close()
+	h := New(
+		cfg,
+		nil,
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+		WithPasskeyService(pkSvc),
+		WithPasskeyRegisterLimiters(registerLimiter),
+	)
+	user := &db.User{
+		ID:        uuid.New(),
+		Email:     "carol@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(context.Background(), user); err != nil {
+		t.Fatalf("Users().Create: %v", err)
+	}
+	_, token, err := sessSvc.CreateSession(
+		context.Background(), user.ID, user.CredentialVersion,
+		db.SessionTypeBearer, "127.0.0.1", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	doReq := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(
+			http.MethodPost, "/auth/passkeys/register/begin", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := doReq(); rec.Code != http.StatusOK {
+		t.Fatalf("first register/begin = %d, want 200: %s",
+			rec.Code, rec.Body.String())
+	}
+	rec := doReq()
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second register/begin = %d, want 429", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
 }
