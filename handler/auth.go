@@ -64,6 +64,8 @@ type AuthHandler struct {
 	resetIPLimiter  ratelimit.RateLimiter
 	resendLimiter   ratelimit.RateLimiter
 	resendIPLimiter ratelimit.RateLimiter
+	logoutLimiter   ratelimit.RateLimiter
+	logoutIPLimiter ratelimit.RateLimiter
 	ipResolver      *ratelimit.IPResolver
 }
 
@@ -137,6 +139,22 @@ func WithAuthResendIPLimiters(resendIP ratelimit.RateLimiter) AuthOption {
 	}
 }
 
+// WithAuthLogoutLimiters configures the dedicated user-tier rate limiter
+// for the fallback Logout route.
+func WithAuthLogoutLimiters(logout ratelimit.RateLimiter) AuthOption {
+	return func(h *AuthHandler) {
+		h.logoutLimiter = logout
+	}
+}
+
+// WithAuthLogoutIPLimiters configures the dedicated IP-tier rate limiter
+// for the fallback Logout route.
+func WithAuthLogoutIPLimiters(logoutIP ratelimit.RateLimiter) AuthOption {
+	return func(h *AuthHandler) {
+		h.logoutIPLimiter = logoutIP
+	}
+}
+
 // NewAuthHandler constructs a new AuthHandler from injected services and optional
 // rate limiters. Nil limiters leave the corresponding endpoints unthrottled.
 func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
@@ -162,6 +180,8 @@ func NewAuthHandler(svc auth.Service, opts ...AuthOption) *AuthHandler {
 		&h.signupIPLimiter,
 		&h.resetIPLimiter,
 		&h.resendIPLimiter,
+		&h.logoutLimiter,
+		&h.logoutIPLimiter,
 	} {
 		if nilcheck.IsNil(*l) {
 			*l = nil
@@ -262,6 +282,7 @@ func (h *AuthHandler) Signup(w http.ResponseWriter, r *http.Request) {
 
 // Login handles user authentication and credential verification.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h.svc == nil {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "auth service is not configured", nil))
 		return
@@ -420,6 +441,20 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 // Logout terminates the current session.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ip := h.clientIP(r)
+	if h.logoutIPLimiter != nil {
+		ipKey := "logout_ip:" + ip
+		if !h.logoutIPLimiter.Allow(ipKey) {
+			slog.WarnContext(r.Context(), "rate_limit_exceeded",
+				"ip", ip,
+				"endpoint", r.URL.Path,
+			)
+			ratelimit.WriteRateLimitError(
+				w, h.logoutIPLimiter.RetryAfter(ipKey))
+			return
+		}
+	}
 	var sessionID string
 	var isBearer bool
 	if r.Header.Get("Authorization") != "" {
@@ -448,6 +483,19 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		if (isBearer && sess.Type != db.SessionTypeBearer) || (!isBearer && sess.Type != db.SessionTypeCookie) {
 			autherr.WriteJSON(w, autherr.ErrSessionInvalid)
 			return
+		}
+		if h.logoutLimiter != nil && sess.UserID != uuid.Nil {
+			userKey := "logout_user:" + sess.UserID.String()
+			if !h.logoutLimiter.Allow(userKey) {
+				slog.WarnContext(r.Context(), "rate_limit_exceeded",
+					"ip", ip,
+					"endpoint", r.URL.Path,
+					"user_id", sess.UserID.String(),
+				)
+				ratelimit.WriteRateLimitError(
+					w, h.logoutLimiter.RetryAfter(userKey))
+				return
+			}
 		}
 		if err := h.sessionSvc.InvalidateSession(r.Context(), sessionID); err != nil {
 			autherr.WriteJSON(w, err)
