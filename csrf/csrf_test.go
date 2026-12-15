@@ -10,6 +10,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 )
 
@@ -641,6 +642,157 @@ func TestCSRF_TransportDecisionTable(t *testing.T) {
 			mw.ServeHTTP(rec, req)
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("got status %d, want %d", rec.Code, tc.wantStatus)
+			}
+		})
+	}
+}
+
+const originTestToken = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+
+func originRequest(t *testing.T, cfg *config.Config, tc struct {
+	method, host, origin, referer string
+	hasOrigin, hasReferer, pair   bool
+	authHeader, authType          string
+	sessionCookie                 bool
+	preAuth                       bool
+}) *httptest.ResponseRecorder {
+	t.Helper()
+	mw := Middleware(cfg)(dummyHandler())
+	if tc.preAuth {
+		mw = PreAuthMiddleware(cfg)(dummyHandler())
+	}
+	req := httptest.NewRequest(tc.method, "/resource", nil)
+	if tc.host != "" {
+		req.Host = tc.host
+	}
+	if tc.hasOrigin {
+		req.Header.Set("Origin", tc.origin)
+	}
+	if tc.hasReferer {
+		req.Header.Set("Referer", tc.referer)
+	}
+	if tc.authHeader != "" {
+		req.Header.Set("Authorization", tc.authHeader)
+	}
+	if tc.authType != "" {
+		req.Header.Set("X-Auth-Type", tc.authType)
+	}
+	if tc.sessionCookie {
+		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+	}
+	if tc.pair {
+		req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: originTestToken})
+		req.Header.Set(cfg.CSRFHeaderName, originTestToken)
+	}
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestOriginInAllowlist(t *testing.T) {
+	tests := []struct {
+		name    string
+		origin  string
+		allowed []string
+		want    bool
+	}{
+		{"explicit", "https://app.example.com", []string{"https://app.example.com"}, true},
+		{"trailing slash entry", "https://app.example.com", []string{"https://app.example.com/"}, true},
+		{"trailing slash origin", "https://app.example.com/", []string{"https://app.example.com"}, true},
+		{"case fold", "https://APP.example.com", []string{"https://app.example.com"}, true},
+		{"wildcard only", "https://app.example.com", []string{"*"}, false},
+		{"wildcard plus explicit", "https://app.example.com", []string{"*", "https://app.example.com"}, true},
+		{"null", "null", []string{"null", "https://app.example.com"}, false},
+		{"non-ascii", "https://APP.EXAMPL\u212A.COM", []string{"https://app.example.com"}, false},
+		{"suffix attack", "https://app.example.com.evil.com", []string{"https://app.example.com"}, false},
+		{"empty", "", []string{"https://app.example.com"}, false},
+		{"no match", "https://evil.example", []string{"https://app.example.com"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OriginInAllowlist(tc.origin, tc.allowed); got != tc.want {
+				t.Fatalf("OriginInAllowlist(%q,%v)=%v want %v", tc.origin, tc.allowed, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMiddleware_OriginValidation(t *testing.T) {
+	type reqSpec struct {
+		method, host, origin, referer string
+		hasOrigin, hasReferer, pair   bool
+		authHeader, authType          string
+		sessionCookie                 bool
+		preAuth                       bool
+	}
+	tests := []struct {
+		name    string
+		allowed []string
+		spec    reqSpec
+		want    int
+		wantErr string
+	}{
+		{name: "allowlisted valid pair", allowed: []string{"https://app.example.com"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "same-host empty allowlist", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "same-host case fold", spec: reqSpec{method: http.MethodPost, host: "APP.example.com", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "https default port origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com:443", hasOrigin: true, pair: true}, want: 200},
+		{name: "http default port origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "http://app.example.com:80", hasOrigin: true, pair: true}, want: 200},
+		{name: "https default port host", spec: reqSpec{method: http.MethodPost, host: "app.example.com:443", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "http default port host", spec: reqSpec{method: http.MethodPost, host: "app.example.com:80", origin: "http://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "ipv6 default port", spec: reqSpec{method: http.MethodPost, host: "[::1]", origin: "https://[::1]:443", hasOrigin: true, pair: true}, want: 200},
+		{name: "referer fallback same-host path stripped", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "https://app.example.com/some/path?x=1#frag", hasReferer: true, pair: true}, want: 200},
+		{name: "referer allowlisted", allowed: []string{"https://app.example.com"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", referer: "https://app.example.com/page", hasReferer: true, pair: true}, want: 200},
+		{name: "evil origin valid pair rejected pre-pair", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "wildcard only rejects", allowed: []string{"*"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "mixed wildcard explicit governs pass", allowed: []string{"*", "https://app.example.com"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
+		{name: "referer evil rejected", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "https://evil.example/page", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "origin precedence evil over trusted referer", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, referer: "https://app.example.com/", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "null origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "null", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "non-ascii origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://APP.EXAMPL\u212A.COM", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "unparseable origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "://example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "non-http scheme", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "ftp://app.example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "empty host", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https:///path", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "origin with path", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com/path", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "origin with userinfo", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://user@app.example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "origin with query", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com?x=1", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "origin with fragment", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com#frag", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "referer with userinfo", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "https://user@app.example.com/page", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "suffix attack", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com.evil.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "port mismatch", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://app.example.com:8443", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "exact non-default port allowlisted", allowed: []string{"https://app.example.com:8443"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", origin: "https://app.example.com:8443", hasOrigin: true, pair: true}, want: 200},
+		{name: "exact non-default port same-host", spec: reqSpec{method: http.MethodPost, host: "app.example.com:8443", origin: "https://app.example.com:8443", hasOrigin: true, pair: true}, want: 200},
+		{name: "whitespace-only origin invalid", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "   ", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "whitespace-only referer invalid", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "  ", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "absent both valid pair proceeds", spec: reqSpec{method: http.MethodPost, host: "app.example.com", pair: true}, want: 200},
+		{name: "absent both missing pair reaches pair check", spec: reqSpec{method: http.MethodPost, host: "app.example.com"}, want: 403, wantErr: string(autherr.CodeCSRFTokenMissing)},
+		{name: "safe GET evil origin ignored", spec: reqSpec{method: http.MethodGet, host: "app.example.com", origin: "https://evil.example", hasOrigin: true}, want: 200},
+		{name: "bearer Authorization evil origin exempt", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authHeader: "Bearer tok"}, want: 200},
+		{name: "x-auth-type bearer no session evil origin exempt", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authType: "bearer"}, want: 200},
+		{name: "x-auth-type bearer with session evil origin rejected ambiguous first", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authType: "bearer", sessionCookie: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "pre-auth valid pair evil origin rejected", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, pair: true, preAuth: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "pre-auth bearer header still rejected at origin or pair", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authHeader: "Bearer tok", preAuth: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.AllowedOrigins = tc.allowed
+			rec := originRequest(t, cfg, tc.spec)
+			if rec.Code != tc.want {
+				t.Fatalf("status %d want %d body %s", rec.Code, tc.want, rec.Body.String())
+			}
+			if tc.wantErr != "" && !strings.Contains(rec.Body.String(), tc.wantErr) {
+				t.Fatalf("body %s want code %s", rec.Body.String(), tc.wantErr)
+			}
+			if tc.spec.method == http.MethodGet && tc.want == 200 {
+				found := false
+				for _, c := range rec.Result().Cookies() {
+					if c.Name == cfg.CSRFCookieName && len(c.Value) == 64 {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("safe GET must still issue CSRF cookie")
+				}
 			}
 		})
 	}

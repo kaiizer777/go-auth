@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -143,6 +145,12 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 				return
 			}
 
+			if !originTrusted(r, cfg) {
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
+				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+				return
+			}
+
 			csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
 
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
@@ -243,6 +251,138 @@ func ClearCookie(w http.ResponseWriter, cfg *config.Config) {
 // ValidToken reports whether s is a well-formed 64-char hex CSRF token.
 func ValidToken(s string) bool {
 	return isValidHexToken(s)
+}
+
+// OriginInAllowlist reports explicit-entry match only: non-ASCII never
+// matches, both sides trimmed of trailing "/", ASCII case-fold,
+// "*" and "null" never match.
+func OriginInAllowlist(origin string, allowed []string) bool {
+	if origin == "" || equalASCIIFold(origin, "null") || !isASCII(origin) {
+		return false
+	}
+	cleanOrigin := strings.TrimRight(origin, "/")
+	for _, o := range allowed {
+		if o != "*" && isASCII(o) && equalASCIIFold(cleanOrigin, strings.TrimRight(o, "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func equalASCIIFold(s1, s2 string) bool {
+	if len(s1) != len(s2) {
+		return false
+	}
+	for i := 0; i < len(s1); i++ {
+		c1 := s1[i]
+		c2 := s2[i]
+		if c1 >= 'A' && c1 <= 'Z' {
+			c1 += 'a' - 'A'
+		}
+		if c2 >= 'A' && c2 <= 'Z' {
+			c2 += 'a' - 'A'
+		}
+		if c1 != c2 {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeHostPort(host, scheme string) string {
+	hostname := host
+	port := ""
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		hostname = h
+		port = p
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		hostname = host[1 : len(host)-1]
+	}
+	if (scheme == "https" && port == "443") ||
+		(scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port == "" {
+		return hostname
+	}
+	return hostname + ":" + port
+}
+
+func sameHost(candidateHost, scheme, requestHost string) bool {
+	candidate := normalizeHostPort(candidateHost, scheme)
+	host := normalizeHostPort(requestHost, scheme)
+	return equalASCIIFold(candidate, host)
+}
+
+func originCandidate(raw string, isOrigin bool) (string, string, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !isASCII(trimmed) {
+		return "", "", "", false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", "", "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", "", false
+	}
+	if u.Host == "" || u.User != nil || u.Opaque != "" {
+		return "", "", "", false
+	}
+	if isOrigin {
+		if u.Path != "" && u.Path != "/" {
+			return "", "", "", false
+		}
+		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			strings.ContainsAny(trimmed, "?#") {
+			return "", "", "", false
+		}
+	}
+	candidate := scheme + "://" + u.Host
+	return candidate, u.Host, scheme, true
+}
+
+// originTrusted reports whether a present Origin (or Referer when Origin
+// is raw-absent) is allowlisted or same-host. Both raw-absent proceeds
+// to pair validation (true). Raw-present trimming to empty is invalid.
+func originTrusted(r *http.Request, cfg *config.Config) bool {
+	if origins := r.Header.Values("Origin"); len(origins) > 0 {
+		if len(origins) > 1 {
+			return false
+		}
+		candidate, host, scheme, ok := originCandidate(origins[0], true)
+		if !ok {
+			return false
+		}
+		if OriginInAllowlist(candidate, cfg.AllowedOrigins) {
+			return true
+		}
+		return sameHost(host, scheme, r.Host)
+	}
+	if referers := r.Header.Values("Referer"); len(referers) > 0 {
+		if len(referers) > 1 {
+			return false
+		}
+		candidate, host, scheme, ok := originCandidate(referers[0], false)
+		if !ok {
+			return false
+		}
+		if OriginInAllowlist(candidate, cfg.AllowedOrigins) {
+			return true
+		}
+		return sameHost(host, scheme, r.Host)
+	}
+	return true
 }
 
 // logViolation records a CSRF rejection. Token values are never emitted.
