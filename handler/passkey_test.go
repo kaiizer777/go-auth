@@ -494,6 +494,69 @@ func TestPasskeyHandler_FinishRegistration_ExhaustedUserLimiter(t *testing.T) {
 	}
 }
 
+func TestPasskeyHandler_RegistrationCeremony_LimitersMaxOne(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter),
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	unauthReq := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/register/finish", nil)
+	unauthReq.RemoteAddr = "192.0.2.60:4000"
+	unauthRec := httptest.NewRecorder()
+	ph.FinishRegistration(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated finish = %d, want 401", unauthRec.Code)
+	}
+
+	beginReq := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	beginReq.RemoteAddr = "192.0.2.60:4000"
+	beginRec := httptest.NewRecorder()
+	ph.BeginRegistration(beginRec, beginReq)
+	if beginRec.Code != http.StatusOK {
+		t.Fatalf(
+			"first begin = %d, want 200: %s",
+			beginRec.Code, beginRec.Body.String())
+	}
+
+	finishReq := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/finish", userID)
+	finishReq.RemoteAddr = "192.0.2.60:4000"
+	finishRec := httptest.NewRecorder()
+	ph.FinishRegistration(finishRec, finishReq)
+	if finishRec.Code == http.StatusTooManyRequests {
+		t.Fatal("finish after begin must not be rate-limited")
+	}
+
+	finish2Req := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/finish", userID)
+	finish2Req.RemoteAddr = "192.0.2.60:4000"
+	finish2Rec := httptest.NewRecorder()
+	ph.FinishRegistration(finish2Rec, finish2Req)
+	if finish2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second finish = %d, want 429", finish2Rec.Code)
+	}
+	if got := finish2Rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("second finish Cache-Control = %q, want no-store", got)
+	}
+
+	begin2Req := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	begin2Req.RemoteAddr = "192.0.2.60:4000"
+	begin2Rec := httptest.NewRecorder()
+	ph.BeginRegistration(begin2Rec, begin2Req)
+	if begin2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second begin = %d, want 429", begin2Rec.Code)
+	}
+	if got := begin2Rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("second begin Cache-Control = %q, want no-store", got)
+	}
+}
+
 func TestPasskeyHandler_BeginRegistration_IPLimiterKeyedByIP(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
