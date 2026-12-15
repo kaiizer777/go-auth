@@ -77,6 +77,8 @@ type Auth struct {
 	deleteIPLimiter          ratelimit.RateLimiter
 	sessionLimiter           ratelimit.RateLimiter
 	sessionIPLimiter         ratelimit.RateLimiter
+	logoutLimiter            ratelimit.RateLimiter
+	logoutIPLimiter          ratelimit.RateLimiter
 	signupLimiter            ratelimit.RateLimiter
 	signupIPLimiter          ratelimit.RateLimiter
 	oauthIPLimiter           ratelimit.RateLimiter
@@ -111,6 +113,8 @@ type options struct {
 	deleteIPLimiter          ratelimit.RateLimiter
 	sessionLimiter           ratelimit.RateLimiter
 	sessionIPLimiter         ratelimit.RateLimiter
+	logoutLimiter            ratelimit.RateLimiter
+	logoutIPLimiter          ratelimit.RateLimiter
 	signupLimiter            ratelimit.RateLimiter
 	signupIPLimiter          ratelimit.RateLimiter
 	oauthIPLimiter           ratelimit.RateLimiter
@@ -280,6 +284,28 @@ func WithSessionIPRateLimiters(sessionIPLimiter ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(sessionIPLimiter) {
 			o.sessionIPLimiter = sessionIPLimiter
+		}
+	}
+}
+
+// WithLogoutRateLimiters supplies a custom user-tier rate limiter for
+// the fallback logout endpoint. Auth.Close does not close custom
+// limiters; the caller owns their lifecycle.
+func WithLogoutRateLimiters(logoutLimiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(logoutLimiter) {
+			o.logoutLimiter = logoutLimiter
+		}
+	}
+}
+
+// WithLogoutIPRateLimiters supplies a custom IP-tier rate limiter for
+// the fallback logout endpoint. Auth.Close does not close custom
+// limiters; the caller owns their lifecycle.
+func WithLogoutIPRateLimiters(logoutIPLimiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(logoutIPLimiter) {
+			o.logoutIPLimiter = logoutIPLimiter
 		}
 	}
 }
@@ -512,6 +538,15 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	// traffic cannot exhaust other quotas, with no new config surface.
 	sessionLimiter := resolveLimiter(o.sessionLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	sessionIPLimiter := resolveLimiter(o.sessionIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	// Dedicated logout buckets sized from the signup window, like the
+	// session buckets above: separate instances so fallback logout
+	// traffic cannot exhaust other quotas, with no new config surface.
+	logoutLimiter := resolveLimiter(
+		o.logoutLimiter, cfg.RateLimitSignupWindow,
+		cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	logoutIPLimiter := resolveLimiter(
+		o.logoutIPLimiter, cfg.RateLimitSignupWindow,
+		cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated passkey-registration buckets sized from the signup
 	// window, like the profile/delete/session buckets above: separate
 	// instances so registration traffic cannot exhaust other quotas,
@@ -611,6 +646,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithDeleteIPLimiters(deleteIPLimiter),
 		handler.WithSessionLimiters(sessionLimiter),
 		handler.WithSessionIPLimiters(sessionIPLimiter),
+		handler.WithLogoutLimiters(logoutLimiter),
+		handler.WithLogoutIPLimiters(logoutIPLimiter),
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
 		handler.WithHookDispatcher(hookDispatcher),
@@ -694,6 +731,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		deleteIPLimiter:          deleteIPLimiter,
 		sessionLimiter:           sessionLimiter,
 		sessionIPLimiter:         sessionIPLimiter,
+		logoutLimiter:            logoutLimiter,
+		logoutIPLimiter:          logoutIPLimiter,
 		signupLimiter:            signupLimiter,
 		signupIPLimiter:          signupIPLimiter,
 		oauthIPLimiter:           oauthIPLimiter,

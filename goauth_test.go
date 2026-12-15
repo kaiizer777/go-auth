@@ -916,6 +916,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	passkeyIPLimiter := &stubRateLimiter{allowResp: true}
 	auditLim := &stubRateLimiter{allowResp: true}
 	auditIPLimiter := &stubRateLimiter{allowResp: true}
+	logoutLim := &stubRateLimiter{allowResp: true}
+	logoutIPLimiter := &stubRateLimiter{allowResp: true}
 
 	a, err := NewWithStore(
 		store,
@@ -936,6 +938,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		WithPasskeyRegisterIPRateLimiters(passkeyIPLimiter),
 		WithAuditRateLimiters(auditLim),
 		WithAuditIPRateLimiters(auditIPLimiter),
+		WithLogoutRateLimiters(logoutLim),
+		WithLogoutIPRateLimiters(logoutIPLimiter),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -973,6 +977,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	if a.auditLimiter != auditLim || a.auditIPLimiter != auditIPLimiter {
 		t.Fatal("audit limiters were not injected")
 	}
+	if a.logoutLimiter != logoutLim || a.logoutIPLimiter != logoutIPLimiter {
+		t.Fatal("logout limiters were not injected")
+	}
 	if len(a.ownedLimiters) != 0 {
 		t.Fatalf("ownedLimiters = %d, want 0 when all limiters are injected", len(a.ownedLimiters))
 	}
@@ -1005,6 +1012,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		WithPasskeyRegisterIPRateLimiters(typedNil),
 		WithAuditRateLimiters(typedNil),
 		WithAuditIPRateLimiters(typedNil),
+		WithLogoutRateLimiters(typedNil),
+		WithLogoutIPRateLimiters(typedNil),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -1038,8 +1047,14 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.auditLimiter == a.auditIPLimiter {
 		t.Fatal("expected distinct default audit limiters")
 	}
-	if len(a.ownedLimiters) != 19 {
-		t.Fatalf("ownedLimiters = %d, want 19 default limiters", len(a.ownedLimiters))
+	if a.logoutLimiter == nil || a.logoutIPLimiter == nil {
+		t.Fatal("expected default logout limiters when typed-nil options are passed")
+	}
+	if a.logoutLimiter == a.logoutIPLimiter {
+		t.Fatal("expected distinct default logout limiters")
+	}
+	if len(a.ownedLimiters) != 21 {
+		t.Fatalf("ownedLimiters = %d, want 21 default limiters", len(a.ownedLimiters))
 	}
 }
 
