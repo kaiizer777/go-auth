@@ -1356,6 +1356,9 @@ func TestLogoutInvokesService(t *testing.T) {
 		if receivedSessionID != testToken {
 			t.Fatalf("expected session ID %q, got %q", testToken, receivedSessionID)
 		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q; want no-store", got)
+		}
 	})
 
 	t.Run("service error propagation", func(t *testing.T) {
@@ -1372,6 +1375,9 @@ func TestLogoutInvokesService(t *testing.T) {
 
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("expected 500 on db error, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q; want no-store", got)
 		}
 	})
 
@@ -1428,6 +1434,121 @@ func (m *mockFailingSessionService) GetSession(ctx context.Context, rawID string
 
 func (m *mockFailingSessionService) InvalidateSession(ctx context.Context, rawID string) error {
 	return m.invalidateErr
+}
+
+type logoutTrackingSessionService struct {
+	sess             *session.Session
+	getCalled        bool
+	invalidateCalled bool
+}
+
+var _ AuthSessionService = (*logoutTrackingSessionService)(nil)
+var _ SessionGetter = (*logoutTrackingSessionService)(nil)
+
+func (m *logoutTrackingSessionService) CreateSession(
+	ctx context.Context, userID uuid.UUID,
+	credentialVersion uint32, sessionType db.SessionType,
+	ipAddress, userAgent string,
+) (*session.Session, string, error) {
+	return nil, "", nil
+}
+
+func (m *logoutTrackingSessionService) GetSession(
+	ctx context.Context, rawID string,
+) (*session.Session, error) {
+	m.getCalled = true
+	return m.sess, nil
+}
+
+func (m *logoutTrackingSessionService) InvalidateSession(
+	ctx context.Context, rawID string,
+) error {
+	m.invalidateCalled = true
+	return nil
+}
+
+func TestAuthHandler_Logout_IPRateLimited(t *testing.T) {
+	cfg := config.DefaultConfig()
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	if !ipLimiter.Allow("logout_ip:203.0.113.7") {
+		t.Fatal("failed to pre-exhaust IP limiter")
+	}
+	sessSvc := &logoutTrackingSessionService{
+		sess: &session.Session{Type: db.SessionTypeBearer},
+	}
+	logoutCalled := false
+	mockSvc := &mockAuthService{
+		logoutFn: func(ctx context.Context, _ string) error {
+			logoutCalled = true
+			return nil
+		},
+	}
+	authH := NewAuthHandler(mockSvc,
+		WithAuthConfig(&cfg),
+		WithAuthSessionService(sessSvc),
+		WithAuthLogoutIPLimiters(ipLimiter),
+	)
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.RemoteAddr = "203.0.113.7:9999"
+	req.Header.Set(
+		"Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+	rec := httptest.NewRecorder()
+	authH.Logout(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q; want no-store", got)
+	}
+	if sessSvc.getCalled {
+		t.Fatal("expected GetSession not called when IP limited")
+	}
+	if sessSvc.invalidateCalled || logoutCalled {
+		t.Fatal("expected no invalidation when IP limited")
+	}
+}
+
+func TestAuthHandler_Logout_UserRateLimited(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SessionCookieName = "sid"
+	userID := uuid.New()
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	key := "logout_user:" + userID.String()
+	if !userLimiter.Allow(key) {
+		t.Fatal("failed to pre-exhaust user limiter")
+	}
+	sessSvc := &logoutTrackingSessionService{
+		sess: &session.Session{
+			Type:   db.SessionTypeCookie,
+			UserID: userID,
+		},
+	}
+	authH := NewAuthHandler(&mockAuthService{},
+		WithAuthConfig(&cfg),
+		WithAuthSessionService(sessSvc),
+		WithAuthLogoutLimiters(userLimiter),
+	)
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{
+		Name:  "sid",
+		Value: "0123456789abcdef0123456789abcdef",
+	})
+	rec := httptest.NewRecorder()
+	authH.Logout(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q; want no-store", got)
+	}
+	if sessSvc.invalidateCalled {
+		t.Fatal("expected InvalidateSession not called when user limited")
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.MaxAge < 0 {
+			t.Fatalf("expected no cleared cookies, got %q", c.Name)
+		}
+	}
 }
 
 func TestAuthHandler_Logout_InvalidateSessionError(t *testing.T) {
@@ -1574,6 +1695,9 @@ func TestAuthHandler_Logout_TransportPrecedence(t *testing.T) {
 		}
 		if called {
 			t.Fatal("expected session service not to be called on malformed Authorization header")
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q; want no-store", got)
 		}
 	})
 }
@@ -2099,6 +2223,23 @@ func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 	}
 	if body.CSRFToken != rotated {
 		t.Fatal("body csrf_token must match the rotated CSRF cookie")
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q; want no-store", got)
+	}
+	if got := rec.Header().Get("Pragma"); got != "" {
+		t.Errorf("Pragma = %q; want empty", got)
+	}
+
+	badReq := httptest.NewRequest(
+		http.MethodPost, "/auth/login", strings.NewReader("{"))
+	badRec := httptest.NewRecorder()
+	authH.Login(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid body, got %d", badRec.Code)
+	}
+	if got := badRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("error Cache-Control = %q; want no-store", got)
 	}
 }
 

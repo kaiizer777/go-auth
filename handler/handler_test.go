@@ -983,6 +983,54 @@ func TestRouteSurface_Variants(t *testing.T) {
 	}
 }
 
+func TestHandler_FallbackLogoutIPLimiters(t *testing.T) {
+	cfg := config.DefaultConfig()
+
+	t.Run("exhausted limiter returns 429", func(t *testing.T) {
+		ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+		if !ipLimiter.Allow("logout_ip:192.0.2.1") {
+			t.Fatal("failed to pre-exhaust IP limiter")
+		}
+		logoutCalled := false
+		mockSvc := &mockAuthService{
+			logoutFn: func(ctx context.Context, _ string) error {
+				logoutCalled = true
+				return nil
+			},
+		}
+		h := New(cfg, mockSvc, WithLogoutIPLimiters(ipLimiter))
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set(
+			"Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q; want no-store", got)
+		}
+		if logoutCalled {
+			t.Fatal("expected logout not called when IP limited")
+		}
+	})
+
+	t.Run("nil limiter reaches handler", func(t *testing.T) {
+		h := New(cfg, &mockAuthService{})
+		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		req.Header.Set(
+			"Authorization", "Bearer 0123456789abcdef0123456789abcdef")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q; want no-store", got)
+		}
+	})
+}
+
 // Bare POST to a RAW OAuth callback with a bogus provider returns handler
 // 404 OAUTH_PROVIDER_NOT_FOUND. Bearer CS logout reaches AuthHandler.Logout:
 // 200 when no session service is wired, else 401 SESSION_INVALID on lookup miss.
