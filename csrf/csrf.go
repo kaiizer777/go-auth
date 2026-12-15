@@ -257,10 +257,13 @@ func ValidToken(s string) bool {
 // matches, both sides trimmed of trailing "/", ASCII case-fold,
 // "*" and "null" never match.
 func OriginInAllowlist(origin string, allowed []string) bool {
-	if origin == "" || equalASCIIFold(origin, "null") || !isASCII(origin) {
+	if origin == "" || !isASCII(origin) {
 		return false
 	}
 	cleanOrigin := strings.TrimRight(origin, "/")
+	if equalASCIIFold(cleanOrigin, "null") {
+		return false
+	}
 	for _, o := range allowed {
 		if o != "*" && isASCII(o) && equalASCIIFold(cleanOrigin, strings.TrimRight(o, "/")) {
 			return true

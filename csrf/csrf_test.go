@@ -651,6 +651,7 @@ const originTestToken = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefa
 
 func originRequest(t *testing.T, cfg *config.Config, tc struct {
 	method, host, origin, referer string
+	origins, referers             []string
 	hasOrigin, hasReferer, pair   bool
 	authHeader, authType          string
 	sessionCookie                 bool
@@ -665,10 +666,16 @@ func originRequest(t *testing.T, cfg *config.Config, tc struct {
 	if tc.host != "" {
 		req.Host = tc.host
 	}
-	if tc.hasOrigin {
+	for _, o := range tc.origins {
+		req.Header.Add("Origin", o)
+	}
+	if len(tc.origins) == 0 && tc.hasOrigin {
 		req.Header.Set("Origin", tc.origin)
 	}
-	if tc.hasReferer {
+	for _, r := range tc.referers {
+		req.Header.Add("Referer", r)
+	}
+	if len(tc.referers) == 0 && tc.hasReferer {
 		req.Header.Set("Referer", tc.referer)
 	}
 	if tc.authHeader != "" {
@@ -703,6 +710,9 @@ func TestOriginInAllowlist(t *testing.T) {
 		{"wildcard only", "https://app.example.com", []string{"*"}, false},
 		{"wildcard plus explicit", "https://app.example.com", []string{"*", "https://app.example.com"}, true},
 		{"null", "null", []string{"null", "https://app.example.com"}, false},
+		{"null trailing slash", "null/", []string{"null"}, false},
+		{"case-folded null trailing slash", "NULL/", []string{"null"}, false},
+		{"case-folded null", "Null", []string{"null"}, false},
 		{"non-ascii", "https://APP.EXAMPL\u212A.COM", []string{"https://app.example.com"}, false},
 		{"suffix attack", "https://app.example.com.evil.com", []string{"https://app.example.com"}, false},
 		{"empty", "", []string{"https://app.example.com"}, false},
@@ -720,6 +730,7 @@ func TestOriginInAllowlist(t *testing.T) {
 func TestMiddleware_OriginValidation(t *testing.T) {
 	type reqSpec struct {
 		method, host, origin, referer string
+		origins, referers             []string
 		hasOrigin, hasReferer, pair   bool
 		authHeader, authType          string
 		sessionCookie                 bool
@@ -740,6 +751,9 @@ func TestMiddleware_OriginValidation(t *testing.T) {
 		{name: "https default port host", spec: reqSpec{method: http.MethodPost, host: "app.example.com:443", origin: "https://app.example.com", hasOrigin: true, pair: true}, want: 200},
 		{name: "http default port host", spec: reqSpec{method: http.MethodPost, host: "app.example.com:80", origin: "http://app.example.com", hasOrigin: true, pair: true}, want: 200},
 		{name: "ipv6 default port", spec: reqSpec{method: http.MethodPost, host: "[::1]", origin: "https://[::1]:443", hasOrigin: true, pair: true}, want: 200},
+		{name: "ipv6 non-default port same-host", spec: reqSpec{method: http.MethodPost, host: "[::1]:8443", origin: "https://[::1]:8443", hasOrigin: true, pair: true}, want: 200},
+		{name: "ipv6 non-default port mismatch no port host", spec: reqSpec{method: http.MethodPost, host: "[::1]", origin: "https://[::1]:8443", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "ipv6 non-default port mismatch origin no port", spec: reqSpec{method: http.MethodPost, host: "[::1]:8443", origin: "https://[::1]", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "referer fallback same-host path stripped", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "https://app.example.com/some/path?x=1#frag", hasReferer: true, pair: true}, want: 200},
 		{name: "referer allowlisted", allowed: []string{"https://app.example.com"}, spec: reqSpec{method: http.MethodPost, host: "api.example.com", referer: "https://app.example.com/page", hasReferer: true, pair: true}, want: 200},
 		{name: "evil origin valid pair rejected pre-pair", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
@@ -748,6 +762,12 @@ func TestMiddleware_OriginValidation(t *testing.T) {
 		{name: "referer evil rejected", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referer: "https://evil.example/page", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "origin precedence evil over trusted referer", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, referer: "https://app.example.com/", hasReferer: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "null origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "null", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "upper-case NULL origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "NULL", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "mixed-case Null origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "Null", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "multiple origins trusted then evil", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origins: []string{"https://app.example.com", "https://evil.example"}, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "multiple origins evil then trusted", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origins: []string{"https://evil.example", "https://app.example.com"}, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "multiple referers trusted then evil", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referers: []string{"https://app.example.com/page", "https://evil.example/page"}, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
+		{name: "multiple referers evil then trusted", spec: reqSpec{method: http.MethodPost, host: "app.example.com", referers: []string{"https://evil.example/page", "https://app.example.com/page"}, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "non-ascii origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://APP.EXAMPL\u212A.COM", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "unparseable origin", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "://example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "non-http scheme", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "ftp://app.example.com", hasOrigin: true, pair: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
