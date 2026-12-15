@@ -468,8 +468,11 @@ func TestPasskeyHandler_ListCredentialsNoStore(t *testing.T) {
 func TestPasskeyHandler_RegisterUnauthenticatedConsumesNoQuota(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
 	ph, userID := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter))
+		WithPasskeyHandlerRegisterLimiters(userLimiter),
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
 
 	req := httptest.NewRequest(
 		http.MethodPost, "/auth/passkeys/register/begin", nil)
