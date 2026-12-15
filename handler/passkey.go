@@ -261,10 +261,7 @@ func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request
 func (h *PasskeyHandler) checkRegisterLimit(
 	w http.ResponseWriter, r *http.Request, userID uuid.UUID,
 ) bool {
-	ip := r.RemoteAddr
-	if h.ipResolver != nil {
-		ip = h.ipResolver.Resolve(r)
-	}
+	ip := h.ipResolver.Resolve(r)
 	if h.registerIPLimiter != nil {
 		ipKey := "passkey_register_ip:" + ip
 		if !h.registerIPLimiter.Allow(ipKey) {
