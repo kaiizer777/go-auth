@@ -301,9 +301,8 @@ func equalASCIIFold(s1, s2 string) bool {
 	return true
 }
 
-func normalizeHostPort(host, scheme string) string {
-	hostname := host
-	port := ""
+func hostPortParts(host, scheme string) (hostname, port string) {
+	hostname = host
 	if h, p, err := net.SplitHostPort(host); err == nil {
 		hostname = h
 		port = p
@@ -314,16 +313,14 @@ func normalizeHostPort(host, scheme string) string {
 		(scheme == "http" && port == "80") {
 		port = ""
 	}
-	if port == "" {
-		return hostname
-	}
-	return hostname + ":" + port
+	return hostname, port
 }
 
 func sameHost(candidateHost, scheme, requestHost string) bool {
-	candidate := normalizeHostPort(candidateHost, scheme)
-	host := normalizeHostPort(requestHost, scheme)
-	return equalASCIIFold(candidate, host)
+	candidateName, candidatePort := hostPortParts(candidateHost, scheme)
+	hostName, hostPort := hostPortParts(requestHost, scheme)
+	return candidatePort == hostPort &&
+		equalASCIIFold(candidateName, hostName)
 }
 
 func originCandidate(raw string, isOrigin bool) (string, string, string, bool) {
