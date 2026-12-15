@@ -355,7 +355,7 @@ func passkeyReqWithUser(
 
 func newDirectPasskeyHandler(
 	t *testing.T, opts ...PasskeyOption,
-) (*PasskeyHandler, uuid.UUID) {
+) (*PasskeyHandler, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	store := memstore.New()
 	cfg := config.DefaultConfig()
@@ -385,15 +385,25 @@ func newDirectPasskeyHandler(
 	if err := store.Users().Create(context.Background(), user); err != nil {
 		t.Fatalf("Users().Create: %v", err)
 	}
+	secondUserID := uuid.New()
+	secondUser := &db.User{
+		ID:        secondUserID,
+		Email:     "direct2@example.com",
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Users().Create(context.Background(), secondUser); err != nil {
+		t.Fatalf("Users().Create second: %v", err)
+	}
 	ph := NewPasskeyHandler(
 		pkSvc, nil, &cfg, nil, nil, opts...)
-	return ph, userID
+	return ph, userID, secondUserID
 }
 
 func TestPasskeyHandler_BeginRegistration_ExhaustedIPLimiter(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
-	ph, userID := newDirectPasskeyHandler(t,
+	ph, userID, _ := newDirectPasskeyHandler(t,
 		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
 
 	req1 := passkeyReqWithUser(
@@ -424,7 +434,7 @@ func TestPasskeyHandler_BeginRegistration_ExhaustedIPLimiter(t *testing.T) {
 func TestPasskeyHandler_BeginRegistration_IPLimiterDifferentPortNilResolver(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
-	ph, userID := newDirectPasskeyHandler(t,
+	ph, userID, _ := newDirectPasskeyHandler(t,
 		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
 
 	req1 := passkeyReqWithUser(
@@ -457,7 +467,7 @@ func TestPasskeyHandler_BeginRegistration_IPLimiterDifferentPortNilResolver(t *t
 func TestPasskeyHandler_FinishRegistration_ExhaustedUserLimiter(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
-	ph, userID := newDirectPasskeyHandler(t,
+	ph, userID, _ := newDirectPasskeyHandler(t,
 		WithPasskeyHandlerRegisterLimiters(userLimiter))
 
 	req1 := passkeyReqWithUser(
@@ -484,6 +494,112 @@ func TestPasskeyHandler_FinishRegistration_ExhaustedUserLimiter(t *testing.T) {
 	}
 }
 
+func TestPasskeyHandler_BeginRegistration_IPLimiterKeyedByIP(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, secondUserID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req1.RemoteAddr = "192.0.2.50:4000"
+	rec1 := httptest.NewRecorder()
+	ph.BeginRegistration(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf(
+			"first request must pass, got %d: %s",
+			rec1.Code, rec1.Body.String())
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", secondUserID)
+	req2.RemoteAddr = "192.0.2.50:4000"
+	rec2 := httptest.NewRecorder()
+	ph.BeginRegistration(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_BeginRegistration_IPLimiterAllowsNewIP(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req1.RemoteAddr = "192.0.2.51:4000"
+	rec1 := httptest.NewRecorder()
+	ph.BeginRegistration(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf(
+			"first request must pass, got %d: %s",
+			rec1.Code, rec1.Body.String())
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req2.RemoteAddr = "192.0.2.52:4000"
+	rec2 := httptest.NewRecorder()
+	ph.BeginRegistration(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf(
+			"new IP must pass, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestPasskeyHandler_BeginRegistration_UserLimiterKeyedByUser(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ph, userID, secondUserID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req1.RemoteAddr = "192.0.2.53:4000"
+	rec1 := httptest.NewRecorder()
+	ph.BeginRegistration(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf(
+			"first request must pass, got %d: %s",
+			rec1.Code, rec1.Body.String())
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", secondUserID)
+	req2.RemoteAddr = "192.0.2.53:4000"
+	rec2 := httptest.NewRecorder()
+	ph.BeginRegistration(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf(
+			"different user must pass, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+
+	req3 := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	req3.RemoteAddr = "192.0.2.54:4000"
+	rec3 := httptest.NewRecorder()
+	ph.BeginRegistration(rec3, req3)
+	if rec3.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec3.Code, rec3.Body.String())
+	}
+	if got := rec3.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec3.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
 func TestPasskeyHandler_ListCredentialsNoStore(t *testing.T) {
 	ph := NewPasskeyHandler(nil, nil, &config.Config{}, nil, nil)
 
@@ -503,7 +619,7 @@ func TestPasskeyHandler_RegisterUnauthenticatedConsumesNoQuota(t *testing.T) {
 	defer userLimiter.Close()
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
-	ph, userID := newDirectPasskeyHandler(t,
+	ph, userID, _ := newDirectPasskeyHandler(t,
 		WithPasskeyHandlerRegisterLimiters(userLimiter),
 		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
 
