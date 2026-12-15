@@ -666,6 +666,46 @@ func TestNewWithStore_RejectsInvalidTOTPConfig(t *testing.T) {
 	})
 }
 
+func TestNewWithStore_RequestTimeoutValidation(t *testing.T) {
+	base := func() config.Config {
+		cfg := config.DefaultConfig()
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://auth.example.com"
+		return cfg
+	}
+	rejected := []struct {
+		name    string
+		timeout time.Duration
+	}{
+		{name: "negative request timeout", timeout: -time.Second},
+		{name: "sub-minimum request timeout", timeout: 500 * time.Millisecond},
+		{name: "over-maximum request timeout", timeout: 61 * time.Second},
+	}
+	for _, tt := range rejected {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base()
+			cfg.RequestTimeout = tt.timeout
+			_, err := NewWithStore(memstore.New(), cfg)
+			if !errors.Is(err, autherr.ErrInvalidConfig) {
+				t.Fatalf("NewWithStore err = %v; want ErrInvalidConfig", err)
+			}
+			assertInvalidConfigErr(t, err)
+		})
+	}
+	t.Run("valid request timeout constructs", func(t *testing.T) {
+		cfg := base()
+		cfg.RequestTimeout = 5 * time.Second
+		a, err := NewWithStore(memstore.New(), cfg)
+		if err != nil {
+			t.Fatalf("NewWithStore err = %v; want nil", err)
+		}
+		if a == nil || a.Handler == nil {
+			t.Fatal("NewWithStore returned nil Auth/Handler")
+		}
+		t.Cleanup(func() { _ = a.Close() })
+	})
+}
+
 func assertInvalidConfigErr(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
