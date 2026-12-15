@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/internal/nilcheck"
 	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 	"github.com/kaiizer777/go-auth/session"
@@ -15,28 +17,63 @@ import (
 
 // PasskeyHandler handles WebAuthn / Passkey HTTP endpoints.
 type PasskeyHandler struct {
-	svc        *passkey.Service
-	sessionSvc session.Service
-	cfg        *config.Config
-	ipLimiter  ratelimit.RateLimiter
-	ipResolver *ratelimit.IPResolver
+	svc               *passkey.Service
+	sessionSvc        session.Service
+	cfg               *config.Config
+	ipLimiter         ratelimit.RateLimiter
+	ipResolver        *ratelimit.IPResolver
+	registerLimiter   ratelimit.RateLimiter
+	registerIPLimiter ratelimit.RateLimiter
 }
 
-// NewPasskeyHandler creates a PasskeyHandler.
+// PasskeyOption configures optional dependencies for PasskeyHandler.
+type PasskeyOption func(*PasskeyHandler)
+
+// WithPasskeyHandlerRegisterLimiters attaches a dedicated user-tier
+// rate limiter for the registration routes.
+func WithPasskeyHandlerRegisterLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
+	return func(h *PasskeyHandler) {
+		h.registerLimiter = limiter
+	}
+}
+
+// WithPasskeyHandlerRegisterIPLimiters attaches a dedicated IP-tier
+// rate limiter for the registration routes.
+func WithPasskeyHandlerRegisterIPLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
+	return func(h *PasskeyHandler) {
+		h.registerIPLimiter = limiter
+	}
+}
+
+// NewPasskeyHandler creates a PasskeyHandler. Nil register limiters
+// leave the registration endpoints unthrottled.
 func NewPasskeyHandler(
 	svc *passkey.Service,
 	sessionSvc session.Service,
 	cfg *config.Config,
 	ipLimiter ratelimit.RateLimiter,
 	ipResolver *ratelimit.IPResolver,
+	opts ...PasskeyOption,
 ) *PasskeyHandler {
-	return &PasskeyHandler{
+	h := &PasskeyHandler{
 		svc:        svc,
 		sessionSvc: sessionSvc,
 		cfg:        cfg,
 		ipLimiter:  ipLimiter,
 		ipResolver: ipResolver,
 	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	for _, l := range []*ratelimit.RateLimiter{
+		&h.registerLimiter,
+		&h.registerIPLimiter,
+	} {
+		if nilcheck.IsNil(*l) {
+			*l = nil
+		}
+	}
+	return h
 }
 
 type passkeyCredentialResponse struct {
@@ -56,6 +93,9 @@ func (h *PasskeyHandler) BeginRegistration(w http.ResponseWriter, r *http.Reques
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
+	if !h.checkRegisterLimit(w, r, userID) {
+		return
+	}
 	opts, err := h.svc.BeginRegistration(r.Context(), userID)
 	if err != nil {
 		autherr.WriteJSON(w, err)
@@ -70,6 +110,9 @@ func (h *PasskeyHandler) FinishRegistration(w http.ResponseWriter, r *http.Reque
 	userID, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
+		return
+	}
+	if !h.checkRegisterLimit(w, r, userID) {
 		return
 	}
 	name := r.URL.Query().Get("name")
@@ -171,6 +214,7 @@ func (h *PasskeyHandler) FinishLogin(w http.ResponseWriter, r *http.Request) {
 
 // ListCredentials handles GET /auth/passkeys.
 func (h *PasskeyHandler) ListCredentials(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	userID, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
@@ -212,6 +256,42 @@ func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *PasskeyHandler) checkRegisterLimit(
+	w http.ResponseWriter, r *http.Request, userID uuid.UUID,
+) bool {
+	ip := r.RemoteAddr
+	if h.ipResolver != nil {
+		ip = h.ipResolver.Resolve(r)
+	}
+	if h.registerIPLimiter != nil {
+		ipKey := "passkey_register_ip:" + ip
+		if !h.registerIPLimiter.Allow(ipKey) {
+			slog.WarnContext(r.Context(), "rate_limit_exceeded",
+				"ip", ip,
+				"endpoint", r.URL.Path,
+			)
+			ratelimit.WriteRateLimitError(
+				w, h.registerIPLimiter.RetryAfter(ipKey))
+			return false
+		}
+	}
+	if h.registerLimiter == nil {
+		return true
+	}
+	userKey := "passkey_register_user:" + userID.String()
+	if !h.registerLimiter.Allow(userKey) {
+		slog.WarnContext(r.Context(), "rate_limit_exceeded",
+			"ip", ip,
+			"endpoint", r.URL.Path,
+			"user_id", userID.String(),
+		)
+		ratelimit.WriteRateLimitError(
+			w, h.registerLimiter.RetryAfter(userKey))
+		return false
+	}
+	return true
 }
 
 func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bool {
