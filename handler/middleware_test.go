@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
@@ -1013,6 +1014,71 @@ func TestRequestTimeout_TimeoutThenPanic(t *testing.T) {
 	case <-exited:
 	case <-time.After(2 * time.Second):
 		t.Fatal("blocking handler did not exit after timeout")
+	}
+}
+
+func TestHandlerChain_UnknownPath404WithSecurityHeaders(t *testing.T) {
+	h := New(config.DefaultConfig(), &mockAuthService{})
+	if h.logger == nil {
+		t.Fatal("logger = nil; want slog.Default() resolved in New")
+	}
+	rec := executeRequest(t, h, http.MethodGet, "/no-such-path", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("code = %d; want 404", rec.Code)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q; want nosniff", got)
+	}
+	var resp autherr.Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if resp.Code == "" {
+		t.Fatalf("404 body = %+v; want error envelope code", resp)
+	}
+}
+
+func TestHandlerChain_LoggerResolution(t *testing.T) {
+	custom := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	h := New(config.DefaultConfig(), &mockAuthService{}, WithLogger(custom))
+	if h.logger != custom {
+		t.Fatal("logger = custom not retained")
+	}
+	h = New(config.DefaultConfig(), &mockAuthService{}, WithLogger(nil))
+	if h.logger != slog.Default() {
+		t.Fatal("WithLogger(nil) did not resolve to slog.Default()")
+	}
+}
+
+func TestHandlerChain_PanickingSignupRecovers500(t *testing.T) {
+	const secret = "signup-panic-secret-token"
+	mockSvc := &mockAuthService{
+		signupFn: func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
+			panic(secret)
+		},
+	}
+	h := New(config.DefaultConfig(), mockSvc)
+	rec := executeRequest(t, h, http.MethodPost, "/auth/signup",
+		auth.SignupRequest{
+			Email:    "panic@example.com",
+			Password: "validpassword123",
+		})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("code = %d; want 500", rec.Code)
+	}
+	var resp autherr.Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if resp.Code != autherr.CodeInternalError ||
+		resp.Message != "internal server error" {
+		t.Fatalf("body = %+v; want INTERNAL_ERROR internal server error", resp)
+	}
+	if strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("panic value leaked into body: %s", rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q; want nosniff", got)
 	}
 }
 

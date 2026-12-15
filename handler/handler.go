@@ -82,12 +82,21 @@ type Handler struct {
 	magicLinkIPLimiter ratelimit.RateLimiter
 	ipResolver         *ratelimit.IPResolver
 	hookDispatcher     *hooks.Dispatcher
+	logger             *slog.Logger
 }
 
 // WithHookDispatcher injects a lifecycle hook dispatcher into Handler.
 func WithHookDispatcher(d *hooks.Dispatcher) Option {
 	return func(h *Handler) {
 		h.hookDispatcher = d
+	}
+}
+
+// WithLogger injects the logger used by the chain's panic recovery.
+// A nil logger resolves to slog.Default() in New.
+func WithLogger(logger *slog.Logger) Option {
+	return func(h *Handler) {
+		h.logger = logger
 	}
 }
 
@@ -290,7 +299,8 @@ func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
 }
 
 // New assembles a Handler from pre-constructed services and rate limiters,
-// mounts routes, and wraps dispatch with SecurityHeaders and CORS middleware.
+// mounts routes, and wraps dispatch with SecurityHeaders, CORS, the request
+// timeout (config.Config.RequestTimeout), and panic recovery middleware.
 // GET /health is always mounted (returning unavailable when Pinger is nil);
 // optional feature routes mount when their required dependencies are provided
 // (with OAuth routes also mounting when an OAuthRegistry is attached without
@@ -304,6 +314,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	}
 	for _, opt := range opts {
 		opt(h)
+	}
+	if h.logger == nil {
+		h.logger = slog.Default()
 	}
 	if nilcheck.IsNil(h.authSvc) {
 		h.authSvc = nil
@@ -363,12 +376,17 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	}
 
 	h.registerRoutes()
-	h.chain = SecurityHeaders(&h.cfg)(CORS(h.cfg)(http.HandlerFunc(h.serveMux)))
+	h.chain = SecurityHeaders(&h.cfg)(
+		CORS(h.cfg)(
+			RequestTimeout(h.cfg.RequestTimeout)(
+				Recovery(h.logger)(
+					http.HandlerFunc(h.serveMux)))))
 	return h
 }
 
-// ServeHTTP handles requests, dispatching through SecurityHeaders and CORS middleware
-// and translating 404/405 to standardized JSON responses.
+// ServeHTTP handles requests, dispatching through SecurityHeaders, CORS,
+// the request timeout, and panic recovery middleware, and translating
+// 404/405 to standardized JSON responses.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.chain != nil {
 		h.chain.ServeHTTP(w, r)

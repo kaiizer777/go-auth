@@ -547,6 +547,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
 		handler.WithHookDispatcher(hookDispatcher),
+		handler.WithLogger(slog.Default()),
 	}
 	if oauthOpt != nil {
 		handlerOpts = append(handlerOpts, oauthOpt)
