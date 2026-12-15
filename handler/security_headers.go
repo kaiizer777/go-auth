@@ -31,6 +31,10 @@ func (w *securityResponseWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+func (w *securityResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // SecurityHeaders injects the baseline HTTP security header set on every
 // response. Downstream mutations are locked out at wire-write time.
 func SecurityHeaders(cfg *config.Config) func(http.Handler) http.Handler {

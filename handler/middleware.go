@@ -242,10 +242,19 @@ func (w *timeoutContentTypeWriter) Unwrap() http.ResponseWriter {
 // expiry.
 func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		timeout := http.TimeoutHandler(
-			next, normalizeRequestTimeout(d), string(timeoutBody),
-		)
+		norm := normalizeRequestTimeout(d)
+		timeout := http.TimeoutHandler(next, norm, string(timeoutBody))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Bound blocked body reads by the same normalized
+			// duration and let the server write the 503 without
+			// draining the unread body first. Best-effort:
+			// ErrNotSupported (recorders, deadline-less writers)
+			// is ignored so the middleware keeps working
+			// off-server; the server resets the read deadline
+			// per request, so keep-alive reuse is unaffected.
+			rc := http.NewResponseController(w)
+			_ = rc.EnableFullDuplex()
+			_ = rc.SetReadDeadline(time.Now().Add(norm))
 			timeout.ServeHTTP(
 				&timeoutContentTypeWriter{ResponseWriter: w}, r)
 		})

@@ -1,16 +1,22 @@
 package handler
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1054,6 +1060,174 @@ func TestRequestTimeout_TypeLess201KeepsSniffedType(t *testing.T) {
 	if got := resp.Header.Get("Content-Type"); got !=
 		"text/plain; charset=utf-8" {
 		t.Fatalf("Content-Type = %q; want sniffed text/plain", got)
+	}
+}
+
+// Real-connection test through SecurityHeaders -> RequestTimeout:
+// a stalled partial body must not retain the worker or delay the
+// 503 past the configured deadline. The handler mirrors the shared
+// decoder shape (MaxBytesReader + Decode, handler/auth.go).
+func TestRequestTimeout_StalledBodyTimesOut(t *testing.T) {
+	cfg := config.DefaultConfig()
+	logger := slog.New(
+		slog.NewTextHandler(&bytes.Buffer{}, nil))
+	exited := make(chan struct{})
+	decodeHandler := http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			defer close(exited)
+			var v map[string]any
+			dec := json.NewDecoder(http.MaxBytesReader(
+				w, r.Body, 1<<20))
+			if err := dec.Decode(&v); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+	chain := SecurityHeaders(&cfg)(
+		RequestTimeout(250 * time.Millisecond)(
+			Recovery(logger)(decodeHandler)))
+	srv := httptest.NewServer(chain)
+	defer srv.Close()
+
+	conn, err := net.Dial(
+		"tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	start := time.Now()
+	_, err = io.WriteString(conn,
+		"POST /auth/signup HTTP/1.1\r\n"+
+			"Host: example.com\r\n"+
+			"Content-Type: application/json\r\n"+
+			"Content-Length: 1024\r\n\r\n"+
+			`{"email":"a@example.com"`)
+	if err != nil {
+		t.Fatalf("write partial body: %v", err)
+	}
+	if err := conn.SetReadDeadline(
+		time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	resp, err := http.ReadResponse(
+		bufio.NewReader(conn),
+		&http.Request{Method: http.MethodPost})
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	elapsed := time.Since(start)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d; want 503; body %s",
+			resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Content-Type"); got !=
+		"application/json" {
+		t.Fatalf("Content-Type = %q; want application/json", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got !=
+		"nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q; want nosniff", got)
+	}
+	// At simultaneous read/ctx deadlines stdlib may take either
+	// 503 branch (envelope on DeadlineExceeded, empty on parent
+	// cancel); the contract here is 503 + JSON CT, promptly.
+	wantBody := `{"code":"INTERNAL_ERROR","message":"request timed out"}`
+	if string(body) != "" && string(body) != wantBody {
+		t.Fatalf("body = %q; want empty or %q", body, wantBody)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("503 arrived after %v; want within bounded "+
+			"window of the 250ms deadline", elapsed)
+	}
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker blocked on stalled body past deadline")
+	}
+}
+
+// Fast complete-body requests through the full Handler chain must
+// keep working after the read-deadline change, including reuse of
+// the same keep-alive connection.
+func TestHandlerChain_FastCompleteBodyKeepAliveReuse(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.RequestTimeout = 2 * time.Second
+	h := New(cfg, &mockAuthService{})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	client := srv.Client()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookie jar: %v", err)
+	}
+	client.Jar = jar
+	csrfResp, err := client.Get(srv.URL + "/auth/csrf")
+	if err != nil {
+		t.Fatalf("get csrf: %v", err)
+	}
+	csrfBody, err := io.ReadAll(csrfResp.Body)
+	csrfResp.Body.Close()
+	if err != nil {
+		t.Fatalf("read csrf body: %v", err)
+	}
+	var csrfParsed struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(csrfBody, &csrfParsed); err != nil {
+		t.Fatalf("decode csrf: %v", err)
+	}
+	if csrfParsed.CSRFToken == "" {
+		t.Fatalf("empty csrf token in %s", csrfBody)
+	}
+
+	doSignup := func(email string, reused *atomic.Bool) {
+		t.Helper()
+		payload := fmt.Sprintf(
+			`{"email":%q,"password":"validpassword123"}`,
+			email)
+		req, err := http.NewRequest(http.MethodPost,
+			srv.URL+"/auth/signup", strings.NewReader(payload))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(cfg.CSRFHeaderName, csrfParsed.CSRFToken)
+		if reused != nil {
+			trace := &httptrace.ClientTrace{
+				GotConn: func(
+					info httptrace.GotConnInfo) {
+					reused.Store(info.Reused)
+				},
+			}
+			req = req.WithContext(httptrace.
+				WithClientTrace(req.Context(), trace))
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("post signup: %v", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("code = %d; want 200; body %s",
+				resp.StatusCode, body)
+		}
+	}
+
+	doSignup("first@example.com", nil)
+	var reused atomic.Bool
+	doSignup("second@example.com", &reused)
+	if !reused.Load() {
+		t.Fatal("second request did not reuse keep-alive conn")
 	}
 }
 
