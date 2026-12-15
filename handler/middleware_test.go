@@ -1053,7 +1053,7 @@ func TestRequestTimeout_TypeLess201KeepsSniffedType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("code = %d; want 201", resp.StatusCode)
 	}
@@ -1095,7 +1095,7 @@ func TestRequestTimeout_StalledBodyTimesOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	start := time.Now()
 	_, err = io.WriteString(conn,
@@ -1172,7 +1172,7 @@ func TestHandlerChain_FastCompleteBodyKeepAliveReuse(t *testing.T) {
 		t.Fatalf("get csrf: %v", err)
 	}
 	csrfBody, err := io.ReadAll(csrfResp.Body)
-	csrfResp.Body.Close()
+	_ = csrfResp.Body.Close()
 	if err != nil {
 		t.Fatalf("read csrf body: %v", err)
 	}
@@ -1212,7 +1212,7 @@ func TestHandlerChain_FastCompleteBodyKeepAliveReuse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("post signup: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatalf("read body: %v", err)
