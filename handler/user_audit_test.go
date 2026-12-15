@@ -180,6 +180,97 @@ func TestUserHandler_ProfileLifecycle(t *testing.T) {
 	}
 }
 
+func TestUserHandler_CacheControlNoStore(t *testing.T) {
+	t.Parallel()
+	uid := uuid.New()
+	okCfg := func() *stubUserSvc {
+		return &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
+	}
+	ctx := userContext(uid)
+	cases := []struct {
+		name string
+		call func(t *testing.T) *httptest.ResponseRecorder
+	}{
+		{"get success", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			uh.GetProfile(rec, httptest.NewRequest(http.MethodGet, "/auth/user", nil).WithContext(ctx))
+			return rec
+		}},
+		{"get unauthenticated", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			uh.GetProfile(rec, httptest.NewRequest(http.MethodGet, "/auth/user", nil))
+			return rec
+		}},
+		{"update success", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/auth/user",
+				bytes.NewBufferString(`{"email":"new@example.com"}`)).WithContext(ctx)
+			uh.UpdateProfile(rec, req)
+			return rec
+		}},
+		{"update invalid json", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/auth/user",
+				bytes.NewBufferString("{bad")).WithContext(ctx)
+			uh.UpdateProfile(rec, req)
+			return rec
+		}},
+		{"update unauthenticated", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/auth/user",
+				bytes.NewBufferString(`{}`))
+			uh.UpdateProfile(rec, req)
+			return rec
+		}},
+		{"get service error", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(&stubUserSvc{err: errors.New("boom")}, nil)
+			rec := httptest.NewRecorder()
+			uh.GetProfile(rec, httptest.NewRequest(http.MethodGet, "/auth/user", nil).WithContext(ctx))
+			return rec
+		}},
+		{"update service error", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(&stubUserSvc{err: errors.New("boom")}, nil)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPatch, "/auth/user",
+				bytes.NewBufferString(`{}`)).WithContext(ctx)
+			uh.UpdateProfile(rec, req)
+			return rec
+		}},
+		{"delete success", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			uh.DeleteAccount(rec, httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(ctx))
+			return rec
+		}},
+		{"delete service error", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(&stubUserSvc{err: errors.New("boom")}, nil)
+			rec := httptest.NewRecorder()
+			uh.DeleteAccount(rec, httptest.NewRequest(http.MethodDelete, "/auth/user", nil).WithContext(ctx))
+			return rec
+		}},
+		{"delete unauthenticated", func(t *testing.T) *httptest.ResponseRecorder {
+			uh := NewUserHandler(okCfg(), nil)
+			rec := httptest.NewRecorder()
+			uh.DeleteAccount(rec, httptest.NewRequest(http.MethodDelete, "/auth/user", nil))
+			return rec
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := tc.call(t)
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want %q (status %d)", got, "no-store", rec.Code)
+			}
+		})
+	}
+}
+
 func TestUserHandler_UpdateProfileBodyGuards(t *testing.T) {
 	t.Parallel()
 	uid := uuid.New()
