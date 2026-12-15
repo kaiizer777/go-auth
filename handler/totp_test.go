@@ -22,6 +22,7 @@ type mockTotpService struct {
 	confirmFn    func(ctx context.Context, userID uuid.UUID, code string) ([]string, error)
 	disableFn    func(ctx context.Context, userID uuid.UUID, password, code string) error
 	enrollFn     func(ctx context.Context, userID uuid.UUID) (*totp.EnrollmentResponse, error)
+	statusFn     func(ctx context.Context, userID uuid.UUID) (bool, error)
 	retryAfterFn func(userID uuid.UUID) time.Duration
 }
 
@@ -79,7 +80,10 @@ func (m *mockTotpService) DisableTOTP(ctx context.Context, userID uuid.UUID, pas
 	return nil
 }
 
-func (m *mockTotpService) Status(context.Context, uuid.UUID) (bool, error) {
+func (m *mockTotpService) Status(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if m.statusFn != nil {
+		return m.statusFn(ctx, userID)
+	}
 	return false, nil
 }
 

@@ -347,6 +347,7 @@ func (h *Handler) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 
 // HandleTOTPStatus returns whether TOTP is enabled for the authenticated user.
 func (h *Handler) HandleTOTPStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if h.totpSvc == nil {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "totp service unavailable", nil))
 		return
