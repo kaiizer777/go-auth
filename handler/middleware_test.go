@@ -866,6 +866,156 @@ func TestRecovery_RePanicsOnWrappedErrAbortHandler(t *testing.T) {
 	}
 }
 
+func TestNormalizeRequestTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		in   time.Duration
+		want time.Duration
+	}{
+		{name: "zero uses default", in: 0, want: config.DefaultRequestTimeout},
+		{name: "negative uses default", in: -time.Second, want: config.DefaultRequestTimeout},
+		{name: "sub-minimum unchanged", in: 500 * time.Millisecond, want: 500 * time.Millisecond},
+		{name: "minimum unchanged", in: config.MinRequestTimeout, want: config.MinRequestTimeout},
+		{name: "in-range unchanged", in: 30 * time.Second, want: 30 * time.Second},
+		{name: "maximum unchanged", in: config.MaxRequestTimeout, want: config.MaxRequestTimeout},
+		{name: "over-maximum clamps", in: 61 * time.Second, want: config.MaxRequestTimeout},
+		{name: "huge clamps", in: 24 * time.Hour, want: config.MaxRequestTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeRequestTimeout(tt.in); got != tt.want {
+				t.Fatalf("normalizeRequestTimeout(%v) = %v; want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRequestTimeout_ExpiresBlockingHandler(t *testing.T) {
+	exited := make(chan struct{})
+	hasDeadline := make(chan bool, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(exited)
+		_, ok := r.Context().Deadline()
+		hasDeadline <- ok
+		<-r.Context().Done()
+	})
+	mw := RequestTimeout(50 * time.Millisecond)(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/slow", nil)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d; want 503", rec.Code)
+	}
+	wantBody := `{"code":"INTERNAL_ERROR","message":"request timed out"}`
+	if rec.Body.String() != wantBody {
+		t.Fatalf("body = %q; want %q", rec.Body.String(), wantBody)
+	}
+	if !<-hasDeadline {
+		t.Fatal("request context has no deadline")
+	}
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking handler did not exit after timeout")
+	}
+}
+
+func TestRequestTimeout_FastHandlerPassthrough(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Test", "yes")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mw := RequestTimeout(5 * time.Second)(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/fast", nil)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("code = %d; want 201", rec.Code)
+	}
+	if got := rec.Header().Get("X-Test"); got != "yes" {
+		t.Fatalf("X-Test = %q; want yes", got)
+	}
+	if rec.Body.String() != "ok" {
+		t.Fatalf("body = %q; want ok", rec.Body.String())
+	}
+}
+
+func TestRequestTimeoutRecovery_PreCommitPanic(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	mw := RequestTimeout(5 * time.Second)(Recovery(logger)(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			panic("boom")
+		})))
+
+	req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("code = %d; want 500", rec.Code)
+	}
+	var resp autherr.Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if resp.Code != autherr.CodeInternalError || resp.Message != "internal server error" {
+		t.Fatalf("body = %+v; want INTERNAL_ERROR internal server error", resp)
+	}
+}
+
+// TestRequestTimeoutRecovery_CommittedPanic pins the probe result: a
+// committed-response panic re-panics ErrAbortHandler in Recovery, and
+// http.TimeoutHandler forwards it to the calling goroutine. Under a real
+// http.Server that goroutine's ErrAbortHandler handling aborts the
+// connection; a direct ServeHTTP caller observes the panic.
+func TestRequestTimeoutRecovery_CommittedPanic(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	mw := RequestTimeout(5 * time.Second)(Recovery(logger)(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic("panic after commit")
+		})))
+
+	req := httptest.NewRequest(http.MethodGet, "/committed", nil)
+	rec := httptest.NewRecorder()
+	var panickedVal any
+	func() {
+		defer func() { panickedVal = recover() }()
+		mw.ServeHTTP(rec, req)
+	}()
+	if err, ok := panickedVal.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+		t.Fatalf("panic = %v; want ErrAbortHandler", panickedVal)
+	}
+}
+
+func TestRequestTimeout_TimeoutThenPanic(t *testing.T) {
+	exited := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(exited)
+		<-r.Context().Done()
+		panic("panic after timeout")
+	})
+	mw := RequestTimeout(50 * time.Millisecond)(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/slow-panic", nil)
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d; want 503", rec.Code)
+	}
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking handler did not exit after timeout")
+	}
+}
+
 func TestRequireAuth_PreservesTypedCookieError(t *testing.T) {
 	cfg := config.DefaultConfig()
 	mockSvc := &mockSessionService{}

@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -182,6 +184,44 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 			}()
 			next.ServeHTTP(rw, r)
 		})
+	}
+}
+
+// timeoutBody is the fixed 503 body for RequestTimeout. It is pre-marshalled
+// because autherr.WriteJSON maps CodeInternalError to 500, not 503.
+var timeoutBody = func() []byte {
+	body, err := json.Marshal(autherr.Response{
+		Code:    autherr.CodeInternalError,
+		Message: "request timed out",
+	})
+	if err != nil {
+		panic(fmt.Sprintf("marshal request timeout body: %v", err))
+	}
+	return body
+}()
+
+// normalizeRequestTimeout applies the handler-layer bound: non-positive
+// values resolve to the default and over-maximum values clamp. A positive
+// sub-minimum value passes untouched (stricter, never weaker); only the
+// config layer rejects it.
+func normalizeRequestTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return config.DefaultRequestTimeout
+	}
+	if d > config.MaxRequestTimeout {
+		return config.MaxRequestTimeout
+	}
+	return d
+}
+
+// RequestTimeout returns middleware that bounds handler execution via
+// http.TimeoutHandler, responding 503 with the fixed timeout envelope on
+// expiry.
+func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.TimeoutHandler(
+			next, normalizeRequestTimeout(d), string(timeoutBody),
+		)
 	}
 }
 
