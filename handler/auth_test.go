@@ -1294,6 +1294,23 @@ func TestRequestBodyHardening(t *testing.T) {
 		}
 	})
 
+	t.Run("unknown field in request body rejected", func(t *testing.T) {
+		body := strings.NewReader(`{"email":"user@example.com","password":"validpassword123","role":"admin"}`)
+		req := httptest.NewRequest(http.MethodPost, "/auth/signup", body)
+		req.Header.Set("Content-Type", "application/json")
+		attachCSRFForTest(t, h, req)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unknown field, got %d", rec.Code)
+		}
+		errResp := decodeResponseBody[autherr.Response](t, rec)
+		if errResp.Code != autherr.CodeValidationError {
+			t.Fatalf("expected CodeValidationError, got %s", errResp.Code)
+		}
+	})
+
 	t.Run("body exceeding 1 MiB rejected", func(t *testing.T) {
 		largeBody := `{"email":"` + strings.Repeat("a", 1024*1024+10) + `@example.com","password":"validpassword123"}`
 		req := httptest.NewRequest(http.MethodPost, "/auth/signup", strings.NewReader(largeBody))

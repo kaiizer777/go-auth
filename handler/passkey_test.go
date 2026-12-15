@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/internal/memstore"
@@ -229,6 +230,59 @@ func TestPasskeyRoutes_BeginLogin_NoEnumeration(t *testing.T) {
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("expected Cache-Control: no-store, got %q", got)
 	}
+}
+
+func TestPasskeyRoutes_BeginLogin_BodyHardening(t *testing.T) {
+	t.Parallel()
+	h, _, _, _ := setupPasskeyHandlerTest(t)
+
+	newBeginLoginReq := func(t *testing.T, body *bytes.Buffer) *http.Request {
+		t.Helper()
+		csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
+		csrfRec := httptest.NewRecorder()
+		h.GetCSRFToken(csrfRec, csrfReq)
+		var csrfBody struct {
+			CSRFToken string `json:"csrf_token"`
+		}
+		_ = json.NewDecoder(csrfRec.Body).Decode(&csrfBody)
+
+		var req *http.Request
+		if body == nil {
+			req = httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
+		} else {
+			req = httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", body)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
+		for _, c := range csrfRec.Result().Cookies() {
+			req.AddCookie(c)
+		}
+		return req
+	}
+
+	t.Run("unknown field rejected", func(t *testing.T) {
+		req := newBeginLoginReq(t, bytes.NewBufferString(`{"email":"bob@example.com","role":"admin"}`))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unknown field, got %d: %s", rec.Code, rec.Body.String())
+		}
+		errResp := decodeResponseBody[autherr.Response](t, rec)
+		if errResp.Code != autherr.CodeValidationError {
+			t.Fatalf("expected CodeValidationError, got %s", errResp.Code)
+		}
+	})
+
+	t.Run("empty body reaches service", func(t *testing.T) {
+		req := newBeginLoginReq(t, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for empty-body login/begin, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestPasskeyRoutes_FinishInvalidPayloads(t *testing.T) {
