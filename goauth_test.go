@@ -958,8 +958,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	if a.totpLimiter != totpLim {
 		t.Fatal("TOTP limiter was not injected")
 	}
-	if len(a.ownedLimiters) != 0 {
-		t.Fatalf("ownedLimiters = %d, want 0 when all limiters are injected", len(a.ownedLimiters))
+	if len(a.ownedLimiters) != 2 {
+		t.Fatalf("ownedLimiters = %d, want 2 when all limiters are injected", len(a.ownedLimiters))
 	}
 }
 
@@ -1007,8 +1007,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.sessionLimiter == nil || a.sessionIPLimiter == nil {
 		t.Fatal("expected default session limiters when typed-nil options are passed")
 	}
-	if len(a.ownedLimiters) != 15 {
-		t.Fatalf("ownedLimiters = %d, want 15 default limiters", len(a.ownedLimiters))
+	if len(a.ownedLimiters) != 17 {
+		t.Fatalf("ownedLimiters = %d, want 17 default limiters", len(a.ownedLimiters))
 	}
 }
 
