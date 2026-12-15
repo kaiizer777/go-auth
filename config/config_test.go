@@ -112,6 +112,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.ConnMaxIdleTime != 30*time.Minute {
 		t.Errorf("got %v, want 30m", cfg.ConnMaxIdleTime)
 	}
+	if cfg.RequestTimeout != DefaultRequestTimeout {
+		t.Errorf("got %v, want %v", cfg.RequestTimeout, DefaultRequestTimeout)
+	}
 	if len(cfg.AllowedOrigins) != 0 {
 		t.Errorf("expected empty AllowedOrigins, got %v", cfg.AllowedOrigins)
 	}
@@ -387,6 +390,33 @@ func TestConfigValidate(t *testing.T) {
 				c.EmailDispatchTimeout = 0
 			},
 			wantErr: nil,
+		},
+		{
+			name: "negative request timeout",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.RequestTimeout = -time.Second
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "sub-minimum request timeout",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.RequestTimeout = 500 * time.Millisecond
+			},
+			wantErr: autherr.ErrInvalidConfig,
+		},
+		{
+			name: "over-maximum request timeout",
+			mutate: func(c *Config) {
+				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+				c.BaseURL = "https://example.com"
+				c.RequestTimeout = 61 * time.Second
+			},
+			wantErr: autherr.ErrInvalidConfig,
 		},
 		{
 			name: "empty migrations path falls back to default",
@@ -931,6 +961,66 @@ func TestConfigValidate_EmailDispatchTimeoutDefault(t *testing.T) {
 	}
 	if cfg.EmailDispatchTimeout != 10*time.Second {
 		t.Fatalf("EmailDispatchTimeout = %v; want 10s", cfg.EmailDispatchTimeout)
+	}
+}
+
+func TestConfigValidate_RequestTimeout(t *testing.T) {
+	base := func() Config {
+		return Config{
+			DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
+			BaseURL:               "https://example.com",
+			SessionIdleTimeout:    30 * time.Minute,
+			SessionAbsoluteMaxAge: 24 * time.Hour,
+			RateLimitLoginMax:     10,
+			RateLimitResetMax:     5,
+			RateLimitSignupMax:    10,
+		}
+	}
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "zero uses default", timeout: 0, want: DefaultRequestTimeout},
+		{name: "minimum retained", timeout: MinRequestTimeout, want: MinRequestTimeout},
+		{name: "maximum retained", timeout: MaxRequestTimeout, want: MaxRequestTimeout},
+		{name: "negative rejected", timeout: -time.Second, wantErr: true},
+		{name: "sub-minimum rejected", timeout: 500 * time.Millisecond, wantErr: true},
+		{name: "over-maximum rejected", timeout: 61 * time.Second, wantErr: true},
+		{name: "huge rejected", timeout: 24 * time.Hour, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base()
+			cfg.RequestTimeout = tt.timeout
+			before := cfg.clone()
+			err := cfg.Validate()
+			if tt.wantErr {
+				if !errors.Is(err, autherr.ErrInvalidConfig) {
+					t.Fatalf("Validate() err = %v; want ErrInvalidConfig", err)
+				}
+				if !reflect.DeepEqual(cfg, *before) {
+					t.Fatalf("rejected Validate mutated config:\n got %#v\nwant %#v", cfg, *before)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate() unexpected err = %v", err)
+			}
+			if cfg.RequestTimeout != tt.want {
+				t.Fatalf("RequestTimeout = %v; want %v", cfg.RequestTimeout, tt.want)
+			}
+		})
+	}
+	// Both entry points apply the same rule.
+	cfg := base()
+	cfg.RequestTimeout = 0
+	if err := cfg.ValidateForExternalStore(); err != nil {
+		t.Fatalf("ValidateForExternalStore() unexpected err = %v", err)
+	}
+	if cfg.RequestTimeout != DefaultRequestTimeout {
+		t.Fatalf("RequestTimeout = %v; want %v", cfg.RequestTimeout, DefaultRequestTimeout)
 	}
 }
 

@@ -422,6 +422,15 @@ type MongoDBConfig struct {
 	AllowNonTransactionalMongo bool
 }
 
+// Bounds for Config.RequestTimeout, the per-request execution deadline in
+// the default handler chain. MaxRequestTimeout is a security bound: a larger
+// value would let configuration effectively delete the guard.
+const (
+	DefaultRequestTimeout = 30 * time.Second
+	MinRequestTimeout     = 1 * time.Second
+	MaxRequestTimeout     = 60 * time.Second
+)
+
 // Config holds all database, CORS, connection pool, and email hook settings.
 type Config struct {
 	// DatabaseType specifies the persistence backend ("postgres", "mysql", "mongodb").
@@ -461,6 +470,10 @@ type Config struct {
 	DisableAsyncEmailDispatch bool
 	// EmailDispatchTimeout max duration for email callback execution (default: 10s).
 	EmailDispatchTimeout time.Duration
+	// RequestTimeout bounds one request's execution in the default handler
+	// chain (default: 30s; validated range 1s-60s). Zero resolves to the
+	// default; no value disables the guard.
+	RequestTimeout time.Duration
 
 	// Argon2 holds parameters for password hashing.
 	Argon2 Argon2Config
@@ -557,6 +570,7 @@ func DefaultConfig() Config {
 		AllowedMethods:       []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:       []string{"Authorization", "Content-Type", "X-CSRF-Token", "X-Auth-Type"},
 		EmailDispatchTimeout: 10 * time.Second,
+		RequestTimeout:       DefaultRequestTimeout,
 		Argon2: Argon2Config{
 			Memory:      65536,
 			Time:        3,
@@ -824,6 +838,16 @@ func (c *Config) validate(requireDB bool) error {
 	}
 	if c.EmailDispatchTimeout == 0 {
 		c.EmailDispatchTimeout = 10 * time.Second
+	}
+	if c.RequestTimeout == 0 {
+		c.RequestTimeout = DefaultRequestTimeout
+	} else if c.RequestTimeout < MinRequestTimeout ||
+		c.RequestTimeout > MaxRequestTimeout {
+		return fmt.Errorf(
+			"%w: request timeout must be between %s and %s",
+			autherr.ErrInvalidConfig,
+			MinRequestTimeout, MaxRequestTimeout,
+		)
 	}
 
 	if c.Argon2.Memory == 0 {
