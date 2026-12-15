@@ -99,6 +99,7 @@ func (uh *UserHandler) clientIP(r *http.Request) string {
 
 // GetProfile handles GET /auth/user.
 func (uh *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
@@ -114,6 +115,7 @@ func (uh *UserHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
 
 // UpdateProfile handles PATCH /auth/user.
 func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
@@ -165,6 +167,7 @@ func (uh *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 // DeleteAccount handles DELETE /auth/user.
 func (uh *UserHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	uid, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.ErrUnauthenticated)
