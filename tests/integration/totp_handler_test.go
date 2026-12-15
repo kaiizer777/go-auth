@@ -112,6 +112,16 @@ func setupTotpTestApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.TOTP.ChallengeTokenTTL = 5 * time.Minute
 	cfg.TOTP.MaxAttemptsPerWindow = 5
 	cfg.TOTP.AttemptWindow = 5 * time.Minute
+	// Test-only: max validated timeout covers 10 sequential backup-code
+	// Argon2 derivations per request; production default/cap unchanged.
+	cfg.RequestTimeout = config.MaxRequestTimeout
+	cfg.Argon2 = config.Argon2Config{
+		Memory:      19456,
+		Time:        2,
+		Parallelism: 1,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
 
 	for _, fn := range modifyCfg {
 		fn(&cfg)
