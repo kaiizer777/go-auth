@@ -914,6 +914,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	totpLim := &stubRateLimiter{allowResp: true}
 	passkeyLim := &stubRateLimiter{allowResp: true}
 	passkeyIPLimiter := &stubRateLimiter{allowResp: true}
+	auditLim := &stubRateLimiter{allowResp: true}
+	auditIPLimiter := &stubRateLimiter{allowResp: true}
 
 	a, err := NewWithStore(
 		store,
@@ -932,6 +934,8 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		WithTOTPLimiter(totpLim),
 		WithPasskeyRegisterRateLimiters(passkeyLim),
 		WithPasskeyRegisterIPRateLimiters(passkeyIPLimiter),
+		WithAuditRateLimiters(auditLim),
+		WithAuditIPRateLimiters(auditIPLimiter),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -966,6 +970,9 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 		a.passkeyRegisterIPLimiter != passkeyIPLimiter {
 		t.Fatal("passkey register limiters were not injected")
 	}
+	if a.auditLimiter != auditLim || a.auditIPLimiter != auditIPLimiter {
+		t.Fatal("audit limiters were not injected")
+	}
 	if len(a.ownedLimiters) != 0 {
 		t.Fatalf("ownedLimiters = %d, want 0 when all limiters are injected", len(a.ownedLimiters))
 	}
@@ -996,6 +1003,8 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 		WithTOTPLimiter(typedNil),
 		WithPasskeyRegisterRateLimiters(typedNil),
 		WithPasskeyRegisterIPRateLimiters(typedNil),
+		WithAuditRateLimiters(typedNil),
+		WithAuditIPRateLimiters(typedNil),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -1023,8 +1032,14 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	if a.passkeyRegisterLimiter == a.passkeyRegisterIPLimiter {
 		t.Fatal("expected distinct default passkey register limiters")
 	}
-	if len(a.ownedLimiters) != 17 {
-		t.Fatalf("ownedLimiters = %d, want 17 default limiters", len(a.ownedLimiters))
+	if a.auditLimiter == nil || a.auditIPLimiter == nil {
+		t.Fatal("expected default audit limiters when typed-nil options are passed")
+	}
+	if a.auditLimiter == a.auditIPLimiter {
+		t.Fatal("expected distinct default audit limiters")
+	}
+	if len(a.ownedLimiters) != 19 {
+		t.Fatalf("ownedLimiters = %d, want 19 default limiters", len(a.ownedLimiters))
 	}
 }
 

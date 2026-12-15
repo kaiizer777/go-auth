@@ -85,6 +85,8 @@ type Auth struct {
 	magicLinkIPLimiter       ratelimit.RateLimiter
 	passkeyRegisterLimiter   ratelimit.RateLimiter
 	passkeyRegisterIPLimiter ratelimit.RateLimiter
+	auditLimiter             ratelimit.RateLimiter
+	auditIPLimiter           ratelimit.RateLimiter
 	ownedLimiters            []*ratelimit.Limiter
 	limiterDone              chan struct{}
 	closeErr                 error
@@ -115,6 +117,8 @@ type options struct {
 	totpLimiter              ratelimit.RateLimiter
 	passkeyRegisterLimiter   ratelimit.RateLimiter
 	passkeyRegisterIPLimiter ratelimit.RateLimiter
+	auditLimiter             ratelimit.RateLimiter
+	auditIPLimiter           ratelimit.RateLimiter
 	hooks                    hooks.Hooks
 	hookMode                 hooks.Mode
 }
@@ -311,6 +315,28 @@ func WithPasskeyRegisterIPRateLimiters(limiter ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithAuditRateLimiters supplies a custom user-tier rate limiter for the
+// audit-log list endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithAuditRateLimiters(auditLimiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(auditLimiter) {
+			o.auditLimiter = auditLimiter
+		}
+	}
+}
+
+// WithAuditIPRateLimiters supplies a custom IP-tier rate limiter for the
+// audit-log list endpoint. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithAuditIPRateLimiters(auditIPLimiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(auditIPLimiter) {
+			o.auditIPLimiter = auditIPLimiter
+		}
+	}
+}
+
 func resolveLimiter(
 	custom ratelimit.RateLimiter,
 	window time.Duration,
@@ -492,6 +518,11 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	// with no new config surface.
 	passkeyRegisterLimiter := resolveLimiter(o.passkeyRegisterLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	passkeyRegisterIPLimiter := resolveLimiter(o.passkeyRegisterIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	// Dedicated audit buckets sized from the signup window, like the
+	// profile/delete/session buckets above: separate instances so audit
+	// polling cannot exhaust other quotas, with no new config surface.
+	auditLimiter := resolveLimiter(o.auditLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	auditIPLimiter := resolveLimiter(o.auditIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
@@ -568,6 +599,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithPasskeyService(passkeySvc),
 		handler.WithPasskeyRegisterLimiters(passkeyRegisterLimiter),
 		handler.WithPasskeyRegisterIPLimiters(passkeyRegisterIPLimiter),
+		handler.WithAuditLimiters(auditLimiter),
+		handler.WithAuditIPLimiters(auditIPLimiter),
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithResendLimiters(resendLimiter),
@@ -669,6 +702,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		magicLinkIPLimiter:       magicLinkIPLimiter,
 		passkeyRegisterLimiter:   passkeyRegisterLimiter,
 		passkeyRegisterIPLimiter: passkeyRegisterIPLimiter,
+		auditLimiter:             auditLimiter,
+		auditIPLimiter:           auditIPLimiter,
 		ownedLimiters:            ownedLimiters,
 		limiterDone:              limiterDone,
 	}
