@@ -1,0 +1,1 @@
+`config.Config` gains a `RequestTimeout` setting (default 30s, validated range 1s–60s) bounding request execution in the default handler chain, with expired requests receiving a 503 timeout response (#203).

@@ -132,6 +132,10 @@ func run() error {
 		// Bound the whole request read including the body, not just
 		// headers, so a stalled body cannot hold a handler forever.
 		ReadTimeout: 30 * time.Second,
+		// WriteTimeout exceeds the maximum library request timeout (60s)
+		// so a 503 timeout response can always be written.
+		WriteTimeout: 90 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	// --- 6. Serve until SIGINT/SIGTERM, then drain ----------------------------
