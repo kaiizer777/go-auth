@@ -930,6 +930,9 @@ func TestRequestTimeout_ExpiresBlockingHandler(t *testing.T) {
 	if rec.Body.String() != wantBody {
 		t.Fatalf("body = %q; want %q", rec.Body.String(), wantBody)
 	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q; want application/json", got)
+	}
 	if !<-hasDeadline {
 		t.Fatal("request context has no deadline")
 	}
@@ -961,6 +964,96 @@ func TestRequestTimeout_FastHandlerPassthrough(t *testing.T) {
 	}
 	if rec.Body.String() != "ok" {
 		t.Fatalf("body = %q; want ok", rec.Body.String())
+	}
+}
+
+func TestRequestTimeout_PreservesExplicitContentType(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		contentTyp string
+		body       string
+	}{
+		{
+			name:       "explicit html 200",
+			status:     http.StatusOK,
+			contentTyp: "text/html; charset=utf-8",
+			body:       "<p>ok</p>",
+		},
+		{
+			name:       "explicit javascript 201",
+			status:     http.StatusCreated,
+			contentTyp: "text/javascript; charset=utf-8",
+			body:       "ok()",
+		},
+		{
+			name:       "explicit type on inner 503 kept",
+			status:     http.StatusServiceUnavailable,
+			contentTyp: "text/plain; charset=utf-8",
+			body:       "busy",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					if tt.contentTyp != "" {
+						w.Header().Set(
+							"Content-Type", tt.contentTyp)
+					}
+					w.WriteHeader(tt.status)
+					_, _ = w.Write([]byte(tt.body))
+				})
+			mw := RequestTimeout(5 * time.Second)(handler)
+
+			req := httptest.NewRequest(
+				http.MethodGet, "/fast", nil)
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+
+			if rec.Code != tt.status {
+				t.Fatalf("code = %d; want %d",
+					rec.Code, tt.status)
+			}
+			wantCT := tt.contentTyp
+			if got := rec.Result().Header.Get(
+				"Content-Type"); got != wantCT {
+				t.Fatalf("Content-Type = %q; want %q",
+					got, wantCT)
+			}
+			if rec.Body.String() != tt.body {
+				t.Fatalf("body = %q; want %q",
+					rec.Body.String(), tt.body)
+			}
+		})
+	}
+}
+
+// A recorder cannot exhibit server sniffing (it only sniffs when
+// Write precedes WriteHeader), so the type-less case runs over a
+// real connection: http.Server sniffs "ok" as text/plain only if
+// the wrapper left Content-Type unset for a non-503 status.
+func TestRequestTimeout_TypeLess201KeepsSniffedType(t *testing.T) {
+	handler := http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("ok"))
+		})
+	srv := httptest.NewServer(
+		RequestTimeout(5 * time.Second)(handler))
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("code = %d; want 201", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got !=
+		"text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q; want sniffed text/plain", got)
 	}
 }
 
@@ -1128,6 +1221,7 @@ func TestHandlerChain_Timeout503WithSecurityHeaders(t *testing.T) {
 		t.Fatalf("body = %q; want %q", rec.Body.String(), wantBody)
 	}
 	wantHeaders := map[string]string{
+		"Content-Type":           "application/json",
 		"X-Content-Type-Options": "nosniff",
 		"X-Frame-Options":        cfg.SecurityHeaders.FrameOptions,
 		"Referrer-Policy":        cfg.SecurityHeaders.ReferrerPolicy,

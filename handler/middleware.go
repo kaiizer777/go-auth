@@ -214,14 +214,41 @@ func normalizeRequestTimeout(d time.Duration) time.Duration {
 	return d
 }
 
+// timeoutContentTypeWriter labels timeout-generated 503 responses as
+// application/json. http.TimeoutHandler's timeout branch writes the
+// JSON envelope with no Content-Type, so it would otherwise be
+// sniffed as text/plain. The header is set at WriteHeader time only
+// when absent: on the success path the stdlib has already copied any
+// explicit inner Content-Type into the outer header map, and
+// non-503 responses keep their sniffed type.
+type timeoutContentTypeWriter struct {
+	http.ResponseWriter
+}
+
+func (w *timeoutContentTypeWriter) WriteHeader(statusCode int) {
+	if statusCode == http.StatusServiceUnavailable &&
+		w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *timeoutContentTypeWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // RequestTimeout returns middleware that bounds handler execution via
 // http.TimeoutHandler, responding 503 with the fixed timeout envelope on
 // expiry.
 func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.TimeoutHandler(
+		timeout := http.TimeoutHandler(
 			next, normalizeRequestTimeout(d), string(timeoutBody),
 		)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			timeout.ServeHTTP(
+				&timeoutContentTypeWriter{ResponseWriter: w}, r)
+		})
 	}
 }
 
