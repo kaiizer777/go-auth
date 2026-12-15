@@ -638,8 +638,12 @@ func (h *Handler) registerRoutes() {
 				WithAuditHandlerIPResolver(h.ipResolver),
 				WithAuditHandlerLimiters(h.auditLimiter),
 				WithAuditHandlerIPLimiters(h.auditIPLimiter))
-			add("GET /auth/audit-logs",
-				sessionWrap(ah.ListAuditLogs))
+			auditLogs := sessionWrap(ah.ListAuditLogs)
+			add("GET /auth/audit-logs", http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Cache-Control", "no-store")
+					auditLogs.ServeHTTP(w, r)
+				}))
 		}
 		if h.passkeySvc != nil {
 			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
