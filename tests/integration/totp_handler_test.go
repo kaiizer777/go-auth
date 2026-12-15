@@ -144,7 +144,15 @@ func setupTotpTestApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 
 func createVerifiedUser(t *testing.T, dbConn *gorm.DB, email, rawPassword string) db.User {
 	t.Helper()
-	hash, err := crypto.HashPassword(rawPassword, crypto.DefaultHashParams())
+	// Fast params matching the harness Argon2 precedent; verification reads
+	// params from the stored PHC string.
+	hash, err := crypto.HashPassword(rawPassword, crypto.HashParams{
+		Memory:      19456,
+		Time:        2,
+		Parallelism: 1,
+		SaltLength:  16,
+		KeyLength:   32,
+	})
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
