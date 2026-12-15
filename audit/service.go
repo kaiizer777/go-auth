@@ -17,6 +17,8 @@ const (
 	DefaultLimit = 50
 	// MaxLimit is the maximum allowed page size for audit log queries.
 	MaxLimit = 100
+	// MaxOffset is the maximum allowed offset for audit log queries.
+	MaxOffset = MaxLimit * MaxLimit
 
 	// MaxEventTypeBytes is the maximum byte length of an audit event type.
 	MaxEventTypeBytes = 128
@@ -131,6 +133,11 @@ func (s *service) List(ctx context.Context, filter db.AuditLogFilter) ([]*db.Aud
 		filter.Limit = DefaultLimit
 	} else if filter.Limit > MaxLimit {
 		filter.Limit = MaxLimit
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	} else if filter.Offset > MaxOffset {
+		filter.Offset = MaxOffset
 	}
 	return s.store.AuditLogs().List(ctx, filter)
 }

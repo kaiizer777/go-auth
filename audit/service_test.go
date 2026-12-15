@@ -161,6 +161,26 @@ func TestAuditService_ListClampAndDefault(t *testing.T) {
 	if store.audits.lastFilter.Limit != audit.DefaultLimit {
 		t.Fatalf("expected forwarded default limit %d, got %d", audit.DefaultLimit, store.audits.lastFilter.Limit)
 	}
+
+	offsetCases := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"negative", -1, 0},
+		{"zero", 0, 0},
+		{"at max", audit.MaxOffset, audit.MaxOffset},
+		{"over max", audit.MaxOffset + 1, audit.MaxOffset},
+		{"huge", 999999999, audit.MaxOffset},
+	}
+	for _, tc := range offsetCases {
+		if _, err := svc.List(ctx, db.AuditLogFilter{UserID: uid, Offset: tc.in}); err != nil {
+			t.Fatalf("%s: List: %v", tc.name, err)
+		}
+		if got := store.audits.lastFilter.Offset; got != tc.want {
+			t.Fatalf("%s: forwarded offset = %d, want %d", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestAuditService_ListEventFilterForwarding(t *testing.T) {
