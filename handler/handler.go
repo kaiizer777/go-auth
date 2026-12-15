@@ -71,6 +71,8 @@ type Handler struct {
 	deleteIPLimiter          ratelimit.RateLimiter
 	sessionLimiter           ratelimit.RateLimiter
 	sessionIPLimiter         ratelimit.RateLimiter
+	logoutLimiter            ratelimit.RateLimiter
+	logoutIPLimiter          ratelimit.RateLimiter
 	oauthIPLimiter           ratelimit.RateLimiter
 	totpSvc                  totp.Service
 	userSvc                  user.Service
@@ -320,6 +322,22 @@ func WithSessionIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
 	}
 }
 
+// WithLogoutLimiters attaches a dedicated user-tier rate limiter for
+// the fallback logout route.
+func WithLogoutLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.logoutLimiter = limiter
+	}
+}
+
+// WithLogoutIPLimiters attaches a dedicated IP-tier rate limiter for
+// the fallback logout route.
+func WithLogoutIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
+	return func(h *Handler) {
+		h.logoutIPLimiter = ipLimiter
+	}
+}
+
 // WithTOTPService attaches a TOTP two-factor authentication service to the Handler.
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
@@ -390,6 +408,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 		&h.deleteIPLimiter,
 		&h.sessionLimiter,
 		&h.sessionIPLimiter,
+		&h.logoutLimiter,
+		&h.logoutIPLimiter,
 		&h.oauthIPLimiter,
 		&h.totpLimiter,
 		&h.magicLinkLimiter,
@@ -528,6 +548,8 @@ func (h *Handler) registerRoutes() {
 				h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
 			WithAuthResendLimiters(h.resendLimiter),
 			WithAuthResendIPLimiters(h.resendIPLimiter),
+			WithAuthLogoutLimiters(h.logoutLimiter),
+			WithAuthLogoutIPLimiters(h.logoutIPLimiter),
 			WithAuthIPResolver(h.ipResolver),
 			WithAuthHookDispatcher(h.hookDispatcher),
 		)
