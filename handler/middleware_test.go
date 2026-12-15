@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -891,14 +892,30 @@ func TestNormalizeRequestTimeout(t *testing.T) {
 	}
 }
 
+// timeoutRelease gates a timeout-test worker on a test-owned channel,
+// independent of ctx cancellation, so the worker cannot race
+// http.TimeoutHandler's select. Release is idempotent and also
+// fires on test cleanup so a failed assertion strands nothing.
+func timeoutRelease(t *testing.T) (chan struct{}, func()) {
+	t.Helper()
+	release := make(chan struct{})
+	var once sync.Once
+	releaseFn := func() {
+		once.Do(func() { close(release) })
+	}
+	t.Cleanup(releaseFn)
+	return release, releaseFn
+}
+
 func TestRequestTimeout_ExpiresBlockingHandler(t *testing.T) {
+	release, releaseFn := timeoutRelease(t)
 	exited := make(chan struct{})
 	hasDeadline := make(chan bool, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(exited)
 		_, ok := r.Context().Deadline()
 		hasDeadline <- ok
-		<-r.Context().Done()
+		<-release
 	})
 	mw := RequestTimeout(50 * time.Millisecond)(handler)
 
@@ -916,6 +933,7 @@ func TestRequestTimeout_ExpiresBlockingHandler(t *testing.T) {
 	if !<-hasDeadline {
 		t.Fatal("request context has no deadline")
 	}
+	releaseFn()
 	select {
 	case <-exited:
 	case <-time.After(2 * time.Second):
@@ -995,10 +1013,11 @@ func TestRequestTimeoutRecovery_CommittedPanic(t *testing.T) {
 }
 
 func TestRequestTimeout_TimeoutThenPanic(t *testing.T) {
+	release, releaseFn := timeoutRelease(t)
 	exited := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(exited)
-		<-r.Context().Done()
+		<-release
 		panic("panic after timeout")
 	})
 	mw := RequestTimeout(50 * time.Millisecond)(handler)
@@ -1010,6 +1029,7 @@ func TestRequestTimeout_TimeoutThenPanic(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("code = %d; want 503", rec.Code)
 	}
+	releaseFn()
 	select {
 	case <-exited:
 	case <-time.After(2 * time.Second):
@@ -1083,13 +1103,14 @@ func TestHandlerChain_PanickingSignupRecovers500(t *testing.T) {
 }
 
 func TestHandlerChain_Timeout503WithSecurityHeaders(t *testing.T) {
+	release, releaseFn := timeoutRelease(t)
 	cfg := config.DefaultConfig()
 	cfg.RequestTimeout = 50 * time.Millisecond
 	exited := make(chan struct{})
 	mockSvc := &mockAuthService{
 		signupFn: func(ctx context.Context, req auth.SignupRequest) (*db.UserView, error) {
 			defer close(exited)
-			<-ctx.Done()
+			<-release
 			return nil, ctx.Err()
 		},
 	}
@@ -1118,6 +1139,7 @@ func TestHandlerChain_Timeout503WithSecurityHeaders(t *testing.T) {
 			t.Fatalf("%s = %q; want %q", name, got, want)
 		}
 	}
+	releaseFn()
 	select {
 	case <-exited:
 	case <-time.After(2 * time.Second):
