@@ -181,6 +181,7 @@ func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 		return target, false
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&target); err != nil {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", err))
 		return target, false
