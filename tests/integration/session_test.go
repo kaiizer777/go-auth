@@ -731,9 +731,10 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	}
 }
 
-// TestCSRF_BootstrapOnUnauthenticatedSafeRequest verifies that GET /auth/session attaches a CSRF cookie
-// even when unauthenticated (401 response).
-func TestCSRF_BootstrapOnUnauthenticatedSafeRequest(t *testing.T) {
+// TestCSRF_NoBootstrapOnUnauthenticatedProtectedRequest verifies that
+// GET /auth/session rejects unauthenticated requests (401) before CSRF
+// runs, so no CSRF cookie is issued.
+func TestCSRF_NoBootstrapOnUnauthenticatedProtectedRequest(t *testing.T) {
 	resetCh := make(chan string, 1)
 	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
 		c.EmailHooks.SendPasswordResetEmail = func(_ context.Context, _, tok string) error {
@@ -757,10 +758,10 @@ func TestCSRF_BootstrapOnUnauthenticatedSafeRequest(t *testing.T) {
 			break
 		}
 	}
-	if csrfCookie == nil {
-		t.Fatalf("expected CSRF cookie to be bootstrapped on unauthenticated GET /auth/session")
-	}
-	if len(csrfCookie.Value) != 64 {
-		t.Fatalf("expected 64-char hex CSRF cookie, got %q", csrfCookie.Value)
+	if csrfCookie != nil {
+		t.Fatalf(
+			"expected no CSRF cookie on unauthenticated GET /auth/session, got %q",
+			csrfCookie.Name,
+		)
 	}
 }
