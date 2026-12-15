@@ -348,6 +348,30 @@ func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestNewHandler_NormalizesCookiePaths(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SessionCookiePath = "/auth/oauth"
+	cfg.OAuth.StateCookiePath = "/sessions"
+	h := New(cfg, nil)
+
+	if h.cfg.SessionCookiePath != "/" {
+		t.Errorf("SessionCookiePath = %q; want /", h.cfg.SessionCookiePath)
+	}
+	if h.cfg.OAuth.StateCookiePath != "/" {
+		t.Errorf("StateCookiePath = %q; want /", h.cfg.OAuth.StateCookiePath)
+	}
+	if cfg.SessionCookiePath != "/auth/oauth" || cfg.OAuth.StateCookiePath != "/sessions" {
+		t.Errorf("caller cfg mutated: session=%q state=%q", cfg.SessionCookiePath, cfg.OAuth.StateCookiePath)
+	}
+
+	cfg.SessionCookiePath = "/auth"
+	cfg.OAuth.StateCookiePath = "/auth"
+	h = New(cfg, nil)
+	if h.cfg.SessionCookiePath != "/auth" || h.cfg.OAuth.StateCookiePath != "/auth" {
+		t.Errorf("covering paths not preserved: session=%q state=%q", h.cfg.SessionCookiePath, h.cfg.OAuth.StateCookiePath)
+	}
+}
+
 func TestSessionHandler_RotateSession(t *testing.T) {
 	store := setupSessionTestStore(t)
 	cfg := testSessionConfig()

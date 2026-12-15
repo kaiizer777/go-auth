@@ -1344,6 +1344,32 @@ func isCookiePath(s string) bool {
 // "GET /health" sets no cookie and is excluded.
 var mountedPathPrefixes = []string{"/auth"}
 
+// EffectiveSessionCookiePath returns the path writers must emit for the
+// session cookie: the configured path when it is valid and covers every
+// mounted route, otherwise "/" (the DefaultConfig value).
+func EffectiveSessionCookiePath(c *Config) string {
+	if c == nil {
+		return "/"
+	}
+	return effectiveCookiePath(c.SessionCookiePath)
+}
+
+// EffectiveStateCookiePath is EffectiveSessionCookiePath for the OAuth
+// state cookie.
+func EffectiveStateCookiePath(c *Config) string {
+	if c == nil {
+		return "/"
+	}
+	return effectiveCookiePath(c.OAuth.StateCookiePath)
+}
+
+func effectiveCookiePath(path string) string {
+	if !isCookiePath(path) || !cookiePathCoversMounts(path) {
+		return "/"
+	}
+	return path
+}
+
 func cookiePathCoversMounts(path string) bool {
 	for _, prefix := range mountedPathPrefixes {
 		if !cookiePathMatches(path, prefix) {

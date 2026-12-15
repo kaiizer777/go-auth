@@ -117,9 +117,7 @@ func ensureOAuthConfig(cfg *config.Config) *config.Config {
 	if cp.OAuth.StateCookieName == "" {
 		cp.OAuth.StateCookieName = "oauth_state"
 	}
-	if cp.OAuth.StateCookiePath == "" {
-		cp.OAuth.StateCookiePath = "/"
-	}
+	cp.OAuth.StateCookiePath = config.EffectiveStateCookiePath(&cp)
 	if cp.OAuth.StateTTL <= 0 {
 		cp.OAuth.StateTTL = 10 * time.Minute
 	}

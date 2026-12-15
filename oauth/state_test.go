@@ -108,6 +108,29 @@ func TestSetStateCookie(t *testing.T) {
 		}
 	})
 
+	t.Run("narrow path falls back to root without mutating caller cfg", func(t *testing.T) {
+		t.Parallel()
+		cfg := testStateConfig()
+		cfg.OAuth.StateCookiePath = "/auth/oauth"
+		_, cookie := issueStateCookie(t, cfg)
+		if cookie.Path != "/" {
+			t.Errorf("cookie Path = %q; want /", cookie.Path)
+		}
+		if cfg.OAuth.StateCookiePath != "/auth/oauth" {
+			t.Errorf("caller cfg mutated to %q", cfg.OAuth.StateCookiePath)
+		}
+	})
+
+	t.Run("covering /auth path preserved", func(t *testing.T) {
+		t.Parallel()
+		cfg := testStateConfig()
+		cfg.OAuth.StateCookiePath = "/auth"
+		_, cookie := issueStateCookie(t, cfg)
+		if cookie.Path != "/auth" {
+			t.Errorf("cookie Path = %q; want /auth", cookie.Path)
+		}
+	})
+
 	t.Run("state value unique per issuance", func(t *testing.T) {
 		t.Parallel()
 		cfg := testStateConfig()
@@ -402,6 +425,48 @@ func TestValidateState(t *testing.T) {
 					t.Errorf("cleared = %v; want %v", got, tc.cleared)
 				}
 			})
+		}
+	})
+}
+
+func TestClearStateCookie_PathNormalization(t *testing.T) {
+	t.Run("narrow path clears at root", func(t *testing.T) {
+		t.Parallel()
+		cfg := testStateConfig()
+		cfg.OAuth.StateCookiePath = "/auth/oauth"
+		rec := httptest.NewRecorder()
+		ClearStateCookie(rec, cfg, "google")
+		var found *http.Cookie
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == cfg.OAuth.StateCookieName {
+				found = c
+			}
+		}
+		if found == nil {
+			t.Fatalf("no %q cookie cleared", cfg.OAuth.StateCookieName)
+		}
+		if found.Path != "/" {
+			t.Errorf("Path = %q; want /", found.Path)
+		}
+	})
+
+	t.Run("covering /auth path preserved on clear", func(t *testing.T) {
+		t.Parallel()
+		cfg := testStateConfig()
+		cfg.OAuth.StateCookiePath = "/auth"
+		rec := httptest.NewRecorder()
+		ClearStateCookie(rec, cfg, "google")
+		var found *http.Cookie
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == cfg.OAuth.StateCookieName {
+				found = c
+			}
+		}
+		if found == nil {
+			t.Fatalf("no %q cookie cleared", cfg.OAuth.StateCookieName)
+		}
+		if found.Path != "/auth" {
+			t.Errorf("Path = %q; want /auth", found.Path)
 		}
 	})
 }

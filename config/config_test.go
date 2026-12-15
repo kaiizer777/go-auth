@@ -1497,6 +1497,37 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("effective cookie paths fall back to root", func(t *testing.T) {
+		if got := EffectiveSessionCookiePath(nil); got != "/" {
+			t.Errorf("EffectiveSessionCookiePath(nil) = %q; want /", got)
+		}
+		if got := EffectiveStateCookiePath(nil); got != "/" {
+			t.Errorf("EffectiveStateCookiePath(nil) = %q; want /", got)
+		}
+		for _, tc := range []struct{ path, want string }{
+			{"", "/"},
+			{"/", "/"},
+			{"/auth", "/auth"},
+			{"/auth/", "/"},
+			{"/auth/oauth", "/"},
+			{"/sessions", "/"},
+			{"relative/path", "/"},
+			{"/auth;x", "/"},
+			{"/auth\x00x", "/"},
+			{"//", "/"},
+		} {
+			cfg := baseCfg()
+			cfg.SessionCookiePath = tc.path
+			cfg.OAuth.StateCookiePath = tc.path
+			if got := EffectiveSessionCookiePath(&cfg); got != tc.want {
+				t.Errorf("EffectiveSessionCookiePath(%q) = %q; want %q", tc.path, got, tc.want)
+			}
+			if got := EffectiveStateCookiePath(&cfg); got != tc.want {
+				t.Errorf("EffectiveStateCookiePath(%q) = %q; want %q", tc.path, got, tc.want)
+			}
+		}
+	})
+
 	t.Run("invalid session cookie domain", func(t *testing.T) {
 		invalidDomains := []string{"example .com", "example;com", "example\x00.com"}
 		for _, d := range invalidDomains {

@@ -393,6 +393,8 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	if nilcheck.IsNil(h.magicLinkSvc) {
 		h.magicLinkSvc = nil
 	}
+	h.cfg.SessionCookiePath = config.EffectiveSessionCookiePath(&h.cfg)
+	h.cfg.OAuth.StateCookiePath = config.EffectiveStateCookiePath(&h.cfg)
 	for _, l := range []*ratelimit.RateLimiter{
 		&h.loginLimiter,
 		&h.signupLimiter,
