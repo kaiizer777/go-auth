@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -104,8 +103,9 @@ func (h *PasskeyHandler) BeginLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req beginPasskeyLoginRequest
 	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-			autherr.WriteJSON(w, autherr.New(autherr.CodeValidationError, "invalid request body", err))
+		var ok bool
+		req, ok = decodeJSON[beginPasskeyLoginRequest](w, r)
+		if !ok {
 			return
 		}
 	}
