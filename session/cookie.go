@@ -10,10 +10,27 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 )
 
+// ensureSessionConfig returns a copy of cfg with cookie name and path
+// defaulted so writers never panic on nil cfg or emit unusable cookies.
+// Only Name and Path are altered; all other fields pass through.
+func ensureSessionConfig(cfg *config.Config) *config.Config {
+	if cfg == nil {
+		defaultCfg := config.DefaultConfig()
+		return &defaultCfg
+	}
+	cp := *cfg
+	if cp.SessionCookieName == "" {
+		cp.SessionCookieName = "sid"
+	}
+	cp.SessionCookiePath = config.EffectiveSessionCookiePath(&cp)
+	return &cp
+}
+
 // SetSessionCookie writes the session cookie to the response.
 // HttpOnly is HARDCODED to true — callers cannot opt out.
 // This is intentional: a session cookie must never be readable by JavaScript.
 func SetSessionCookie(w http.ResponseWriter, rawID string, cfg *config.Config) {
+	cfg = ensureSessionConfig(cfg)
 	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite are intentionally configurable for local HTTP dev.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.SessionCookieName,
@@ -30,6 +47,7 @@ func SetSessionCookie(w http.ResponseWriter, rawID string, cfg *config.Config) {
 // SetSessionCookieWithExpiry writes the session cookie with MaxAge dynamically matching expiresAt.
 // HttpOnly is HARDCODED to true — callers cannot opt out.
 func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt time.Time, cfg *config.Config) {
+	cfg = ensureSessionConfig(cfg)
 	remaining := int(time.Until(expiresAt).Seconds())
 	if remaining <= 0 {
 		remaining = -1
@@ -52,6 +70,7 @@ func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt t
 // which instructs the browser to delete it immediately.
 // MaxAge=-1 means "delete now". MaxAge=0 means "session cookie" in some browsers — never use 0 for deletion.
 func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
+	cfg = ensureSessionConfig(cfg)
 	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite match the issued session cookie.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cfg.SessionCookieName,
@@ -70,6 +89,7 @@ func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
 // Returns autherr.ErrSessionNotFound (wrapping http.ErrNoCookie) if the cookie is absent or empty.
 // Returns autherr.ErrSessionInvalid if the cookie value is malformed (not 32 hex characters).
 func ReadSessionCookie(r *http.Request, cfg *config.Config) (string, error) {
+	cfg = ensureSessionConfig(cfg)
 	c, err := r.Cookie(cfg.SessionCookieName)
 	if err != nil {
 		return "", autherr.New(autherr.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)

@@ -101,6 +101,99 @@ func TestClearSessionCookie_MaxAge(t *testing.T) {
 	}
 }
 
+func TestSessionCookie_NilAndEmptyConfig(t *testing.T) {
+	rawID := "0123456789abcdef0123456789abcdef"
+
+	t.Run("nil cfg across all four functions", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		SetSessionCookie(rec, rawID, nil)
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("expected 1 cookie, got %d", len(cookies))
+		}
+		if cookies[0].Name != "sid" || cookies[0].Path != "/" {
+			t.Fatalf("nil cfg cookie = %q path %q; want sid /", cookies[0].Name, cookies[0].Path)
+		}
+		if !cookies[0].HttpOnly {
+			t.Fatal("expected HttpOnly true")
+		}
+
+		rec = httptest.NewRecorder()
+		SetSessionCookieWithExpiry(rec, rawID, time.Now().Add(time.Hour), nil)
+		cookies = rec.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Name != "sid" || cookies[0].Path != "/" {
+			t.Fatalf("nil cfg expiry cookie = %v", cookies)
+		}
+
+		rec = httptest.NewRecorder()
+		ClearSessionCookie(rec, nil)
+		cookies = rec.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Name != "sid" || cookies[0].Path != "/" || cookies[0].MaxAge != -1 {
+			t.Fatalf("nil cfg clear cookie = %v", cookies)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(&http.Cookie{Name: "sid", Value: rawID})
+		got, err := ReadSessionCookie(req, nil)
+		if err != nil || got != rawID {
+			t.Fatalf("ReadSessionCookie(nil) = %q, %v", got, err)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		if _, err := ReadSessionCookie(req, nil); !errors.Is(err, autherr.ErrSessionNotFound) {
+			t.Fatalf("absent cookie err = %v; want ErrSessionNotFound", err)
+		}
+	})
+
+	t.Run("empty cfg defaults name and path without mutation", func(t *testing.T) {
+		cfg := &config.Config{}
+		rec := httptest.NewRecorder()
+		SetSessionCookie(rec, rawID, cfg)
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Name != "sid" || cookies[0].Path != "/" {
+			t.Fatalf("empty cfg cookie = %v", cookies)
+		}
+		if cfg.SessionCookieName != "" || cfg.SessionCookiePath != "" {
+			t.Fatalf("caller cfg mutated: %+v", cfg)
+		}
+	})
+
+	t.Run("narrow path falls back and clear matches set", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SessionCookieName = "sid"
+		cfg.SessionCookiePath = "/auth/oauth"
+
+		rec := httptest.NewRecorder()
+		SetSessionCookie(rec, rawID, &cfg)
+		setCookies := rec.Result().Cookies()
+		if len(setCookies) != 1 || setCookies[0].Path != "/" {
+			t.Fatalf("narrow set cookie = %v", setCookies)
+		}
+
+		rec = httptest.NewRecorder()
+		ClearSessionCookie(rec, &cfg)
+		clearCookies := rec.Result().Cookies()
+		if len(clearCookies) != 1 || clearCookies[0].Path != setCookies[0].Path {
+			t.Fatalf("clear path mismatch: %v vs %v", clearCookies, setCookies)
+		}
+		if cfg.SessionCookiePath != "/auth/oauth" {
+			t.Fatalf("caller cfg mutated to %q", cfg.SessionCookiePath)
+		}
+	})
+
+	t.Run("covering /auth path preserved", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SessionCookieName = "sid"
+		cfg.SessionCookiePath = "/auth"
+		rec := httptest.NewRecorder()
+		SetSessionCookie(rec, rawID, &cfg)
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Path != "/auth" {
+			t.Fatalf("cookie = %v", cookies)
+		}
+	})
+}
+
 func TestReadSessionCookie_Present(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.SessionCookieName = "sid"
