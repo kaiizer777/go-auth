@@ -65,54 +65,58 @@ type Auth struct {
 	// SessionHandler is the HTTP handler for session management.
 	SessionHandler *handler.SessionHandler
 
-	loginLimiter       ratelimit.RateLimiter
-	loginIPLimiter     ratelimit.RateLimiter
-	resetLimiter       ratelimit.RateLimiter
-	resetIPLimiter     ratelimit.RateLimiter
-	resendLimiter      ratelimit.RateLimiter
-	resendIPLimiter    ratelimit.RateLimiter
-	profileLimiter     ratelimit.RateLimiter
-	profileIPLimiter   ratelimit.RateLimiter
-	deleteLimiter      ratelimit.RateLimiter
-	deleteIPLimiter    ratelimit.RateLimiter
-	sessionLimiter     ratelimit.RateLimiter
-	sessionIPLimiter   ratelimit.RateLimiter
-	signupLimiter      ratelimit.RateLimiter
-	signupIPLimiter    ratelimit.RateLimiter
-	oauthIPLimiter     ratelimit.RateLimiter
-	totpLimiter        ratelimit.RateLimiter
-	magicLinkLimiter   ratelimit.RateLimiter
-	magicLinkIPLimiter ratelimit.RateLimiter
-	ownedLimiters      []*ratelimit.Limiter
-	limiterDone        chan struct{}
-	closeErr           error
-	closeOnce          sync.Once
+	loginLimiter             ratelimit.RateLimiter
+	loginIPLimiter           ratelimit.RateLimiter
+	resetLimiter             ratelimit.RateLimiter
+	resetIPLimiter           ratelimit.RateLimiter
+	resendLimiter            ratelimit.RateLimiter
+	resendIPLimiter          ratelimit.RateLimiter
+	profileLimiter           ratelimit.RateLimiter
+	profileIPLimiter         ratelimit.RateLimiter
+	deleteLimiter            ratelimit.RateLimiter
+	deleteIPLimiter          ratelimit.RateLimiter
+	sessionLimiter           ratelimit.RateLimiter
+	sessionIPLimiter         ratelimit.RateLimiter
+	signupLimiter            ratelimit.RateLimiter
+	signupIPLimiter          ratelimit.RateLimiter
+	oauthIPLimiter           ratelimit.RateLimiter
+	totpLimiter              ratelimit.RateLimiter
+	magicLinkLimiter         ratelimit.RateLimiter
+	magicLinkIPLimiter       ratelimit.RateLimiter
+	passkeyRegisterLimiter   ratelimit.RateLimiter
+	passkeyRegisterIPLimiter ratelimit.RateLimiter
+	ownedLimiters            []*ratelimit.Limiter
+	limiterDone              chan struct{}
+	closeErr                 error
+	closeOnce                sync.Once
 }
 
 // Option configures optional dependencies for NewWithStore.
 type Option func(*options)
 
 type options struct {
-	oauthProviders   []oauth.Provider
-	oauthRegistry    oauth.Registry
-	loginLimiter     ratelimit.RateLimiter
-	loginIPLimiter   ratelimit.RateLimiter
-	resetLimiter     ratelimit.RateLimiter
-	resetIPLimiter   ratelimit.RateLimiter
-	resendLimiter    ratelimit.RateLimiter
-	resendIPLimiter  ratelimit.RateLimiter
-	profileLimiter   ratelimit.RateLimiter
-	profileIPLimiter ratelimit.RateLimiter
-	deleteLimiter    ratelimit.RateLimiter
-	deleteIPLimiter  ratelimit.RateLimiter
-	sessionLimiter   ratelimit.RateLimiter
-	sessionIPLimiter ratelimit.RateLimiter
-	signupLimiter    ratelimit.RateLimiter
-	signupIPLimiter  ratelimit.RateLimiter
-	oauthIPLimiter   ratelimit.RateLimiter
-	totpLimiter      ratelimit.RateLimiter
-	hooks            hooks.Hooks
-	hookMode         hooks.Mode
+	oauthProviders           []oauth.Provider
+	oauthRegistry            oauth.Registry
+	loginLimiter             ratelimit.RateLimiter
+	loginIPLimiter           ratelimit.RateLimiter
+	resetLimiter             ratelimit.RateLimiter
+	resetIPLimiter           ratelimit.RateLimiter
+	resendLimiter            ratelimit.RateLimiter
+	resendIPLimiter          ratelimit.RateLimiter
+	profileLimiter           ratelimit.RateLimiter
+	profileIPLimiter         ratelimit.RateLimiter
+	deleteLimiter            ratelimit.RateLimiter
+	deleteIPLimiter          ratelimit.RateLimiter
+	sessionLimiter           ratelimit.RateLimiter
+	sessionIPLimiter         ratelimit.RateLimiter
+	signupLimiter            ratelimit.RateLimiter
+	signupIPLimiter          ratelimit.RateLimiter
+	oauthIPLimiter           ratelimit.RateLimiter
+	totpLimiter              ratelimit.RateLimiter
+	passkeyRegisterLimiter   ratelimit.RateLimiter
+	passkeyRegisterIPLimiter ratelimit.RateLimiter
+	hooks                    hooks.Hooks
+	hookMode                 hooks.Mode
 }
 
 // WithHooks registers typed lifecycle hook callbacks on the Auth instance.
@@ -281,6 +285,28 @@ func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
 	return func(o *options) {
 		if !nilcheck.IsNil(limiter) {
 			o.totpLimiter = limiter
+		}
+	}
+}
+
+// WithPasskeyRegisterRateLimiters supplies a custom user-tier rate limiter
+// for passkey registration. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithPasskeyRegisterRateLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(limiter) {
+			o.passkeyRegisterLimiter = limiter
+		}
+	}
+}
+
+// WithPasskeyRegisterIPRateLimiters supplies a custom IP-tier rate limiter
+// for passkey registration. Auth.Close does not close custom limiters;
+// the caller owns their lifecycle.
+func WithPasskeyRegisterIPRateLimiters(limiter ratelimit.RateLimiter) Option {
+	return func(o *options) {
+		if !nilcheck.IsNil(limiter) {
+			o.passkeyRegisterIPLimiter = limiter
 		}
 	}
 }
@@ -460,6 +486,12 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	// traffic cannot exhaust other quotas, with no new config surface.
 	sessionLimiter := resolveLimiter(o.sessionLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	sessionIPLimiter := resolveLimiter(o.sessionIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	// Dedicated passkey-registration buckets sized from the signup
+	// window, like the profile/delete/session buckets above: separate
+	// instances so registration traffic cannot exhaust other quotas,
+	// with no new config surface.
+	passkeyRegisterLimiter := resolveLimiter(o.passkeyRegisterLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	passkeyRegisterIPLimiter := resolveLimiter(o.passkeyRegisterIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
@@ -534,6 +566,8 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		handler.WithUserService(userSvc),
 		handler.WithAuditService(auditSvc),
 		handler.WithPasskeyService(passkeySvc),
+		handler.WithPasskeyRegisterLimiters(passkeyRegisterLimiter),
+		handler.WithPasskeyRegisterIPLimiters(passkeyRegisterIPLimiter),
 		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
 		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
 		handler.WithResendLimiters(resendLimiter),
@@ -601,40 +635,42 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	h := handler.New(cfg, authSvc, handlerOpts...)
 
 	a := &Auth{
-		store:              store,
-		cfg:                cfg,
-		emailDispatcher:    emailDispatcher,
-		hookDispatcher:     hookDispatcher,
-		Handler:            h,
-		Auth:               authSvc,
-		Session:            sessionSvc,
-		User:               userSvc,
-		Audit:              auditSvc,
-		Passkey:            passkeySvc,
-		MagicLink:          magicLinkSvc,
-		oauth:              oauthSvc,
-		totp:               totpSvc,
-		SessionHandler:     sessHandler,
-		loginLimiter:       loginLimiter,
-		loginIPLimiter:     loginIPLimiter,
-		resetLimiter:       resetLimiter,
-		resetIPLimiter:     resetIPLimiter,
-		resendLimiter:      resendLimiter,
-		resendIPLimiter:    resendIPLimiter,
-		profileLimiter:     profileLimiter,
-		profileIPLimiter:   profileIPLimiter,
-		deleteLimiter:      deleteLimiter,
-		deleteIPLimiter:    deleteIPLimiter,
-		sessionLimiter:     sessionLimiter,
-		sessionIPLimiter:   sessionIPLimiter,
-		signupLimiter:      signupLimiter,
-		signupIPLimiter:    signupIPLimiter,
-		oauthIPLimiter:     oauthIPLimiter,
-		totpLimiter:        totpLimiter,
-		magicLinkLimiter:   magicLinkLimiter,
-		magicLinkIPLimiter: magicLinkIPLimiter,
-		ownedLimiters:      ownedLimiters,
-		limiterDone:        limiterDone,
+		store:                    store,
+		cfg:                      cfg,
+		emailDispatcher:          emailDispatcher,
+		hookDispatcher:           hookDispatcher,
+		Handler:                  h,
+		Auth:                     authSvc,
+		Session:                  sessionSvc,
+		User:                     userSvc,
+		Audit:                    auditSvc,
+		Passkey:                  passkeySvc,
+		MagicLink:                magicLinkSvc,
+		oauth:                    oauthSvc,
+		totp:                     totpSvc,
+		SessionHandler:           sessHandler,
+		loginLimiter:             loginLimiter,
+		loginIPLimiter:           loginIPLimiter,
+		resetLimiter:             resetLimiter,
+		resetIPLimiter:           resetIPLimiter,
+		resendLimiter:            resendLimiter,
+		resendIPLimiter:          resendIPLimiter,
+		profileLimiter:           profileLimiter,
+		profileIPLimiter:         profileIPLimiter,
+		deleteLimiter:            deleteLimiter,
+		deleteIPLimiter:          deleteIPLimiter,
+		sessionLimiter:           sessionLimiter,
+		sessionIPLimiter:         sessionIPLimiter,
+		signupLimiter:            signupLimiter,
+		signupIPLimiter:          signupIPLimiter,
+		oauthIPLimiter:           oauthIPLimiter,
+		totpLimiter:              totpLimiter,
+		magicLinkLimiter:         magicLinkLimiter,
+		magicLinkIPLimiter:       magicLinkIPLimiter,
+		passkeyRegisterLimiter:   passkeyRegisterLimiter,
+		passkeyRegisterIPLimiter: passkeyRegisterIPLimiter,
+		ownedLimiters:            ownedLimiters,
+		limiterDone:              limiterDone,
 	}
 	return a, nil
 }
