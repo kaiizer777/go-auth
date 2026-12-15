@@ -572,6 +572,18 @@ func TestCSRF_EntropyFailure(t *testing.T) {
 		t.Fatal("expected error on CSPRNG read failure in GenerateToken, got nil")
 	}
 
+	// Failed IssueCookie must not emit a CSRF Set-Cookie.
+	issueCfg := testConfig()
+	issueRec := httptest.NewRecorder()
+	if _, err := IssueCookie(issueRec, issueCfg); err == nil {
+		t.Fatal("expected error on CSPRNG read failure in IssueCookie, got nil")
+	}
+	for _, c := range issueRec.Result().Cookies() {
+		if c.Name == issueCfg.CSRFCookieName {
+			t.Fatalf("expected no CSRF cookie on IssueCookie failure, got %q", c.Name)
+		}
+	}
+
 	// Middleware safe method failure on token generation
 	cfg := testConfig()
 	mw := Middleware(cfg)(dummyHandler())

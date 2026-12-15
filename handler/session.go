@@ -313,7 +313,9 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session.SetSessionCookieWithExpiry(w, newRawID, newSess.AbsoluteExpiresAt, h.cfg)
-	_, _ = csrf.IssueCookie(w, h.cfg)
+	if _, err := csrf.IssueCookie(w, h.cfg); err != nil {
+		slog.ErrorContext(r.Context(), "failed to issue csrf cookie on session rotate", "err", err)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]string{
