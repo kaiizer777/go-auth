@@ -1,14 +1,22 @@
 package handler
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
+	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/db"
+	"github.com/kaiizer777/go-auth/session"
 )
 
 // csrfPair fetches a valid CSRF cookie+token via GET /auth/csrf.
@@ -310,5 +318,281 @@ func TestCSRF_EdgeCases(t *testing.T) {
 				t.Fatalf("expected %s, got %s", tc.wantCode, code)
 			}
 		})
+	}
+}
+
+func setupAuthCSRFEnv(t *testing.T, modifyCfg ...func(*config.Config)) (http.Handler, config.Config, func() string, func() string) {
+	t.Helper()
+	store := setupSessionTestStore(t)
+	cfg := testConfig()
+	for _, fn := range modifyCfg {
+		fn(&cfg)
+	}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	h := New(cfg, &mockAuthService{},
+		WithStore(store),
+		WithSessionService(sessSvc),
+		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
+	)
+	userID := uuid.New()
+	user := &db.User{ID: userID, Email: userID.String() + "@seed.example", PasswordHash: "hash"}
+	if err := store.Users().Create(context.Background(), user); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	cookieSession := func() string {
+		_, raw, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
+		if err != nil {
+			t.Fatalf("create cookie session: %v", err)
+		}
+		return raw
+	}
+	bearerSession := func() string {
+		_, raw, err := sessSvc.CreateSession(context.Background(), userID, 0, db.SessionTypeBearer, "127.0.0.1", "agent")
+		if err != nil {
+			t.Fatalf("create bearer session: %v", err)
+		}
+		return raw
+	}
+	return h, cfg, cookieSession, bearerSession
+}
+
+func captureSlog(t *testing.T, fn func()) string {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	fn()
+	return buf.String()
+}
+
+func hasCSRFCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestProtectedRoutes_UnauthenticatedBeforeCSRF(t *testing.T) {
+	t.Run("logout unauthenticated returns auth failure no csrf log or cookie", func(t *testing.T) {
+		_, _, h, _ := setupTestEnv(t)
+		var rec *httptest.ResponseRecorder
+		logs := captureSlog(t, func() {
+			req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+		})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d body %s", rec.Code, rec.Body.String())
+		}
+		if code := decodeErrCode(t, rec); code != autherr.CodeSessionInvalid {
+			t.Fatalf("expected SESSION_INVALID, got %s", code)
+		}
+		if strings.Contains(logs, "csrf_violation") {
+			t.Fatalf("unauthenticated request must not log csrf_violation: %s", logs)
+		}
+		if c := hasCSRFCookie(rec, "csrf_token"); c != nil {
+			t.Fatalf("unauthenticated request must not set CSRF cookie: %v", c)
+		}
+	})
+
+	t.Run("totp enroll unauthenticated returns auth failure", func(t *testing.T) {
+		h := buildRouteSurfaceHandler(t, routeSurfaceWiring{totp: true, sessionSvc: true})
+		var rec *httptest.ResponseRecorder
+		logs := captureSlog(t, func() {
+			req := httptest.NewRequest(http.MethodPost, "/auth/totp/enroll", nil)
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+		})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d body %s", rec.Code, rec.Body.String())
+		}
+		if code := decodeErrCode(t, rec); code != autherr.CodeSessionInvalid {
+			t.Fatalf("expected SESSION_INVALID, got %s", code)
+		}
+		if strings.Contains(logs, "csrf_violation") {
+			t.Fatalf("must not log csrf_violation: %s", logs)
+		}
+	})
+
+	t.Run("totp without session service returns 500", func(t *testing.T) {
+		h := buildRouteSurfaceHandler(t, routeSurfaceWiring{totp: true})
+		req := httptest.NewRequest(http.MethodPost, "/auth/totp/enroll", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d body %s", rec.Code, rec.Body.String())
+		}
+		if code := decodeErrCode(t, rec); code != autherr.CodeInternalError {
+			t.Fatalf("expected INTERNAL_ERROR, got %s", code)
+		}
+	})
+
+	t.Run("unauthenticated GET session returns 401 no cookie", func(t *testing.T) {
+		_, _, h, _ := setupTestEnv(t)
+		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+		if c := hasCSRFCookie(rec, "csrf_token"); c != nil {
+			t.Fatalf("must not set CSRF cookie: %v", c)
+		}
+	})
+}
+
+func TestProtectedRoute_SafeMethodIssuanceAfterAuth(t *testing.T) {
+	h, cfg, cookieSession, _ := setupAuthCSRFEnv(t)
+
+	t.Run("authenticated GET without csrf cookie issues fresh", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
+		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
+		}
+		c := hasCSRFCookie(rec, cfg.CSRFCookieName)
+		if c == nil || len(c.Value) != 64 {
+			t.Fatalf("expected fresh 64-char CSRF cookie, got %v", c)
+		}
+	})
+
+	t.Run("authenticated GET with valid cookie not rewritten", func(t *testing.T) {
+		token := strings.Repeat("a", 64)
+		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
+		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+		req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if c := hasCSRFCookie(rec, cfg.CSRFCookieName); c != nil {
+			t.Fatalf("valid cookie must not be rewritten: %v", c)
+		}
+	})
+}
+
+func TestProtectedRoutes_AuthenticatedCSRFAndOrigin(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	tests := []struct {
+		name    string
+		setup   func(req *http.Request, cfg config.Config, cookieSession func() string, bearerSession func() string)
+		want    int
+		wantErr autherr.Code
+	}{
+		{
+			name: "missing pair",
+			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+			},
+			want: 403, wantErr: autherr.CodeCSRFTokenMissing,
+		},
+		{
+			name: "mismatched pair",
+			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+				req.Header.Set(cfg.CSRFHeaderName, strings.Repeat("b", 64))
+			},
+			want: 403, wantErr: autherr.CodeCSRFTokenInvalid,
+		},
+		{
+			name: "valid pair evil origin",
+			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+				req.Header.Set(cfg.CSRFHeaderName, token)
+				req.Header.Set("Origin", "https://evil.example")
+			},
+			want: 403, wantErr: autherr.CodeCSRFTokenInvalid,
+		},
+		{
+			name: "valid pair no origin headers",
+			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+				req.Header.Set(cfg.CSRFHeaderName, token)
+			},
+			want: 200,
+		},
+		{
+			name: "valid pair same-host origin",
+			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
+				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+				req.Header.Set(cfg.CSRFHeaderName, token)
+				req.Header.Set("Origin", "http://"+req.Host)
+			},
+			want: 200,
+		},
+		{
+			name: "bearer session evil origin no pair exempt",
+			setup: func(req *http.Request, _ config.Config, _ func() string, bearerSession func() string) {
+				req.Header.Set("Authorization", "Bearer "+bearerSession())
+				req.Header.Set("Origin", "https://evil.example")
+			},
+			want: 200,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cfg, cookieSession, bearerSession := setupAuthCSRFEnv(t)
+			req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+			tc.setup(req, cfg, cookieSession, bearerSession)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("expected %d, got %d body %s", tc.want, rec.Code, rec.Body.String())
+			}
+			if tc.wantErr != "" {
+				if code := decodeErrCode(t, rec); code != tc.wantErr {
+					t.Fatalf("expected %s, got %s", tc.wantErr, code)
+				}
+			}
+		})
+	}
+}
+
+func TestProtectedRoute_AllowlistedOriginPasses(t *testing.T) {
+	h, cfg, cookieSession, _ := setupAuthCSRFEnv(t, func(c *config.Config) {
+		c.AllowedOrigins = []string{"https://app.example.com"}
+	})
+	token := strings.Repeat("a", 64)
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+	req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+	req.Header.Set(cfg.CSRFHeaderName, token)
+	req.Header.Set("Origin", "https://app.example.com")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPreAuthLogin_EvilOriginRejected(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t)
+	cookie, token := csrfPair(t, h)
+	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", token)
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d body %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenInvalid {
+		t.Fatalf("expected CSRF_TOKEN_INVALID, got %s", code)
 	}
 }

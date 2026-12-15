@@ -537,7 +537,7 @@ func (h *Handler) registerRoutes() {
 		authMw := RequireAuth(h.sessionSvc, &h.cfg)
 		csrfMw := csrf.Middleware(&h.cfg)
 		sessionWrap := func(hf http.HandlerFunc) http.Handler {
-			return csrfMw(authMw(hf))
+			return authMw(csrfMw(hf))
 		}
 		if h.sessionLimiter != nil {
 			h.sessHandler.sessionLimiter = h.sessionLimiter
@@ -630,7 +630,7 @@ func (h *Handler) registerRoutes() {
 		preAuthCsrfMw := csrf.PreAuthMiddleware(&h.cfg)
 
 		authedWrap := func(hf http.HandlerFunc) http.Handler {
-			return csrfMw(authMw(hf))
+			return authMw(csrfMw(hf))
 		}
 		preAuthWrap := func(hf http.HandlerFunc) http.Handler {
 			return preAuthCsrfMw(hf)
