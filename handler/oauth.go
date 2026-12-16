@@ -26,7 +26,7 @@ func (h *Handler) OAuthInitiate(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "oauth service unavailable", nil))
 		return
 	}
-	if !h.allowOAuth(w, r, providerID) {
+	if !h.allowOAuth(w, r, providerID, "initiate") {
 		return
 	}
 	authURL, err := h.oauthSvc.InitiateFlow(w, r, providerID)
@@ -54,7 +54,7 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "oauth service unavailable", nil))
 		return
 	}
-	if !h.allowOAuth(w, r, providerID) {
+	if !h.allowOAuth(w, r, providerID, "callback") {
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -163,17 +163,21 @@ func (h *Handler) oauthProviderKnown(providerID string) bool {
 	return false
 }
 
-// allowOAuth enforces the per-IP OAuth limiter on initiate and callback.
+// allowOAuth enforces the per-IP OAuth limiter on one step of the flow.
+// Each step passes its own name: initiate and callback must not share a
+// quota, or initiate spends the allowance the callback needs.
 // No account-tier key exists: no identity is authenticated before the
 // callback completes, and keying on the unauthenticated email would let one
 // client burn another address's quota. The provider qualifier keeps one
 // provider's flood from blocking the others.
-func (h *Handler) allowOAuth(w http.ResponseWriter, r *http.Request, providerID string) bool {
+func (h *Handler) allowOAuth(
+	w http.ResponseWriter, r *http.Request, providerID, step string,
+) bool {
 	if h.oauthIPLimiter == nil {
 		return true
 	}
 	ip := h.clientIP(r)
-	key := ratelimit.Key(ip, "oauth:"+providerID)
+	key := ratelimit.Key(ip, "oauth:"+step+":"+providerID)
 	if !h.oauthIPLimiter.Allow(key) {
 		slog.WarnContext(r.Context(), "rate_limit_exceeded",
 			"ip", ip,

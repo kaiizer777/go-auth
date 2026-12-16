@@ -807,17 +807,30 @@ func TestOAuthRateLimited(t *testing.T) {
 		if code := decodeErrCode(t, secondRec); code != autherr.CodeRateLimitExceeded {
 			t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
 		}
+		apple := httptest.NewRequest(http.MethodGet, "/auth/oauth/apple", nil)
+		appleRec := httptest.NewRecorder()
+		h.ServeHTTP(appleRec, apple)
+		if appleRec.Code != http.StatusFound {
+			t.Fatalf("different provider: status = %d; want 302", appleRec.Code)
+		}
 	})
 
 	t.Run("callback throttled per IP", func(t *testing.T) {
 		_, h := oauthTestEnv(t, rlInfo, WithOAuthIPLimiters(ratelimit.NewLimiter(time.Minute, 1)))
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
-		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
-		req.AddCookie(stateCookie(t, cookies))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		callback := func() *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)
+			req.AddCookie(stateCookie(t, cookies))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		if rec := callback(); rec.Code == http.StatusTooManyRequests {
+			t.Fatal("callback after initiate must not be rate-limited")
+		}
+		rec := callback()
 		if rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("callback: status = %d; want 429", rec.Code)
+			t.Fatalf("second callback: status = %d; want 429", rec.Code)
 		}
 		if code := decodeErrCode(t, rec); code != autherr.CodeRateLimitExceeded {
 			t.Fatalf("code = %s; want RATE_LIMIT_EXCEEDED", code)
