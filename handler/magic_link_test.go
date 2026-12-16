@@ -257,6 +257,53 @@ func TestMagicLinkHandler_VerifyRateLimited(t *testing.T) {
 	}
 }
 
+func TestMagicLinkHandler_Ceremony_IPLimiterMaxOne(t *testing.T) {
+	t.Parallel()
+
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	svc := &stubMagicLinkService{
+		verifyFn: func(_ context.Context, _ string, _ db.SessionType, _, _ string) (*magiclink.VerifyResult, error) {
+			return &magiclink.VerifyResult{}, nil
+		},
+	}
+	h := NewMagicLinkHandler(
+		svc,
+		WithMagicLinkHandlerLimiters(nil, ipLimiter),
+	)
+
+	initiate := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/auth/magic-link",
+			strings.NewReader(`{"email":"user@example.com"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.Initiate(rec, req)
+		return rec
+	}
+	verify := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify",
+			strings.NewReader(`{"token":"valid-token"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.Verify(rec, req)
+		return rec
+	}
+
+	if rec := initiate(); rec.Code != http.StatusOK {
+		t.Fatalf("first initiate = %d, want 200: %s",
+			rec.Code, rec.Body.String())
+	}
+	if rec := verify(); rec.Code == http.StatusTooManyRequests {
+		t.Fatal("verify after initiate must not be rate-limited")
+	}
+	if rec := verify(); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second verify = %d, want 429", rec.Code)
+	}
+	if rec := initiate(); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second initiate = %d, want 429", rec.Code)
+	}
+}
+
 func TestMagicLinkHandler_SecureDefaultsWithoutConfig(t *testing.T) {
 	t.Parallel()
 

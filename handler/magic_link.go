@@ -90,7 +90,7 @@ func (h *MagicLinkHandler) Initiate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := h.clientIP(r)
-	if h.ipLimiter != nil && !h.ipLimiter.Allow("magiclink_ip:"+ip) {
+	if h.ipLimiter != nil && !h.ipLimiter.Allow("magiclink_initiate_ip:"+ip) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "rate limit exceeded", nil))
 		return
 	}
@@ -124,7 +124,7 @@ func (h *MagicLinkHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := h.clientIP(r)
-	if h.ipLimiter != nil && !h.ipLimiter.Allow("magiclink_ip:"+ip) {
+	if h.ipLimiter != nil && !h.ipLimiter.Allow("magiclink_verify_ip:"+ip) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "rate limit exceeded", nil))
 		return
 	}
