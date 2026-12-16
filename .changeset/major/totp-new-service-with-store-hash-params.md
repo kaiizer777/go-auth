@@ -1,0 +1,1 @@
+`totp.NewServiceWithStore` now requires `crypto.HashParams` as its third parameter, between `config.TOTPConfig` and `Limiter`, and validates them at construction, returning `CodeInvalidConfig` for invalid parameters. Backup-code hashing and dummy-hash verification use those per-service parameters, so separate `Auth` instances no longer share process-wide Argon2 state.

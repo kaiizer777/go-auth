@@ -18,6 +18,7 @@ import (
 	"github.com/kaiizer777/go-auth/auth"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
+	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
@@ -425,6 +426,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
+
 	if hasCustomOAuth && cfg.OAuth.StateSecret == "" {
 		return nil, autherr.Wrap(autherr.ErrOAuthStateSecretRequired, autherr.CodeInvalidConfig, "goauth: invalid configuration")
 	}
@@ -609,7 +611,13 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			maxAttempts = 5
 		}
 		totpLimiter = resolveLimiter(o.totpLimiter, window, maxAttempts, cleanupTick, limiterDone, &ownedLimiters)
-		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, totpLimiter, slog.Default())
+		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, crypto.HashParams{
+			Memory:      cfg.Argon2.Memory,
+			Time:        cfg.Argon2.Time,
+			Parallelism: cfg.Argon2.Parallelism,
+			SaltLength:  cfg.Argon2.SaltLength,
+			KeyLength:   cfg.Argon2.KeyLength,
+		}, totpLimiter, slog.Default())
 		if err != nil {
 			close(limiterDone)
 			return nil, err

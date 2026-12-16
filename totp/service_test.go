@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -30,7 +31,7 @@ func setupTestStore(t *testing.T) *memstore.Store {
 
 func mustNewService(t *testing.T, store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) Service {
 	t.Helper()
-	svc, err := NewServiceWithStore(store, cfg, limiter, logger)
+	svc, err := NewServiceWithStore(store, cfg, fastTestHashParams(), limiter, logger)
 	if err != nil {
 		t.Fatalf("NewServiceWithStore: %v", err)
 	}
@@ -43,7 +44,7 @@ func TestNewService_NilDBReturnsError(t *testing.T) {
 	cfg := config.TOTPConfig{EncryptionKey: validTestHexKey()}
 	t.Run("nil", func(t *testing.T) {
 		t.Parallel()
-		svc, err := NewServiceWithStore(nil, cfg, nil, nil)
+		svc, err := NewServiceWithStore(nil, cfg, fastTestHashParams(), nil, nil)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("err = %v, want CodeDatabaseError", err)
@@ -56,7 +57,7 @@ func TestNewService_NilDBReturnsError(t *testing.T) {
 	t.Run("typed_nil", func(t *testing.T) {
 		t.Parallel()
 		var typedNil *memstore.Store
-		svc, err := NewServiceWithStore(typedNil, cfg, nil, nil)
+		svc, err := NewServiceWithStore(typedNil, cfg, fastTestHashParams(), nil, nil)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
 			t.Fatalf("err = %v, want CodeDatabaseError", err)
@@ -873,7 +874,7 @@ func TestNewService_InvalidCryptoConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			svc, err := NewServiceWithStore(store, tt.cfg, nil, nil)
+			svc, err := NewServiceWithStore(store, tt.cfg, fastTestHashParams(), nil, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -1572,7 +1573,7 @@ func TestNewServiceWithStore_TypedNilLimiter(t *testing.T) {
 
 	store := setupTestStore(t)
 	var typedNilLimiter *ratelimit.Limiter
-	svc, err := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, typedNilLimiter, nil)
+	svc, err := NewServiceWithStore(store, config.TOTPConfig{EncryptionKey: validTestHexKey()}, fastTestHashParams(), typedNilLimiter, nil)
 	if err != nil {
 		t.Fatalf("NewServiceWithStore: %v", err)
 	}
@@ -1633,6 +1634,88 @@ func TestNewServiceWithStore_NilLimiterDefaultsToConfiguredLimit(t *testing.T) {
 	}
 	if err := svc.VerifyCode(context.Background(), user.ID, "invalid", ""); !errors.Is(err, autherr.ErrTOTPRateLimitExceeded) {
 		t.Fatalf("attempt 3: err = %v, want ErrTOTPRateLimitExceeded", err)
+	}
+}
+
+func TestNewServiceWithStore_InvalidBackupHashParams(t *testing.T) {
+	t.Parallel()
+
+	store := setupTestStore(t)
+	svc, err := NewServiceWithStore(
+		store,
+		config.TOTPConfig{EncryptionKey: validTestHexKey()},
+		crypto.HashParams{},
+		nil,
+		nil,
+	)
+	if svc != nil {
+		t.Fatalf("expected nil service, got %v", svc)
+	}
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+		t.Fatalf("err = %v, want CodeInvalidConfig", err)
+	}
+	if !errors.Is(err, crypto.ErrInvalidHashParams) {
+		t.Fatalf("err = %v, want wrapping ErrInvalidHashParams", err)
+	}
+}
+
+func TestService_BackupCodeHashingUsesProvidedHashParams(t *testing.T) {
+	t.Parallel()
+
+	store := setupTestStore(t)
+	user := createTestUser(t, store, "backup-params@example.com", true)
+	params := crypto.HashParams{
+		Memory:      32768,
+		Time:        2,
+		Parallelism: 2,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	svc, err := NewServiceWithStore(
+		store,
+		config.TOTPConfig{EncryptionKey: validTestHexKey()},
+		params,
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("NewServiceWithStore: %v", err)
+	}
+
+	resp, err := svc.Enroll(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	code, err := ptotp.GenerateCode(resp.Secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
+	backupCodes, err := svc.ConfirmEnrollment(context.Background(), user.ID, code)
+	if err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+
+	record, err := store.TOTP().GetSecretByUserID(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("GetSecretByUserID: %v", err)
+	}
+	var hashes []string
+	if err := json.Unmarshal(record.BackupCodes, &hashes); err != nil {
+		t.Fatalf("unmarshal backup codes: %v", err)
+	}
+	if len(hashes) != BackupCodeCount {
+		t.Fatalf("got %d backup code hashes, want %d", len(hashes), BackupCodeCount)
+	}
+	wantParams := fmt.Sprintf("m=%d,t=%d,p=%d", params.Memory, params.Time, params.Parallelism)
+	for _, hash := range hashes {
+		parts := strings.Split(hash, "$")
+		if len(parts) != 6 || parts[3] != wantParams {
+			t.Fatalf("backup code hash params = %q, want %q", parts[3:min(len(parts), 4)], wantParams)
+		}
+	}
+	if err := svc.VerifyBackupCode(context.Background(), user.ID, backupCodes[0], ""); err != nil {
+		t.Fatalf("VerifyBackupCode: %v", err)
 	}
 }
 

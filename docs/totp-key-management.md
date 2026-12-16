@@ -46,12 +46,12 @@ An unusable key surface fails fast at construction on both paths:
   ring (one that does not parse, or that collides with the reserved `legacy` kid)
   returns `ErrTOTPKeyringInvalid` (or `ErrTOTPEncryptionKeyInvalid` for an
   invalid hex key) before any service exists.
-- `totp.NewServiceWithStore` — called
-  directly with a `db.Store` and `config.TOTPConfig` — validates both `store` and
-  the crypto configuration synchronously and returns `(Service, error)`. A `nil`
+- `totp.NewServiceWithStore` — called directly with a `db.Store`, `config.TOTPConfig`,
+  and Argon2 `crypto.HashParams` — validates `store`, the crypto configuration, and the
+  backup-code hash parameters synchronously and returns `(Service, error)`. A `nil`
   store returns `CodeDatabaseError`, and an empty or unusable `TOTPConfig` key
-  surface returns a `CodeInvalidConfig` error wrapping the underlying crypto
-  error rather than constructing a degraded service.
+  surface or invalid Argon2 hash parameters returns a `CodeInvalidConfig` error
+  wrapping the underlying error rather than constructing a degraded service.
 
 ## Stored format
 

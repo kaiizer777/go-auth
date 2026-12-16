@@ -105,7 +105,7 @@ func TestTotpService_EndToEndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gormstore.New: %v", err)
 	}
-	svc, err := totp.NewServiceWithStore(store, cfg, limiter, nil)
+	svc, err := totp.NewServiceWithStore(store, cfg, crypto.DefaultHashParams(), limiter, nil)
 	if err != nil {
 		t.Fatalf("totp.NewServiceWithStore: %v", err)
 	}

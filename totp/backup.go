@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 
 	"github.com/kaiizer777/go-auth/crypto"
 )
@@ -43,55 +42,31 @@ func GenerateBackupCodes() ([]string, error) {
 	return codes, nil
 }
 
-var (
-	backupHashParamsMu sync.RWMutex
-	backupHashParams   = crypto.DefaultHashParams()
-
-	dummyBackupHashMu sync.RWMutex
-	dummyBackupHash   string
-)
-
-func getBackupHashParams() crypto.HashParams {
-	backupHashParamsMu.RLock()
-	defer backupHashParamsMu.RUnlock()
-	return backupHashParams
+type backupCodeHasher struct {
+	params    crypto.HashParams
+	dummyHash string
 }
 
-// HashBackupCodes hashes each plaintext backup code using Argon2id and marshals the resulting PHC string slice to JSON.
-func HashBackupCodes(codes []string) ([]byte, error) {
+func newBackupCodeHasher(params crypto.HashParams) (backupCodeHasher, error) {
+	dummyHash, err := crypto.GenerateDummyHash(params)
+	if err != nil {
+		return backupCodeHasher{}, fmt.Errorf("totp: failed to generate dummy backup-code hash: %w", err)
+	}
+	return backupCodeHasher{params: params, dummyHash: dummyHash}, nil
+}
+
+// hashCodes hashes each plaintext backup code using Argon2id and marshals the resulting PHC string slice to JSON.
+func (h backupCodeHasher) hashCodes(codes []string) ([]byte, error) {
 	hashes := make([]string, len(codes))
-	params := getBackupHashParams()
 	for i, code := range codes {
 		normalized := strings.ToUpper(strings.TrimSpace(code))
-		h, err := crypto.HashPassword(normalized, params)
+		hash, err := crypto.HashPassword(normalized, h.params)
 		if err != nil {
 			return nil, fmt.Errorf("totp: failed to hash backup code: %w", err)
 		}
-		hashes[i] = h
+		hashes[i] = hash
 	}
 	return json.Marshal(hashes)
-}
-
-func getDummyBackupHash() string {
-	dummyBackupHashMu.RLock()
-	if dummyBackupHash != "" {
-		h := dummyBackupHash
-		dummyBackupHashMu.RUnlock()
-		return h
-	}
-	dummyBackupHashMu.RUnlock()
-
-	params := getBackupHashParams()
-
-	dummyBackupHashMu.Lock()
-	defer dummyBackupHashMu.Unlock()
-	if dummyBackupHash == "" {
-		h, err := crypto.GenerateDummyHash(params)
-		if err == nil {
-			dummyBackupHash = h
-		}
-	}
-	return dummyBackupHash
 }
 
 func isValidBackupCodeFormat(code string) bool {
@@ -107,10 +82,10 @@ func isValidBackupCodeFormat(code string) bool {
 	return true
 }
 
-// VerifyAndConsumeBackupCode checks if candidate code matches any hashed backup code in storedJSON.
+// verifyAndConsume checks if candidate code matches any hashed backup code in storedJSON.
 // If a match is found, the matched code hash is atomically removed and the updated JSON array is returned with matched=true.
 // If no code matches, it returns (nil, false, nil).
-func VerifyAndConsumeBackupCode(storedJSON []byte, code string) ([]byte, bool, error) {
+func (h backupCodeHasher) verifyAndConsume(storedJSON []byte, code string) ([]byte, bool, error) {
 	if len(storedJSON) == 0 {
 		return nil, false, nil
 	}
@@ -140,11 +115,8 @@ func VerifyAndConsumeBackupCode(storedJSON []byte, code string) ([]byte, bool, e
 		}
 	}
 
-	dummyHash := getDummyBackupHash()
-	if dummyHash != "" {
-		for i := len(hashes); i < BackupCodeCount; i++ {
-			_, _ = crypto.VerifyPassword(normalized, dummyHash)
-		}
+	for i := len(hashes); i < BackupCodeCount; i++ {
+		_, _ = crypto.VerifyPassword(normalized, h.dummyHash)
 	}
 
 	if matchIndex == -1 {

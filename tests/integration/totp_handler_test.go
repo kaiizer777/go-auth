@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,10 +20,12 @@ import (
 
 	"github.com/kaiizer777/go-auth"
 	"github.com/kaiizer777/go-auth/auth"
+	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/crypto"
 	"github.com/kaiizer777/go-auth/db"
 	gormstore "github.com/kaiizer777/go-auth/db/gorm"
+	"github.com/kaiizer777/go-auth/totp"
 )
 
 const testEncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -691,4 +694,123 @@ func TestRootFacade_TotpWiring(t *testing.T) {
 	if app.TOTPService() == nil {
 		t.Fatal("expected app.TOTPService() to return non-nil service")
 	}
+}
+
+func TestBackupCodeHashingUsesConfiguredArgon2Params(t *testing.T) {
+	t.Parallel()
+	custom := config.Argon2Config{
+		Memory:      32768,
+		Time:        2,
+		Parallelism: 2,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	app, dbConn, _ := setupTotpTestApp(t, func(c *config.Config) {
+		c.Argon2 = custom
+	})
+
+	user := createVerifiedUser(t, dbConn, "backup_code_argon2@example.com", "SecurePass#2026!")
+	assertAppBackupCodeHashParams(t, app, dbConn, user.ID, custom)
+}
+
+func assertAppBackupCodeHashParams(
+	t *testing.T,
+	app *goauth.Auth,
+	dbConn *gorm.DB,
+	userID uuid.UUID,
+	custom config.Argon2Config,
+) {
+	t.Helper()
+	enrollRes, err := app.TOTPService().Enroll(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	code, err := ptotp.GenerateCode(enrollRes.Secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("generate code: %v", err)
+	}
+	if _, err := app.TOTPService().ConfirmEnrollment(context.Background(), userID, code); err != nil {
+		t.Fatalf("confirm enrollment: %v", err)
+	}
+
+	var record db.TOTPSecret
+	if err := dbConn.Where("user_id = ?", userID.String()).First(&record).Error; err != nil {
+		t.Fatalf("load totp secret: %v", err)
+	}
+	var hashes []string
+	if err := json.Unmarshal(record.BackupCodes, &hashes); err != nil {
+		t.Fatalf("unmarshal backup codes: %v", err)
+	}
+	if len(hashes) != totp.BackupCodeCount {
+		t.Fatalf("got %d backup code hashes, want %d", len(hashes), totp.BackupCodeCount)
+	}
+	wantParams := fmt.Sprintf("m=%d,t=%d,p=%d", custom.Memory, custom.Time, custom.Parallelism)
+	for _, hash := range hashes {
+		parts := strings.Split(hash, "$")
+		if len(parts) != 6 || parts[3] != wantParams {
+			t.Fatalf("backup code hash params = %q, want %q (hash %q)", parts[3:min(len(parts), 4)], wantParams, hash)
+		}
+	}
+}
+
+func TestBackupCodeHashingIsolatedBetweenInstances(t *testing.T) {
+	t.Parallel()
+
+	paramsA := config.Argon2Config{
+		Memory:      32768,
+		Time:        2,
+		Parallelism: 2,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	paramsB := config.Argon2Config{
+		Memory:      19456,
+		Time:        2,
+		Parallelism: 1,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	appA, dbA, _ := setupTotpTestApp(t, func(c *config.Config) {
+		c.Argon2 = paramsA
+	})
+	appB, dbB, _ := setupTotpTestApp(t, func(c *config.Config) {
+		c.Argon2 = paramsB
+	})
+
+	userA := createVerifiedUser(t, dbA, "backup-isolation-a@example.com", "SecurePass#2026!")
+	userB := createVerifiedUser(t, dbB, "backup-isolation-b@example.com", "SecurePass#2026!")
+	assertAppBackupCodeHashParams(t, appA, dbA, userA.ID, paramsA)
+	assertAppBackupCodeHashParams(t, appB, dbB, userB.ID, paramsB)
+}
+
+func TestBackupCodeHashingUnaffectedByFailedInstanceConstruction(t *testing.T) {
+	t.Parallel()
+
+	paramsA := config.Argon2Config{
+		Memory:      32768,
+		Time:        2,
+		Parallelism: 2,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	appA, dbA, cfg := setupTotpTestApp(t, func(c *config.Config) {
+		c.Argon2 = paramsA
+	})
+
+	failedCfg := cfg
+	failedCfg.Argon2 = config.Argon2Config{
+		Memory:      19456,
+		Time:        2,
+		Parallelism: 1,
+		SaltLength:  16,
+		KeyLength:   32,
+	}
+	_, err := goauth.NewWithStore(nil, failedCfg)
+	var appErr *autherr.Error
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
+		t.Fatalf("NewWithStore(nil) err = %v, want CodeDatabaseError", err)
+	}
+
+	user := createVerifiedUser(t, dbA, "backup-failed-construction@example.com", "SecurePass#2026!")
+	assertAppBackupCodeHashParams(t, appA, dbA, user.ID, paramsA)
 }

@@ -2,6 +2,7 @@ package totp
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,8 +12,13 @@ import (
 
 var codeRegex = regexp.MustCompile("^[A-Z0-9]{8}$")
 
-func init() {
-	setBackupHashParamsForTesting(fastTestHashParams())
+func testBackupCodeHasher(t *testing.T) backupCodeHasher {
+	t.Helper()
+	hasher, err := newBackupCodeHasher(fastTestHashParams())
+	if err != nil {
+		t.Fatalf("newBackupCodeHasher: %v", err)
+	}
+	return hasher
 }
 
 func TestGenerateBackupCodes(t *testing.T) {
@@ -42,19 +48,20 @@ func TestGenerateBackupCodes(t *testing.T) {
 func TestHashAndVerifyBackupCode(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	// Verify candidate code matches
 	targetCode := codes[3]
-	updatedJSON, matched, err := VerifyAndConsumeBackupCode(storedJSON, targetCode)
+	updatedJSON, matched, err := hasher.verifyAndConsume(storedJSON, targetCode)
 	if err != nil {
 		t.Fatalf("unexpected verification error: %v", err)
 	}
@@ -78,18 +85,19 @@ func TestHashAndVerifyBackupCode(t *testing.T) {
 func TestVerifyBackupCodeWrong(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	// Candidate code that was not generated
-	updatedJSON, matched, err := VerifyAndConsumeBackupCode(storedJSON, "ZZZZ9999")
+	updatedJSON, matched, err := hasher.verifyAndConsume(storedJSON, "ZZZZ9999")
 	if err != nil {
 		t.Fatalf("unexpected error for wrong code: %v", err)
 	}
@@ -104,14 +112,15 @@ func TestVerifyBackupCodeWrong(t *testing.T) {
 func TestVerifyBackupCode_InvalidFormat(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	invalidCodes := []string{
@@ -128,7 +137,7 @@ func TestVerifyBackupCode_InvalidFormat(t *testing.T) {
 	}
 
 	for _, invalid := range invalidCodes {
-		updated, matched, err := VerifyAndConsumeBackupCode(storedJSON, invalid)
+		updated, matched, err := hasher.verifyAndConsume(storedJSON, invalid)
 		if err != nil {
 			t.Errorf("expected nil error for invalid format %q, got: %v", invalid, err)
 		}
@@ -144,8 +153,9 @@ func TestVerifyBackupCode_InvalidFormat(t *testing.T) {
 func TestVerifyBackupCode_CorruptedHash(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	corruptedJSON := []byte(`["$argon2id$v=19$m=65536,t=3,p=4$corrupted$hash"]`)
-	updated, matched, err := VerifyAndConsumeBackupCode(corruptedJSON, "ABCD1234")
+	updated, matched, err := hasher.verifyAndConsume(corruptedJSON, "ABCD1234")
 	if err == nil {
 		t.Fatal("expected error for corrupted PHC hash, got nil")
 	}
@@ -160,19 +170,20 @@ func TestVerifyBackupCode_CorruptedHash(t *testing.T) {
 func TestVerifyBackupCode_PaddedAndPositions(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	// Match last code (index 9)
 	lastCode := codes[len(codes)-1]
-	updatedJSON, matched, err := VerifyAndConsumeBackupCode(storedJSON, lastCode)
+	updatedJSON, matched, err := hasher.verifyAndConsume(storedJSON, lastCode)
 	if err != nil || !matched {
 		t.Fatalf("failed to match last code: err=%v, matched=%v", err, matched)
 	}
@@ -187,7 +198,7 @@ func TestVerifyBackupCode_PaddedAndPositions(t *testing.T) {
 	}
 
 	// Verify dummy hash padding works when remaining < BackupCodeCount
-	updatedJSON2, matched2, err := VerifyAndConsumeBackupCode(updatedJSON, codes[0])
+	updatedJSON2, matched2, err := hasher.verifyAndConsume(updatedJSON, codes[0])
 	if err != nil || !matched2 {
 		t.Fatalf("failed to match first code with padded dummy hashes: err=%v, matched=%v", err, matched2)
 	}
@@ -199,26 +210,27 @@ func TestVerifyBackupCode_PaddedAndPositions(t *testing.T) {
 func TestConsumeBackupCodeSingleUse(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	codeToConsume := codes[0]
 
 	// First consumption: should succeed
-	updatedJSON1, matched1, err := VerifyAndConsumeBackupCode(storedJSON, codeToConsume)
+	updatedJSON1, matched1, err := hasher.verifyAndConsume(storedJSON, codeToConsume)
 	if err != nil || !matched1 {
 		t.Fatalf("first consumption failed: err=%v, matched=%v", err, matched1)
 	}
 
 	// Second consumption with same code against updatedJSON: must fail
-	updatedJSON2, matched2, err := VerifyAndConsumeBackupCode(updatedJSON1, codeToConsume)
+	updatedJSON2, matched2, err := hasher.verifyAndConsume(updatedJSON1, codeToConsume)
 	if err != nil {
 		t.Fatalf("unexpected error on second consumption attempt: %v", err)
 	}
@@ -233,18 +245,19 @@ func TestConsumeBackupCodeSingleUse(t *testing.T) {
 func TestConsumeBackupCodePreservesOthers(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	// Consume code 0
-	updatedJSON, matched, err := VerifyAndConsumeBackupCode(storedJSON, codes[0])
+	updatedJSON, matched, err := hasher.verifyAndConsume(storedJSON, codes[0])
 	if err != nil || !matched {
 		t.Fatalf("consumption of code 0 failed: %v", err)
 	}
@@ -259,14 +272,14 @@ func TestConsumeBackupCodePreservesOthers(t *testing.T) {
 	}
 
 	// Consumed code 0 must fail on second attempt
-	_, matchedAgain, err := VerifyAndConsumeBackupCode(updatedJSON, codes[0])
+	_, matchedAgain, err := hasher.verifyAndConsume(updatedJSON, codes[0])
 	if err != nil || matchedAgain {
 		t.Fatalf("expected consumed code 0 to not match, matched=%v, err=%v", matchedAgain, err)
 	}
 
 	// Spot-check remaining codes at boundary positions (index 1 and last index)
 	for _, idx := range []int{1, len(codes) - 1} {
-		_, matchedOther, err := VerifyAndConsumeBackupCode(updatedJSON, codes[idx])
+		_, matchedOther, err := hasher.verifyAndConsume(updatedJSON, codes[idx])
 		if err != nil {
 			t.Fatalf("error checking remaining code %d: %v", idx, err)
 		}
@@ -279,19 +292,20 @@ func TestConsumeBackupCodePreservesOthers(t *testing.T) {
 func TestConsumeBackupCodeCaseInsensitiveAndTrimmed(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	codes, err := GenerateBackupCodes()
 	if err != nil {
 		t.Fatalf("failed to generate codes: %v", err)
 	}
 
-	storedJSON, err := HashBackupCodes(codes)
+	storedJSON, err := hasher.hashCodes(codes)
 	if err != nil {
-		t.Fatalf("HashBackupCodes failed: %v", err)
+		t.Fatalf("hashCodes failed: %v", err)
 	}
 
 	// Pass lowercase and padded input
 	candidate := "  " + strings.ToLower(codes[5]) + "  "
-	_, matched, err := VerifyAndConsumeBackupCode(storedJSON, candidate)
+	_, matched, err := hasher.verifyAndConsume(storedJSON, candidate)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -303,6 +317,7 @@ func TestConsumeBackupCodeCaseInsensitiveAndTrimmed(t *testing.T) {
 func TestConsumeBackupCodeEmptyJSON(t *testing.T) {
 	t.Parallel()
 
+	hasher := testBackupCodeHasher(t)
 	tests := [][]byte{
 		nil,
 		{},
@@ -311,7 +326,7 @@ func TestConsumeBackupCodeEmptyJSON(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		updated, matched, err := VerifyAndConsumeBackupCode(tc, "ABCD1234")
+		updated, matched, err := hasher.verifyAndConsume(tc, "ABCD1234")
 		if matched {
 			t.Errorf("empty/invalid json unexpectedly matched: %s", tc)
 		}
@@ -322,32 +337,49 @@ func TestConsumeBackupCodeEmptyJSON(t *testing.T) {
 	}
 }
 
-func TestSetBackupHashParamsForTesting(t *testing.T) {
-	initial := getBackupHashParams()
+func TestNewBackupCodeHasher_UsesProvidedParams(t *testing.T) {
+	t.Parallel()
 
-	custom := crypto.HashParams{
-		Memory:      19456,
+	params := crypto.HashParams{
+		Memory:      32768,
 		Time:        2,
-		Parallelism: 1,
+		Parallelism: 2,
 		SaltLength:  16,
 		KeyLength:   32,
 	}
-	cleanup := setBackupHashParamsForTesting(custom)
-	defer cleanup()
-
-	params := getBackupHashParams()
-	if params.Memory != custom.Memory || params.Time != custom.Time {
-		t.Fatalf("expected custom params, got %+v", params)
+	hasher, err := newBackupCodeHasher(params)
+	if err != nil {
+		t.Fatalf("newBackupCodeHasher: %v", err)
 	}
 
-	dummy := getDummyBackupHash()
-	if !strings.HasPrefix(dummy, "$argon2id$") {
-		t.Fatalf("expected valid argon2id dummy hash, got %q", dummy)
+	wantParams := "m=32768,t=2,p=2"
+	dummyParts := strings.Split(hasher.dummyHash, "$")
+	if len(dummyParts) != 6 || dummyParts[3] != wantParams {
+		t.Fatalf("dummy hash params = %q, want %q", dummyParts[3:min(len(dummyParts), 4)], wantParams)
 	}
 
-	cleanup()
-	restored := getBackupHashParams()
-	if restored != initial {
-		t.Fatalf("expected restored initial params %+v, got %+v", initial, restored)
+	hashed, err := hasher.hashCodes([]string{"ABCD1234"})
+	if err != nil {
+		t.Fatalf("hashCodes: %v", err)
+	}
+	var hashes []string
+	if err := json.Unmarshal(hashed, &hashes); err != nil {
+		t.Fatalf("unmarshal hashes: %v", err)
+	}
+	if len(hashes) != 1 {
+		t.Fatalf("got %d hashes, want 1", len(hashes))
+	}
+	parts := strings.Split(hashes[0], "$")
+	if len(parts) != 6 || parts[3] != wantParams {
+		t.Fatalf("backup code hash params = %q, want %q", parts[3:min(len(parts), 4)], wantParams)
+	}
+}
+
+func TestNewBackupCodeHasher_InvalidParams(t *testing.T) {
+	t.Parallel()
+
+	_, err := newBackupCodeHasher(crypto.HashParams{})
+	if !errors.Is(err, crypto.ErrInvalidHashParams) {
+		t.Fatalf("err = %v, want ErrInvalidHashParams", err)
 	}
 }

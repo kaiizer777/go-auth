@@ -69,6 +69,7 @@ type totpService struct {
 	store          db.Store
 	cfg            config.TOTPConfig
 	crypto         *Crypto
+	backupHasher   backupCodeHasher
 	limiter        Limiter
 	logger         *slog.Logger
 	hookDispatcher *hooks.Dispatcher
@@ -80,7 +81,15 @@ func (s *totpService) SetHookDispatcher(d *hooks.Dispatcher) {
 }
 
 // NewServiceWithStore constructs a Service instance backed by db.Store.
-func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter, logger *slog.Logger) (Service, error) {
+// hashParams sets the Argon2id parameters for backup-code hashing and
+// verification; invalid parameters return CodeInvalidConfig.
+func NewServiceWithStore(
+	store db.Store,
+	cfg config.TOTPConfig,
+	hashParams crypto.HashParams,
+	limiter Limiter,
+	logger *slog.Logger,
+) (Service, error) {
 	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
@@ -108,12 +117,18 @@ func NewServiceWithStore(store db.Store, cfg config.TOTPConfig, limiter Limiter,
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid totp crypto configuration")
 	}
 
+	hasher, err := newBackupCodeHasher(hashParams)
+	if err != nil {
+		return nil, autherr.WrapOverride(err, autherr.CodeInvalidConfig, "invalid backup code hash configuration")
+	}
+
 	return &totpService{
-		store:   store,
-		cfg:     cfg,
-		crypto:  crypt,
-		limiter: limiter,
-		logger:  logger,
+		store:        store,
+		cfg:          cfg,
+		crypto:       crypt,
+		backupHasher: hasher,
+		limiter:      limiter,
+		logger:       logger,
 	}, nil
 }
 
@@ -230,7 +245,7 @@ func (s *totpService) ConfirmEnrollment(ctx context.Context, userID uuid.UUID, c
 		return nil, err
 	}
 
-	hashedCodesJSON, err := HashBackupCodes(backupCodes)
+	hashedCodesJSON, err := s.backupHasher.hashCodes(backupCodes)
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +553,7 @@ func (s *totpService) VerifyBackupCode(ctx context.Context, userID uuid.UUID, ba
 			return err
 		}
 
-		updatedJSON, matched, err := VerifyAndConsumeBackupCode(secretRecord.BackupCodes, trimmedCode)
+		updatedJSON, matched, err := s.backupHasher.verifyAndConsume(secretRecord.BackupCodes, trimmedCode)
 		if err != nil {
 			return err
 		}

@@ -11,24 +11,3 @@ func fastTestHashParams() crypto.HashParams {
 		KeyLength:   32,
 	}
 }
-
-func setBackupHashParamsForTesting(params crypto.HashParams) func() {
-	backupHashParamsMu.Lock()
-	old := backupHashParams
-	backupHashParams = params
-	backupHashParamsMu.Unlock()
-
-	dummyBackupHashMu.Lock()
-	dummyBackupHash = ""
-	dummyBackupHashMu.Unlock()
-
-	return func() {
-		backupHashParamsMu.Lock()
-		backupHashParams = old
-		backupHashParamsMu.Unlock()
-
-		dummyBackupHashMu.Lock()
-		dummyBackupHash = ""
-		dummyBackupHashMu.Unlock()
-	}
-}
