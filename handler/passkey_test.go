@@ -330,18 +330,33 @@ func TestPasskeyHandler_CheckIPLimitNilResolver(t *testing.T) {
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
 	req1.RemoteAddr = "192.0.2.1:1234"
 	rec1 := httptest.NewRecorder()
-	if !ph.checkIPLimit(rec1, req1) {
+	if !ph.checkIPLimit(rec1, req1, "passkey_login_begin_ip:") {
 		t.Fatal("expected first request to pass")
 	}
 
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
 	req2.RemoteAddr = "192.0.2.1:1234"
 	rec2 := httptest.NewRecorder()
-	if ph.checkIPLimit(rec2, req2) {
+	if ph.checkIPLimit(rec2, req2, "passkey_login_begin_ip:") {
 		t.Fatal("expected second request to be rate-limited even when ipResolver is nil")
 	}
 	if rec2.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429, got %d", rec2.Code)
+	}
+
+	req3 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/finish", nil)
+	req3.RemoteAddr = "192.0.2.1:1234"
+	rec3 := httptest.NewRecorder()
+	if !ph.checkIPLimit(rec3, req3, "passkey_login_finish_ip:") {
+		t.Fatal("expected a distinct step prefix to have its own quota")
+	}
+}
+
+func TestPasskeyHandler_CheckIPLimitNilLimiter(t *testing.T) {
+	ph := NewPasskeyHandler(nil, nil, &config.Config{}, nil, nil)
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
+	if !ph.checkIPLimit(httptest.NewRecorder(), req, "passkey_login_begin_ip:") {
+		t.Fatal("nil limiter must leave the endpoint unthrottled")
 	}
 }
 
@@ -554,6 +569,52 @@ func TestPasskeyHandler_RegistrationCeremony_LimitersMaxOne(t *testing.T) {
 	}
 	if got := begin2Rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("second begin Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestPasskeyHandler_LoginCeremony_LimitersMaxOne(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, _, _ := newDirectPasskeyHandler(t)
+	ph.ipLimiter = ipLimiter
+
+	beginReq := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/begin", nil)
+	beginReq.RemoteAddr = "192.0.2.70:4000"
+	beginRec := httptest.NewRecorder()
+	ph.BeginLogin(beginRec, beginReq)
+	if beginRec.Code != http.StatusOK {
+		t.Fatalf("first begin = %d, want 200: %s",
+			beginRec.Code, beginRec.Body.String())
+	}
+
+	finishReq := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/finish",
+		bytes.NewBufferString(`{}`))
+	finishReq.RemoteAddr = "192.0.2.70:4000"
+	finishRec := httptest.NewRecorder()
+	ph.FinishLogin(finishRec, finishReq)
+	if finishRec.Code == http.StatusTooManyRequests {
+		t.Fatal("finish after begin must not be rate-limited")
+	}
+
+	finish2Req := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/finish",
+		bytes.NewBufferString(`{}`))
+	finish2Req.RemoteAddr = "192.0.2.70:4000"
+	finish2Rec := httptest.NewRecorder()
+	ph.FinishLogin(finish2Rec, finish2Req)
+	if finish2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second finish = %d, want 429", finish2Rec.Code)
+	}
+
+	begin2Req := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/begin", nil)
+	begin2Req.RemoteAddr = "192.0.2.70:4000"
+	begin2Rec := httptest.NewRecorder()
+	ph.BeginLogin(begin2Rec, begin2Req)
+	if begin2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second begin = %d, want 429", begin2Rec.Code)
 	}
 }
 

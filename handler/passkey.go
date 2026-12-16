@@ -147,7 +147,7 @@ type beginPasskeyLoginRequest struct {
 // BeginLogin handles POST /auth/passkeys/login/begin.
 func (h *PasskeyHandler) BeginLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.checkIPLimit(w, r) {
+	if !h.checkIPLimit(w, r, "passkey_login_begin_ip:") {
 		return
 	}
 	var req beginPasskeyLoginRequest
@@ -169,7 +169,7 @@ func (h *PasskeyHandler) BeginLogin(w http.ResponseWriter, r *http.Request) {
 // FinishLogin handles POST /auth/passkeys/login/finish.
 func (h *PasskeyHandler) FinishLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.checkIPLimit(w, r) {
+	if !h.checkIPLimit(w, r, "passkey_login_finish_ip:") {
 		return
 	}
 	if r.Body != nil {
@@ -298,7 +298,11 @@ func (h *PasskeyHandler) checkRegisterLimit(
 	return true
 }
 
-func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bool {
+// checkIPLimit enforces the login IP limiter for one ceremony step. Each step
+// passes its own prefix: begin and finish share no quota.
+func (h *PasskeyHandler) checkIPLimit(
+	w http.ResponseWriter, r *http.Request, keyPrefix string,
+) bool {
 	if h.ipLimiter == nil {
 		return true
 	}
@@ -306,7 +310,7 @@ func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bo
 	if h.ipResolver != nil {
 		ip = h.ipResolver.Resolve(r)
 	}
-	if !h.ipLimiter.Allow(ip) {
+	if !h.ipLimiter.Allow(keyPrefix + ip) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "too many requests", nil))
 		return false
 	}
