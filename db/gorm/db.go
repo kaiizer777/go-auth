@@ -118,7 +118,7 @@ func Connect(cfg config.Config) (*gorm.DB, error) {
 
 	// 4. Boot never scans the account tables. claimed_emails ships empty and the
 	// import of pre-000014 addresses is an explicit operator step
-	// (db.BackfillClaimedEmails); see docs/email-claims.md.
+	// (db.BackfillClaimedEmails).
 
 	success = true
 	registerUUIDCallback(db)

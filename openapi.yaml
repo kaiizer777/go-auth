@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: go-auth
-  version: 0.5.0
+  version: 0.6.0
   description: |
     HTTP surface of the go-auth handler: the /auth route family plus
     GET /health. State-changing requests carry the session cookie
