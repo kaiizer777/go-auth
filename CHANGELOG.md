@@ -5,6 +5,132 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.0] - 2026-12-17
+
+### Breaking Changes
+
+- `SessionCookiePath` and `OAuth.StateCookiePath` values of `/auth` are now accepted, in addition to `/`. Paths that do not cover `/auth` are still rejected.
+
+- `SessionCookiePath` and `OAuth.StateCookiePath` must now cover the mounted route family (`/auth`), which in practice means `/` (the default) or `/auth`; narrower paths such as `/auth/oauth` are now rejected at validation instead of silently dropping the cookie on the other routes. Deployments that previously set a narrower `SessionCookiePath` must expire the existing session cookie at its previous `Path` (and `Domain`, if set) or change `SessionCookieName` (forcing re-login); otherwise the stale more-specific cookie shadows the new cookie on that route family until it expires.
+
+- User and audit handler error responses now use the canonical `{"code","message"}` envelope via `autherr.WriteJSON`, replacing ad-hoc `{"error"}` bodies. HTTP statuses are preserved through the existing code mapping, and messages are the canonical status texts.
+
+- Removed the 36 `/api/auth/*` routes. Requests to those paths now return a `404` `NOT_FOUND` response. The `/auth/*` routes are unchanged.
+
+- Removed the `GET /sessions/me`, `DELETE /sessions/me`, `GET /sessions`, `DELETE /sessions`, and `POST /sessions/rotate` routes. Requests to these paths now return a `404` `NOT_FOUND` response; session routes remain available under `/auth`.
+
+- Removed the exported `totp.HashBackupCodes` and `totp.VerifyAndConsumeBackupCode` functions. Backup-code hashing and verification are now handled by the TOTP service constructed with `totp.NewServiceWithStore`.
+
+- `NewUserHandler` and `NewAuditHandler` no longer accept a `config.Config` parameter, which was never used.
+
+- `totp.NewServiceWithStore` now requires `crypto.HashParams` as its third parameter, between `config.TOTPConfig` and `Limiter`, and validates them at construction, returning `CodeInvalidConfig` for invalid parameters. Backup-code hashing and dummy-hash verification use those per-service parameters, so separate `Auth` instances no longer share process-wide Argon2 state.
+
+- `user.Service` `UpdateProfile` and `DeleteAccount` now take client IP and user-agent parameters, and `NewUserHandler` now takes an IP resolver. Callers must pass the resolved client IP and the request user agent so audit entries record who performed the operation.
+
+### Added
+
+- Account deletion gains dedicated per-user and per-IP rate limiters (defaults sized like the existing endpoint families, no new config surface), with root and handler options to supply custom limiters; blocked requests return 429 before any store work.
+
+- Audit log listing accepts an `offset` query parameter for paging beyond the first page.
+
+- Add Passkeys / WebAuthn passwordless authentication support, including registration and login ceremonies, credential management endpoints, GORM/MongoDB/SQL storage adapters, and security audit/hook integration.
+
+- Add typed lifecycle hooks (`hooks.Hooks`, `WithHooks`, `WithHookMode`) with blocking and bounded non-blocking dispatchers across auth, OAuth, TOTP, session, and HTTP login failure flows, drained on `Auth.Close()`.
+
+- Add passwordless magic link authentication with anti-enumeration initiation, single-use token verification, TOTP 2FA handoff, rate limiting, and fragment-based landing shell. Mailbox proof rechecks the token address and prior completion inside the transaction. Dispatch failures log only a safe code and error type. Terminal TOTP challenge errors ask for a new magic link.
+
+- Added `openapi.yaml` at the repository root describing the `/auth/*` route family and `GET /health`, with the canonical `{"code","message"}` error schema; a handler test freezes the specification's operations against the registered route surface.
+
+- Profile updates gain dedicated per-user and per-IP rate limiters (defaults sized like signup, no new config surface), with root and handler options to supply custom limiters; blocked requests return 429 before any store work.
+
+- Add a runnable `examples/quickstart-api` example: a single-file API wired against Postgres via the GORM store, with docker compose setup, documented CSRF/cookie flows, and a CI build-and-vet check for the example module.
+
+- `config.Config` gains a `RequestTimeout` setting (default 30s, validated range 1s–60s) bounding request execution in the default handler chain, with expired requests receiving a 503 timeout response (#203).
+
+- Session endpoints gain dedicated per-user and per-IP rate limiters (defaults sized like signup, no new config surface), with root and handler options to supply custom limiters; blocked requests return 429 with Retry-After before any store work, and throttled logout or invalidate-all do not clear cookies.
+
+- Add self-service user management and security audit log APIs, stores, and HTTP endpoints behind session authentication and CSRF protection.
+
+### Fixed
+
+- Successful account deletion now clears the session and CSRF cookies, matching logout; `UserHandler` gains a config option (defaulted) so the correct cookie names are expired.
+
+- Audit log stores now return a validation error when creating a nil entry instead of silently succeeding or panicking.
+
+- Audit recording now rejects entries with a nil user ID or with an event type, IP address, or user agent longer than 128, 64, or 512 bytes, before any store call, consistently on every backend instead of failing only where the column enforces the limit.
+
+- Audit log listing returns an empty JSON array instead of `null` when there are no results.
+
+- Audit log stores now reject a list filter with no user ID instead of returning every user's rows, matching the service contract.
+
+- Listing audit logs now sends a Cache-Control no-store header so audit rows are never cached.
+
+- Audit log listing now rejects offsets above the maximum bound and clamps them in the service layer so stores never receive an unbounded offset.
+
+- Listing audit logs is now rate limited per user and per IP so authenticated polling cannot run unbounded.
+
+- Remove the default value from the audit log `metadata` TEXT column in the GORM model, so AutoMigrate no longer fails on MySQL, which rejects defaults on TEXT columns.
+
+- Cookie login responses now send Cache-Control no-store on every outcome so responses carrying a CSRF token are never cached.
+
+- Cookie writers and handler construction now fall back to Path "/" for invalid or non-covering session and OAuth state cookie paths, so directly constructed handlers no longer emit cookies browsers withhold from the auth routes.
+
+- Protected routes now authenticate before CSRF validation, so unauthenticated requests return the authentication failure instead of a CSRF error.
+
+- Unsafe requests now reject a present Origin, or Referer-derived origin when Origin is absent, that matches neither AllowedOrigins nor the request host.
+
+- The default handler chain now recovers panics from handlers and returns the generic internal-error response instead of dropping the connection (#202).
+
+- A successful email change now deletes all outstanding email-verification and password-reset tokens for the account in the same transaction, so tokens mailed to the old address can no longer be used.
+
+- A successful email change now revokes every existing session for the account and bumps the credential version in the same transaction, so sessions minted before the change (including any minted concurrently) stop working.
+
+- GORM user deletion now sweeps every user-owned child row (OAuth accounts, TOTP secrets and used codes, verification and reset tokens, two-factor tokens, sessions, claims) in the delete transaction, matching Mongo and memstore on schemas without foreign-key cascades.
+
+- The shared `decodeJSON` request decoder now rejects JSON bodies carrying undeclared fields with a validation error instead of silently ignoring them, so every handler using it (auth, magic link, TOTP) applies the same strict field checking.
+
+- Fallback logout responses now send Cache-Control no-store so logout results are never cached.
+
+- The fallback logout route is now rate limited per IP and per user so unauthenticated bearer spam cannot reach session lookups unbounded.
+
+- The in-memory audit log store now rejects an entry whose ID already exists, like the database-backed stores.
+
+- Passkey `BeginLogin` now decodes non-empty request bodies through the shared `decodeJSON` decoder instead of its own inline decoder, gaining unknown-field and trailing-data rejection; its body bound is now the shared decoder's 1 MiB limit instead of 4096 bytes, while an empty body still reaches the service with a zero-value email for discoverable-credential login.
+
+- Listing passkey credentials now sends a Cache-Control no-store header so credential lists are never cached.
+
+- Passkey credential list and delete endpoints are now rate limited per IP address and per user with a Retry-After response when the limit is exceeded, and delete responses send Cache-Control: no-store.
+
+- Passkey registration endpoints are now rate limited per IP address and per user with a Retry-After response when the limit is exceeded.
+
+- Profile handler responses now carry `Cache-Control: no-store`, including unauthenticated, validation, service-error, and rate-limit responses, so profile data is never stored by shared caches.
+
+- Profile updates now reject request bodies carrying trailing data or no body at all with a 400 `VALIDATION_ERROR` response in the canonical error envelope, instead of ignoring trailing data or panicking on a nil body.
+
+- Profile updates now carry the same 100ms minimum-response-time floor as signup on every outcome, so claimed-address probing through profile updates cannot run at database speed.
+
+- Profile updates now validate the new address with the shared claimable-email rule before the old claim is released; addresses with surrounding whitespace are now rejected, matching signup.
+
+- The quickstart API example's `/protected` handler fallback now writes the canonical `{"code","message"}` error envelope (`autherr.WriteJSON` with `autherr.ErrUnauthenticated`) instead of an ad-hoc `{"error":...}` body when a request reaches the handler without a user ID; ordinary unauthenticated requests are rejected by `RequireAuth` before the handler runs.
+
+- The quickstart API server now sets `WriteTimeout` (90s) and `IdleTimeout` (120s) alongside its existing read deadlines, bounding response writes and idle keep-alive connections.
+
+- Session rotate now logs CSRF cookie issuance failures instead of silently discarding them, while the response status and body remain unchanged.
+
+- Add a route-surface enumeration test covering all 77 registrations, wiring variants, and middleware-class signatures.
+
+- User and audit handlers no longer return internal error text; server failures return a generic message and known auth errors (including claimed-email and user-not-found) return their canonical HTTP status.
+
+- Session cookie writers and reader now tolerate a nil or partial config by falling back to the default cookie name and a safe path instead of panicking or emitting unusable cookies.
+
+- Session handler responses now carry `Cache-Control: no-store`, including guard/service errors and rate-limit responses, so session metadata and rotated bearer tokens are never stored by shared caches.
+
+- TOTP status responses now carry `Cache-Control: no-store`, including unauthenticated, nil-service, and service-error responses, so second-factor state is never stored by shared caches.
+
+- Passkey login, magic-link, and OAuth two-step flows now use separate per-step rate-limit keys, so completing one step no longer consumes the next step's quota.
+
+- Profile-update and account-deletion audit entries are now validated and written inside the main transaction, so a failed audit write aborts the operation and rolls back the mutation instead of being silently dropped after commit. The duplicate per-event log line is removed; recording through a caller-supplied transactional store now succeeds without logging, and the single success log is emitted only after commit.
+
 ## [v0.5.0] - 2026-12-11
 
 ### Breaking Changes

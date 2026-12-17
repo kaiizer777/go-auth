@@ -1,1 +1,0 @@
-The shared `decodeJSON` request decoder now rejects JSON bodies carrying undeclared fields with a validation error instead of silently ignoring them, so every handler using it (auth, magic link, TOTP) applies the same strict field checking.

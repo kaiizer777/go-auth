@@ -28,7 +28,7 @@
 -- per page), writes one short transaction per page, is idempotent and safe to
 -- re-run. When an address is held by more than one account it aborts that page
 -- before writing, naming every conflicting address and account ID instead of
--- picking a winner; resolve those rows and re-run. See docs/email-claims.md.
+-- picking a winner; resolve those rows and re-run.
 CREATE TABLE IF NOT EXISTS claimed_emails (
     email          VARCHAR(255) PRIMARY KEY,
     owner_user_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

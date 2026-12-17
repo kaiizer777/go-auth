@@ -32,7 +32,7 @@
 -- writes one short transaction per page, is idempotent and safe to re-run. When an
 -- address is held by more than one account it aborts that page before writing,
 -- naming every conflicting address and account ID instead of picking a winner;
--- resolve those rows and re-run. See docs/email-claims.md.
+-- resolve those rows and re-run.
 --
 -- MySQL DDL is not transactional, so a failed run needs manual recovery:
 -- check for claimed_emails, then `migrate force 13` and re-run 000014.

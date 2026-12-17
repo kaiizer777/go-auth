@@ -3,8 +3,8 @@ module github.com/kaiizer777/go-auth/examples/quickstart-api
 go 1.26.0
 
 require (
-	github.com/kaiizer777/go-auth v0.5.0
-	github.com/kaiizer777/go-auth/db/gorm v0.5.0
+	github.com/kaiizer777/go-auth v0.6.0
+	github.com/kaiizer777/go-auth/db/gorm v0.6.0
 )
 
 require (

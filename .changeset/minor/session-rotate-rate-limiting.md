@@ -1,1 +1,0 @@
-Session endpoints gain dedicated per-user and per-IP rate limiters (defaults sized like signup, no new config surface), with root and handler options to supply custom limiters; blocked requests return 429 with Retry-After before any store work, and throttled logout or invalidate-all do not clear cookies.
