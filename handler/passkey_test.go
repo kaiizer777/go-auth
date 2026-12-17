@@ -330,18 +330,33 @@ func TestPasskeyHandler_CheckIPLimitNilResolver(t *testing.T) {
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
 	req1.RemoteAddr = "192.0.2.1:1234"
 	rec1 := httptest.NewRecorder()
-	if !ph.checkIPLimit(rec1, req1) {
+	if !ph.checkIPLimit(rec1, req1, "passkey_login_begin_ip:") {
 		t.Fatal("expected first request to pass")
 	}
 
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
 	req2.RemoteAddr = "192.0.2.1:1234"
 	rec2 := httptest.NewRecorder()
-	if ph.checkIPLimit(rec2, req2) {
+	if ph.checkIPLimit(rec2, req2, "passkey_login_begin_ip:") {
 		t.Fatal("expected second request to be rate-limited even when ipResolver is nil")
 	}
 	if rec2.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429, got %d", rec2.Code)
+	}
+
+	req3 := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/finish", nil)
+	req3.RemoteAddr = "192.0.2.1:1234"
+	rec3 := httptest.NewRecorder()
+	if !ph.checkIPLimit(rec3, req3, "passkey_login_finish_ip:") {
+		t.Fatal("expected a distinct step prefix to have its own quota")
+	}
+}
+
+func TestPasskeyHandler_CheckIPLimitNilLimiter(t *testing.T) {
+	ph := NewPasskeyHandler(nil, nil, &config.Config{}, nil, nil)
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
+	if !ph.checkIPLimit(httptest.NewRecorder(), req, "passkey_login_begin_ip:") {
+		t.Fatal("nil limiter must leave the endpoint unthrottled")
 	}
 }
 
@@ -557,6 +572,52 @@ func TestPasskeyHandler_RegistrationCeremony_LimitersMaxOne(t *testing.T) {
 	}
 }
 
+func TestPasskeyHandler_LoginCeremony_LimitersMaxOne(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, _, _ := newDirectPasskeyHandler(t)
+	ph.ipLimiter = ipLimiter
+
+	beginReq := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/begin", nil)
+	beginReq.RemoteAddr = "192.0.2.70:4000"
+	beginRec := httptest.NewRecorder()
+	ph.BeginLogin(beginRec, beginReq)
+	if beginRec.Code != http.StatusOK {
+		t.Fatalf("first begin = %d, want 200: %s",
+			beginRec.Code, beginRec.Body.String())
+	}
+
+	finishReq := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/finish",
+		bytes.NewBufferString(`{}`))
+	finishReq.RemoteAddr = "192.0.2.70:4000"
+	finishRec := httptest.NewRecorder()
+	ph.FinishLogin(finishRec, finishReq)
+	if finishRec.Code == http.StatusTooManyRequests {
+		t.Fatal("finish after begin must not be rate-limited")
+	}
+
+	finish2Req := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/finish",
+		bytes.NewBufferString(`{}`))
+	finish2Req.RemoteAddr = "192.0.2.70:4000"
+	finish2Rec := httptest.NewRecorder()
+	ph.FinishLogin(finish2Rec, finish2Req)
+	if finish2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second finish = %d, want 429", finish2Rec.Code)
+	}
+
+	begin2Req := httptest.NewRequest(
+		http.MethodPost, "/auth/passkeys/login/begin", nil)
+	begin2Req.RemoteAddr = "192.0.2.70:4000"
+	begin2Rec := httptest.NewRecorder()
+	ph.BeginLogin(begin2Rec, begin2Req)
+	if begin2Rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second begin = %d, want 429", begin2Rec.Code)
+	}
+}
+
 func TestPasskeyHandler_BeginRegistration_IPLimiterKeyedByIP(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
@@ -702,5 +763,317 @@ func TestPasskeyHandler_RegisterUnauthenticatedConsumesNoQuota(t *testing.T) {
 	ph.BeginRegistration(rec2, req2)
 	if rec2.Code == http.StatusTooManyRequests {
 		t.Fatal("unauthenticated request must consume no quota")
+	}
+}
+
+func passkeyDeleteReqWithUser(
+	userID uuid.UUID, id string,
+) *http.Request {
+	req := passkeyReqWithUser(
+		http.MethodDelete, "/auth/passkeys/"+id, userID)
+	req.SetPathValue("id", id)
+	return req
+}
+
+func TestPasskeyHandler_ListCredentials_ExhaustedIPLimiter(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	req1.RemoteAddr = "192.0.2.80:4000"
+	rec1 := httptest.NewRecorder()
+	ph.ListCredentials(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first list = %d, want 200: %s",
+			rec1.Code, rec1.Body.String())
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	req2.RemoteAddr = "192.0.2.80:4000"
+	rec2 := httptest.NewRecorder()
+	ph.ListCredentials(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_ListCredentials_ExhaustedUserLimiter(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ph, userID, secondUserID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter))
+
+	req1 := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	req1.RemoteAddr = "192.0.2.81:4000"
+	rec1 := httptest.NewRecorder()
+	ph.ListCredentials(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first list = %d, want 200: %s",
+			rec1.Code, rec1.Body.String())
+	}
+
+	otherReq := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", secondUserID)
+	otherReq.RemoteAddr = "192.0.2.81:4000"
+	otherRec := httptest.NewRecorder()
+	ph.ListCredentials(otherRec, otherReq)
+	if otherRec.Code != http.StatusOK {
+		t.Fatalf("other user list = %d, want 200: %s",
+			otherRec.Code, otherRec.Body.String())
+	}
+
+	req2 := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	req2.RemoteAddr = "192.0.2.81:4001"
+	rec2 := httptest.NewRecorder()
+	ph.ListCredentials(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_DeleteCredential_ExhaustedIPLimiter(t *testing.T) {
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	req1 := passkeyDeleteReqWithUser(userID, uuid.NewString())
+	req1.RemoteAddr = "192.0.2.82:4000"
+	rec1 := httptest.NewRecorder()
+	ph.DeleteCredential(rec1, req1)
+	if rec1.Code == http.StatusTooManyRequests ||
+		rec1.Code == http.StatusUnauthorized {
+		t.Fatalf("first delete = %d, want limiter pass",
+			rec1.Code)
+	}
+
+	req2 := passkeyDeleteReqWithUser(userID, "not-a-uuid")
+	req2.RemoteAddr = "192.0.2.82:4000"
+	rec2 := httptest.NewRecorder()
+	ph.DeleteCredential(rec2, req2)
+	// 429 instead of 400 proves the limiter runs before UUID parsing.
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_DeleteCredential_ExhaustedUserLimiter(t *testing.T) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ph, userID, secondUserID := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter))
+
+	req1 := passkeyDeleteReqWithUser(userID, uuid.NewString())
+	req1.RemoteAddr = "192.0.2.83:4000"
+	rec1 := httptest.NewRecorder()
+	ph.DeleteCredential(rec1, req1)
+	if rec1.Code == http.StatusTooManyRequests ||
+		rec1.Code == http.StatusUnauthorized {
+		t.Fatalf("first delete = %d, want limiter pass",
+			rec1.Code)
+	}
+
+	otherReq := passkeyDeleteReqWithUser(
+		secondUserID, uuid.NewString())
+	otherReq.RemoteAddr = "192.0.2.83:4000"
+	otherRec := httptest.NewRecorder()
+	ph.DeleteCredential(otherRec, otherReq)
+	if otherRec.Code == http.StatusTooManyRequests {
+		t.Fatal("different user must have its own quota")
+	}
+
+	req2 := passkeyDeleteReqWithUser(userID, uuid.NewString())
+	req2.RemoteAddr = "192.0.2.84:4000"
+	rec2 := httptest.NewRecorder()
+	ph.DeleteCredential(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s",
+			rec2.Code, rec2.Body.String())
+	}
+	if got := rec2.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+func TestPasskeyHandler_ListDeleteUnauthenticatedConsumesNoQuota(
+	t *testing.T,
+) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter),
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	unauthList := httptest.NewRequest(
+		http.MethodGet, "/auth/passkeys", nil)
+	unauthList.RemoteAddr = "192.0.2.85:4000"
+	unauthListRec := httptest.NewRecorder()
+	ph.ListCredentials(unauthListRec, unauthList)
+	if unauthListRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated list = %d, want 401",
+			unauthListRec.Code)
+	}
+
+	unauthDelete := httptest.NewRequest(
+		http.MethodDelete, "/auth/passkeys/"+uuid.NewString(), nil)
+	unauthDelete.RemoteAddr = "192.0.2.85:4000"
+	unauthDeleteRec := httptest.NewRecorder()
+	ph.DeleteCredential(unauthDeleteRec, unauthDelete)
+	if unauthDeleteRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated delete = %d, want 401",
+			unauthDeleteRec.Code)
+	}
+	if got := unauthDeleteRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("401 Cache-Control = %q, want no-store", got)
+	}
+
+	listReq := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	listReq.RemoteAddr = "192.0.2.85:4000"
+	listRec := httptest.NewRecorder()
+	ph.ListCredentials(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("authenticated list after unauth = %d, want 200: %s",
+			listRec.Code, listRec.Body.String())
+	}
+
+	deleteReq := passkeyDeleteReqWithUser(
+		userID, uuid.NewString())
+	deleteReq.RemoteAddr = "192.0.2.85:4000"
+	deleteRec := httptest.NewRecorder()
+	ph.DeleteCredential(deleteRec, deleteReq)
+	if deleteRec.Code == http.StatusTooManyRequests {
+		t.Fatal("unauthenticated requests must consume no quota")
+	}
+}
+
+func TestPasskeyHandler_ListDeleteQuotasIndependentFromRegister(
+	t *testing.T,
+) {
+	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer userLimiter.Close()
+	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
+	defer ipLimiter.Close()
+	ph, userID, _ := newDirectPasskeyHandler(t,
+		WithPasskeyHandlerRegisterLimiters(userLimiter),
+		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+
+	beginReq := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	beginReq.RemoteAddr = "192.0.2.86:4000"
+	beginRec := httptest.NewRecorder()
+	ph.BeginRegistration(beginRec, beginReq)
+	if beginRec.Code != http.StatusOK {
+		t.Fatalf("register begin = %d, want 200: %s",
+			beginRec.Code, beginRec.Body.String())
+	}
+
+	listReq := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	listReq.RemoteAddr = "192.0.2.86:4000"
+	listRec := httptest.NewRecorder()
+	ph.ListCredentials(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list after register = %d, want 200: %s",
+			listRec.Code, listRec.Body.String())
+	}
+
+	deleteReq := passkeyDeleteReqWithUser(
+		userID, uuid.NewString())
+	deleteReq.RemoteAddr = "192.0.2.86:4000"
+	deleteRec := httptest.NewRecorder()
+	ph.DeleteCredential(deleteRec, deleteReq)
+	if deleteRec.Code == http.StatusTooManyRequests ||
+		deleteRec.Code == http.StatusUnauthorized {
+		t.Fatalf("delete after register/list = %d, want limiter pass",
+			deleteRec.Code)
+	}
+
+	secondBegin := passkeyReqWithUser(
+		http.MethodPost, "/auth/passkeys/register/begin", userID)
+	secondBegin.RemoteAddr = "192.0.2.86:4000"
+	secondBeginRec := httptest.NewRecorder()
+	ph.BeginRegistration(secondBeginRec, secondBegin)
+	if secondBeginRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second register begin = %d, want 429",
+			secondBeginRec.Code)
+	}
+
+	secondList := passkeyReqWithUser(
+		http.MethodGet, "/auth/passkeys", userID)
+	secondList.RemoteAddr = "192.0.2.86:4000"
+	secondListRec := httptest.NewRecorder()
+	ph.ListCredentials(secondListRec, secondList)
+	if secondListRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second list = %d, want 429",
+			secondListRec.Code)
+	}
+
+	secondDelete := passkeyDeleteReqWithUser(
+		userID, uuid.NewString())
+	secondDelete.RemoteAddr = "192.0.2.86:4000"
+	secondDeleteRec := httptest.NewRecorder()
+	ph.DeleteCredential(secondDeleteRec, secondDelete)
+	if secondDeleteRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second delete = %d, want 429",
+			secondDeleteRec.Code)
+	}
+}
+
+func TestPasskeyHandler_ListDeleteNilLimitersUnthrottled(
+	t *testing.T,
+) {
+	ph, userID, _ := newDirectPasskeyHandler(t)
+
+	for range 2 {
+		req := passkeyReqWithUser(
+			http.MethodGet, "/auth/passkeys", userID)
+		req.RemoteAddr = "192.0.2.87:4000"
+		rec := httptest.NewRecorder()
+		ph.ListCredentials(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list = %d, want 200: %s",
+				rec.Code, rec.Body.String())
+		}
+	}
+
+	for range 2 {
+		req := passkeyDeleteReqWithUser(
+			userID, uuid.NewString())
+		req.RemoteAddr = "192.0.2.87:4000"
+		rec := httptest.NewRecorder()
+		ph.DeleteCredential(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatal("nil limiters must leave delete unthrottled")
+		}
 	}
 }

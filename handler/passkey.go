@@ -30,7 +30,7 @@ type PasskeyHandler struct {
 type PasskeyOption func(*PasskeyHandler)
 
 // WithPasskeyHandlerRegisterLimiters attaches a dedicated user-tier
-// rate limiter for the registration routes.
+// rate limiter for the registration, list, and delete routes.
 func WithPasskeyHandlerRegisterLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
 	return func(h *PasskeyHandler) {
 		h.registerLimiter = limiter
@@ -38,7 +38,7 @@ func WithPasskeyHandlerRegisterLimiters(limiter ratelimit.RateLimiter) PasskeyOp
 }
 
 // WithPasskeyHandlerRegisterIPLimiters attaches a dedicated IP-tier
-// rate limiter for the registration routes.
+// rate limiter for the registration, list, and delete routes.
 func WithPasskeyHandlerRegisterIPLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
 	return func(h *PasskeyHandler) {
 		h.registerIPLimiter = limiter
@@ -46,7 +46,7 @@ func WithPasskeyHandlerRegisterIPLimiters(limiter ratelimit.RateLimiter) Passkey
 }
 
 // NewPasskeyHandler creates a PasskeyHandler. Nil register limiters
-// leave the registration endpoints unthrottled.
+// leave the registration, list, and delete endpoints unthrottled.
 func NewPasskeyHandler(
 	svc *passkey.Service,
 	sessionSvc session.Service,
@@ -93,7 +93,7 @@ func (h *PasskeyHandler) BeginRegistration(w http.ResponseWriter, r *http.Reques
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
-	if !h.checkRegisterLimit(
+	if !h.checkPasskeyLimit(
 		w, r, userID,
 		"passkey_register_ip:", "passkey_register_user:",
 	) {
@@ -115,7 +115,7 @@ func (h *PasskeyHandler) FinishRegistration(w http.ResponseWriter, r *http.Reque
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
-	if !h.checkRegisterLimit(
+	if !h.checkPasskeyLimit(
 		w, r, userID,
 		"passkey_register_finish_ip:", "passkey_register_finish_user:",
 	) {
@@ -147,7 +147,7 @@ type beginPasskeyLoginRequest struct {
 // BeginLogin handles POST /auth/passkeys/login/begin.
 func (h *PasskeyHandler) BeginLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.checkIPLimit(w, r) {
+	if !h.checkIPLimit(w, r, "passkey_login_begin_ip:") {
 		return
 	}
 	var req beginPasskeyLoginRequest
@@ -169,7 +169,7 @@ func (h *PasskeyHandler) BeginLogin(w http.ResponseWriter, r *http.Request) {
 // FinishLogin handles POST /auth/passkeys/login/finish.
 func (h *PasskeyHandler) FinishLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.checkIPLimit(w, r) {
+	if !h.checkIPLimit(w, r, "passkey_login_finish_ip:") {
 		return
 	}
 	if r.Body != nil {
@@ -226,6 +226,12 @@ func (h *PasskeyHandler) ListCredentials(w http.ResponseWriter, r *http.Request)
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
 		return
 	}
+	if !h.checkPasskeyLimit(
+		w, r, userID,
+		"passkey_list_ip:", "passkey_list_user:",
+	) {
+		return
+	}
 	creds, err := h.svc.ListCredentials(r.Context(), userID)
 	if err != nil {
 		autherr.WriteJSON(w, err)
@@ -247,9 +253,16 @@ func (h *PasskeyHandler) ListCredentials(w http.ResponseWriter, r *http.Request)
 
 // DeleteCredential handles DELETE /auth/passkeys/{id}.
 func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	userID, ok := UserIDFromContext(r.Context())
 	if !ok {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeUnauthenticated, "authentication required", nil))
+		return
+	}
+	if !h.checkPasskeyLimit(
+		w, r, userID,
+		"passkey_delete_ip:", "passkey_delete_user:",
+	) {
 		return
 	}
 	credID, err := uuid.Parse(r.PathValue("id"))
@@ -264,7 +277,9 @@ func (h *PasskeyHandler) DeleteCredential(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *PasskeyHandler) checkRegisterLimit(
+// checkPasskeyLimit enforces the shared passkey IP and user limiters for one
+// step. Each route passes its own prefixes so quotas are independent.
+func (h *PasskeyHandler) checkPasskeyLimit(
 	w http.ResponseWriter, r *http.Request, userID uuid.UUID,
 	ipPrefix, userPrefix string,
 ) bool {
@@ -298,7 +313,11 @@ func (h *PasskeyHandler) checkRegisterLimit(
 	return true
 }
 
-func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bool {
+// checkIPLimit enforces the login IP limiter for one ceremony step. Each step
+// passes its own prefix: begin and finish share no quota.
+func (h *PasskeyHandler) checkIPLimit(
+	w http.ResponseWriter, r *http.Request, keyPrefix string,
+) bool {
 	if h.ipLimiter == nil {
 		return true
 	}
@@ -306,7 +325,7 @@ func (h *PasskeyHandler) checkIPLimit(w http.ResponseWriter, r *http.Request) bo
 	if h.ipResolver != nil {
 		ip = h.ipResolver.Resolve(r)
 	}
-	if !h.ipLimiter.Allow(ip) {
+	if !h.ipLimiter.Allow(keyPrefix + ip) {
 		autherr.WriteJSON(w, autherr.New(autherr.CodeRateLimitExceeded, "too many requests", nil))
 		return false
 	}
