@@ -1,1 +1,0 @@
-`user.Service` `UpdateProfile` and `DeleteAccount` now take client IP and user-agent parameters, and `NewUserHandler` now takes an IP resolver. Callers must pass the resolved client IP and the request user agent so audit entries record who performed the operation.

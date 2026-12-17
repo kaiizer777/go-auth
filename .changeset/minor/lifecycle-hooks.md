@@ -1,1 +1,0 @@
-Add typed lifecycle hooks (`hooks.Hooks`, `WithHooks`, `WithHookMode`) with blocking and bounded non-blocking dispatchers across auth, OAuth, TOTP, session, and HTTP login failure flows, drained on `Auth.Close()`.

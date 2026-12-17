@@ -1,1 +1,0 @@
-Passkey `BeginLogin` now decodes non-empty request bodies through the shared `decodeJSON` decoder instead of its own inline decoder, gaining unknown-field and trailing-data rejection; its body bound is now the shared decoder's 1 MiB limit instead of 4096 bytes, while an empty body still reaches the service with a zero-value email for discoverable-credential login.

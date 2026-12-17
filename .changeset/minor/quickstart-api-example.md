@@ -1,1 +1,0 @@
-Add a runnable `examples/quickstart-api` example: a single-file API wired against Postgres via the GORM store, with docker compose setup, documented CSRF/cookie flows, and a CI build-and-vet check for the example module.

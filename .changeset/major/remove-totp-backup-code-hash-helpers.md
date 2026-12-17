@@ -1,1 +1,0 @@
-Removed the exported `totp.HashBackupCodes` and `totp.VerifyAndConsumeBackupCode` functions. Backup-code hashing and verification are now handled by the TOTP service constructed with `totp.NewServiceWithStore`.

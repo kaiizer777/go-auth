@@ -1,1 +1,0 @@
-Audit recording now rejects entries with a nil user ID or with an event type, IP address, or user agent longer than 128, 64, or 512 bytes, before any store call, consistently on every backend instead of failing only where the column enforces the limit.

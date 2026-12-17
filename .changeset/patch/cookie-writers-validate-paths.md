@@ -1,1 +1,0 @@
-Cookie writers and handler construction now fall back to Path "/" for invalid or non-covering session and OAuth state cookie paths, so directly constructed handlers no longer emit cookies browsers withhold from the auth routes.

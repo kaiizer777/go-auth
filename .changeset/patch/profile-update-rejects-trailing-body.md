@@ -1,1 +1,0 @@
-Profile updates now reject request bodies carrying trailing data or no body at all with a 400 `VALIDATION_ERROR` response in the canonical error envelope, instead of ignoring trailing data or panicking on a nil body.

@@ -1,1 +1,0 @@
-Removed the `GET /sessions/me`, `DELETE /sessions/me`, `GET /sessions`, `DELETE /sessions`, and `POST /sessions/rotate` routes. Requests to these paths now return a `404` `NOT_FOUND` response; session routes remain available under `/auth`.
