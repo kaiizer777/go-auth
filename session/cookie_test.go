@@ -13,10 +13,10 @@ import (
 
 func TestSetSessionCookie_Flags(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.SessionCookieSameSite = http.SameSiteLaxMode
-	cfg.SessionCookiePath = "/"
-	cfg.SessionCookieDomain = "example.com"
+	cfg.Session.CookieName = "sid"
+	cfg.Session.CookieSameSite = http.SameSiteLaxMode
+	cfg.Session.CookiePath = "/"
+	cfg.Session.CookieDomain = "example.com"
 
 	rec := httptest.NewRecorder()
 	rawID := "0123456789abcdef0123456789abcdef"
@@ -54,7 +54,7 @@ func TestSetSessionCookie_Flags(t *testing.T) {
 
 func TestSetSessionCookie_MaxAge(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionAbsoluteMaxAge = 12 * time.Hour
+	cfg.Session.AbsoluteMaxAge = 12 * time.Hour
 
 	rec := httptest.NewRecorder()
 	SetSessionCookie(rec, "token", &cfg)
@@ -72,7 +72,7 @@ func TestSetSessionCookie_MaxAge(t *testing.T) {
 
 func TestClearSessionCookie_MaxAge(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 
 	rec := httptest.NewRecorder()
 	ClearSessionCookie(rec, &cfg)
@@ -152,15 +152,15 @@ func TestSessionCookie_NilAndEmptyConfig(t *testing.T) {
 		if len(cookies) != 1 || cookies[0].Name != "sid" || cookies[0].Path != "/" {
 			t.Fatalf("empty cfg cookie = %v", cookies)
 		}
-		if cfg.SessionCookieName != "" || cfg.SessionCookiePath != "" {
+		if cfg.Session.CookieName != "" || cfg.Session.CookiePath != "" {
 			t.Fatalf("caller cfg mutated: %+v", cfg)
 		}
 	})
 
 	t.Run("narrow path falls back and clear matches set", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.SessionCookieName = "sid"
-		cfg.SessionCookiePath = "/auth/oauth"
+		cfg.Session.CookieName = "sid"
+		cfg.Session.CookiePath = "/auth/oauth"
 
 		rec := httptest.NewRecorder()
 		SetSessionCookie(rec, rawID, &cfg)
@@ -175,15 +175,15 @@ func TestSessionCookie_NilAndEmptyConfig(t *testing.T) {
 		if len(clearCookies) != 1 || clearCookies[0].Path != setCookies[0].Path {
 			t.Fatalf("clear path mismatch: %v vs %v", clearCookies, setCookies)
 		}
-		if cfg.SessionCookiePath != "/auth/oauth" {
-			t.Fatalf("caller cfg mutated to %q", cfg.SessionCookiePath)
+		if cfg.Session.CookiePath != "/auth/oauth" {
+			t.Fatalf("caller cfg mutated to %q", cfg.Session.CookiePath)
 		}
 	})
 
 	t.Run("covering /auth path preserved", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.SessionCookieName = "sid"
-		cfg.SessionCookiePath = "/auth"
+		cfg.Session.CookieName = "sid"
+		cfg.Session.CookiePath = "/auth"
 		rec := httptest.NewRecorder()
 		SetSessionCookie(rec, rawID, &cfg)
 		cookies := rec.Result().Cookies()
@@ -195,7 +195,7 @@ func TestSessionCookie_NilAndEmptyConfig(t *testing.T) {
 
 func TestReadSessionCookie_Present(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 
 	rawID := "0123456789abcdef0123456789abcdef"
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -215,7 +215,7 @@ func TestReadSessionCookie_Present(t *testing.T) {
 
 func TestReadSessionCookie_Absent(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 
 	t.Run("cookie missing", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -252,7 +252,7 @@ func TestReadSessionCookie_Absent(t *testing.T) {
 
 func TestReadSessionCookie_UppercaseHex(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 
 	upperID := "0123456789ABCDEF0123456789ABCDEF"
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -273,7 +273,7 @@ func TestReadSessionCookie_UppercaseHex(t *testing.T) {
 
 func TestReadSessionCookie_Invalid(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 
 	tests := []struct {
 		name  string
@@ -304,10 +304,10 @@ func TestReadSessionCookie_Invalid(t *testing.T) {
 
 func TestSetSessionCookieWithExpiry(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.SessionCookieSameSite = http.SameSiteLaxMode
-	cfg.SessionCookiePath = "/"
-	cfg.SessionCookieDomain = "example.com"
+	cfg.Session.CookieName = "sid"
+	cfg.Session.CookieSameSite = http.SameSiteLaxMode
+	cfg.Session.CookiePath = "/"
+	cfg.Session.CookieDomain = "example.com"
 
 	t.Run("computes dynamic MaxAge for future expiry", func(t *testing.T) {
 		rec := httptest.NewRecorder()
