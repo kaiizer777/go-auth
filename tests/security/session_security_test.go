@@ -128,7 +128,7 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 
 func signupSecurityUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, err := app.Auth.Signup(context.Background(), auth.SignupRequest{
+	u, err := app.AuthService().Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -151,7 +151,7 @@ func readCookie(res *http.Response, name string) *http.Cookie {
 func csrfPairForLogin(t *testing.T, app *goauth.Auth) (*http.Cookie, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /auth/csrf: expected 200, got %d", rec.Code)
 	}
@@ -184,7 +184,7 @@ func loginCookieSession(t *testing.T, app *goauth.Auth, cfg config.Config, email
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	attachCSRF(req, cfg, csrfCookie, token)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cookie login failed: %d: %s", rec.Code, rec.Body.String())
 	}
@@ -208,7 +208,7 @@ func TestReplayDeletedSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	var bearerResp struct {
 		Token string `json:"token"`
@@ -219,7 +219,7 @@ func TestReplayDeletedSession(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("logout failed: %d", delRec.Code)
 	}
@@ -228,7 +228,7 @@ func TestReplayDeletedSession(t *testing.T) {
 	replayReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	replayReq.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	replayRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(replayRec, replayReq)
+	app.Handler().ServeHTTP(replayRec, replayReq)
 
 	if replayRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized for replayed deleted session, got %d", replayRec.Code)
@@ -251,7 +251,7 @@ func TestCSRFBypassAttempt_CookieEndpoint(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.AddCookie(sidCookie)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden when CSRF token is missing, got %d", delRec.Code)
@@ -276,7 +276,7 @@ func TestCSRFMismatch_CookieEndpoint(t *testing.T) {
 	delReq.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: tokenA})
 	delReq.Header.Set(cfg.CSRF.HeaderName, tokenB)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for mismatched CSRF tokens, got %d", delRec.Code)
@@ -296,7 +296,7 @@ func TestCSRFBypassAttempt_BearerEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	var bearerResp struct {
 		Token string `json:"token"`
@@ -307,7 +307,7 @@ func TestCSRFBypassAttempt_BearerEndpoint(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for Bearer request without CSRF header, got %d", delRec.Code)
@@ -331,7 +331,7 @@ func TestCSRFBypassAttempt_BearerHeaderSpoofingWithCookie(t *testing.T) {
 	delReq.AddCookie(sidCookie)
 	delReq.Header.Set("Authorization", "Bearer dummy-spoofed-token")
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized when Bearer header is spoofed, got %d", delRec.Code)
@@ -355,7 +355,7 @@ func TestRateLimitTrigger_Login(t *testing.T) {
 		req.RemoteAddr = "10.0.0.1:1234"
 		attachCSRF(req, cfg, csrfCookie, csrfToken)
 		rec := httptest.NewRecorder()
-		app.Handler.ServeHTTP(rec, req)
+		app.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: expected 401 Unauthorized, got %d", i+1, rec.Code)
 		}
@@ -366,7 +366,7 @@ func TestRateLimitTrigger_Login(t *testing.T) {
 	req4.RemoteAddr = "10.0.0.1:1234"
 	attachCSRF(req4, cfg, csrfCookie, csrfToken)
 	rec4 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec4, req4)
+	app.Handler().ServeHTTP(rec4, req4)
 
 	if rec4.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 Too Many Requests, got %d", rec4.Code)
@@ -395,7 +395,7 @@ func TestRateLimitReset_OnSuccess(t *testing.T) {
 	reqBad.RemoteAddr = "10.0.0.2:1234"
 	attachCSRF(reqBad, cfg, csrfCookie, csrfToken)
 	recBad := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recBad, reqBad)
+	app.Handler().ServeHTTP(recBad, reqBad)
 
 	// Successful login resets bucket
 	goodBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
@@ -403,7 +403,7 @@ func TestRateLimitReset_OnSuccess(t *testing.T) {
 	reqGood.RemoteAddr = "10.0.0.2:1234"
 	attachCSRF(reqGood, cfg, csrfCookie, csrfToken)
 	recGood := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recGood, reqGood)
+	app.Handler().ServeHTTP(recGood, reqGood)
 
 	if recGood.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on valid login, got %d", recGood.Code)
@@ -414,7 +414,7 @@ func TestRateLimitReset_OnSuccess(t *testing.T) {
 	reqAnother.RemoteAddr = "10.0.0.2:1234"
 	attachCSRF(reqAnother, cfg, csrfCookie, csrfToken)
 	recAnother := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recAnother, reqAnother)
+	app.Handler().ServeHTTP(recAnother, reqAnother)
 
 	if recAnother.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK after bucket reset, got %d", recAnother.Code)
@@ -463,7 +463,7 @@ func TestSessionIDNotInLogs(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(sidCookie)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	var sessResp struct {
 		Session struct {
@@ -482,7 +482,7 @@ func TestSessionIDNotInLogs(t *testing.T) {
 		delReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	}
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	logs := lb.String()
 
@@ -515,7 +515,7 @@ func TestSessionIDNotInURL(t *testing.T) {
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	attachCSRF(loginReq, cfg, csrfCookie, csrfToken)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, loginReq)
+	app.Handler().ServeHTTP(rec, loginReq)
 	sidCookie := readCookie(rec.Result(), cfg.Session.CookieName)
 	if sidCookie == nil {
 		t.Fatal("no session cookie in login response")
@@ -531,7 +531,7 @@ func TestSessionIDNotInURL(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(sidCookie)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	if loc := getRec.Header().Get("Location"); strings.Contains(loc, rawID) {
 		t.Fatalf("raw session ID found in session Location header: %s", loc)
@@ -552,7 +552,7 @@ func TestGetSessionResponse_NoRawID(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(sidCookie)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	body := getRec.Body.String()
 	if strings.Contains(body, rawID) {
@@ -611,7 +611,7 @@ func TestBearerTokenEntropy(t *testing.T) {
 	}
 
 	for i := 0; i < count; i++ {
-		_, rawID, err := app.Session.CreateSession(context.Background(), entropyUserID, 0, db.SessionTypeBearer, "127.0.0.1", "ua")
+		_, rawID, err := app.SessionService().CreateSession(context.Background(), entropyUserID, 0, db.SessionTypeBearer, "127.0.0.1", "ua")
 		if err != nil {
 			t.Fatalf("failed to create session: %v", err)
 		}
@@ -638,7 +638,7 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	var bearerResp struct {
 		Token string `json:"token"`
@@ -650,7 +650,7 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 	rotReq := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
 	rotReq.Header.Set("Authorization", "Bearer "+oldToken)
 	rotRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rotRec, rotReq)
+	app.Handler().ServeHTTP(rotRec, rotReq)
 
 	if rotRec.Code != http.StatusOK {
 		t.Fatalf("rotation failed: %d: %s", rotRec.Code, rotRec.Body.String())
@@ -670,7 +670,7 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 	getOld := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getOld.Header.Set("Authorization", "Bearer "+oldToken)
 	recOld := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recOld, getOld)
+	app.Handler().ServeHTTP(recOld, getOld)
 	if recOld.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for old session token, got %d", recOld.Code)
 	}
@@ -679,7 +679,7 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 	getNew := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getNew.Header.Set("Authorization", "Bearer "+newToken)
 	recNew := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recNew, getNew)
+	app.Handler().ServeHTTP(recNew, getNew)
 	if recNew.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for new session token, got %d", recNew.Code)
 	}
@@ -698,7 +698,7 @@ func TestConcurrentLogout(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	var bearerResp struct {
 		Token string `json:"token"`
@@ -718,7 +718,7 @@ func TestConcurrentLogout(t *testing.T) {
 			delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 			delReq.Header.Set("Authorization", "Bearer "+token)
 			delRec := httptest.NewRecorder()
-			app.Handler.ServeHTTP(delRec, delReq)
+			app.Handler().ServeHTTP(delRec, delReq)
 			statusCodes[idx] = delRec.Code
 		}(i)
 	}
@@ -757,7 +757,7 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 	getReq1 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq1.Header.Set("Authorization", "Bearer "+cookieVal)
 	getRec1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec1, getReq1)
+	app.Handler().ServeHTTP(getRec1, getReq1)
 	if getRec1.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized for cookie session delivered via Bearer, got %d", getRec1.Code)
 	}
@@ -776,7 +776,7 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 	reqBearer := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(bearerBody))
 	reqBearer.Header.Set("X-Auth-Type", "bearer")
 	recBearer := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recBearer, reqBearer)
+	app.Handler().ServeHTTP(recBearer, reqBearer)
 	if recBearer.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for bearer login, got %d: %s", recBearer.Code, recBearer.Body.String())
 	}
@@ -795,7 +795,7 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 	getReq2 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq2.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: bearerVal})
 	getRec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec2, getReq2)
+	app.Handler().ServeHTTP(getRec2, getReq2)
 	if getRec2.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized for bearer session delivered via Cookie, got %d", getRec2.Code)
 	}

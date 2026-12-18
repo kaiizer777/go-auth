@@ -240,8 +240,8 @@ func enrollAndConfirmUser(t *testing.T, app *goauth.Auth, userID uuid.UUID) (str
 
 func interceptLogin(t *testing.T, app *goauth.Auth, email, password string) string {
 	t.Helper()
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: password,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -295,7 +295,7 @@ func TestConcurrentCodeReplayRace(t *testing.T) {
 	}
 	payloads := make([]reqPayload, concurrency)
 	for i := 0; i < concurrency; i++ {
-		cookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+		cookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 		payloads[i] = reqPayload{
 			challengeToken: challengeTokens[i],
 			csrfCookie:     cookie,
@@ -334,7 +334,7 @@ func TestConcurrentCodeReplayRace(t *testing.T) {
 			readyWg.Done()
 			<-startGate
 
-			rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+			rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 				"challenge_token": payloads[idx].challengeToken,
 				"code":            validCode,
 			}, []*http.Cookie{payloads[idx].csrfCookie}, map[string]string{
@@ -389,10 +389,10 @@ func TestChallengeTokenMistypeRetry(t *testing.T) {
 	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	// Attempt 1: wrong code -> 400 TOTP_CODE_INVALID
-	rec1 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec1 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            "000000",
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -416,7 +416,7 @@ func TestChallengeTokenMistypeRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate valid code: %v", err)
 	}
-	rec2 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec2 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            validCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -440,10 +440,10 @@ func TestChallengeTokenExhaustion(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	for attempt := 1; attempt <= 3; attempt++ {
-		rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+		rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 			"challenge_token": challengeToken,
 			"code":            "000000",
 		}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -469,7 +469,7 @@ func TestChallengeTokenExhaustion(t *testing.T) {
 	}
 
 	// 4th attempt returns TWO_FACTOR_TOKEN_INVALID
-	rec4 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec4 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            "000000",
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -491,10 +491,10 @@ func TestTwoFactorTokenHardDelete(t *testing.T) {
 	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	validCode, _ := ptotp.GenerateCode(secret, time.Now().UTC())
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            validCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -522,7 +522,7 @@ func TestExpiredChallengeToken(t *testing.T) {
 	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	// Set expires_at to 10 minutes in the past
 	if err := dbConn.Model(&db.TwoFactorToken{}).Where("1=1").Update("expires_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
@@ -530,7 +530,7 @@ func TestExpiredChallengeToken(t *testing.T) {
 	}
 
 	validCode, _ := ptotp.GenerateCode(secret, time.Now().UTC())
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            validCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -561,8 +561,8 @@ func TestReplayedTOTPCode(t *testing.T) {
 
 	// Session 1: Intercepted login -> verify code
 	tok1 := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec1 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec1 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": tok1,
 		"code":            code,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -574,7 +574,7 @@ func TestReplayedTOTPCode(t *testing.T) {
 
 	// Session 2: Intercept login again -> try submitting same code
 	tok2 := interceptLogin(t, app, email, rawPass)
-	rec2 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec2 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": tok2,
 		"code":            code,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -596,9 +596,9 @@ func TestInvalidBackupCode(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	challengeToken := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/backup", map[string]string{
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/backup", map[string]string{
 		"challenge_token": challengeToken,
 		"backup_code":     "BADCODE1",
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -632,8 +632,8 @@ func TestBackupCodeSingleUse(t *testing.T) {
 
 	// First use -> succeeds
 	tok1 := interceptLogin(t, app, email, rawPass)
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec1 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/backup", map[string]string{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec1 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/backup", map[string]string{
 		"challenge_token": tok1,
 		"backup_code":     targetCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -656,7 +656,7 @@ func TestBackupCodeSingleUse(t *testing.T) {
 
 	// Second use of the same backup code -> rejected
 	tok2 := interceptLogin(t, app, email, rawPass)
-	rec2 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/backup", map[string]string{
+	rec2 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/backup", map[string]string{
 		"challenge_token": tok2,
 		"backup_code":     targetCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -678,7 +678,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	// Create active session directly via Session service
-	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
+	_, rawID, err := app.SessionService().CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -687,10 +687,10 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 		Value: rawID,
 		Path:  "/",
 	}
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	// Case 1: Empty body
-	rec1 := doSecRequest(app.Handler, http.MethodDelete, "/auth/totp", map[string]string{}, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
+	rec1 := doSecRequest(app.Handler(), http.MethodDelete, "/auth/totp", map[string]string{}, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
 		"X-CSRF-Token": csrfToken,
 	})
 	if rec1.Code != http.StatusUnauthorized {
@@ -698,7 +698,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 	}
 
 	// Case 2: Wrong password, empty code
-	rec2 := doSecRequest(app.Handler, http.MethodDelete, "/auth/totp", map[string]string{
+	rec2 := doSecRequest(app.Handler(), http.MethodDelete, "/auth/totp", map[string]string{
 		"password": "WrongPassword!",
 	}, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
 		"X-CSRF-Token": csrfToken,
@@ -708,7 +708,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 	}
 
 	// Case 3: Wrong code, empty password
-	rec3 := doSecRequest(app.Handler, http.MethodDelete, "/auth/totp", map[string]string{
+	rec3 := doSecRequest(app.Handler(), http.MethodDelete, "/auth/totp", map[string]string{
 		"code": "000000",
 	}, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
 		"X-CSRF-Token": csrfToken,
@@ -718,7 +718,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 	}
 
 	// 2FA remains active
-	recStatus := doSecRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sessionCookie}, nil)
+	recStatus := doSecRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sessionCookie}, nil)
 	if !strings.Contains(recStatus.Body.String(), `"enabled":true`) {
 		t.Fatalf("expected 2FA to remain enabled, got: %s", recStatus.Body.String())
 	}
@@ -734,7 +734,7 @@ func TestDisableWithBothValidCredentials(t *testing.T) {
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
 	secret, _ := enrollAndConfirmUser(t, app, user.ID)
 
-	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
+	_, rawID, err := app.SessionService().CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -743,10 +743,10 @@ func TestDisableWithBothValidCredentials(t *testing.T) {
 		Value: rawID,
 		Path:  "/",
 	}
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	validCode, _ := ptotp.GenerateCode(secret, time.Now().UTC())
-	rec := doSecRequest(app.Handler, http.MethodDelete, "/auth/totp", map[string]string{
+	rec := doSecRequest(app.Handler(), http.MethodDelete, "/auth/totp", map[string]string{
 		"password": rawPass,
 		"code":     validCode,
 	}, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
@@ -766,7 +766,7 @@ func TestEnrollUnverifiedEmail(t *testing.T) {
 	rawPass := "SecurePass#2026!"
 	user := createTotpSecUser(t, dbConn, email, rawPass, false) // unverified!
 
-	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
+	_, rawID, err := app.SessionService().CreateSession(context.Background(), user.ID, user.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -775,9 +775,9 @@ func TestEnrollUnverifiedEmail(t *testing.T) {
 		Value: rawID,
 		Path:  "/",
 	}
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/enroll", nil, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/enroll", nil, []*http.Cookie{csrfCookie, sessionCookie}, map[string]string{
 		"X-CSRF-Token": csrfToken,
 	})
 	if (rec.Code != http.StatusBadRequest && rec.Code != http.StatusForbidden) || !strings.Contains(rec.Body.String(), "EMAIL_NOT_VERIFIED") {
@@ -795,8 +795,8 @@ func TestUnenrolledUserVerify(t *testing.T) {
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
 
 	// User logs in without TOTP -> no interception, normal login
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -826,8 +826,8 @@ func TestLoginWith2FAEnabledNeverIssuesSession(t *testing.T) {
 	user := createTotpSecUser(t, dbConn, email, rawPass, true)
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -868,11 +868,11 @@ func TestDualKeyRateLimit_IP(t *testing.T) {
 	_, _ = enrollAndConfirmUser(t, app, user.ID)
 
 	const clientIP = "203.0.113.50:12345"
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	// Consume IP rate limit with dummy requests from clientIP
 	for i := 0; i < 3; i++ {
-		_ = doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+		_ = doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 			"challenge_token": "dummy-token",
 			"code":            "000000",
 		}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -885,7 +885,7 @@ func TestDualKeyRateLimit_IP(t *testing.T) {
 	tok := interceptLogin(t, app, email, rawPass)
 
 	// 4th request from clientIP must be rejected with 429 before token processing
-	rec4 := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	rec4 := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": tok,
 		"code":            "000000",
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -925,7 +925,7 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 	secretA, _ := enrollAndConfirmUser(t, app, userA.ID)
 	secretB, _ := enrollAndConfirmUser(t, app, userB.ID)
 
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
 
 	verifyWrongCode := func(email, secret, remoteAddr string) *httptest.ResponseRecorder {
 		// Fresh challenge token per attempt so the per-token attempt cap
@@ -954,7 +954,7 @@ func TestDualKeyRateLimit_User(t *testing.T) {
 			t.Fatal("no six-digit code outside accepted set")
 		}
 		tok := interceptLogin(t, app, email, rawPass)
-		return doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+		return doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 			"challenge_token": tok,
 			"code":            wrongCode,
 		}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -1102,8 +1102,8 @@ func TestSlogZeroLeak_TOTPSecret(t *testing.T) {
 	challengeToken := interceptLogin(t, app, email, rawPass)
 	validCode, _ := ptotp.GenerateCode(secret, time.Now().UTC())
 
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/verify", map[string]string{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/verify", map[string]string{
 		"challenge_token": challengeToken,
 		"code":            validCode,
 	}, []*http.Cookie{csrfCookie}, map[string]string{
@@ -1141,8 +1141,8 @@ func TestSlogZeroLeak_BackupCodes(t *testing.T) {
 	_, backupCodes := enrollAndConfirmUser(t, app, user.ID)
 	challengeToken := interceptLogin(t, app, email, rawPass)
 
-	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler)
-	rec := doSecRequest(app.Handler, http.MethodPost, "/auth/totp/backup", map[string]string{
+	csrfCookie, csrfToken := fetchTotpCSRFPair(t, app.Handler())
+	rec := doSecRequest(app.Handler(), http.MethodPost, "/auth/totp/backup", map[string]string{
 		"challenge_token": challengeToken,
 		"backup_code":     backupCodes[0],
 	}, []*http.Cookie{csrfCookie}, map[string]string{

@@ -95,7 +95,7 @@ func TestASVS_Headers_AllRoutes(t *testing.T) {
 		{"token endpoint method guard", http.MethodPost, "/auth/csrf", http.StatusMethodNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := asvsRequest(t, app.Handler, cfg, tc.method, tc.path, "", nil, nil, "", nil)
+			rec := asvsRequest(t, app.Handler(), cfg, tc.method, tc.path, "", nil, nil, "", nil)
 			if rec.Code != tc.code {
 				t.Fatalf("%s %s: expected %d, got %d", tc.method, tc.path, tc.code, rec.Code)
 			}
@@ -104,7 +104,7 @@ func TestASVS_Headers_AllRoutes(t *testing.T) {
 	}
 
 	t.Run("preflight", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodOptions, "/auth/login", "", nil, nil, "", map[string]string{
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodOptions, "/auth/login", "", nil, nil, "", map[string]string{
 			"Origin":                        "http://localhost:3000",
 			"Access-Control-Request-Method": "POST",
 		})
@@ -115,7 +115,7 @@ func TestASVS_Headers_AllRoutes(t *testing.T) {
 	})
 
 	t.Run("hsts via proxy header", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, "/health", "", nil, nil, "", map[string]string{
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodGet, "/health", "", nil, nil, "", map[string]string{
 			"X-Forwarded-Proto": "https",
 		})
 		if rec.Code != http.StatusOK {
@@ -138,7 +138,7 @@ func TestASVS_EmailLinkLanding(t *testing.T) {
 		{"/auth/password/reset", `name="new_password"`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, tc.path, "", nil, nil, "", nil)
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodGet, tc.path, "", nil, nil, "", nil)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s: expected 200, got %d", tc.path, rec.Code)
 			}
@@ -156,7 +156,7 @@ func TestASVS_EmailLinkLanding(t *testing.T) {
 	}
 
 	t.Run("script asset", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, "/auth/email-link.js", "", nil, nil, "", nil)
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodGet, "/auth/email-link.js", "", nil, nil, "", nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d", rec.Code)
 		}
@@ -182,7 +182,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	}
 	for _, route := range routes {
 		t.Run("403 without pair "+route, func(t *testing.T) {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, route, "", nil, nil, "", nil)
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, route, "", nil, nil, "", nil)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d", rec.Code)
 			}
@@ -196,7 +196,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	t.Run("mismatch rejected", func(t *testing.T) {
 		cookie, _ := csrfPairForLogin(t, app)
 		for _, route := range []string{"/auth/login"} {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, route, "",
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, route, "",
 				auth.LoginRequest{Email: "ghost@example.com", Password: "WrongPass000!"},
 				cookie, strings.Repeat("0", 64), nil)
 			if rec.Code != http.StatusForbidden {
@@ -210,7 +210,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 
 	t.Run("pair succeeds", func(t *testing.T) {
 		cookie, token := csrfPairForLogin(t, app)
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/signup", "",
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/signup", "",
 			auth.SignupRequest{Email: "asvs_csrf@example.com", Password: "AsvsCsrfPass123!"},
 			cookie, token, nil)
 		if rec.Code != http.StatusOK {
@@ -220,7 +220,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 
 	t.Run("token endpoint issuance and reuse", func(t *testing.T) {
 		for _, path := range []string{"/auth/csrf"} {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodGet, path, "", nil, nil, "", nil)
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodGet, path, "", nil, nil, "", nil)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s: expected 200, got %d", path, rec.Code)
 			}
@@ -245,7 +245,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 			reuse := httptest.NewRequest(http.MethodGet, path, nil)
 			reuse.AddCookie(found)
 			reuseRec := httptest.NewRecorder()
-			app.Handler.ServeHTTP(reuseRec, reuse)
+			app.Handler().ServeHTTP(reuseRec, reuse)
 			var reuseBody struct {
 				CSRFToken string `json:"csrf_token"`
 			}
@@ -262,7 +262,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	t.Run("bearer exempt", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "",
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
 			auth.LoginRequest{Email: email, Password: pass}, nil, "", map[string]string{
 				"X-Auth-Type": "bearer",
 			})
@@ -272,7 +272,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	})
 
 	t.Run("bearer login sets no cookies", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "",
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
 			auth.LoginRequest{Email: email, Password: pass}, nil, "", map[string]string{
 				"X-Auth-Type": "bearer",
 			})
@@ -291,7 +291,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	})
 
 	t.Run("query param never exempt", func(t *testing.T) {
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login?type=bearer", "",
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login?type=bearer", "",
 			auth.LoginRequest{Email: email, Password: pass}, nil, "", nil)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("expected 403, got %d", rec.Code)
@@ -306,7 +306,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 		req.AddCookie(sid)
 		req.Header.Set("X-Auth-Type", "bearer")
 		rec := httptest.NewRecorder()
-		app.Handler.ServeHTTP(rec, req)
+		app.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("expected 403 ambiguous transport, got %d", rec.Code)
 		}
@@ -322,7 +322,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 		req.AddCookie(sid)
 		attachCSRF(req, cfg, cookie, token)
 		rec := httptest.NewRecorder()
-		app.Handler.ServeHTTP(rec, req)
+		app.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("logout: expected 200, got %d: %s", rec.Code, rec.Body.String())
 		}
@@ -348,14 +348,14 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 		})
 		cookie, token := csrfPairForLogin(t, app)
 		for i := 0; i < 3; i++ {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/signup", "10.9.0.1:1234",
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/signup", "10.9.0.1:1234",
 				auth.SignupRequest{Email: fmt.Sprintf("asvs-signup-%d@example.com", i), Password: "AsvsRatePass123!"},
 				cookie, token, nil)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("attempt %d: expected 200, got %d: %s", i+1, rec.Code, rec.Body.String())
 			}
 		}
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/signup", "10.9.0.1:1234",
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/signup", "10.9.0.1:1234",
 			auth.SignupRequest{Email: "asvs-signup-over@example.com", Password: "AsvsRatePass123!"},
 			cookie, token, nil)
 		if rec.Code != http.StatusTooManyRequests {
@@ -378,13 +378,13 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 		cookie, token := csrfPairForLogin(t, app)
 		bad := auth.LoginRequest{Email: "asvs-acct-a@example.com", Password: "WrongPass000!"}
 		for i := 0; i < 2; i++ {
-			rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "10.9.1.1:1234", bad, cookie, token, nil)
+			rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "10.9.1.1:1234", bad, cookie, token, nil)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("attempt %d: expected 401, got %d", i+1, rec.Code)
 			}
 		}
 		// Same account from a fresh IP still trips the account bucket.
-		rec := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "10.9.1.2:1234", bad, cookie, token, nil)
+		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "10.9.1.2:1234", bad, cookie, token, nil)
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("expected 429 account-exhausted, got %d", rec.Code)
 		}
@@ -393,7 +393,7 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 		}
 		// A different account from that IP is unaffected.
 		other := auth.LoginRequest{Email: "asvs-acct-b@example.com", Password: "WrongPass000!"}
-		rec = asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "10.9.1.2:1234", other, cookie, token, nil)
+		rec = asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "10.9.1.2:1234", other, cookie, token, nil)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("isolated account: expected 401, got %d", rec.Code)
 		}
@@ -406,7 +406,7 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 		})
 		cookie, token := csrfPairForLogin(t, app)
 		login := func(email, ip string) int {
-			return asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", ip,
+			return asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", ip,
 				auth.LoginRequest{Email: email, Password: "WrongPass000!"}, cookie, token, nil).Code
 		}
 		if code := login("asvs-ip-c@example.com", "10.9.2.9:1234"); code != http.StatusUnauthorized {
@@ -434,12 +434,12 @@ func TestASVS_AntiEnumeration(t *testing.T) {
 	cookie, token := csrfPairForLogin(t, app)
 
 	email, pass := "asvs_enum@example.com", "AsvsEnumPass123!"
-	first := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/signup", "",
+	first := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/signup", "",
 		auth.SignupRequest{Email: email, Password: pass}, cookie, token, nil)
 	if first.Code != http.StatusOK {
 		t.Fatalf("signup: expected 200, got %d: %s", first.Code, first.Body.String())
 	}
-	second := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/signup", "",
+	second := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/signup", "",
 		auth.SignupRequest{Email: email, Password: pass}, cookie, token, nil)
 	if second.Code != http.StatusOK {
 		t.Fatalf("colliding signup: expected 200, got %d: %s", second.Code, second.Body.String())
@@ -448,12 +448,12 @@ func TestASVS_AntiEnumeration(t *testing.T) {
 		t.Fatal("colliding signup must return an identical response body")
 	}
 
-	reset := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/password/reset-request", "",
+	reset := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/password/reset-request", "",
 		auth.PasswordResetRequest{Email: "asvs-ghost@example.com"}, cookie, token, nil)
 	if reset.Code != http.StatusOK {
 		t.Fatalf("unknown reset target: expected 200, got %d: %s", reset.Code, reset.Body.String())
 	}
-	knownReset := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/password/reset-request", "",
+	knownReset := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/password/reset-request", "",
 		auth.PasswordResetRequest{Email: email}, cookie, token, nil)
 	if knownReset.Code != http.StatusOK {
 		t.Fatalf("known reset target: expected 200, got %d: %s", knownReset.Code, knownReset.Body.String())
@@ -462,9 +462,9 @@ func TestASVS_AntiEnumeration(t *testing.T) {
 		t.Fatal("known and unknown reset targets must return identical bodies")
 	}
 
-	missing := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "",
+	missing := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
 		auth.LoginRequest{Email: "asvs-ghost@example.com", Password: pass}, cookie, token, nil)
-	wrongPass := asvsRequest(t, app.Handler, cfg, http.MethodPost, "/auth/login", "",
+	wrongPass := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
 		auth.LoginRequest{Email: email, Password: "WrongPass000!"}, cookie, token, nil)
 	for name, rec := range map[string]*httptest.ResponseRecorder{"missing": missing, "wrong password": wrongPass} {
 		if rec.Code != http.StatusUnauthorized {
@@ -511,15 +511,15 @@ func TestASVS_AuditLog_NoLeakAndEmits(t *testing.T) {
 	email, pass := "asvs_audit@example.com", "AsvsAuditPass123!"
 	cookie, token := csrfPairForLogin(t, app)
 
-	if rec := postAuditJSON(t, app.Handler, cfg, "/auth/signup",
+	if rec := postAuditJSON(t, app.Handler(), cfg, "/auth/signup",
 		auth.SignupRequest{Email: email, Password: pass}, cookie, token, nil); rec.Code != http.StatusOK {
 		t.Fatalf("signup: expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := postAuditJSON(t, app.Handler, cfg, "/auth/login",
+	if rec := postAuditJSON(t, app.Handler(), cfg, "/auth/login",
 		auth.LoginRequest{Email: email, Password: "WrongPass000!"}, cookie, token, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad login: expected 401, got %d", rec.Code)
 	}
-	rec := postAuditJSON(t, app.Handler, cfg, "/auth/login",
+	rec := postAuditJSON(t, app.Handler(), cfg, "/auth/login",
 		auth.LoginRequest{Email: email, Password: pass}, cookie, token, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("good login: expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -536,7 +536,7 @@ func TestASVS_AuditLog_NoLeakAndEmits(t *testing.T) {
 	raw := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader([]byte(`{}`)))
 	raw.Header.Set("Content-Type", "application/json")
 	rawRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rawRec, raw)
+	app.Handler().ServeHTTP(rawRec, raw)
 	if rawRec.Code != http.StatusForbidden {
 		t.Fatalf("missing CSRF pair: expected 403, got %d", rawRec.Code)
 	}
