@@ -355,7 +355,7 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	}
 	// Live session must accompany the link callback: the service links on
 	// the embedded user only when it matches the request session.
-	reqD.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawIDG})
+	reqD.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawIDG})
 
 	sessD, _, _, err := svc.HandleCallback(ctx, httptest.NewRecorder(), reqD, "discord", "code-d", stateD, db.SessionTypeCookie)
 	if err != nil {
@@ -376,7 +376,7 @@ func TestIntegration_MultiProviderCallbackExecution(t *testing.T) {
 	for _, c := range recX.Result().Cookies() {
 		reqX.AddCookie(c)
 	}
-	reqX.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawIDG})
+	reqX.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawIDG})
 
 	sessX, _, _, err := svc.HandleCallback(ctx, httptest.NewRecorder(), reqX, "x", "code-x", stateX, db.SessionTypeCookie)
 	if err != nil {

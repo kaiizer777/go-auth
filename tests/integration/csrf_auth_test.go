@@ -243,7 +243,7 @@ func TestCSRFAuth_LogoutClearsCSRFCookie(t *testing.T) {
 	}
 	var sidCookie *http.Cookie
 	for _, c := range login.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sidCookie = c
 		}
 	}
@@ -254,7 +254,7 @@ func TestCSRFAuth_LogoutClearsCSRFCookie(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.AddCookie(sidCookie)
 	delReq.AddCookie(cookie)
-	delReq.Header.Set(cfg.CSRFHeaderName, token)
+	delReq.Header.Set(cfg.CSRF.HeaderName, token)
 	delRec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusOK {
@@ -262,7 +262,7 @@ func TestCSRFAuth_LogoutClearsCSRFCookie(t *testing.T) {
 	}
 	cleared := false
 	for _, c := range delRec.Result().Cookies() {
-		if c.Name == cfg.CSRFCookieName && c.MaxAge == -1 {
+		if c.Name == cfg.CSRF.CookieName && c.MaxAge == -1 {
 			cleared = true
 		}
 	}

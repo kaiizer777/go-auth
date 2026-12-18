@@ -87,7 +87,7 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = testTokenKEK
 	for _, fn := range modifyCfg {
@@ -217,7 +217,7 @@ func callbackGET(t *testing.T, h http.Handler, cfg config.Config, provider, code
 	if loc := rec.Header().Get("Location"); loc != "/" {
 		t.Fatalf("Location = %q; want /", loc)
 	}
-	sid := findCookie(rec.Result().Cookies(), cfg.SessionCookieName)
+	sid := findCookie(rec.Result().Cookies(), cfg.Session.CookieName)
 	if sid == nil || len(sid.Value) != 32 {
 		t.Fatalf("missing 32-char session cookie in callback response")
 	}
@@ -296,7 +296,7 @@ func TestOAuthE2E_AllProviders(t *testing.T) {
 				if rec.Code != http.StatusFound {
 					t.Fatalf("form_post callback: status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 				}
-				sid = findCookie(rec.Result().Cookies(), cfg.SessionCookieName)
+				sid = findCookie(rec.Result().Cookies(), cfg.Session.CookieName)
 				if sid == nil {
 					t.Fatal("no session cookie on form_post success")
 				}
