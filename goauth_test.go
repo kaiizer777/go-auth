@@ -988,28 +988,30 @@ func TestNewWithStore_CustomRateLimiters(t *testing.T) {
 	auditIPLimiter := &stubRateLimiter{allowResp: true}
 	logoutLim := &stubRateLimiter{allowResp: true}
 	logoutIPLimiter := &stubRateLimiter{allowResp: true}
+	magicLink := &stubRateLimiter{allowResp: true}
+	magicLinkIP := &stubRateLimiter{allowResp: true}
 
 	a, err := NewWithStore(
 		store,
 		cfg,
-		WithRateLimiters(login, reset, signup),
-		WithIPRateLimiters(loginIP, resetIP, signupIP),
-		WithResendRateLimiters(resend),
-		WithResendIPRateLimiters(resendIP),
-		WithProfileRateLimiters(profile),
-		WithProfileIPRateLimiters(profileIP),
-		WithDeleteRateLimiters(del),
-		WithDeleteIPRateLimiters(delIP),
-		WithSessionRateLimiters(sessLim),
-		WithSessionIPRateLimiters(sessIPLimiter),
-		WithOAuthIPLimiter(oauthIP),
-		WithTOTPLimiter(totpLim),
-		WithPasskeyRegisterRateLimiters(passkeyLim),
-		WithPasskeyRegisterIPRateLimiters(passkeyIPLimiter),
-		WithAuditRateLimiters(auditLim),
-		WithAuditIPRateLimiters(auditIPLimiter),
-		WithLogoutRateLimiters(logoutLim),
-		WithLogoutIPRateLimiters(logoutIPLimiter),
+		WithRateLimiters(ratelimit.RateLimiters{
+			Login: login, LoginIP: loginIP,
+			Signup: signup, SignupIP: signupIP,
+			Reset: reset, ResetIP: resetIP,
+			Resend: resend, ResendIP: resendIP,
+			Profile: profile, ProfileIP: profileIP,
+			Delete: del, DeleteIP: delIP,
+			Session: sessLim, SessionIP: sessIPLimiter,
+			Logout: logoutLim, LogoutIP: logoutIPLimiter,
+			OAuthIP:           oauthIP,
+			TOTP:              totpLim,
+			MagicLink:         magicLink,
+			MagicLinkIP:       magicLinkIP,
+			PasskeyRegister:   passkeyLim,
+			PasskeyRegisterIP: passkeyIPLimiter,
+			Audit:             auditLim,
+			AuditIP:           auditIPLimiter,
+		}),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -1066,24 +1068,32 @@ func TestNewWithStore_TypedNilRateLimitersFallbackToDefault(t *testing.T) {
 	a, err := NewWithStore(
 		store,
 		cfg,
-		WithRateLimiters(typedNil, typedNil, typedNil),
-		WithIPRateLimiters(typedNil, typedNil, typedNil),
-		WithResendRateLimiters(typedNil),
-		WithResendIPRateLimiters(typedNil),
-		WithProfileRateLimiters(typedNil),
-		WithProfileIPRateLimiters(typedNil),
-		WithDeleteRateLimiters(typedNil),
-		WithDeleteIPRateLimiters(typedNil),
-		WithSessionRateLimiters(typedNil),
-		WithSessionIPRateLimiters(typedNil),
-		WithOAuthIPLimiter(typedNil),
-		WithTOTPLimiter(typedNil),
-		WithPasskeyRegisterRateLimiters(typedNil),
-		WithPasskeyRegisterIPRateLimiters(typedNil),
-		WithAuditRateLimiters(typedNil),
-		WithAuditIPRateLimiters(typedNil),
-		WithLogoutRateLimiters(typedNil),
-		WithLogoutIPRateLimiters(typedNil),
+		WithRateLimiters(ratelimit.RateLimiters{
+			Login:             typedNil,
+			LoginIP:           typedNil,
+			Signup:            typedNil,
+			SignupIP:          typedNil,
+			Reset:             typedNil,
+			ResetIP:           typedNil,
+			Resend:            typedNil,
+			ResendIP:          typedNil,
+			Profile:           typedNil,
+			ProfileIP:         typedNil,
+			Delete:            typedNil,
+			DeleteIP:          typedNil,
+			Session:           typedNil,
+			SessionIP:         typedNil,
+			Logout:            typedNil,
+			LogoutIP:          typedNil,
+			OAuthIP:           typedNil,
+			TOTP:              typedNil,
+			MagicLink:         typedNil,
+			MagicLinkIP:       typedNil,
+			PasskeyRegister:   typedNil,
+			PasskeyRegisterIP: typedNil,
+			Audit:             typedNil,
+			AuditIP:           typedNil,
+		}),
 	)
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
@@ -1134,7 +1144,7 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	store := memstore.New()
 	custom := ratelimit.NewLimiter(time.Minute, 1)
 
-	a, err := NewWithStore(store, cfg, WithSessionRateLimiters(custom))
+	a, err := NewWithStore(store, cfg, WithRateLimiters(ratelimit.RateLimiters{Session: custom}))
 	if err != nil {
 		t.Fatalf("NewWithStore: %v", err)
 	}
@@ -1198,6 +1208,42 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	}
 	if _, err := a.SessionService().GetSession(context.Background(), sid); err != nil {
 		t.Fatalf("session must stay valid after block: %v", err)
+	}
+}
+
+func TestNewWithStore_MagicLinkCustomRateLimiters(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://example.com"
+	cfg.MagicLink.Enabled = true
+	cfg.EmailHooks.SendMagicLinkEmail = func(context.Context, string, string) error { return nil }
+
+	defaultAuth, err := NewWithStore(memstore.New(), cfg)
+	if err != nil {
+		t.Fatalf("NewWithStore (defaults): %v", err)
+	}
+	defaultOwned := len(defaultAuth.ownedLimiters)
+	if err := defaultAuth.Close(); err != nil {
+		t.Fatalf("Close (defaults): %v", err)
+	}
+
+	magicLink := &stubRateLimiter{allowResp: true}
+	magicLinkIP := &stubRateLimiter{allowResp: true}
+	a, err := NewWithStore(memstore.New(), cfg, WithRateLimiters(ratelimit.RateLimiters{
+		MagicLink:   magicLink,
+		MagicLinkIP: magicLinkIP,
+	}))
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+
+	if a.magicLinkLimiter != magicLink || a.magicLinkIPLimiter != magicLinkIP {
+		t.Fatal("custom magic-link limiters were not stored")
+	}
+	if got := len(a.ownedLimiters); got != defaultOwned-2 {
+		t.Fatalf("ownedLimiters = %d, want %d (defaults minus two caller-owned limiters)", got, defaultOwned-2)
 	}
 }
 

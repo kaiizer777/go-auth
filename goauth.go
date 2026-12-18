@@ -92,32 +92,11 @@ type Auth struct {
 type Option func(*options)
 
 type options struct {
-	oauthProviders           []oauth.Provider
-	oauthRegistry            oauth.Registry
-	loginLimiter             ratelimit.RateLimiter
-	loginIPLimiter           ratelimit.RateLimiter
-	resetLimiter             ratelimit.RateLimiter
-	resetIPLimiter           ratelimit.RateLimiter
-	resendLimiter            ratelimit.RateLimiter
-	resendIPLimiter          ratelimit.RateLimiter
-	profileLimiter           ratelimit.RateLimiter
-	profileIPLimiter         ratelimit.RateLimiter
-	deleteLimiter            ratelimit.RateLimiter
-	deleteIPLimiter          ratelimit.RateLimiter
-	sessionLimiter           ratelimit.RateLimiter
-	sessionIPLimiter         ratelimit.RateLimiter
-	logoutLimiter            ratelimit.RateLimiter
-	logoutIPLimiter          ratelimit.RateLimiter
-	signupLimiter            ratelimit.RateLimiter
-	signupIPLimiter          ratelimit.RateLimiter
-	oauthIPLimiter           ratelimit.RateLimiter
-	totpLimiter              ratelimit.RateLimiter
-	passkeyRegisterLimiter   ratelimit.RateLimiter
-	passkeyRegisterIPLimiter ratelimit.RateLimiter
-	auditLimiter             ratelimit.RateLimiter
-	auditIPLimiter           ratelimit.RateLimiter
-	hooks                    hooks.Hooks
-	hookMode                 hooks.Mode
+	oauthProviders []oauth.Provider
+	oauthRegistry  oauth.Registry
+	rateLimiters   ratelimit.RateLimiters
+	hooks          hooks.Hooks
+	hookMode       hooks.Mode
 }
 
 // WithHooks registers typed lifecycle hook callbacks on the Auth instance.
@@ -152,206 +131,83 @@ func WithOAuthRegistry(r oauth.Registry) Option {
 	}
 }
 
-// WithRateLimiters supplies custom account-tier rate limiters for login, reset, and signup.
+// WithRateLimiters supplies custom rate limiters for the Auth instance.
+// Non-nil fields overwrite the matching limiter, so repeated calls compose
+// field by field; nil and typed-nil fields leave the prior value in place.
 // Auth.Close does not close custom limiters; the caller owns their lifecycle.
-func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
+func WithRateLimiters(l ratelimit.RateLimiters) Option {
 	return func(o *options) {
-		if !nilcheck.IsNil(login) {
-			o.loginLimiter = login
+		if !nilcheck.IsNil(l.Login) {
+			o.rateLimiters.Login = l.Login
 		}
-		if !nilcheck.IsNil(reset) {
-			o.resetLimiter = reset
+		if !nilcheck.IsNil(l.LoginIP) {
+			o.rateLimiters.LoginIP = l.LoginIP
 		}
-		if !nilcheck.IsNil(signup) {
-			o.signupLimiter = signup
+		if !nilcheck.IsNil(l.Signup) {
+			o.rateLimiters.Signup = l.Signup
 		}
-	}
-}
-
-// WithIPRateLimiters supplies custom IP-tier rate limiters for login, reset, and signup.
-// Auth.Close does not close custom limiters; the caller owns their lifecycle.
-func WithIPRateLimiters(loginIP, resetIP, signupIP ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(loginIP) {
-			o.loginIPLimiter = loginIP
+		if !nilcheck.IsNil(l.SignupIP) {
+			o.rateLimiters.SignupIP = l.SignupIP
 		}
-		if !nilcheck.IsNil(resetIP) {
-			o.resetIPLimiter = resetIP
+		if !nilcheck.IsNil(l.Reset) {
+			o.rateLimiters.Reset = l.Reset
 		}
-		if !nilcheck.IsNil(signupIP) {
-			o.signupIPLimiter = signupIP
+		if !nilcheck.IsNil(l.ResetIP) {
+			o.rateLimiters.ResetIP = l.ResetIP
 		}
-	}
-}
-
-// WithOAuthIPLimiter supplies a custom IP-tier rate limiter for OAuth routes.
-func WithOAuthIPLimiter(oauthIP ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(oauthIP) {
-			o.oauthIPLimiter = oauthIP
+		if !nilcheck.IsNil(l.Resend) {
+			o.rateLimiters.Resend = l.Resend
 		}
-	}
-}
-
-// WithResendRateLimiters supplies a custom account-tier rate limiter for the
-// resend-verification endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithResendRateLimiters(resend ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(resend) {
-			o.resendLimiter = resend
+		if !nilcheck.IsNil(l.ResendIP) {
+			o.rateLimiters.ResendIP = l.ResendIP
 		}
-	}
-}
-
-// WithResendIPRateLimiters supplies a custom IP-tier rate limiter for the
-// resend-verification endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithResendIPRateLimiters(resendIP ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(resendIP) {
-			o.resendIPLimiter = resendIP
+		if !nilcheck.IsNil(l.Profile) {
+			o.rateLimiters.Profile = l.Profile
 		}
-	}
-}
-
-// WithProfileRateLimiters supplies a custom user-tier rate limiter for the
-// profile-update endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithProfileRateLimiters(profile ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(profile) {
-			o.profileLimiter = profile
+		if !nilcheck.IsNil(l.ProfileIP) {
+			o.rateLimiters.ProfileIP = l.ProfileIP
 		}
-	}
-}
-
-// WithProfileIPRateLimiters supplies a custom IP-tier rate limiter for the
-// profile-update endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithProfileIPRateLimiters(profileIP ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(profileIP) {
-			o.profileIPLimiter = profileIP
+		if !nilcheck.IsNil(l.Delete) {
+			o.rateLimiters.Delete = l.Delete
 		}
-	}
-}
-
-// WithDeleteRateLimiters supplies a custom user-tier rate limiter for the
-// account-deletion endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithDeleteRateLimiters(del ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(del) {
-			o.deleteLimiter = del
+		if !nilcheck.IsNil(l.DeleteIP) {
+			o.rateLimiters.DeleteIP = l.DeleteIP
 		}
-	}
-}
-
-// WithDeleteIPRateLimiters supplies a custom IP-tier rate limiter for the
-// account-deletion endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithDeleteIPRateLimiters(delIP ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(delIP) {
-			o.deleteIPLimiter = delIP
+		if !nilcheck.IsNil(l.Session) {
+			o.rateLimiters.Session = l.Session
 		}
-	}
-}
-
-// WithSessionRateLimiters supplies a custom user-tier rate limiter for
-// the session endpoints. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithSessionRateLimiters(sessionLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(sessionLimiter) {
-			o.sessionLimiter = sessionLimiter
+		if !nilcheck.IsNil(l.SessionIP) {
+			o.rateLimiters.SessionIP = l.SessionIP
 		}
-	}
-}
-
-// WithSessionIPRateLimiters supplies a custom IP-tier rate limiter for
-// the session endpoints. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithSessionIPRateLimiters(sessionIPLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(sessionIPLimiter) {
-			o.sessionIPLimiter = sessionIPLimiter
+		if !nilcheck.IsNil(l.Logout) {
+			o.rateLimiters.Logout = l.Logout
 		}
-	}
-}
-
-// WithLogoutRateLimiters supplies a custom user-tier rate limiter for
-// the fallback logout endpoint. Auth.Close does not close custom
-// limiters; the caller owns their lifecycle.
-func WithLogoutRateLimiters(logoutLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(logoutLimiter) {
-			o.logoutLimiter = logoutLimiter
+		if !nilcheck.IsNil(l.LogoutIP) {
+			o.rateLimiters.LogoutIP = l.LogoutIP
 		}
-	}
-}
-
-// WithLogoutIPRateLimiters supplies a custom IP-tier rate limiter for
-// the fallback logout endpoint. Auth.Close does not close custom
-// limiters; the caller owns their lifecycle.
-func WithLogoutIPRateLimiters(logoutIPLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(logoutIPLimiter) {
-			o.logoutIPLimiter = logoutIPLimiter
+		if !nilcheck.IsNil(l.OAuthIP) {
+			o.rateLimiters.OAuthIP = l.OAuthIP
 		}
-	}
-}
-
-// WithTOTPLimiter supplies a custom rate limiter for TOTP verification.
-func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(limiter) {
-			o.totpLimiter = limiter
+		if !nilcheck.IsNil(l.TOTP) {
+			o.rateLimiters.TOTP = l.TOTP
 		}
-	}
-}
-
-// WithPasskeyRegisterRateLimiters supplies a custom user-tier rate limiter
-// for passkey registration. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithPasskeyRegisterRateLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(limiter) {
-			o.passkeyRegisterLimiter = limiter
+		if !nilcheck.IsNil(l.MagicLink) {
+			o.rateLimiters.MagicLink = l.MagicLink
 		}
-	}
-}
-
-// WithPasskeyRegisterIPRateLimiters supplies a custom IP-tier rate limiter
-// for passkey registration. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithPasskeyRegisterIPRateLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(limiter) {
-			o.passkeyRegisterIPLimiter = limiter
+		if !nilcheck.IsNil(l.MagicLinkIP) {
+			o.rateLimiters.MagicLinkIP = l.MagicLinkIP
 		}
-	}
-}
-
-// WithAuditRateLimiters supplies a custom user-tier rate limiter for the
-// audit-log list endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithAuditRateLimiters(auditLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(auditLimiter) {
-			o.auditLimiter = auditLimiter
+		if !nilcheck.IsNil(l.PasskeyRegister) {
+			o.rateLimiters.PasskeyRegister = l.PasskeyRegister
 		}
-	}
-}
-
-// WithAuditIPRateLimiters supplies a custom IP-tier rate limiter for the
-// audit-log list endpoint. Auth.Close does not close custom limiters;
-// the caller owns their lifecycle.
-func WithAuditIPRateLimiters(auditIPLimiter ratelimit.RateLimiter) Option {
-	return func(o *options) {
-		if !nilcheck.IsNil(auditIPLimiter) {
-			o.auditIPLimiter = auditIPLimiter
+		if !nilcheck.IsNil(l.PasskeyRegisterIP) {
+			o.rateLimiters.PasskeyRegisterIP = l.PasskeyRegisterIP
+		}
+		if !nilcheck.IsNil(l.Audit) {
+			o.rateLimiters.Audit = l.Audit
+		}
+		if !nilcheck.IsNil(l.AuditIP) {
+			o.rateLimiters.AuditIP = l.AuditIP
 		}
 	}
 }
@@ -518,53 +374,53 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		cleanupTick = config.DefaultConfig().RateLimit.CleanupTick
 	}
 	var ownedLimiters []*ratelimit.Limiter
-	loginLimiter := resolveLimiter(o.loginLimiter, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginMax, cleanupTick, limiterDone, &ownedLimiters)
-	loginIPLimiter := resolveLimiter(o.loginIPLimiter, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	resetLimiter := resolveLimiter(o.resetLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
-	resetIPLimiter := resolveLimiter(o.resetIPLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	signupLimiter := resolveLimiter(o.signupLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	signupIPLimiter := resolveLimiter(o.signupIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	loginLimiter := resolveLimiter(o.rateLimiters.Login, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginMax, cleanupTick, limiterDone, &ownedLimiters)
+	loginIPLimiter := resolveLimiter(o.rateLimiters.LoginIP, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetLimiter := resolveLimiter(o.rateLimiters.Reset, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetIPLimiter := resolveLimiter(o.rateLimiters.ResetIP, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupLimiter := resolveLimiter(o.rateLimiters.Signup, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupIPLimiter := resolveLimiter(o.rateLimiters.SignupIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated resend buckets sized from the reset window: separate instances
 	// so resend traffic cannot exhaust reset quota or vice versa, with no new
 	// config surface.
-	resendLimiter := resolveLimiter(o.resendLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
-	resendIPLimiter := resolveLimiter(o.resendIPLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	resendLimiter := resolveLimiter(o.rateLimiters.Resend, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resendIPLimiter := resolveLimiter(o.rateLimiters.ResendIP, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated profile buckets sized from the signup window: separate
 	// instances so profile traffic cannot exhaust signup quota or vice
 	// versa, with no new config surface.
-	profileLimiter := resolveLimiter(o.profileLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	profileIPLimiter := resolveLimiter(o.profileIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	profileLimiter := resolveLimiter(o.rateLimiters.Profile, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	profileIPLimiter := resolveLimiter(o.rateLimiters.ProfileIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated delete buckets sized from the signup window, like the
 	// profile buckets above: separate instances so deletion traffic
 	// cannot exhaust profile or signup quota, with no new config surface.
-	deleteLimiter := resolveLimiter(o.deleteLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	deleteIPLimiter := resolveLimiter(o.deleteIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	deleteLimiter := resolveLimiter(o.rateLimiters.Delete, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	deleteIPLimiter := resolveLimiter(o.rateLimiters.DeleteIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated session buckets sized from the signup window, like the
 	// profile/delete buckets above: separate instances so session
 	// traffic cannot exhaust other quotas, with no new config surface.
-	sessionLimiter := resolveLimiter(o.sessionLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	sessionIPLimiter := resolveLimiter(o.sessionIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	sessionLimiter := resolveLimiter(o.rateLimiters.Session, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	sessionIPLimiter := resolveLimiter(o.rateLimiters.SessionIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated logout buckets sized from the signup window, like the
 	// session buckets above: separate instances so fallback logout
 	// traffic cannot exhaust other quotas, with no new config surface.
 	logoutLimiter := resolveLimiter(
-		o.logoutLimiter, cfg.RateLimit.SignupWindow,
+		o.rateLimiters.Logout, cfg.RateLimit.SignupWindow,
 		cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	logoutIPLimiter := resolveLimiter(
-		o.logoutIPLimiter, cfg.RateLimit.SignupWindow,
+		o.rateLimiters.LogoutIP, cfg.RateLimit.SignupWindow,
 		cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated passkey-registration buckets sized from the signup
 	// window, like the profile/delete/session buckets above: separate
 	// instances so registration traffic cannot exhaust other quotas,
 	// with no new config surface.
-	passkeyRegisterLimiter := resolveLimiter(o.passkeyRegisterLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	passkeyRegisterIPLimiter := resolveLimiter(o.passkeyRegisterIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	passkeyRegisterLimiter := resolveLimiter(o.rateLimiters.PasskeyRegister, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	passkeyRegisterIPLimiter := resolveLimiter(o.rateLimiters.PasskeyRegisterIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated audit buckets sized from the signup window, like the
 	// profile/delete/session buckets above: separate instances so audit
 	// polling cannot exhaust other quotas, with no new config surface.
-	auditLimiter := resolveLimiter(o.auditLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	auditIPLimiter := resolveLimiter(o.auditIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimit.OAuthWindow, cfg.RateLimit.OAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	auditLimiter := resolveLimiter(o.rateLimiters.Audit, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	auditIPLimiter := resolveLimiter(o.rateLimiters.AuditIP, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	oauthIPLimiter := resolveLimiter(o.rateLimiters.OAuthIP, cfg.RateLimit.OAuthWindow, cfg.RateLimit.OAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
 
@@ -624,7 +480,7 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		if maxAttempts <= 0 {
 			maxAttempts = 5
 		}
-		totpLimiter = resolveLimiter(o.totpLimiter, window, maxAttempts, cleanupTick, limiterDone, &ownedLimiters)
+		totpLimiter = resolveLimiter(o.rateLimiters.TOTP, window, maxAttempts, cleanupTick, limiterDone, &ownedLimiters)
 		totpSvc, err = totp.NewServiceWithStore(twoFactorStore, cfg.TOTP, crypto.HashParams{
 			Memory:      cfg.Argon2.Memory,
 			Time:        cfg.Argon2.Time,
@@ -679,8 +535,8 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.MagicLinkBackingStore", nil)
 		}
 		magicLinkStore := backingStore.MagicLinkTokens()
-		magicLinkLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitMax, cleanupTick, limiterDone, &ownedLimiters)
-		magicLinkIPLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitIPMax, cleanupTick, limiterDone, &ownedLimiters)
+		magicLinkLimiter = resolveLimiter(o.rateLimiters.MagicLink, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitMax, cleanupTick, limiterDone, &ownedLimiters)
+		magicLinkIPLimiter = resolveLimiter(o.rateLimiters.MagicLinkIP, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitIPMax, cleanupTick, limiterDone, &ownedLimiters)
 		magicLinkSvc, err = magiclink.NewService(magiclink.Dependencies{
 			Config:          &cfg,
 			Store:           backingStore,
