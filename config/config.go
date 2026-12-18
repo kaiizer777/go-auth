@@ -516,12 +516,11 @@ type MySQLConfig struct {
 
 // MongoDBConfig holds dialect-specific settings for MongoDB connections.
 type MongoDBConfig struct {
-	Database                   string
-	DatabaseName               string
-	ConnectTimeout             time.Duration
-	ServerSelectionTimeout     time.Duration
-	MaxConnIdleTime            time.Duration
-	AllowNonTransactionalMongo bool
+	Database               string
+	DatabaseName           string
+	ConnectTimeout         time.Duration
+	ServerSelectionTimeout time.Duration
+	MaxConnIdleTime        time.Duration
 }
 
 // Bounds for Config.RequestTimeout, the per-request execution deadline in
