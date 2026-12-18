@@ -1131,11 +1131,11 @@ func (c *Config) validate(requireDB bool) error {
 			return autherr.ErrOAuthProviderUnknown
 		}
 		if id == "microsoft" {
-			tenant, err := normalizeMicrosoftTenant(provider.Tenant)
+			tenant, err := normalizeMicrosoftTenant(provider.Entra.Tenant)
 			if err != nil {
 				return err
 			}
-			provider.Tenant = tenant
+			provider.Entra.Tenant = tenant
 		}
 		normalizedProviders[id] = provider
 	}
@@ -1197,7 +1197,7 @@ func (c *Config) validate(requireDB bool) error {
 			}
 		case "apple":
 			if provider.ClientSecret == "" &&
-				(provider.TeamID == "" || provider.KeyID == "" || provider.PrivateKey == "") {
+				(provider.Apple.TeamID == "" || provider.Apple.KeyID == "" || provider.Apple.PrivateKey == "") {
 				return autherr.ErrOAuthClientSecretRequired
 			}
 		}
@@ -1205,7 +1205,7 @@ func (c *Config) validate(requireDB bool) error {
 			return autherr.ErrOAuthRedirectURLRequired
 		}
 		if id == "facebook" {
-			if err := ValidateGraphVersion(provider.GraphVersion); err != nil {
+			if err := ValidateGraphVersion(provider.Facebook.GraphVersion); err != nil {
 				return err
 			}
 		}
@@ -1213,7 +1213,7 @@ func (c *Config) validate(requireDB bool) error {
 	// An empty effective tenant used to default to "common", which admits every
 	// personal and work/school tenant. Checked after the credential loop so a
 	// half-configured provider still reports its missing credential first.
-	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Tenant == "" {
+	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Entra.Tenant == "" {
 		return autherr.ErrOAuthTenantRequired
 	}
 
