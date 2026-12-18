@@ -60,7 +60,7 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.OAuth.StateSecret = "super-secret-e2e-state-signing-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	for _, fn := range mutate {
 		fn(&cfg)
 	}

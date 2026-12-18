@@ -109,7 +109,7 @@ func setupTotpTestApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.TOTP.EncryptionKey = testEncryptionKey
 	cfg.TOTP.Issuer = "GoAuthTest"
 	cfg.TOTP.ChallengeTokenTTL = 5 * time.Minute

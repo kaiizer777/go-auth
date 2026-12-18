@@ -47,7 +47,7 @@ func baseConfig() config.Config {
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.RateLimitLoginMax = 100
 	cfg.RateLimitLoginIPMax = 100
 	cfg.RateLimitSignupMax = 100
