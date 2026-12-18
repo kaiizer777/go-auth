@@ -313,14 +313,14 @@ func TestConfigValidate_OAuth(t *testing.T) {
 		{
 			name: "state cookie name collides with session cookie rejected",
 			mutate: func(c *Config) {
-				c.OAuth.StateCookieName = c.SessionCookieName
+				c.OAuth.StateCookieName = c.Session.CookieName
 			},
 			wantErr: autherr.ErrOAuthStateCookieNameCollision,
 		},
 		{
 			name: "state cookie name collides with CSRF cookie rejected",
 			mutate: func(c *Config) {
-				c.OAuth.StateCookieName = c.CSRFCookieName
+				c.OAuth.StateCookieName = c.CSRF.CookieName
 			},
 			wantErr: autherr.ErrOAuthStateCookieNameCollision,
 		},
