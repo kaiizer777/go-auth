@@ -68,7 +68,7 @@ func TestMagicLinkNoRawTokenInLogs(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = a.Close() })
 
-	if _, err := a.Auth.Signup(context.Background(), auth.SignupRequest{
+	if _, err := a.AuthService().Signup(context.Background(), auth.SignupRequest{
 		Email:    "alice@example.com",
 		Password: "CorrectHorseBatteryStaple!99",
 	}); err != nil {
@@ -77,7 +77,7 @@ func TestMagicLinkNoRawTokenInLogs(t *testing.T) {
 
 	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
 	csrfRec := httptest.NewRecorder()
-	a.Handler.ServeHTTP(csrfRec, csrfReq)
+	a.Handler().ServeHTTP(csrfRec, csrfReq)
 	var csrfBody struct {
 		CSRFToken string `json:"csrf_token"`
 	}
@@ -95,7 +95,7 @@ func TestMagicLinkNoRawTokenInLogs(t *testing.T) {
 			r.AddCookie(c)
 		}
 		w := httptest.NewRecorder()
-		a.Handler.ServeHTTP(w, r)
+		a.Handler().ServeHTTP(w, r)
 		return w
 	}
 
@@ -175,7 +175,7 @@ func TestMagicLinkDispatchFailureLogRedacted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = a.Close() })
 
-	if _, err := a.Auth.Signup(context.Background(), auth.SignupRequest{
+	if _, err := a.AuthService().Signup(context.Background(), auth.SignupRequest{
 		Email:    "alice@example.com",
 		Password: "CorrectHorseBatteryStaple!99",
 	}); err != nil {
@@ -184,7 +184,7 @@ func TestMagicLinkDispatchFailureLogRedacted(t *testing.T) {
 
 	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
 	csrfRec := httptest.NewRecorder()
-	a.Handler.ServeHTTP(csrfRec, csrfReq)
+	a.Handler().ServeHTTP(csrfRec, csrfReq)
 	var csrfBody struct {
 		CSRFToken string `json:"csrf_token"`
 	}
@@ -202,7 +202,7 @@ func TestMagicLinkDispatchFailureLogRedacted(t *testing.T) {
 			r.AddCookie(c)
 		}
 		w := httptest.NewRecorder()
-		a.Handler.ServeHTTP(w, r)
+		a.Handler().ServeHTTP(w, r)
 		return w
 	}
 

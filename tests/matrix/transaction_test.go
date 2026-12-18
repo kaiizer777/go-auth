@@ -86,7 +86,7 @@ func TestMatrix_TransactionAbortAndRollback(t *testing.T) {
 
 		// Scenario 2: User Deletion with Midway Abort Leaves Data 100% Intact
 		userB := createTestUser(t, store, fmt.Sprintf("tx_preserve_%s@example.com", uuid.New().String()[:8]), "Secure#2026!", true)
-		sessB, tok, err := adapter.App.Session.CreateSession(ctx, userB.ID, 0, db.SessionTypeBearer, "127.0.0.1", "AgentB")
+		sessB, tok, err := adapter.App.SessionService().CreateSession(ctx, userB.ID, 0, db.SessionTypeBearer, "127.0.0.1", "AgentB")
 		if err != nil {
 			t.Fatalf("failed to create session for UserB: %v", err)
 		}
@@ -111,7 +111,7 @@ func TestMatrix_TransactionAbortAndRollback(t *testing.T) {
 			t.Fatalf("user was prematurely deleted despite transaction rollback: %v", err)
 		}
 
-		validSess, err := adapter.App.Session.GetSession(ctx, tok)
+		validSess, err := adapter.App.SessionService().GetSession(ctx, tok)
 		if err != nil || validSess == nil {
 			t.Fatalf("session was prematurely deleted despite transaction rollback: %v", err)
 		}

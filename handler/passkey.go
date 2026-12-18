@@ -17,7 +17,7 @@ import (
 
 // PasskeyHandler handles WebAuthn / Passkey HTTP endpoints.
 type PasskeyHandler struct {
-	svc               *passkey.Service
+	svc               passkey.Service
 	sessionSvc        session.Service
 	cfg               *config.Config
 	ipLimiter         ratelimit.RateLimiter
@@ -48,7 +48,7 @@ func WithPasskeyHandlerRegisterIPLimiters(limiter ratelimit.RateLimiter) Passkey
 // NewPasskeyHandler creates a PasskeyHandler. Nil register limiters
 // leave the registration, list, and delete endpoints unthrottled.
 func NewPasskeyHandler(
-	svc *passkey.Service,
+	svc passkey.Service,
 	sessionSvc session.Service,
 	cfg *config.Config,
 	ipLimiter ratelimit.RateLimiter,

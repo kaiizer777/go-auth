@@ -180,7 +180,7 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 				req.RemoteAddr = fmt.Sprintf("192.168.10.%d:12345", 20+idx)
 
 				rec := httptest.NewRecorder()
-				app.Handler.ServeHTTP(rec, req)
+				app.Handler().ServeHTTP(rec, req)
 
 				hasSess := false
 				var respMap map[string]any

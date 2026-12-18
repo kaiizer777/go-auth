@@ -156,6 +156,10 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 // Logout invalidates the active session on the server and clears the session cookie.
 func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if h.sessionSvc == nil {
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
+		return
+	}
 	rawID := rawIDFromContext(r.Context())
 	userID := userIDFromContext(r.Context())
 	ip := h.clientIP(r)
@@ -166,7 +170,7 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.sessionSvc != nil && rawID != "" {
+	if rawID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), rawID); err != nil {
 			autherr.WriteHTTP(w, err)
 			return
@@ -245,6 +249,10 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
 		return
 	}
+	if h.sessionSvc == nil {
+		autherr.WriteHTTP(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
+		return
+	}
 	ip := h.clientIP(r)
 
 	if !h.checkLimit(
@@ -253,11 +261,9 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if h.sessionSvc != nil {
-		if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
-			autherr.WriteHTTP(w, err)
-			return
-		}
+	if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
+		autherr.WriteHTTP(w, err)
+		return
 	}
 
 	session.ClearSessionCookie(w, h.cfg)

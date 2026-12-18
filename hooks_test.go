@@ -73,21 +73,21 @@ func TestLifecycleHooks_BlockingAndNonBlocking(t *testing.T) {
 			}
 
 			ctx := context.Background()
-			u, err := a.Auth.Signup(ctx, auth.SignupRequest{Email: "hook@example.com", Password: "CorrectHorseBatteryStaple99!"})
+			u, err := a.AuthService().Signup(ctx, auth.SignupRequest{Email: "hook@example.com", Password: "CorrectHorseBatteryStaple99!"})
 			if err != nil {
 				t.Fatalf("Signup: %v", err)
 			}
-			uVerified, err := a.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifyTok})
+			uVerified, err := a.AuthService().VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifyTok})
 			if err != nil {
 				t.Fatalf("VerifyEmail: %v", err)
 			}
-			if _, err := a.Auth.Login(ctx, auth.LoginRequest{Email: "hook@example.com", Password: "CorrectHorseBatteryStaple99!"}); err != nil {
+			if _, err := a.AuthService().Login(ctx, auth.LoginRequest{Email: "hook@example.com", Password: "CorrectHorseBatteryStaple99!"}); err != nil {
 				t.Fatalf("Login: %v", err)
 			}
 
 			// Trigger HTTP-level OnLoginFailed.
 			csrfRec := httptest.NewRecorder()
-			a.Handler.ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
+			a.Handler().ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
 			var csrfCookie *http.Cookie
 			for _, c := range csrfRec.Result().Cookies() {
 				if c.Name == cfg.CSRF.CookieName {
@@ -105,25 +105,25 @@ func TestLifecycleHooks_BlockingAndNonBlocking(t *testing.T) {
 			req.AddCookie(csrfCookie)
 			req.Header.Set("X-CSRF-Token", csrfCookie.Value)
 			rec := httptest.NewRecorder()
-			a.Handler.ServeHTTP(rec, req)
+			a.Handler().ServeHTTP(rec, req)
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("expected 401 on failed login, got %d", rec.Code)
 			}
 
-			_, rawSess, err := a.Session.CreateSession(ctx, u.ID, uVerified.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
+			_, rawSess, err := a.SessionService().CreateSession(ctx, u.ID, uVerified.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 			if err != nil {
 				t.Fatalf("CreateSession: %v", err)
 			}
-			if err := a.Session.InvalidateSession(ctx, rawSess); err != nil {
+			if err := a.SessionService().InvalidateSession(ctx, rawSess); err != nil {
 				t.Fatalf("InvalidateSession: %v", err)
 			}
-			if err := a.Auth.Logout(ctx, rawSess); err != nil {
+			if err := a.AuthService().Logout(ctx, rawSess); err != nil {
 				t.Fatalf("Logout: %v", err)
 			}
-			if err := a.Auth.RequestPasswordReset(ctx, auth.PasswordResetRequest{Email: "hook@example.com"}); err != nil {
+			if err := a.AuthService().RequestPasswordReset(ctx, auth.PasswordResetRequest{Email: "hook@example.com"}); err != nil {
 				t.Fatalf("RequestPasswordReset: %v", err)
 			}
-			if _, err := a.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{Token: resetTok, NewPassword: "AnotherStrongPassphrase88!"}); err != nil {
+			if _, err := a.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{Token: resetTok, NewPassword: "AnotherStrongPassphrase88!"}); err != nil {
 				t.Fatalf("ResetPassword: %v", err)
 			}
 
@@ -181,15 +181,15 @@ func TestLifecycleHooks_CloseDrainsAsyncAndRecoversPanic(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	u, err := a.Auth.Signup(ctx, auth.SignupRequest{Email: "drain@example.com", Password: "CorrectHorseBatteryStaple99!"})
+	u, err := a.AuthService().Signup(ctx, auth.SignupRequest{Email: "drain@example.com", Password: "CorrectHorseBatteryStaple99!"})
 	if err != nil {
 		t.Fatalf("Signup: %v", err)
 	}
-	_, raw, err := a.Session.CreateSession(ctx, u.ID, u.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
+	_, raw, err := a.SessionService().CreateSession(ctx, u.ID, u.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if err := a.Session.InvalidateSession(ctx, raw); err != nil {
+	if err := a.SessionService().InvalidateSession(ctx, raw); err != nil {
 		t.Fatalf("InvalidateSession: %v", err)
 	}
 

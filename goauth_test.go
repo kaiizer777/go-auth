@@ -134,7 +134,7 @@ func (h *closeTrackingHandler) Close() {
 
 func TestAuth_Close_DoesNotCloseHandler(t *testing.T) {
 	ch := &closeTrackingHandler{Handler: http.NewServeMux()}
-	auth := &Auth{Handler: ch}
+	auth := &Auth{handler: ch}
 
 	if err := auth.Close(); err != nil {
 		t.Fatalf("auth.Close() failed: %v", err)
@@ -346,10 +346,10 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	if a == nil {
 		t.Fatal("expected non-nil Auth, got nil")
 	}
-	if a.Handler == nil {
+	if a.Handler() == nil {
 		t.Fatal("expected non-nil Handler, got nil")
 	}
-	if a.Auth == nil {
+	if a.AuthService() == nil {
 		t.Fatal("expected non-nil Auth service, got nil")
 	}
 	if a.EmailDispatcher() == nil {
@@ -561,7 +561,7 @@ func TestNewWithStore_TOTPEnablementGate(t *testing.T) {
 			t.Cleanup(func() { _ = a.Close() })
 
 			rec := httptest.NewRecorder()
-			a.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/totp/status", nil))
+			a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/totp/status", nil))
 			if got := rec.Code != http.StatusNotFound; got != tt.wantTOTP {
 				t.Fatalf("TOTP route mounted = %v (status %d), want %v", got, rec.Code, tt.wantTOTP)
 			}
@@ -638,6 +638,12 @@ func TestAuth_PurgeExpiredSessions(t *testing.T) {
 	if purged != 1 {
 		t.Fatalf("expected 1 purged session, got %d", purged)
 	}
+
+	zeroPurged, zeroErr := (&Auth{}).PurgeExpiredSessions(context.Background())
+	if zeroPurged != 0 {
+		t.Fatalf("zero-value PurgeExpiredSessions purged = %d; want 0", zeroPurged)
+	}
+	assertInvalidConfigErr(t, zeroErr)
 }
 
 func TestNewWithStore_RejectsInvalidTOTPConfig(t *testing.T) {
@@ -699,7 +705,7 @@ func TestNewWithStore_RequestTimeoutValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewWithStore err = %v; want nil", err)
 		}
-		if a == nil || a.Handler == nil {
+		if a == nil || a.Handler() == nil {
 			t.Fatal("NewWithStore returned nil Auth/Handler")
 		}
 		t.Cleanup(func() { _ = a.Close() })
@@ -726,8 +732,8 @@ func TestAuth_NilReceiverSafety(t *testing.T) {
 	if a.Store() != nil {
 		t.Fatal("expected nil Store()")
 	}
-	if a.SessionService() != nil {
-		t.Fatal("expected nil SessionService()")
+	if a.SessionService() == nil {
+		t.Fatal("expected non-nil SessionService() stub")
 	}
 	if a.EmailDispatcher() != nil {
 		t.Fatal("expected nil EmailDispatcher()")
@@ -736,9 +742,10 @@ func TestAuth_NilReceiverSafety(t *testing.T) {
 		t.Fatalf("Close() err = %v; want nil", err)
 	}
 	purged, err := a.PurgeExpiredSessions(context.Background())
-	if err != nil || purged != 0 {
-		t.Fatalf("PurgeExpiredSessions = (%d, %v); want (0, nil)", purged, err)
+	if purged != 0 {
+		t.Fatalf("PurgeExpiredSessions purged = %d; want 0", purged)
 	}
+	assertInvalidConfigErr(t, err)
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -794,6 +801,69 @@ func TestAuth_UnconfiguredServicesFailClosed(t *testing.T) {
 
 	_, totpErr := a.TOTPService().Status(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, totpErr)
+}
+
+func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://auth.example.com"
+	a, err := NewWithStore(memstore.New(), cfg)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if a.AuthService() == nil {
+		t.Fatal("AuthService() = nil; want configured service")
+	}
+	if a.SessionService() == nil {
+		t.Fatal("SessionService() = nil; want configured service")
+	}
+	if a.UserService() == nil {
+		t.Fatal("UserService() = nil; want configured service")
+	}
+	if a.AuditService() == nil {
+		t.Fatal("AuditService() = nil; want configured service")
+	}
+
+	_, pkErr := a.PasskeyService().BeginRegistration(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, pkErr)
+	mlErr := a.MagicLinkService().Request(context.Background(), "x@example.com", "127.0.0.1", "ua")
+	assertInvalidConfigErr(t, mlErr)
+	if got := a.TOTPService().RetryAfter(uuid.New()); got != 0 {
+		t.Fatalf("TOTPService().RetryAfter = %v; want 0", got)
+	}
+
+	var nilAuth *Auth
+	rec := httptest.NewRecorder()
+	nilAuth.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("nil Auth Handler status = %d; want 500", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("nil Auth Handler body = %q; want code %s", rec.Body.String(), autherr.CodeInvalidConfig)
+	}
+
+	sh := nilAuth.SessionHandler()
+	if sh == nil {
+		t.Fatal("SessionHandler() on nil Auth = nil; want fail-closed handler")
+	}
+	sessRec := httptest.NewRecorder()
+	sh.GetCurrentSession(sessRec, httptest.NewRequest(http.MethodGet, "/auth/session", nil))
+	if sessRec.Code != http.StatusUnauthorized {
+		t.Fatalf("GetCurrentSession without session in context = %d; want 401", sessRec.Code)
+	}
+
+	logoutRec := httptest.NewRecorder()
+	sh.Logout(logoutRec, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
+	if logoutRec.Code != http.StatusInternalServerError {
+		t.Fatalf("Logout on fail-closed handler = %d; want 500", logoutRec.Code)
+	}
+	if !strings.Contains(logoutRec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("Logout body = %q; want code %s", logoutRec.Body.String(), autherr.CodeInvalidConfig)
+	}
+
+	_, listErr := nilAuth.SessionService().ListSessions(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, listErr)
 }
 
 type customOAuthProvider struct {
@@ -865,7 +935,7 @@ func TestNewWithStore_ExternalStoreAndCustomOAuthProvider(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/custom-idp", nil)
 		rec := httptest.NewRecorder()
-		a.Handler.ServeHTTP(rec, req)
+		a.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusFound {
 			t.Fatalf("GET /auth/oauth/custom-idp status = %d; want 302", rec.Code)
 		}
@@ -1082,7 +1152,7 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	_, rawID, err := a.Session.CreateSession(
+	_, rawID, err := a.SessionService().CreateSession(
 		context.Background(), uid, 0, db.SessionTypeCookie, "127.0.0.1", "ua",
 	)
 	if err != nil {
@@ -1098,7 +1168,7 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 		req.AddCookie(&http.Cookie{Name: a.cfg.CSRF.CookieName, Value: tok})
 		req.Header.Set(a.cfg.CSRF.HeaderName, tok)
 		rec := httptest.NewRecorder()
-		a.Handler.ServeHTTP(rec, req)
+		a.Handler().ServeHTTP(rec, req)
 		return rec
 	}
 	cookieVal := func(rec *httptest.ResponseRecorder, name string) string {
@@ -1126,7 +1196,7 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("expected Retry-After header on 429")
 	}
-	if _, err := a.Session.GetSession(context.Background(), sid); err != nil {
+	if _, err := a.SessionService().GetSession(context.Background(), sid); err != nil {
 		t.Fatalf("session must stay valid after block: %v", err)
 	}
 }

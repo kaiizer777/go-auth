@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,6 +178,60 @@ func TestSessionHandler_Logout(t *testing.T) {
 	}
 	if clearedCSRFCookie.MaxAge != -1 {
 		t.Errorf("expected CSRF cookie MaxAge -1, got %d", clearedCSRFCookie.MaxAge)
+	}
+}
+
+func TestSessionHandler_Logout_NoContext(t *testing.T) {
+	store := setupSessionTestStore(t)
+	cfg := testSessionConfig()
+	h := NewSessionHandler(mustNewSessionService(t, store, cfg), cfg)
+
+	rec := httptest.NewRecorder()
+	h.Logout(rec, httptest.NewRequest(http.MethodDelete, "/auth/session", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+	cleared := map[string]bool{}
+	for _, c := range rec.Result().Cookies() {
+		if c.MaxAge == -1 {
+			cleared[c.Name] = true
+		}
+	}
+	if !cleared[cfg.Session.CookieName] || !cleared[cfg.CSRF.CookieName] {
+		t.Fatalf("expected session and CSRF cookies cleared, got %v", rec.Result().Cookies())
+	}
+}
+
+func TestSessionHandler_Logout_NilService(t *testing.T) {
+	cfg := testSessionConfig()
+	h := NewSessionHandler(nil, cfg)
+
+	rec := httptest.NewRecorder()
+	h.Logout(rec, httptest.NewRequest(http.MethodDelete, "/auth/session", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("body = %q; want code %s", rec.Body.String(), autherr.CodeInvalidConfig)
+	}
+}
+
+func TestSessionHandler_InvalidateAllSessions_NilService(t *testing.T) {
+	cfg := testSessionConfig()
+	h := NewSessionHandler(nil, cfg)
+
+	req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), contextKeyUserID, uuid.New()))
+	rec := httptest.NewRecorder()
+	h.InvalidateAllSessions(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("body = %q; want code %s", rec.Body.String(), autherr.CodeInvalidConfig)
 	}
 }
 

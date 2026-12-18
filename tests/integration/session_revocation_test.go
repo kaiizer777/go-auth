@@ -47,13 +47,13 @@ func TestInvalidateAllUserSessions_BumpsVersion_Postgres(t *testing.T) {
 
 	// Create a few sessions via the service.
 	for i := 0; i < 3; i++ {
-		_, _, err := authInst.Session.CreateSession(ctx, userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
+		_, _, err := authInst.SessionService().CreateSession(ctx, userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 		if err != nil {
 			t.Fatalf("CreateSession failed: %v", err)
 		}
 	}
 
-	if err := authInst.Session.InvalidateAllUserSessions(ctx, userID); err != nil {
+	if err := authInst.SessionService().InvalidateAllUserSessions(ctx, userID); err != nil {
 		t.Fatalf("InvalidateAllUserSessions failed: %v", err)
 	}
 
@@ -75,7 +75,7 @@ func TestInvalidateAllUserSessions_BumpsVersion_Postgres(t *testing.T) {
 
 	// Missing user no-op success.
 	missingID := uuid.New()
-	if err := authInst.Session.InvalidateAllUserSessions(ctx, missingID); err != nil {
+	if err := authInst.SessionService().InvalidateAllUserSessions(ctx, missingID); err != nil {
 		t.Fatalf("expected no-op success for missing user, got %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestInvalidateAllUserSessions_RaceWithRotate_Postgres(t *testing.T) {
 		t.Fatalf("failed to seed user: %v", err)
 	}
 
-	_, rawID, err := authInst.Session.CreateSession(ctx, userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
+	_, rawID, err := authInst.SessionService().CreateSession(ctx, userID, 0, db.SessionTypeCookie, "127.0.0.1", "agent")
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestInvalidateAllUserSessions_RaceWithRotate_Postgres(t *testing.T) {
 			mu.Lock()
 			tok := current
 			mu.Unlock()
-			sess, newTok, err := authInst.Session.RotateSession(ctx, tok, "2.2.2.2", "agent-new")
+			sess, newTok, err := authInst.SessionService().RotateSession(ctx, tok, "2.2.2.2", "agent-new")
 			if err == nil && sess != nil && newTok != "" {
 				mu.Lock()
 				current = newTok
@@ -155,7 +155,7 @@ func TestInvalidateAllUserSessions_RaceWithRotate_Postgres(t *testing.T) {
 
 	// Revoke after a short delay.
 	time.Sleep(10 * time.Millisecond)
-	if err := authInst.Session.InvalidateAllUserSessions(ctx, userID); err != nil {
+	if err := authInst.SessionService().InvalidateAllUserSessions(ctx, userID); err != nil {
 		t.Fatalf("InvalidateAllUserSessions failed: %v", err)
 	}
 	stop()
