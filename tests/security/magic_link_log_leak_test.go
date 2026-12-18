@@ -90,7 +90,7 @@ func TestMagicLinkNoRawTokenInLogs(t *testing.T) {
 		b, _ := json.Marshal(payload)
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(cfg.CSRFHeaderName, csrfBody.CSRFToken)
+		r.Header.Set(cfg.CSRF.HeaderName, csrfBody.CSRFToken)
 		for _, c := range csrfCookies {
 			r.AddCookie(c)
 		}
@@ -197,7 +197,7 @@ func TestMagicLinkDispatchFailureLogRedacted(t *testing.T) {
 		b, _ := json.Marshal(payload)
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(cfg.CSRFHeaderName, csrfBody.CSRFToken)
+		r.Header.Set(cfg.CSRF.HeaderName, csrfBody.CSRFToken)
 		for _, c := range csrfCookies {
 			r.AddCookie(c)
 		}

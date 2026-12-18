@@ -309,7 +309,7 @@ func initiateState(t *testing.T, svc oauth.Service, cfg *config.Config, provider
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/"+providerID, nil)
 	if rawSession != "" {
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawSession})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawSession})
 	}
 	authURL, err := svc.InitiateFlow(rec, req, providerID)
 	if err != nil {
