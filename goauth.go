@@ -964,3 +964,7 @@ func (unconfiguredTOTPService) DisableTOTP(context.Context, uuid.UUID, string, s
 func (unconfiguredTOTPService) Status(context.Context, uuid.UUID) (bool, error) {
 	return false, errTOTPNotConfigured
 }
+
+func (unconfiguredTOTPService) RetryAfter(uuid.UUID) time.Duration {
+	return 0
+}

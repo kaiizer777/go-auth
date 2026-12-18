@@ -63,6 +63,9 @@ type Service interface {
 	DisableTOTP(ctx context.Context, userID uuid.UUID, password, code string) error
 	// Status reports whether TOTP is enabled for userID.
 	Status(ctx context.Context, userID uuid.UUID) (bool, error)
+	// RetryAfter returns the duration until userID may retry after a
+	// rate-limit rejection, or 0 when the limiter cannot report one.
+	RetryAfter(userID uuid.UUID) time.Duration
 }
 
 type totpService struct {

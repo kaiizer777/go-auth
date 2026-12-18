@@ -567,6 +567,8 @@ func (s *stubTOTP) Status(_ context.Context, userID uuid.UUID) (bool, error) {
 	return s.enabled, nil
 }
 
+func (s *stubTOTP) RetryAfter(uuid.UUID) time.Duration { return 0 }
+
 func TestMagicLink_VerifyClaimsMailboxOnce(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, true, nil)
