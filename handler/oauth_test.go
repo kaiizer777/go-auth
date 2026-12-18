@@ -791,7 +791,7 @@ func TestOAuthRateLimited(t *testing.T) {
 	rlInfo := &oauth.OAuthUser{ProviderID: "google", ProviderUserID: "sub-rl", Email: "rl@example.com", EmailVerified: true}
 
 	t.Run("initiate throttled per IP", func(t *testing.T) {
-		_, h := oauthTestEnv(t, rlInfo, WithOAuthIPLimiters(ratelimit.NewLimiter(time.Minute, 1)))
+		_, h := oauthTestEnv(t, rlInfo, WithRateLimiters(ratelimit.RateLimiters{OAuthIP: ratelimit.NewLimiter(time.Minute, 1)}))
 		first := httptest.NewRequest(http.MethodGet, "/auth/oauth/google", nil)
 		firstRec := httptest.NewRecorder()
 		h.ServeHTTP(firstRec, first)
@@ -816,7 +816,7 @@ func TestOAuthRateLimited(t *testing.T) {
 	})
 
 	t.Run("callback throttled per IP", func(t *testing.T) {
-		_, h := oauthTestEnv(t, rlInfo, WithOAuthIPLimiters(ratelimit.NewLimiter(time.Minute, 1)))
+		_, h := oauthTestEnv(t, rlInfo, WithRateLimiters(ratelimit.RateLimiters{OAuthIP: ratelimit.NewLimiter(time.Minute, 1)}))
 		state, cookies, _ := driveInitiate(t, h, "/auth/oauth/google")
 		callback := func() *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google/callback?code=c&state="+state, nil)

@@ -998,7 +998,7 @@ func TestHandler_FallbackLogoutIPLimiters(t *testing.T) {
 				return nil
 			},
 		}
-		h := New(cfg, mockSvc, WithLogoutIPLimiters(ipLimiter))
+		h := New(cfg, mockSvc, WithRateLimiters(ratelimit.RateLimiters{LogoutIP: ipLimiter}))
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 		req.Header.Set(
 			"Authorization", "Bearer 0123456789abcdef0123456789abcdef")
@@ -2046,8 +2046,10 @@ func TestHandler_PureAssembler_LimitersAndZeroValue(t *testing.T) {
 
 		h := New(cfg, nil,
 			WithStore(memstore.New()),
-			WithOAuthIPLimiters(injectedOAuth),
-			WithTOTPLimiter(injectedTOTP),
+			WithRateLimiters(ratelimit.RateLimiters{
+				OAuthIP: injectedOAuth,
+				TOTP:    injectedTOTP,
+			}),
 		)
 		if h.oauthIPLimiter != injectedOAuth {
 			t.Fatal("expected injected oauthIPLimiter to be preserved")
@@ -2118,10 +2120,16 @@ func TestNew_TypedNilLimitersNormalized(t *testing.T) {
 	h := New(
 		config.DefaultConfig(),
 		nil,
-		WithRateLimiters(typedNil, typedNil, typedNil),
-		WithIPRateLimiters(typedNil, typedNil, typedNil),
-		WithOAuthIPLimiters(typedNil),
-		WithTOTPLimiter(typedNil),
+		WithRateLimiters(ratelimit.RateLimiters{
+			Login:    typedNil,
+			Reset:    typedNil,
+			Signup:   typedNil,
+			LoginIP:  typedNil,
+			ResetIP:  typedNil,
+			SignupIP: typedNil,
+			OAuthIP:  typedNil,
+			TOTP:     typedNil,
+		}),
 	)
 
 	limiters := []ratelimit.RateLimiter{
@@ -2294,7 +2302,7 @@ func TestHandler_PasskeyRegisterLimiterWiring(t *testing.T) {
 		WithSessionService(sessSvc),
 		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
 		WithPasskeyService(pkSvc),
-		WithPasskeyRegisterLimiters(registerLimiter),
+		WithRateLimiters(ratelimit.RateLimiters{PasskeyRegister: registerLimiter}),
 	)
 	user := &db.User{
 		ID:        uuid.New(),

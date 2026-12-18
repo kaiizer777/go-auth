@@ -1053,8 +1053,10 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 			name: "handler option transfer",
 			handlerOpts: func() []Option {
 				return []Option{
-					WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-					WithSessionIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+					WithRateLimiters(ratelimit.RateLimiters{
+						Session:   ratelimit.NewLimiter(time.Minute, 1),
+						SessionIP: ratelimit.NewLimiter(time.Minute, 1),
+					}),
 				}
 			},
 		},
@@ -1103,7 +1105,7 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 				WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 1)}),
 			},
 			[]Option{
-				WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 10)),
+				WithRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 10)}),
 			},
 		)
 		rec, sid, tok := f.rotate(t, "/auth/session/rotate", f.rawID, f.csrfTok)

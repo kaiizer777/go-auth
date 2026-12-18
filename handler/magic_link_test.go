@@ -59,7 +59,7 @@ func TestMagicLinkHandler_Initiate(t *testing.T) {
 
 	h := New(cfg, nil,
 		WithMagicLinkService(svc),
-		WithMagicLinkLimiters(emailLimiter, nil),
+		WithRateLimiters(ratelimit.RateLimiters{MagicLink: emailLimiter}),
 	)
 
 	// 1. Missing CSRF token is rejected.

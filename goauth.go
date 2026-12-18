@@ -654,23 +654,6 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		handler.WithUserService(userSvc),
 		handler.WithAuditService(auditSvc),
 		handler.WithPasskeyService(passkeySvc),
-		handler.WithPasskeyRegisterLimiters(passkeyRegisterLimiter),
-		handler.WithPasskeyRegisterIPLimiters(passkeyRegisterIPLimiter),
-		handler.WithAuditLimiters(auditLimiter),
-		handler.WithAuditIPLimiters(auditIPLimiter),
-		handler.WithRateLimiters(loginLimiter, resetLimiter, signupLimiter),
-		handler.WithIPRateLimiters(loginIPLimiter, resetIPLimiter, signupIPLimiter),
-		handler.WithResendLimiters(resendLimiter),
-		handler.WithResendIPLimiters(resendIPLimiter),
-		handler.WithProfileLimiters(profileLimiter),
-		handler.WithProfileIPLimiters(profileIPLimiter),
-		handler.WithDeleteLimiters(deleteLimiter),
-		handler.WithDeleteIPLimiters(deleteIPLimiter),
-		handler.WithSessionLimiters(sessionLimiter),
-		handler.WithSessionIPLimiters(sessionIPLimiter),
-		handler.WithLogoutLimiters(logoutLimiter),
-		handler.WithLogoutIPLimiters(logoutIPLimiter),
-		handler.WithOAuthIPLimiters(oauthIPLimiter),
 		handler.WithIPResolver(ipResolver),
 		handler.WithHookDispatcher(hookDispatcher),
 		handler.WithLogger(slog.Default()),
@@ -680,9 +663,6 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 	}
 	if totpSvc != nil {
 		handlerOpts = append(handlerOpts, handler.WithTOTPService(totpSvc))
-	}
-	if totpLimiter != nil {
-		handlerOpts = append(handlerOpts, handler.WithTOTPLimiter(totpLimiter))
 	}
 
 	var magicLinkSvc magiclink.Service
@@ -715,11 +695,35 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 			close(limiterDone)
 			return nil, err
 		}
-		handlerOpts = append(handlerOpts,
-			handler.WithMagicLinkService(magicLinkSvc),
-			handler.WithMagicLinkLimiters(magicLinkLimiter, magicLinkIPLimiter),
-		)
+		handlerOpts = append(handlerOpts, handler.WithMagicLinkService(magicLinkSvc))
 	}
+
+	handlerOpts = append(handlerOpts, handler.WithRateLimiters(ratelimit.RateLimiters{
+		Login:             loginLimiter,
+		LoginIP:           loginIPLimiter,
+		Signup:            signupLimiter,
+		SignupIP:          signupIPLimiter,
+		Reset:             resetLimiter,
+		ResetIP:           resetIPLimiter,
+		Resend:            resendLimiter,
+		ResendIP:          resendIPLimiter,
+		Profile:           profileLimiter,
+		ProfileIP:         profileIPLimiter,
+		Delete:            deleteLimiter,
+		DeleteIP:          deleteIPLimiter,
+		Session:           sessionLimiter,
+		SessionIP:         sessionIPLimiter,
+		Logout:            logoutLimiter,
+		LogoutIP:          logoutIPLimiter,
+		OAuthIP:           oauthIPLimiter,
+		TOTP:              totpLimiter,
+		MagicLink:         magicLinkLimiter,
+		MagicLinkIP:       magicLinkIPLimiter,
+		PasskeyRegister:   passkeyRegisterLimiter,
+		PasskeyRegisterIP: passkeyRegisterIPLimiter,
+		Audit:             auditLimiter,
+		AuditIP:           auditIPLimiter,
+	}))
 
 	h := handler.New(cfg, authSvc, handlerOpts...)
 
