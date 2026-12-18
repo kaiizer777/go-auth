@@ -916,7 +916,7 @@ func (a *Auth) MagicLinkService() magiclink.Service {
 // fail-closed handler when Auth is unconfigured.
 func (a *Auth) SessionHandler() *handler.SessionHandler {
 	if a == nil || nilcheck.IsNil(a.sessionHandler) {
-		return handler.NewSessionHandler(unconfiguredSessionService{}, nil)
+		return handler.NewSessionHandler(nil, nil)
 	}
 	return a.sessionHandler
 }

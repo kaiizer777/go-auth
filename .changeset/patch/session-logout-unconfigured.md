@@ -1,0 +1,1 @@
+Logging out through SessionHandler() on an unconfigured Auth now fails closed with an INVALID_CONFIG error instead of reporting a successful logout. A configured handler still clears the session and CSRF cookies and returns 200 when the request carries no session.
