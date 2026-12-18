@@ -993,7 +993,7 @@ func (s *claimedEmailStore) ReleaseByUserID(ctx context.Context, ownerID uuid.UU
 	return s.db.WithContext(ctx).Where("owner_user_id = ?", ownerID).Delete(&ClaimedEmail{}).Error
 }
 
-// GormStore is a GORM-backed implementation of db.Store.
+// GormStore is a GORM-backed implementation of the db capability bundles.
 type GormStore struct {
 	db                 *gorm.DB
 	users              *userStore
@@ -1010,6 +1010,13 @@ type GormStore struct {
 
 var (
 	_ db.Store                   = (*GormStore)(nil)
+	_ db.CoreStore               = (*GormStore)(nil)
+	_ db.OAuthStore              = (*GormStore)(nil)
+	_ db.TwoFactorStore          = (*GormStore)(nil)
+	_ db.AccountStore            = (*GormStore)(nil)
+	_ db.MagicLinkBackingStore   = (*GormStore)(nil)
+	_ db.PasskeyStore            = (*GormStore)(nil)
+	_ db.AuditStore              = (*GormStore)(nil)
 	_ db.UserStore               = (*userStore)(nil)
 	_ db.SessionStore            = (*sessionStore)(nil)
 	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
@@ -1028,7 +1035,7 @@ var (
 	_ db.MagicLinkTokenStore     = (*magicLinkTokenStore)(nil)
 )
 
-// New constructs a GORM-backed implementation of db.Store.
+// New constructs a GORM-backed implementation of the db capability bundles.
 func New(database *gorm.DB) (*GormStore, error) {
 	if database == nil {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "gorm database cannot be nil", autherr.ErrInvalidConfig)

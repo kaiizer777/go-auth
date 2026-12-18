@@ -117,7 +117,7 @@ func (d *storeData) clone() *storeData {
 	return cp
 }
 
-// Store is a thread-safe, in-memory implementation of db.Store for unit tests.
+// Store is a thread-safe, in-memory implementation of the db capability bundles for unit tests.
 type Store struct {
 	mu   *sync.RWMutex
 	data *storeData
@@ -144,7 +144,7 @@ var (
 	_ db.MagicLinkTokenStore     = (*magicLinkTokenStore)(nil)
 )
 
-// New constructs an empty in-memory db.Store.
+// New constructs an empty in-memory store.
 func New() *Store {
 	return newWithData(newStoreData())
 }
@@ -155,6 +155,16 @@ func newWithData(data *storeData) *Store {
 		data: data,
 	}
 }
+
+var (
+	_ db.CoreStore             = (*Store)(nil)
+	_ db.OAuthStore            = (*Store)(nil)
+	_ db.TwoFactorStore        = (*Store)(nil)
+	_ db.AccountStore          = (*Store)(nil)
+	_ db.MagicLinkBackingStore = (*Store)(nil)
+	_ db.PasskeyStore          = (*Store)(nil)
+	_ db.AuditStore            = (*Store)(nil)
+)
 
 // Users returns the in-memory UserStore.
 func (s *Store) Users() db.UserStore { return &userStore{s: s} }
