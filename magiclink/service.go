@@ -39,7 +39,7 @@ type VerifyResult struct {
 // Dependencies groups required and optional collaborators for the magic link service.
 type Dependencies struct {
 	Config          *config.Config
-	Store           db.Store
+	Store           db.MagicLinkBackingStore
 	MagicLinkStore  db.MagicLinkTokenStore
 	SessionSvc      session.Service
 	EmailDispatcher email.Dispatcher
@@ -50,7 +50,7 @@ type Dependencies struct {
 
 type service struct {
 	cfg             *config.Config
-	store           db.Store
+	store           db.MagicLinkBackingStore
 	magicLinkStore  db.MagicLinkTokenStore
 	sessionSvc      session.Service
 	emailDispatcher email.Dispatcher
