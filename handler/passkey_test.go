@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/autherr"
@@ -357,6 +358,70 @@ func TestPasskeyHandler_CheckIPLimitNilLimiter(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin", nil)
 	if !ph.checkIPLimit(httptest.NewRecorder(), req, "passkey_login_begin_ip:") {
 		t.Fatal("nil limiter must leave the endpoint unthrottled")
+	}
+}
+
+type fakePasskeyService struct {
+	beginLoginCalls int
+	beginLoginEmail string
+}
+
+var _ passkey.Service = (*fakePasskeyService)(nil)
+
+func (f *fakePasskeyService) BeginRegistration(context.Context, uuid.UUID) (*protocol.CredentialCreation, error) {
+	return nil, nil
+}
+
+func (f *fakePasskeyService) FinishRegistration(context.Context, uuid.UUID, string, *http.Request) (*db.WebAuthnCredential, error) {
+	return nil, nil
+}
+
+func (f *fakePasskeyService) BeginLogin(_ context.Context, email string) (*protocol.CredentialAssertion, error) {
+	f.beginLoginCalls++
+	f.beginLoginEmail = email
+	return nil, autherr.New(autherr.CodeValidationError, "fake begin login failure", nil)
+}
+
+func (f *fakePasskeyService) FinishLogin(context.Context, *http.Request) (*db.User, error) {
+	return nil, nil
+}
+
+func (f *fakePasskeyService) ListCredentials(context.Context, uuid.UUID) ([]*db.WebAuthnCredential, error) {
+	return nil, nil
+}
+
+func (f *fakePasskeyService) DeleteCredential(context.Context, uuid.UUID, uuid.UUID, *http.Request) error {
+	return nil
+}
+
+func TestPasskeyHandler_AcceptsServiceInterface(t *testing.T) {
+	fake := &fakePasskeyService{}
+	h := &Handler{}
+	WithPasskeyService(fake)(h)
+	if h.passkeySvc == nil {
+		t.Fatal("WithPasskeyService must accept an interface implementation")
+	}
+
+	var typedNil *fakePasskeyService
+	nilH := &Handler{}
+	WithPasskeyService(typedNil)(nilH)
+	if nilH.passkeySvc != nil {
+		t.Fatal("WithPasskeyService must reject a typed-nil implementation")
+	}
+
+	ph := NewPasskeyHandler(fake, nil, &config.Config{}, nil, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/auth/passkeys/login/begin",
+		bytes.NewBufferString(`{"email":"user@example.com"}`))
+	ph.BeginLogin(rec, req)
+	if fake.beginLoginCalls != 1 {
+		t.Fatalf("BeginLogin calls = %d; want 1", fake.beginLoginCalls)
+	}
+	if fake.beginLoginEmail != "user@example.com" {
+		t.Fatalf("BeginLogin email = %q; want user@example.com", fake.beginLoginEmail)
+	}
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("BeginLogin status = %d; want 400", rec.Code)
 	}
 }
 

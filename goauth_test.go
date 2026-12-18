@@ -638,6 +638,12 @@ func TestAuth_PurgeExpiredSessions(t *testing.T) {
 	if purged != 1 {
 		t.Fatalf("expected 1 purged session, got %d", purged)
 	}
+
+	zeroPurged, zeroErr := (&Auth{}).PurgeExpiredSessions(context.Background())
+	if zeroPurged != 0 {
+		t.Fatalf("zero-value PurgeExpiredSessions purged = %d; want 0", zeroPurged)
+	}
+	assertInvalidConfigErr(t, zeroErr)
 }
 
 func TestNewWithStore_RejectsInvalidTOTPConfig(t *testing.T) {
@@ -795,6 +801,60 @@ func TestAuth_UnconfiguredServicesFailClosed(t *testing.T) {
 
 	_, totpErr := a.TOTPService().Status(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, totpErr)
+}
+
+func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://auth.example.com"
+	a, err := NewWithStore(memstore.New(), cfg)
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if a.AuthService() == nil {
+		t.Fatal("AuthService() = nil; want configured service")
+	}
+	if a.SessionService() == nil {
+		t.Fatal("SessionService() = nil; want configured service")
+	}
+	if a.UserService() == nil {
+		t.Fatal("UserService() = nil; want configured service")
+	}
+	if a.AuditService() == nil {
+		t.Fatal("AuditService() = nil; want configured service")
+	}
+
+	_, pkErr := a.PasskeyService().BeginRegistration(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, pkErr)
+	mlErr := a.MagicLinkService().Request(context.Background(), "x@example.com", "127.0.0.1", "ua")
+	assertInvalidConfigErr(t, mlErr)
+	if got := a.TOTPService().RetryAfter(uuid.New()); got != 0 {
+		t.Fatalf("TOTPService().RetryAfter = %v; want 0", got)
+	}
+
+	var nilAuth *Auth
+	rec := httptest.NewRecorder()
+	nilAuth.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("nil Auth Handler status = %d; want 500", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("nil Auth Handler body = %q; want code %s", rec.Body.String(), autherr.CodeInvalidConfig)
+	}
+
+	sh := nilAuth.SessionHandler()
+	if sh == nil {
+		t.Fatal("SessionHandler() on nil Auth = nil; want fail-closed handler")
+	}
+	sessRec := httptest.NewRecorder()
+	sh.GetCurrentSession(sessRec, httptest.NewRequest(http.MethodGet, "/auth/session", nil))
+	if sessRec.Code != http.StatusUnauthorized {
+		t.Fatalf("GetCurrentSession without session in context = %d; want 401", sessRec.Code)
+	}
+
+	_, listErr := nilAuth.SessionService().ListSessions(context.Background(), uuid.New())
+	assertInvalidConfigErr(t, listErr)
 }
 
 type customOAuthProvider struct {
