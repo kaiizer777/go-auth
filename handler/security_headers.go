@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kaiizer777/go-auth/config"
 )
@@ -52,7 +53,11 @@ func SecurityHeaders(cfg *config.Config) func(http.Handler) http.Handler {
 
 			isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 			if !cfg.SecurityHeaders.DisableHSTS && isSecure {
-				hsts := fmt.Sprintf("max-age=%d", int(cfg.SecurityHeaders.HSTSMaxAge.Seconds()))
+				maxAge := cfg.SecurityHeaders.HSTSMaxAge
+				if maxAge == 0 {
+					maxAge = 365 * 24 * time.Hour // Validate fills this; direct helpers may bypass it
+				}
+				hsts := fmt.Sprintf("max-age=%d", int(maxAge.Seconds()))
 				if !cfg.SecurityHeaders.DisableHSTSIncludeSubdomains {
 					hsts += "; includeSubDomains"
 				}

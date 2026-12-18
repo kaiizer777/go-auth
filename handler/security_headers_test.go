@@ -133,6 +133,20 @@ func TestSecurityHeaders_HSTSFormat(t *testing.T) {
 	}
 }
 
+func TestSecurityHeaders_ZeroConfigHSTS(t *testing.T) {
+	mw := SecurityHeaders(&config.Config{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	want := "max-age=31536000; includeSubDomains"
+	if got := rec.Header().Get("Strict-Transport-Security"); got != want {
+		t.Errorf("HSTS = %q, want %q", got, want)
+	}
+}
+
 func TestSecurityHeaders_CustomCSPAndFrameOptions(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.SecurityHeaders.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'; script-src 'self'"
