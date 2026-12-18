@@ -136,7 +136,7 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 
 func signupUser(t *testing.T, app *goauth.Auth, email, pass string) uuid.UUID {
 	t.Helper()
-	u, err := app.Auth.Signup(context.Background(), auth.SignupRequest{
+	u, err := app.AuthService().Signup(context.Background(), auth.SignupRequest{
 		Email:    email,
 		Password: pass,
 	})
@@ -171,12 +171,12 @@ func TestLoginCookieFlow(t *testing.T) {
 
 	// 1. Login with cookie
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	loginPair, loginToken := fetchCSRFPair(t, app.Handler)
+	loginPair, loginToken := fetchCSRFPair(t, app.Handler())
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(loginPair)
 	req.Header.Set(cfg.CSRF.HeaderName, loginToken)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on login, got %d: %s", rec.Code, rec.Body.String())
@@ -200,7 +200,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(sidCookie)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on GET /auth/session, got %d: %s", getRec.Code, getRec.Body.String())
@@ -240,7 +240,7 @@ func TestLoginCookieFlow(t *testing.T) {
 		delReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	}
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on DELETE /auth/session, got %d: %s", delRec.Code, delRec.Body.String())
@@ -250,7 +250,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	getReq2 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq2.AddCookie(sidCookie)
 	getRec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec2, getReq2)
+	app.Handler().ServeHTTP(getRec2, getReq2)
 
 	if getRec2.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized after logout, got %d", getRec2.Code)
@@ -270,7 +270,7 @@ func TestLoginBearerFlow(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
@@ -294,7 +294,7 @@ func TestLoginBearerFlow(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on GET /auth/session, got %d: %s", getRec.Code, getRec.Body.String())
@@ -304,7 +304,7 @@ func TestLoginBearerFlow(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on DELETE, got %d: %s", delRec.Code, delRec.Body.String())
@@ -314,7 +314,7 @@ func TestLoginBearerFlow(t *testing.T) {
 	getReq2 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq2.Header.Set("Authorization", "Bearer "+bearerResp.Token)
 	getRec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec2, getReq2)
+	app.Handler().ServeHTTP(getRec2, getReq2)
 
 	if getRec2.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized on reused token, got %d", getRec2.Code)
@@ -337,12 +337,12 @@ func TestSessionFixationPrevention(t *testing.T) {
 
 	// First login
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req1.AddCookie(csrfCookie)
 	req1.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec1, req1)
+	app.Handler().ServeHTTP(rec1, req1)
 	cookie1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 	if cookie1 == nil {
 		t.Fatalf("failed to read cookie 1")
@@ -354,7 +354,7 @@ func TestSessionFixationPrevention(t *testing.T) {
 	req2.AddCookie(csrfCookie)
 	req2.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec2, req2)
+	app.Handler().ServeHTTP(rec2, req2)
 	cookie2 := readCookieFromResponse(rec2.Result(), cfg.Session.CookieName)
 	if cookie2 == nil {
 		t.Fatalf("failed to read cookie 2")
@@ -382,12 +382,12 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 
 	// Device 1 login
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
 	loginReq1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq1.AddCookie(csrfCookie)
 	loginReq1.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec1, loginReq1)
+	app.Handler().ServeHTTP(rec1, loginReq1)
 	cookie1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 
 	// Device 2 login
@@ -395,26 +395,26 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	loginReq2.AddCookie(csrfCookie)
 	loginReq2.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec2, loginReq2)
+	app.Handler().ServeHTTP(rec2, loginReq2)
 	cookie2 := readCookieFromResponse(rec2.Result(), cfg.Session.CookieName)
 
 	// Verify both sessions work
 	reqCheck1 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	reqCheck1.AddCookie(cookie1)
 	recCheck1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recCheck1, reqCheck1)
+	app.Handler().ServeHTTP(recCheck1, reqCheck1)
 	if recCheck1.Code != http.StatusOK {
 		t.Fatalf("session 1 check failed: %d", recCheck1.Code)
 	}
 
 	// Initiate password reset
-	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
+	if err := app.AuthService().RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
 	tok := <-resetCh
 
 	// Complete password reset
-	_, err := app.Auth.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
+	_, err := app.AuthService().ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
 	})
@@ -424,7 +424,7 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 
 	// Verify session 1 is invalidated
 	recAfter1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recAfter1, reqCheck1)
+	app.Handler().ServeHTTP(recAfter1, reqCheck1)
 	if recAfter1.Code != http.StatusUnauthorized {
 		t.Fatalf("expected session 1 to return 401 after password reset, got %d", recAfter1.Code)
 	}
@@ -433,7 +433,7 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	reqCheck2 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	reqCheck2.AddCookie(cookie2)
 	recAfter2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(recAfter2, reqCheck2)
+	app.Handler().ServeHTTP(recAfter2, reqCheck2)
 	if recAfter2.Code != http.StatusUnauthorized {
 		t.Fatalf("expected session 2 to return 401 after password reset, got %d", recAfter2.Code)
 	}
@@ -457,18 +457,18 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	// Credential check happens before the reset: capture old version.
-	user, err := app.Auth.Login(context.Background(), auth.LoginRequest{Email: email, Password: pass})
+	user, err := app.AuthService().Login(context.Background(), auth.LoginRequest{Email: email, Password: pass})
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
 	oldVersion := user.CredentialVersion
 
 	// Reset completes in between, bumping credential version and purging sessions.
-	if err := app.Auth.RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
+	if err := app.AuthService().RequestPasswordReset(context.Background(), auth.PasswordResetRequest{Email: email}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
 	}
 	tok := <-resetCh
-	if _, err := app.Auth.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
+	if _, err := app.AuthService().ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 		Token:       tok,
 		NewPassword: newPass,
 	}); err != nil {
@@ -477,7 +477,7 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 
 	// In-flight login resumes and attempts to mint a session stamped with the
 	// old version: mint-time validation rejects it and persists nothing.
-	_, _, err = app.Session.CreateSession(context.Background(), user.ID, oldVersion, db.SessionTypeCookie, "127.0.0.1", "agent")
+	_, _, err = app.SessionService().CreateSession(context.Background(), user.ID, oldVersion, db.SessionTypeCookie, "127.0.0.1", "agent")
 	if !errors.Is(err, autherr.ErrSessionInvalid) {
 		t.Fatalf("expected ErrSessionInvalid on stale mint, got %v", err)
 	}
@@ -491,11 +491,11 @@ func TestSessionRejectedWhenLoginCapturedOldCredentialVersion(t *testing.T) {
 	}
 
 	// Positive control: mint with the fresh post-reset version succeeds.
-	freshUser, err := app.Auth.Login(context.Background(), auth.LoginRequest{Email: email, Password: newPass})
+	freshUser, err := app.AuthService().Login(context.Background(), auth.LoginRequest{Email: email, Password: newPass})
 	if err != nil {
 		t.Fatalf("fresh Login failed: %v", err)
 	}
-	if _, _, err := app.Session.CreateSession(context.Background(), user.ID, freshUser.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "agent"); err != nil {
+	if _, _, err := app.SessionService().CreateSession(context.Background(), user.ID, freshUser.CredentialVersion, db.SessionTypeCookie, "127.0.0.1", "agent"); err != nil {
 		t.Fatalf("fresh mint with current version failed: %v", err)
 	}
 }
@@ -516,7 +516,7 @@ func TestListSessions_MultipleDevices(t *testing.T) {
 
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
 
-	pair, pairToken := fetchCSRFPair(t, app.Handler)
+	pair, pairToken := fetchCSRFPair(t, app.Handler())
 	newLoginReq := func() *http.Request {
 		r := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 		r.AddCookie(pair)
@@ -526,19 +526,19 @@ func TestListSessions_MultipleDevices(t *testing.T) {
 
 	// Login device 1
 	rec1 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec1, newLoginReq())
+	app.Handler().ServeHTTP(rec1, newLoginReq())
 	c1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 
 	// Login device 2
 	rec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec2, newLoginReq())
+	app.Handler().ServeHTTP(rec2, newLoginReq())
 	_ = rec2
 
 	// List sessions from device 1
 	listReq := httptest.NewRequest(http.MethodGet, "/auth/sessions", nil)
 	listReq.AddCookie(c1)
 	listRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(listRec, listReq)
+	app.Handler().ServeHTTP(listRec, listReq)
 
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on /auth/sessions, got %d: %s", listRec.Code, listRec.Body.String())
@@ -585,12 +585,12 @@ func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	pair, pairToken := fetchCSRFPair(t, app.Handler)
+	pair, pairToken := fetchCSRFPair(t, app.Handler())
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
 	loginReq.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, loginReq)
+	app.Handler().ServeHTTP(rec, loginReq)
 	c := readCookieFromResponse(rec.Result(), cfg.Session.CookieName)
 
 	// Wait past idle timeout
@@ -599,7 +599,7 @@ func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(c)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	if getRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized after idle timeout, got %d", getRec.Code)
@@ -619,12 +619,12 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	userID := signupUser(t, app, email, pass)
 
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	pair, pairToken := fetchCSRFPair(t, app.Handler)
+	pair, pairToken := fetchCSRFPair(t, app.Handler())
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
 	loginReq.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, loginReq)
+	app.Handler().ServeHTTP(rec, loginReq)
 	c := readCookieFromResponse(rec.Result(), cfg.Session.CookieName)
 	if c == nil {
 		t.Fatalf("expected session cookie %q in login response", cfg.Session.CookieName)
@@ -646,7 +646,7 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(c)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on live session, got %d", getRec.Code)
 	}
@@ -667,7 +667,7 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	getReq = httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getReq.AddCookie(c)
 	getRec = httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized from absolute expiry with %v of idle budget still available, got %d", cfg.Session.IdleTimeout, getRec.Code)
 	}
@@ -688,12 +688,12 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	signupUser(t, app, email, pass)
 
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
-	pair, pairToken := fetchCSRFPair(t, app.Handler)
+	pair, pairToken := fetchCSRFPair(t, app.Handler())
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(pair)
 	req.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on login, got %d: %s", rec.Code, rec.Body.String())
@@ -724,7 +724,7 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	rotReq.AddCookie(csrfCookie)
 	rotReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	rotRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rotRec, rotReq)
+	app.Handler().ServeHTTP(rotRec, rotReq)
 
 	if rotRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on rotate session with login CSRF cookie, got %d: %s", rotRec.Code, rotRec.Body.String())
@@ -745,7 +745,7 @@ func TestCSRF_NoBootstrapOnUnauthenticatedProtectedRequest(t *testing.T) {
 
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 	getRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(getRec, getReq)
+	app.Handler().ServeHTTP(getRec, getReq)
 
 	if getRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized on unauthenticated GET /auth/session, got %d", getRec.Code)

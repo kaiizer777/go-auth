@@ -102,7 +102,7 @@ func bearerLogin(
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Auth-Type", "bearer")
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		return rec, ""
 	}
@@ -122,7 +122,7 @@ func authedRequest(
 	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec, req)
+	app.Handler().ServeHTTP(rec, req)
 	return rec
 }
 
@@ -151,13 +151,13 @@ func TestAccountDeletionLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 	const pass = "SecurePassword123!"
-	victim, err := app.Auth.Signup(ctx, auth.SignupRequest{
+	victim, err := app.AuthService().Signup(ctx, auth.SignupRequest{
 		Email: "victim@example.com", Password: pass,
 	})
 	if err != nil || victim == nil {
 		t.Fatalf("victim signup: user=%v err=%v", victim, err)
 	}
-	tenant, err := app.Auth.Signup(ctx, auth.SignupRequest{
+	tenant, err := app.AuthService().Signup(ctx, auth.SignupRequest{
 		Email: "tenant@example.com", Password: pass,
 	})
 	if err != nil || tenant == nil {
@@ -281,7 +281,7 @@ func TestAccountDeletionLifecycle(t *testing.T) {
 
 	// Same-email re-signup succeeds with a fresh identity, and a
 	// fresh-session DELETE for the new account succeeds.
-	again, err := app.Auth.Signup(ctx, auth.SignupRequest{
+	again, err := app.AuthService().Signup(ctx, auth.SignupRequest{
 		Email: "victim@example.com", Password: pass,
 	})
 	if err != nil || again == nil {

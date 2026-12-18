@@ -37,7 +37,7 @@ func TestSessions_PersistenceAndForeignKeyCascade(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create a user
-	user, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
+	user, err := authInst.AuthService().Signup(ctx, auth.SignupRequest{
 		Email:    "session-owner@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -123,7 +123,7 @@ func TestSessions_LogoutContract(t *testing.T) {
 	ctx := context.Background()
 
 	// Verify Logout contract (stubbed for Phase 4 session management, returns nil)
-	if err := authInst.Auth.Logout(ctx, "session-id-12345"); err != nil {
+	if err := authInst.AuthService().Logout(ctx, "session-id-12345"); err != nil {
 		t.Fatalf("Logout returned unexpected error: %v", err)
 	}
 }

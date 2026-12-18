@@ -195,8 +195,8 @@ func doRequest(h http.Handler, method, path string, payload any, cookies []*http
 
 func loginForSession(t *testing.T, app *goauth.Auth, cfg config.Config, email, password string) (*http.Cookie, *http.Cookie, string) {
 	t.Helper()
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	resp := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
+	resp := postJSON(app.Handler(), "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: password,
 	}, csrfCookie, csrfToken, nil)
@@ -230,18 +230,18 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	sidCookie, csrfCookie, csrfToken := loginForSession(t, app, cfg, email, rawPass)
 
 	// 1. Unauthenticated request rejected
-	unauthGet := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, nil, nil)
+	unauthGet := doRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, nil, nil)
 	if unauthGet.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without session on status, got %d", unauthGet.Code)
 	}
 
-	unauthPost := postJSON(app.Handler, "/auth/totp/enroll", nil, csrfCookie, csrfToken, nil)
+	unauthPost := postJSON(app.Handler(), "/auth/totp/enroll", nil, csrfCookie, csrfToken, nil)
 	if unauthPost.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without session on enroll, got %d", unauthPost.Code)
 	}
 
 	// 2. Check initial status is false
-	statusRec := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
+	statusRec := doRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
 	if statusRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on status, got %d", statusRec.Code)
 	}
@@ -254,7 +254,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	}
 
 	// 3. Authenticated enroll succeeds
-	enrollRec := postJSON(app.Handler, "/auth/totp/enroll", nil, csrfCookie, csrfToken, map[string]string{
+	enrollRec := postJSON(app.Handler(), "/auth/totp/enroll", nil, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if enrollRec.Code != http.StatusOK {
@@ -273,7 +273,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	}
 
 	// 4. Confirm with invalid format
-	badFormat := postJSON(app.Handler, "/auth/totp/confirm", map[string]string{"code": "123"}, csrfCookie, csrfToken, map[string]string{
+	badFormat := postJSON(app.Handler(), "/auth/totp/confirm", map[string]string{"code": "123"}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if badFormat.Code != http.StatusBadRequest {
@@ -281,7 +281,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	}
 
 	// 5. Confirm with wrong code
-	wrongCode := postJSON(app.Handler, "/auth/totp/confirm", map[string]string{"code": "000000"}, csrfCookie, csrfToken, map[string]string{
+	wrongCode := postJSON(app.Handler(), "/auth/totp/confirm", map[string]string{"code": "000000"}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if wrongCode.Code != http.StatusBadRequest {
@@ -293,7 +293,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate code: %v", err)
 	}
-	confirmRec := postJSON(app.Handler, "/auth/totp/confirm", map[string]string{"code": validCode}, csrfCookie, csrfToken, map[string]string{
+	confirmRec := postJSON(app.Handler(), "/auth/totp/confirm", map[string]string{"code": validCode}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if confirmRec.Code != http.StatusOK {
@@ -311,7 +311,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	}
 
 	// 7. Verify status is now enabled
-	statusAfter := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
+	statusAfter := doRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
 	if statusAfter.Code != http.StatusOK {
 		t.Fatalf("expected 200 on status, got %d", statusAfter.Code)
 	}
@@ -322,7 +322,7 @@ func TestTOTPHandler_EnrollAndConfirmFlow(t *testing.T) {
 	}
 
 	// 8. Re-enrolling returns 409 conflict
-	reEnroll := postJSON(app.Handler, "/auth/totp/enroll", nil, csrfCookie, csrfToken, map[string]string{
+	reEnroll := postJSON(app.Handler(), "/auth/totp/enroll", nil, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if reEnroll.Code != http.StatusConflict {
@@ -353,8 +353,8 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 1. Password login intercepted: returns 200 with challenge token, NO session cookie
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	loginRec := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
+	loginRec := postJSON(app.Handler(), "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -383,8 +383,8 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 2. Verify with wrong challenge token -> 401
-	csrfCookie, csrfToken = fetchCSRFPair(t, app.Handler)
-	badTokenRec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	csrfCookie, csrfToken = fetchCSRFPair(t, app.Handler())
+	badTokenRec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": "nonexistent-token",
 		"code":            "123456",
 	}, csrfCookie, csrfToken, nil)
@@ -393,7 +393,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 3. Verify with invalid format -> 400
-	badFormatRec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	badFormatRec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": interceptData.ChallengeToken,
 		"code":            "abc",
 	}, csrfCookie, csrfToken, nil)
@@ -402,7 +402,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 4. Verify with incorrect code -> 400
-	wrongCodeRec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	wrongCodeRec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": interceptData.ChallengeToken,
 		"code":            "000000",
 	}, csrfCookie, csrfToken, nil)
@@ -415,7 +415,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate drift code: %v", err)
 	}
-	verifyRec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	verifyRec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": interceptData.ChallengeToken,
 		"code":            driftCode,
 	}, csrfCookie, csrfToken, nil)
@@ -436,7 +436,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 6. Token is consumed: second attempt with same token fails
-	reuseRec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	reuseRec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": interceptData.ChallengeToken,
 		"code":            driftCode,
 	}, csrfCookie, csrfToken, nil)
@@ -445,13 +445,13 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	}
 
 	// 7. Test issued session works
-	sessRec := doRequest(app.Handler, http.MethodGet, "/auth/session", nil, []*http.Cookie{sidCookie}, nil)
+	sessRec := doRequest(app.Handler(), http.MethodGet, "/auth/session", nil, []*http.Cookie{sidCookie}, nil)
 	if sessRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 accessing session endpoint with issued cookie, got %d", sessRec.Code)
 	}
 
 	// 8. Test Bearer flow on Verify
-	loginRec2 := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
+	loginRec2 := postJSON(app.Handler(), "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -461,7 +461,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	_ = json.Unmarshal(loginRec2.Body.Bytes(), &interceptData2)
 
 	// Verify using backup code and X-Auth-Type: bearer
-	bearerVerifyRec := postJSON(app.Handler, "/auth/totp/backup-code", map[string]string{
+	bearerVerifyRec := postJSON(app.Handler(), "/auth/totp/backup-code", map[string]string{
 		"challenge_token": interceptData2.ChallengeToken,
 		"backup_code":     backupCodes[0],
 	}, csrfCookie, csrfToken, map[string]string{
@@ -493,8 +493,8 @@ func TestTOTPHandler_Disable(t *testing.T) {
 	code, _ := ptotp.GenerateCode(enrollRes.Secret, time.Now().UTC())
 	_, _ = app.TOTPService().ConfirmEnrollment(context.Background(), user.ID, code)
 
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	sess, rawID, err := app.Session.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
+	sess, rawID, err := app.SessionService().CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -502,7 +502,7 @@ func TestTOTPHandler_Disable(t *testing.T) {
 	sidCookie := &http.Cookie{Name: cfg.Session.CookieName, Value: rawID}
 
 	// 1. Disable with empty credentials -> 401
-	emptyRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{}, csrfCookie, csrfToken, map[string]string{
+	emptyRec := postJSON(app.Handler(), "/auth/totp/disable", map[string]string{}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
 	})
 	if emptyRec.Code != http.StatusUnauthorized {
@@ -510,7 +510,7 @@ func TestTOTPHandler_Disable(t *testing.T) {
 	}
 
 	// 2. Disable with wrong password and wrong code -> 401
-	wrongCreds := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
+	wrongCreds := postJSON(app.Handler(), "/auth/totp/disable", map[string]string{
 		"password": "wrongpassword",
 		"code":     "000000",
 	}, csrfCookie, csrfToken, map[string]string{
@@ -527,13 +527,13 @@ func TestTOTPHandler_Disable(t *testing.T) {
 	delReq.AddCookie(sidCookie)
 	delReq.AddCookie(csrfCookie)
 	delRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(delRec, delReq)
+	app.Handler().ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on DELETE /auth/totp with password, got %d: %s", delRec.Code, delRec.Body.String())
 	}
 
 	// 4. Status is now false
-	statusRec := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
+	statusRec := doRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
 	var statusBody map[string]any
 	_ = json.Unmarshal(statusRec.Body.Bytes(), &statusBody)
 	if statusBody["enabled"] != false {
@@ -541,7 +541,7 @@ func TestTOTPHandler_Disable(t *testing.T) {
 	}
 
 	// 5. Normal password login now succeeds without 2FA interception
-	normalLogin := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
+	normalLogin := postJSON(app.Handler(), "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -574,14 +574,14 @@ func TestTOTPHandler_DisableRateLimitSharedInstance(t *testing.T) {
 		t.Fatalf("confirm enrollment: %v", err)
 	}
 
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	_, rawID, err := app.Session.CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
+	_, rawID, err := app.SessionService().CreateSession(context.Background(), user.ID, 0, db.SessionTypeCookie, "127.0.0.1", "test")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	sidCookie := &http.Cookie{Name: cfg.Session.CookieName, Value: rawID}
 
-	wrongRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
+	wrongRec := postJSON(app.Handler(), "/auth/totp/disable", map[string]string{
 		"password": "wrongpassword",
 	}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
@@ -590,7 +590,7 @@ func TestTOTPHandler_DisableRateLimitSharedInstance(t *testing.T) {
 		t.Fatalf("expected 401 with wrong password, got %d: %s", wrongRec.Code, wrongRec.Body.String())
 	}
 
-	correctRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
+	correctRec := postJSON(app.Handler(), "/auth/totp/disable", map[string]string{
 		"password": rawPass,
 	}, csrfCookie, csrfToken, map[string]string{
 		"Cookie": sidCookie.String() + "; " + csrfCookie.String(),
@@ -599,7 +599,7 @@ func TestTOTPHandler_DisableRateLimitSharedInstance(t *testing.T) {
 		t.Fatalf("expected 200 on correct password within cap, got %d: %s", correctRec.Code, correctRec.Body.String())
 	}
 
-	statusRec := doRequest(app.Handler, http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
+	statusRec := doRequest(app.Handler(), http.MethodGet, "/auth/totp/status", nil, []*http.Cookie{sidCookie}, nil)
 	if statusRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on status, got %d", statusRec.Code)
 	}
@@ -633,8 +633,8 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 	_, _ = app.TOTPService().ConfirmEnrollment(context.Background(), user.ID, code)
 
 	// Intercept login to obtain challenge token
-	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
-	loginRec := postJSON(app.Handler, "/auth/login", auth.LoginRequest{
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
+	loginRec := postJSON(app.Handler(), "/auth/login", auth.LoginRequest{
 		Email:    email,
 		Password: rawPass,
 	}, csrfCookie, csrfToken, nil)
@@ -645,7 +645,7 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 
 	// Submit invalid code 2 times (< maxAttempts 3) -> 400
 	for i := 0; i < 2; i++ {
-		rec := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+		rec := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 			"challenge_token": interceptData.ChallengeToken,
 			"code":            "000000",
 		}, csrfCookie, csrfToken, nil)
@@ -655,7 +655,7 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 	}
 
 	// 3rd attempt: reaches maxAttempts (3) -> max attempts exceeded (429)
-	rec3 := postJSON(app.Handler, "/auth/totp/verify", map[string]string{
+	rec3 := postJSON(app.Handler(), "/auth/totp/verify", map[string]string{
 		"challenge_token": interceptData.ChallengeToken,
 		"code":            "000000",
 	}, csrfCookie, csrfToken, nil)
@@ -674,7 +674,7 @@ func TestTOTPHandler_AttemptExhaustion(t *testing.T) {
 	req4.AddCookie(csrfCookie)
 	req4.RemoteAddr = "192.0.2.2:1234"
 	rec4 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(rec4, req4)
+	app.Handler().ServeHTTP(rec4, req4)
 	if rec4.Code != http.StatusUnauthorized {
 		t.Fatalf("attempt 4: expected 401 on destroyed token from fresh IP, got %d", rec4.Code)
 	}

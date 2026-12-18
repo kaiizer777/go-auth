@@ -69,7 +69,7 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = a.Close() })
 
-	if _, err := a.Auth.Signup(context.Background(), auth.SignupRequest{
+	if _, err := a.AuthService().Signup(context.Background(), auth.SignupRequest{
 		Email:    "bob@example.com",
 		Password: "CorrectHorseBatteryStaple!99",
 	}); err != nil {
@@ -78,7 +78,7 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 
 	csrfReq := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
 	csrfRec := httptest.NewRecorder()
-	a.Handler.ServeHTTP(csrfRec, csrfReq)
+	a.Handler().ServeHTTP(csrfRec, csrfReq)
 	if csrfRec.Code != http.StatusOK {
 		t.Fatalf("GET /auth/csrf: %d", csrfRec.Code)
 	}
@@ -99,7 +99,7 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 			r.AddCookie(c)
 		}
 		w := httptest.NewRecorder()
-		a.Handler.ServeHTTP(w, r)
+		a.Handler().ServeHTTP(w, r)
 		return w
 	}
 
@@ -114,7 +114,7 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 	// 2. GET /auth/magic-link/verify serves static shell without consuming token.
 	getReq := httptest.NewRequest(http.MethodGet, "/auth/magic-link/verify", nil)
 	getRec := httptest.NewRecorder()
-	a.Handler.ServeHTTP(getRec, getReq)
+	a.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("GET /auth/magic-link/verify: expected 200, got %d", getRec.Code)
 	}
@@ -154,7 +154,7 @@ func TestMagicLinkIntegration_FullFlowAndEdgeCases(t *testing.T) {
 		sessReq.AddCookie(c)
 	}
 	sessRec := httptest.NewRecorder()
-	a.Handler.ServeHTTP(sessRec, sessReq)
+	a.Handler().ServeHTTP(sessRec, sessReq)
 	if sessRec.Code != http.StatusOK {
 		t.Fatalf("GET /auth/session: expected 200, got %d: %s", sessRec.Code, sessRec.Body.String())
 	}

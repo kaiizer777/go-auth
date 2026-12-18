@@ -268,7 +268,7 @@ func setupE2EServerWithConfig(t *testing.T, mutate func(*config.Config)) (*httpt
 
 	truncateTables(t, sqlDB)
 
-	server := httptest.NewServer(app.Handler)
+	server := httptest.NewServer(app.Handler())
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {

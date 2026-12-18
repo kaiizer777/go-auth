@@ -56,7 +56,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create verified user
-	user, err := authInst.Auth.Signup(ctx, auth.SignupRequest{
+	user, err := authInst.AuthService().Signup(ctx, auth.SignupRequest{
 		Email:    "reset-test@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -66,12 +66,12 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	mu.Lock()
 	verifyToken := verifToken
 	mu.Unlock()
-	if _, err := authInst.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifyToken}); err != nil {
+	if _, err := authInst.AuthService().VerifyEmail(ctx, auth.VerifyEmailRequest{Token: verifyToken}); err != nil {
 		t.Fatalf("VerifyEmail failed: %v", err)
 	}
 
 	// 2. Request first reset token
-	if err := authInst.Auth.RequestPasswordReset(ctx, auth.PasswordResetRequest{
+	if err := authInst.AuthService().RequestPasswordReset(ctx, auth.PasswordResetRequest{
 		Email: "reset-test@example.com",
 	}); err != nil {
 		t.Fatalf("RequestPasswordReset 1 failed: %v", err)
@@ -87,7 +87,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	}
 
 	// Request second reset token for same user (sibling token)
-	if err := authInst.Auth.RequestPasswordReset(ctx, auth.PasswordResetRequest{
+	if err := authInst.AuthService().RequestPasswordReset(ctx, auth.PasswordResetRequest{
 		Email: "reset-test@example.com",
 	}); err != nil {
 		t.Fatalf("RequestPasswordReset 2 failed: %v", err)
@@ -117,7 +117,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	}
 
 	// 3. Stale token 1 must be rejected
-	_, err = authInst.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{
+	_, err = authInst.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{
 		Token:       rawResetToken1,
 		NewPassword: "AttemptWithStaleToken123!",
 	})
@@ -127,7 +127,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 
 	// 4. Confirm password reset using active rawResetToken2
 	newPassword := "NewVerySecurePass123!"
-	_, err = authInst.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{
+	_, err = authInst.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{
 		Token:       rawResetToken2,
 		NewPassword: newPassword,
 	})
@@ -146,7 +146,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	}
 
 	// - Neither token 1 nor token 2 can be replayed
-	_, err = authInst.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{
+	_, err = authInst.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{
 		Token:       rawResetToken1,
 		NewPassword: "AnotherPassword123!",
 	})
@@ -154,7 +154,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 		t.Fatal("expected error on replaying token 1, got nil")
 	}
 
-	_, err = authInst.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{
+	_, err = authInst.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{
 		Token:       rawResetToken2,
 		NewPassword: "AnotherPassword123!",
 	})
@@ -163,7 +163,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	}
 
 	// - User can now log in with the new password
-	loggedInUser, err := authInst.Auth.Login(ctx, auth.LoginRequest{
+	loggedInUser, err := authInst.AuthService().Login(ctx, auth.LoginRequest{
 		Email:    "reset-test@example.com",
 		Password: newPassword,
 	})
@@ -175,7 +175,7 @@ func TestPasswordReset_BYTEAPrimaryKeyAndASVSPurge(t *testing.T) {
 	}
 
 	// - Login with old password fails
-	_, err = authInst.Auth.Login(ctx, auth.LoginRequest{
+	_, err = authInst.AuthService().Login(ctx, auth.LoginRequest{
 		Email:    "reset-test@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -223,7 +223,7 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, err = authInst.Auth.Signup(ctx, auth.SignupRequest{
+	_, err = authInst.AuthService().Signup(ctx, auth.SignupRequest{
 		Email:    "expired-reset@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -231,7 +231,7 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
-	if err := authInst.Auth.RequestPasswordReset(ctx, auth.PasswordResetRequest{
+	if err := authInst.AuthService().RequestPasswordReset(ctx, auth.PasswordResetRequest{
 		Email: "expired-reset@example.com",
 	}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
@@ -254,7 +254,7 @@ func TestPasswordReset_ExpiredTokenPurge(t *testing.T) {
 	}
 
 	// Attempt reset
-	_, err = authInst.Auth.ResetPassword(ctx, auth.PasswordResetConfirmRequest{
+	_, err = authInst.AuthService().ResetPassword(ctx, auth.PasswordResetConfirmRequest{
 		Token:       rawToken,
 		NewPassword: "NewValidPassword123!",
 	})
@@ -313,7 +313,7 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 
 	ctx := context.Background()
 
-	_, err = authInst.Auth.Signup(ctx, auth.SignupRequest{
+	_, err = authInst.AuthService().Signup(ctx, auth.SignupRequest{
 		Email:    "race-reset@example.com",
 		Password: "InitialPassword123!",
 	})
@@ -321,7 +321,7 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 		t.Fatalf("Signup failed: %v", err)
 	}
 
-	if err := authInst.Auth.RequestPasswordReset(ctx, auth.PasswordResetRequest{
+	if err := authInst.AuthService().RequestPasswordReset(ctx, auth.PasswordResetRequest{
 		Email: "race-reset@example.com",
 	}); err != nil {
 		t.Fatalf("RequestPasswordReset failed: %v", err)
@@ -339,7 +339,7 @@ func TestPasswordReset_ConcurrentResetRace(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			_, err := authInst.Auth.ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
+			_, err := authInst.AuthService().ResetPassword(context.Background(), auth.PasswordResetConfirmRequest{
 				Token:       rawToken,
 				NewPassword: "ConcurrentSuccessPassword123!",
 			})

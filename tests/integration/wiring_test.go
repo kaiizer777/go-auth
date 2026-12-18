@@ -77,7 +77,7 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 		t.Fatalf("goauth.NewWithStore failed: %v", err)
 	}
 
-	server := httptest.NewServer(authInst.Handler)
+	server := httptest.NewServer(authInst.Handler())
 	defer server.Close()
 
 	// Cookie-free API transport declared per CSRF middleware contract.
