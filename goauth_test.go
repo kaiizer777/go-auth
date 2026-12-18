@@ -853,6 +853,15 @@ func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
 		t.Fatalf("GetCurrentSession without session in context = %d; want 401", sessRec.Code)
 	}
 
+	logoutRec := httptest.NewRecorder()
+	sh.Logout(logoutRec, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
+	if logoutRec.Code != http.StatusInternalServerError {
+		t.Fatalf("Logout on fail-closed handler = %d; want 500", logoutRec.Code)
+	}
+	if !strings.Contains(logoutRec.Body.String(), string(autherr.CodeInvalidConfig)) {
+		t.Fatalf("Logout body = %q; want code %s", logoutRec.Body.String(), autherr.CodeInvalidConfig)
+	}
+
 	_, listErr := nilAuth.SessionService().ListSessions(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, listErr)
 }
