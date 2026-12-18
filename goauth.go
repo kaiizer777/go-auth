@@ -56,7 +56,7 @@ type Auth struct {
 	// Audit is the security audit log service.
 	Audit audit.Service
 	// Passkey is the WebAuthn / Passkey service (nil when WebAuthn is disabled).
-	Passkey *passkey.Service
+	Passkey passkey.Service
 	// MagicLink is the passwordless magic link service (nil when disabled).
 	MagicLink magiclink.Service
 
@@ -498,7 +498,7 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		return nil, err
 	}
 
-	var passkeySvc *passkey.Service
+	var passkeySvc passkey.Service
 	if cfg.WebAuthn.Enabled {
 		passkeyStore, ok := store.(db.PasskeyStore)
 		if !ok {

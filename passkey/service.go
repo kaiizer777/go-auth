@@ -25,7 +25,16 @@ const (
 )
 
 // Service provides WebAuthn / Passkey registration, authentication, and credential management.
-type Service struct {
+type Service interface {
+	BeginRegistration(ctx context.Context, userID uuid.UUID) (*protocol.CredentialCreation, error)
+	FinishRegistration(ctx context.Context, userID uuid.UUID, name string, r *http.Request) (*db.WebAuthnCredential, error)
+	BeginLogin(ctx context.Context, email string) (*protocol.CredentialAssertion, error)
+	FinishLogin(ctx context.Context, r *http.Request) (*db.User, error)
+	ListCredentials(ctx context.Context, userID uuid.UUID) ([]*db.WebAuthnCredential, error)
+	DeleteCredential(ctx context.Context, userID, credID uuid.UUID, r *http.Request) error
+}
+
+type service struct {
 	wa         *webauthn.WebAuthn
 	store      db.PasskeyStore
 	cfg        config.WebAuthnConfig
@@ -35,8 +44,10 @@ type Service struct {
 	ipResolver *ratelimit.IPResolver
 }
 
+var _ Service = (*service)(nil)
+
 // SetIPResolver sets the IP resolver used for passkey audit events.
-func (s *Service) SetIPResolver(r *ratelimit.IPResolver) {
+func (s *service) SetIPResolver(r *ratelimit.IPResolver) {
 	s.ipResolver = r
 }
 
@@ -47,7 +58,7 @@ func NewService(
 	hookDispatcher *hooks.Dispatcher,
 	hookCfg *hooks.Hooks,
 	auditSvc audit.Service,
-) (*Service, error) {
+) (Service, error) {
 	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}
@@ -66,7 +77,7 @@ func NewService(
 	if err != nil {
 		return nil, autherr.New(autherr.CodeInternalError, "failed to initialize webauthn", err)
 	}
-	return &Service{
+	return &service{
 		wa:      wa,
 		store:   store,
 		cfg:     cfg,
@@ -77,7 +88,7 @@ func NewService(
 }
 
 // BeginRegistration starts a passkey registration ceremony for userID.
-func (s *Service) BeginRegistration(
+func (s *service) BeginRegistration(
 	ctx context.Context,
 	userID uuid.UUID,
 ) (*protocol.CredentialCreation, error) {
@@ -114,7 +125,7 @@ func (s *Service) BeginRegistration(
 }
 
 // FinishRegistration completes a passkey registration ceremony and persists the credential.
-func (s *Service) FinishRegistration(
+func (s *service) FinishRegistration(
 	ctx context.Context,
 	userID uuid.UUID,
 	name string,
@@ -192,7 +203,7 @@ func (s *Service) FinishRegistration(
 
 // BeginLogin starts a passkey login ceremony. If email is empty or not found,
 // it starts a discoverable login ceremony so account existence is not leaked.
-func (s *Service) BeginLogin(
+func (s *service) BeginLogin(
 	ctx context.Context,
 	_ string,
 ) (*protocol.CredentialAssertion, error) {
@@ -207,7 +218,7 @@ func (s *Service) BeginLogin(
 }
 
 // FinishLogin completes a passkey login ceremony and returns the authenticated user.
-func (s *Service) FinishLogin(
+func (s *service) FinishLogin(
 	ctx context.Context,
 	r *http.Request,
 ) (*db.User, error) {
@@ -293,7 +304,7 @@ func (s *Service) FinishLogin(
 }
 
 // ListCredentials returns all registered passkeys for userID.
-func (s *Service) ListCredentials(
+func (s *service) ListCredentials(
 	ctx context.Context,
 	userID uuid.UUID,
 ) ([]*db.WebAuthnCredential, error) {
@@ -304,7 +315,7 @@ func (s *Service) ListCredentials(
 }
 
 // DeleteCredential removes a passkey belonging to userID.
-func (s *Service) DeleteCredential(
+func (s *service) DeleteCredential(
 	ctx context.Context,
 	userID uuid.UUID,
 	credID uuid.UUID,
@@ -323,7 +334,7 @@ func (s *Service) DeleteCredential(
 	return nil
 }
 
-func (s *Service) saveChallenge(
+func (s *service) saveChallenge(
 	ctx context.Context,
 	userID *uuid.UUID,
 	ceremony string,
@@ -346,7 +357,7 @@ func (s *Service) saveChallenge(
 	return s.store.WebAuthn().CreateChallenge(ctx, ch)
 }
 
-func (s *Service) emitAudit(ctx context.Context, userID uuid.UUID, eventType string, r *http.Request) {
+func (s *service) emitAudit(ctx context.Context, userID uuid.UUID, eventType string, r *http.Request) {
 	if nilcheck.IsNil(s.audit) {
 		return
 	}
@@ -367,7 +378,7 @@ func (s *Service) emitAudit(ctx context.Context, userID uuid.UUID, eventType str
 	})
 }
 
-func (s *Service) emitHook(
+func (s *service) emitHook(
 	ctx context.Context,
 	name string,
 	fn hooks.Func,

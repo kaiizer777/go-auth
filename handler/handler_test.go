@@ -2142,7 +2142,7 @@ func TestNew_TypedNilLimitersNormalized(t *testing.T) {
 }
 
 func TestNew_CSRFRegistrationMatrix(t *testing.T) {
-	newPasskey := func(t *testing.T, cfg config.Config) *passkey.Service {
+	newPasskey := func(t *testing.T, cfg config.Config) passkey.Service {
 		t.Helper()
 		store := memstore.New()
 		auditSvc, err := audit.NewService(store)
@@ -2255,7 +2255,7 @@ func TestNew_CSRFRegistrationMatrix(t *testing.T) {
 	})
 
 	t.Run("nil passkey option", func(t *testing.T) {
-		var nilPasskey *passkey.Service
+		var nilPasskey passkey.Service
 		h := New(newCfg(), nil, WithPasskeyService(nilPasskey))
 		assertShared(t, h, http.StatusNotFound)
 	})

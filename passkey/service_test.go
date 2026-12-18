@@ -27,7 +27,7 @@ func testWebAuthnConfig() config.WebAuthnConfig {
 	}
 }
 
-func newTestService(t *testing.T, h *hooks.Hooks) (*Service, db.Store, *db.User) {
+func newTestService(t *testing.T, h *hooks.Hooks) (Service, db.Store, *db.User) {
 	t.Helper()
 	store := memstore.New()
 	auditSvc, err := audit.NewService(store)

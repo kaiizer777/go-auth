@@ -79,7 +79,7 @@ type Handler struct {
 	auditSvc                 audit.Service
 	auditLimiter             ratelimit.RateLimiter
 	auditIPLimiter           ratelimit.RateLimiter
-	passkeySvc               *passkey.Service
+	passkeySvc               passkey.Service
 	passkeyRegisterLimiter   ratelimit.RateLimiter
 	passkeyRegisterIPLimiter ratelimit.RateLimiter
 	magicLinkSvc             magiclink.Service
@@ -180,9 +180,9 @@ func WithAuditService(as audit.Service) Option {
 }
 
 // WithPasskeyService attaches a passkey.Service for WebAuthn / Passkey endpoints.
-func WithPasskeyService(ps *passkey.Service) Option {
+func WithPasskeyService(ps passkey.Service) Option {
 	return func(h *Handler) {
-		if ps != nil {
+		if !nilcheck.IsNil(ps) {
 			h.passkeySvc = ps
 		}
 	}
@@ -389,6 +389,9 @@ func New(cfg config.Config, authSvc auth.Service, opts ...Option) *Handler {
 	}
 	if nilcheck.IsNil(h.totpSvc) {
 		h.totpSvc = nil
+	}
+	if nilcheck.IsNil(h.passkeySvc) {
+		h.passkeySvc = nil
 	}
 	if nilcheck.IsNil(h.magicLinkSvc) {
 		h.magicLinkSvc = nil
@@ -686,7 +689,11 @@ func (h *Handler) registerRoutes() {
 	}
 	if h.passkeySvc != nil {
 		if h.ipResolver != nil {
-			h.passkeySvc.SetIPResolver(h.ipResolver)
+			if setter, ok := h.passkeySvc.(interface {
+				SetIPResolver(*ratelimit.IPResolver)
+			}); ok {
+				setter.SetIPResolver(h.ipResolver)
+			}
 		}
 		ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
 			&h.cfg, h.loginIPLimiter, h.ipResolver)
