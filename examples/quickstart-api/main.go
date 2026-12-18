@@ -44,13 +44,13 @@ func run() error {
 	// with SESSION_COOKIE_SECURE=false or browsers/curl will not send the
 	// session and CSRF cookies back over http://. Never do this in
 	// production; serve HTTPS and leave it unset.
-	cfg.DisableSessionCookieSecure = !envBool("SESSION_COOKIE_SECURE", !cfg.DisableSessionCookieSecure)
+	cfg.Session.DisableSessionCookieSecure = !envBool("SESSION_COOKIE_SECURE", !cfg.Session.DisableSessionCookieSecure)
 
 	// Secure by default: password login is blocked until the email address is
 	// verified. Local quickstart can opt out with REQUIRE_EMAIL_VERIFICATION=false
 	// (see .env.example) so the curl flow works without a mail server; leave it
 	// unset and use the verification token logged by the hooks below.
-	cfg.DisableEmailVerification = !envBool("REQUIRE_EMAIL_VERIFICATION", !cfg.DisableEmailVerification)
+	cfg.Password.DisableEmailVerification = !envBool("REQUIRE_EMAIL_VERIFICATION", !cfg.Password.DisableEmailVerification)
 
 	// DEV ONLY: log email tokens instead of sending mail. Replace with a
 	// real mailer (SMTP/API) before any real deployment. Remove these

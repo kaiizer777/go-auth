@@ -90,12 +90,12 @@ func TestLifecycleHooks_BlockingAndNonBlocking(t *testing.T) {
 			a.Handler.ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
 			var csrfCookie *http.Cookie
 			for _, c := range csrfRec.Result().Cookies() {
-				if c.Name == cfg.CSRFCookieName {
+				if c.Name == cfg.CSRF.CookieName {
 					csrfCookie = c
 				}
 			}
 			if csrfCookie == nil {
-				t.Fatalf("missing %s cookie from GET /auth/csrf", cfg.CSRFCookieName)
+				t.Fatalf("missing %s cookie from GET /auth/csrf", cfg.CSRF.CookieName)
 			}
 
 			body, _ := json.Marshal(map[string]string{"email": "hook@example.com", "password": "wrong"})
