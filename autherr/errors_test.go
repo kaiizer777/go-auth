@@ -164,8 +164,8 @@ func TestCode_HTTPStatus(t *testing.T) {
 	}
 
 	var nilErr *Error
-	if got := nilErr.HTTPStatus(); got != http.StatusOK {
-		t.Errorf("nil Error.HTTPStatus() = %d, want %d", got, http.StatusOK)
+	if got := nilErr.HTTPStatus(); got != http.StatusInternalServerError {
+		t.Errorf("nil Error.HTTPStatus() = %d, want %d", got, http.StatusInternalServerError)
 	}
 }
 
@@ -308,16 +308,39 @@ func TestWriteJSON(t *testing.T) {
 		}
 	})
 
-	t.Run("nil error writes 200 OK", func(t *testing.T) {
+	assertInternalError := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/json" {
+			t.Errorf("expected Content-Type application/json, got %q", got)
+		}
+		var resp Response
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatalf("failed to decode response: %v", err)
+		}
+		if resp.Code != CodeInternalError {
+			t.Errorf("got code %q, want %q", resp.Code, CodeInternalError)
+		}
+		if resp.Message != "internal server error" {
+			t.Errorf("got message %q, want %q", resp.Message, "internal server error")
+		}
+	}
+
+	t.Run("nil error writes 500 internal error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		WriteJSON(rec, nil)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
-		}
-		if got := strings.TrimSpace(rec.Body.String()); got != "" {
-			t.Errorf("expected empty body, got %q", got)
-		}
+		assertInternalError(t, rec)
+	})
+
+	t.Run("typed nil error writes 500 internal error", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		var nilErr *Error
+		WriteJSON(rec, nilErr)
+
+		assertInternalError(t, rec)
 	})
 }
 

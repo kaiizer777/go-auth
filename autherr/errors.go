@@ -237,7 +237,7 @@ func (e *Error) Is(target error) bool {
 // HTTPStatus returns the mapped HTTP status code for this error.
 func (e *Error) HTTPStatus() int {
 	if e == nil {
-		return http.StatusOK
+		return http.StatusInternalServerError
 	}
 	return e.code.HTTPStatus()
 }
@@ -415,8 +415,7 @@ var (
 func WriteJSON(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err == nil {
-		w.WriteHeader(http.StatusOK)
-		return
+		err = New(CodeInternalError, "internal server error", nil)
 	}
 
 	var appErr *Error
