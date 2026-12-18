@@ -235,9 +235,9 @@ func mergeMicrosoftConfig(cfg config.ProviderConfig, typed *config.OAuthConfig) 
 		ClientSecret:   cfg.ClientSecret,
 		RedirectURI:    cfg.RedirectURL,
 		Scopes:         cfg.Scopes,
-		Tenant:         cfg.Tenant,
-		TrustedTenants: cfg.TrustedTenants,
-		JWKSCacheTTL:   cfg.JWKSCacheTTL,
+		Tenant:         cfg.Entra.Tenant,
+		TrustedTenants: cfg.Entra.TrustedTenants,
+		JWKSCacheTTL:   cfg.Entra.JWKSCacheTTL,
 	}
 	if typed == nil || typed.Microsoft == nil {
 		return merged
@@ -276,8 +276,8 @@ func mergeFacebookConfig(cfg config.ProviderConfig, typed *config.OAuthConfig) c
 		AppSecret:           cfg.ClientSecret,
 		RedirectURI:         cfg.RedirectURL,
 		Scopes:              cfg.Scopes,
-		GraphVersion:        cfg.GraphVersion,
-		AssertEmailVerified: cfg.AssertEmailVerified,
+		GraphVersion:        cfg.Facebook.GraphVersion,
+		AssertEmailVerified: cfg.Facebook.AssertEmailVerified,
 	}
 	if typed == nil || typed.Facebook == nil {
 		return merged
