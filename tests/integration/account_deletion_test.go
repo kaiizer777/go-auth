@@ -132,8 +132,8 @@ func authedRequest(
 func TestAccountDeletionLifecycle(t *testing.T) {
 	database, cfg := setupDB(t)
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.DisableEmailVerification = true
-	cfg.DisableSessionCookieSecure = true
+	cfg.Password.DisableEmailVerification = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.EmailHooks.SendVerificationEmail = func(
 		_ context.Context, _, _ string,
 	) error {
@@ -191,7 +191,7 @@ func TestAccountDeletionLifecycle(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		cfg.SessionCookieName, cfg.CSRFCookieName,
+		cfg.Session.CookieName, cfg.CSRF.CookieName,
 	} {
 		if !cleared[name] {
 			t.Errorf("cookie %q not cleared on deletion", name)

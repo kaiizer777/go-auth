@@ -113,7 +113,7 @@ func (s *service) CreateSession(
 		UserAgent:         userAgent,
 		CredentialVersion: credentialVersion,
 		LastActiveAt:      now,
-		AbsoluteExpiresAt: now.Add(s.cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(s.cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now,
 	}
 
@@ -207,7 +207,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 	now := time.Now().UTC()
 
 	// Check idle timeout: now > LastActiveAt + IdleTimeout
-	if now.After(record.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
+	if now.After(record.LastActiveAt.Add(s.cfg.Session.IdleTimeout)) {
 		affected, err := s.store.Sessions().DeleteIfStale(ctx, record.ID, record.LastActiveAt)
 		if err != nil {
 			return nil, autherr.New(autherr.CodeInternalError, "failed to delete expired session", err)
@@ -221,7 +221,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 				return nil, autherr.New(autherr.CodeInternalError, "failed to reload session", err)
 			}
 			record = reloaded
-			if now.After(record.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
+			if now.After(record.LastActiveAt.Add(s.cfg.Session.IdleTimeout)) {
 				_, _ = s.store.Sessions().DeleteIfStale(ctx, record.ID, record.LastActiveAt)
 				slog.InfoContext(ctx, "session_expired",
 					"user_id", record.UserID.String(),
@@ -262,8 +262,8 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 
 	// Throttle LastActiveAt touch updates to prevent unthrottled writes and goroutine churn.
 	touchThreshold := 1 * time.Minute
-	if s.cfg != nil && s.cfg.SessionIdleTimeout > 0 {
-		if frac := s.cfg.SessionIdleTimeout / 10; frac > 0 && frac < touchThreshold {
+	if s.cfg != nil && s.cfg.Session.IdleTimeout > 0 {
+		if frac := s.cfg.Session.IdleTimeout / 10; frac > 0 && frac < touchThreshold {
 			touchThreshold = frac
 		}
 	}
@@ -332,7 +332,7 @@ func (s *service) RotateSession(
 	}
 
 	now := time.Now().UTC()
-	if now.After(oldRecord.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) {
+	if now.After(oldRecord.LastActiveAt.Add(s.cfg.Session.IdleTimeout)) {
 		affected, err := s.store.Sessions().DeleteIfStaleByIDHash(ctx, oldHash, oldRecord.LastActiveAt)
 		if err != nil {
 			return nil, "", autherr.New(autherr.CodeInternalError, "failed to delete expired session", err)
@@ -346,7 +346,7 @@ func (s *service) RotateSession(
 				return nil, "", autherr.New(autherr.CodeInternalError, "failed to reload session", err)
 			}
 			oldRecord = reloaded
-			if now.After(oldRecord.LastActiveAt.Add(s.cfg.SessionIdleTimeout)) || now.After(oldRecord.AbsoluteExpiresAt) {
+			if now.After(oldRecord.LastActiveAt.Add(s.cfg.Session.IdleTimeout)) || now.After(oldRecord.AbsoluteExpiresAt) {
 				_, _ = s.store.Sessions().DeleteIfStaleByIDHash(ctx, oldHash, oldRecord.LastActiveAt)
 				slog.InfoContext(ctx, "session_expired",
 					"user_id", oldRecord.UserID.String(),
@@ -423,7 +423,7 @@ func (s *service) RotateSession(
 		}
 
 		now = time.Now().UTC()
-		if !oldRecord.AbsoluteExpiresAt.After(now) || !oldRecord.LastActiveAt.Add(s.cfg.SessionIdleTimeout).After(now) {
+		if !oldRecord.AbsoluteExpiresAt.After(now) || !oldRecord.LastActiveAt.Add(s.cfg.Session.IdleTimeout).After(now) {
 			slog.InfoContext(ctx, "session_expired",
 				"user_id", oldRecord.UserID.String(),
 				"reason", "rotate_expired",
@@ -462,7 +462,7 @@ func (s *service) RotateSession(
 
 func (s *service) ListSessions(ctx context.Context, userID uuid.UUID) ([]*Session, error) {
 	now := time.Now().UTC()
-	idleCutoff := now.Add(-s.cfg.SessionIdleTimeout)
+	idleCutoff := now.Add(-s.cfg.Session.IdleTimeout)
 
 	// 1. Purge expired sessions for this user
 	_ = s.store.Sessions().DeleteExpiredByUserID(ctx, userID, now, idleCutoff)
@@ -481,7 +481,7 @@ func (s *service) ListSessions(ctx context.Context, userID uuid.UUID) ([]*Sessio
 		if now.After(rec.AbsoluteExpiresAt) {
 			continue
 		}
-		if s.cfg.SessionIdleTimeout > 0 && rec.LastActiveAt.Before(idleCutoff) {
+		if s.cfg.Session.IdleTimeout > 0 && rec.LastActiveAt.Before(idleCutoff) {
 			continue
 		}
 		sessions = append(sessions, fromDB(rec))
@@ -492,7 +492,7 @@ func (s *service) ListSessions(ctx context.Context, userID uuid.UUID) ([]*Sessio
 // PurgeExpired deletes all sessions past their absolute expiration or idle timeout across all users.
 func (s *service) PurgeExpired(ctx context.Context) (int64, error) {
 	now := time.Now().UTC()
-	idleCutoff := now.Add(-s.cfg.SessionIdleTimeout)
+	idleCutoff := now.Add(-s.cfg.Session.IdleTimeout)
 	n, err := s.store.Sessions().DeleteExpired(ctx, now, idleCutoff)
 	if err != nil {
 		return 0, autherr.New(autherr.CodeInternalError, "failed to purge expired sessions", err)

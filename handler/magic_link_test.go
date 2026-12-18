@@ -89,7 +89,7 @@ func TestMagicLinkHandler_Initiate(t *testing.T) {
 	sendWithCSRF := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(cfg.CSRFHeaderName, csrfBody.CSRFToken)
+		r.Header.Set(cfg.CSRF.HeaderName, csrfBody.CSRFToken)
 		for _, c := range csrfCookies {
 			r.AddCookie(c)
 		}
@@ -186,7 +186,7 @@ func TestMagicLinkHandler_LandingAndVerify(t *testing.T) {
 		b, _ := json.Marshal(payload)
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(cfg.CSRFHeaderName, csrfBody.CSRFToken)
+		r.Header.Set(cfg.CSRF.HeaderName, csrfBody.CSRFToken)
 		for _, c := range csrfCookies {
 			r.AddCookie(c)
 		}
@@ -211,12 +211,12 @@ func TestMagicLinkHandler_LandingAndVerify(t *testing.T) {
 	}
 	var foundSessionCookie bool
 	for _, c := range w.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName && c.Value == "raw-session-token" {
+		if c.Name == cfg.Session.CookieName && c.Value == "raw-session-token" {
 			foundSessionCookie = true
 		}
 	}
 	if !foundSessionCookie {
-		t.Fatalf("expected session cookie %q to be set", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q to be set", cfg.Session.CookieName)
 	}
 
 	// 4. TOTP challenge -> 200 with two_factor_required.

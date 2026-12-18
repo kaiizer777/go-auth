@@ -509,58 +509,58 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	}
 
 	limiterDone := make(chan struct{})
-	cleanupTick := cfg.RateLimitCleanupTick
+	cleanupTick := cfg.RateLimit.CleanupTick
 	if cleanupTick <= 0 {
-		cleanupTick = config.DefaultConfig().RateLimitCleanupTick
+		cleanupTick = config.DefaultConfig().RateLimit.CleanupTick
 	}
 	var ownedLimiters []*ratelimit.Limiter
-	loginLimiter := resolveLimiter(o.loginLimiter, cfg.RateLimitLoginWindow, cfg.RateLimitLoginMax, cleanupTick, limiterDone, &ownedLimiters)
-	loginIPLimiter := resolveLimiter(o.loginIPLimiter, cfg.RateLimitLoginWindow, cfg.RateLimitLoginIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	resetLimiter := resolveLimiter(o.resetLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetMax, cleanupTick, limiterDone, &ownedLimiters)
-	resetIPLimiter := resolveLimiter(o.resetIPLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	signupLimiter := resolveLimiter(o.signupLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	signupIPLimiter := resolveLimiter(o.signupIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	loginLimiter := resolveLimiter(o.loginLimiter, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginMax, cleanupTick, limiterDone, &ownedLimiters)
+	loginIPLimiter := resolveLimiter(o.loginIPLimiter, cfg.RateLimit.LoginWindow, cfg.RateLimit.LoginIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetLimiter := resolveLimiter(o.resetLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resetIPLimiter := resolveLimiter(o.resetIPLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupLimiter := resolveLimiter(o.signupLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	signupIPLimiter := resolveLimiter(o.signupIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated resend buckets sized from the reset window: separate instances
 	// so resend traffic cannot exhaust reset quota or vice versa, with no new
 	// config surface.
-	resendLimiter := resolveLimiter(o.resendLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetMax, cleanupTick, limiterDone, &ownedLimiters)
-	resendIPLimiter := resolveLimiter(o.resendIPLimiter, cfg.RateLimitResetWindow, cfg.RateLimitResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	resendLimiter := resolveLimiter(o.resendLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetMax, cleanupTick, limiterDone, &ownedLimiters)
+	resendIPLimiter := resolveLimiter(o.resendIPLimiter, cfg.RateLimit.ResetWindow, cfg.RateLimit.ResetIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated profile buckets sized from the signup window: separate
 	// instances so profile traffic cannot exhaust signup quota or vice
 	// versa, with no new config surface.
-	profileLimiter := resolveLimiter(o.profileLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	profileIPLimiter := resolveLimiter(o.profileIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	profileLimiter := resolveLimiter(o.profileLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	profileIPLimiter := resolveLimiter(o.profileIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated delete buckets sized from the signup window, like the
 	// profile buckets above: separate instances so deletion traffic
 	// cannot exhaust profile or signup quota, with no new config surface.
-	deleteLimiter := resolveLimiter(o.deleteLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	deleteIPLimiter := resolveLimiter(o.deleteIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	deleteLimiter := resolveLimiter(o.deleteLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	deleteIPLimiter := resolveLimiter(o.deleteIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated session buckets sized from the signup window, like the
 	// profile/delete buckets above: separate instances so session
 	// traffic cannot exhaust other quotas, with no new config surface.
-	sessionLimiter := resolveLimiter(o.sessionLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	sessionIPLimiter := resolveLimiter(o.sessionIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	sessionLimiter := resolveLimiter(o.sessionLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	sessionIPLimiter := resolveLimiter(o.sessionIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated logout buckets sized from the signup window, like the
 	// session buckets above: separate instances so fallback logout
 	// traffic cannot exhaust other quotas, with no new config surface.
 	logoutLimiter := resolveLimiter(
-		o.logoutLimiter, cfg.RateLimitSignupWindow,
-		cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
+		o.logoutLimiter, cfg.RateLimit.SignupWindow,
+		cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
 	logoutIPLimiter := resolveLimiter(
-		o.logoutIPLimiter, cfg.RateLimitSignupWindow,
-		cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+		o.logoutIPLimiter, cfg.RateLimit.SignupWindow,
+		cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated passkey-registration buckets sized from the signup
 	// window, like the profile/delete/session buckets above: separate
 	// instances so registration traffic cannot exhaust other quotas,
 	// with no new config surface.
-	passkeyRegisterLimiter := resolveLimiter(o.passkeyRegisterLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	passkeyRegisterIPLimiter := resolveLimiter(o.passkeyRegisterIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	passkeyRegisterLimiter := resolveLimiter(o.passkeyRegisterLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	passkeyRegisterIPLimiter := resolveLimiter(o.passkeyRegisterIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
 	// Dedicated audit buckets sized from the signup window, like the
 	// profile/delete/session buckets above: separate instances so audit
 	// polling cannot exhaust other quotas, with no new config surface.
-	auditLimiter := resolveLimiter(o.auditLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupMax, cleanupTick, limiterDone, &ownedLimiters)
-	auditIPLimiter := resolveLimiter(o.auditIPLimiter, cfg.RateLimitSignupWindow, cfg.RateLimitSignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
-	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimitOAuthWindow, cfg.RateLimitOAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	auditLimiter := resolveLimiter(o.auditLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupMax, cleanupTick, limiterDone, &ownedLimiters)
+	auditIPLimiter := resolveLimiter(o.auditIPLimiter, cfg.RateLimit.SignupWindow, cfg.RateLimit.SignupIPMax, cleanupTick, limiterDone, &ownedLimiters)
+	oauthIPLimiter := resolveLimiter(o.oauthIPLimiter, cfg.RateLimit.OAuthWindow, cfg.RateLimit.OAuthIPMax, cleanupTick, limiterDone, &ownedLimiters)
 
 	sessHandler := handler.NewSessionHandler(sessionSvc, &cfg)
 

@@ -115,9 +115,9 @@ func setupTotpSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goa
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.Argon2 = config.Argon2Config{
 		Memory:      19456,
 		Time:        2,
@@ -683,7 +683,7 @@ func TestDisableWithoutFreshAuth(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	sessionCookie := &http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: rawID,
 		Path:  "/",
 	}
@@ -739,7 +739,7 @@ func TestDisableWithBothValidCredentials(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	sessionCookie := &http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: rawID,
 		Path:  "/",
 	}
@@ -771,7 +771,7 @@ func TestEnrollUnverifiedEmail(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	sessionCookie := &http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: rawID,
 		Path:  "/",
 	}
@@ -839,7 +839,7 @@ func TestLoginWith2FAEnabledNeverIssuesSession(t *testing.T) {
 
 	// Explicitly assert absence of session cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName && c.Value != "" {
+		if c.Name == cfg.Session.CookieName && c.Value != "" {
 			t.Fatalf("interception must NEVER issue session cookie, found %s=%s", c.Name, c.Value)
 		}
 	}

@@ -51,7 +51,7 @@ func postAuditJSON(t *testing.T, h http.Handler, cfg config.Config, path string,
 	}
 	if cookie != nil {
 		req.AddCookie(cookie)
-		req.Header.Set(cfg.CSRFHeaderName, token)
+		req.Header.Set(cfg.CSRF.HeaderName, token)
 	}
 	for k, v := range extra {
 		req.Header.Set(k, v)
@@ -108,7 +108,7 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	tokenCh := make(chan string, 1)
 	resetTokenCh := make(chan string, 2)
 	app, database, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.RateLimitLoginIPMax = 4
+		c.RateLimit.LoginIPMax = 4
 		c.EmailHooks.SendVerificationEmail = func(_ context.Context, recipient, tok string) error {
 			if recipient == emailB {
 				tokenCh <- tok
@@ -147,7 +147,7 @@ func TestSecurityAuditLogZeroLeak(t *testing.T) {
 	}
 	var sessionID string
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sessionID = c.Value
 		}
 	}

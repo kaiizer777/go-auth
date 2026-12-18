@@ -1386,15 +1386,3 @@ func TestMongoStore_LockUserContextCancel(t *testing.T) {
 		t.Fatalf("locks len = %d, want 0 after release", got)
 	}
 }
-
-func TestConnect_RejectsAllowNonTransactionalBeforeDial(t *testing.T) {
-	cfg := config.Config{
-		DatabaseURL: "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50",
-		MongoDB: config.MongoDBConfig{
-			AllowNonTransactionalMongo: true,
-		},
-	}
-	if _, err := Connect(cfg); !errors.Is(err, autherr.ErrInvalidConfig) {
-		t.Fatalf("Connect = %v, want ErrInvalidConfig", err)
-	}
-}

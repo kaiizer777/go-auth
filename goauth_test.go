@@ -573,7 +573,7 @@ func TestNewWithStore_ZeroCleanupTick(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://auth.example.com"
-	cfg.RateLimitCleanupTick = 0
+	cfg.RateLimit.CleanupTick = 0
 
 	a, err := NewWithStore(memstore.New(), cfg)
 	if err != nil {
@@ -597,11 +597,11 @@ func TestNewWithStore_AppliesDefaults(t *testing.T) {
 	}
 	defer func() { _ = a.Close() }()
 
-	if a.cfg.CSRFCookieName != "csrf_token" {
-		t.Errorf("CSRFCookieName = %q; want %q", a.cfg.CSRFCookieName, "csrf_token")
+	if a.cfg.CSRF.CookieName != "csrf_token" {
+		t.Errorf("CSRFCookieName = %q; want %q", a.cfg.CSRF.CookieName, "csrf_token")
 	}
-	if a.cfg.SessionIdleTimeout != 30*time.Minute {
-		t.Errorf("SessionIdleTimeout = %v; want 30m", a.cfg.SessionIdleTimeout)
+	if a.cfg.Session.IdleTimeout != 30*time.Minute {
+		t.Errorf("SessionIdleTimeout = %v; want 30m", a.cfg.Session.IdleTimeout)
 	}
 }
 
@@ -1094,9 +1094,9 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	}
 	rotate := func(sessID, tok string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
-		req.AddCookie(&http.Cookie{Name: a.cfg.SessionCookieName, Value: sessID})
-		req.AddCookie(&http.Cookie{Name: a.cfg.CSRFCookieName, Value: tok})
-		req.Header.Set(a.cfg.CSRFHeaderName, tok)
+		req.AddCookie(&http.Cookie{Name: a.cfg.Session.CookieName, Value: sessID})
+		req.AddCookie(&http.Cookie{Name: a.cfg.CSRF.CookieName, Value: tok})
+		req.Header.Set(a.cfg.CSRF.HeaderName, tok)
 		rec := httptest.NewRecorder()
 		a.Handler.ServeHTTP(rec, req)
 		return rec
@@ -1114,8 +1114,8 @@ func TestNewWithStore_SessionRateLimitRotate(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("first rotate: expected 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	sid := cookieVal(rec, a.cfg.SessionCookieName)
-	tok := cookieVal(rec, a.cfg.CSRFCookieName)
+	sid := cookieVal(rec, a.cfg.Session.CookieName)
+	tok := cookieVal(rec, a.cfg.CSRF.CookieName)
 	if sid == "" || tok == "" {
 		t.Fatal("first rotate must set fresh session+csrf cookies")
 	}

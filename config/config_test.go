@@ -20,14 +20,14 @@ import (
 // so a config rejected by a later check is not silently rewritten first.
 func TestConfigValidate_FailingValidationLeavesConfigUntouched(t *testing.T) {
 	cfg := validOAuthBase()
-	cfg.SessionIdleTimeout = 0
+	cfg.Session.IdleTimeout = 0
 	cfg.OAuth.Providers = map[string]ProviderConfig{
 		"microsoft": {
 			ClientID:     "ms-client-id",
 			ClientSecret: "ms-client-secret",
 			RedirectURL:  "https://example.com/auth/oauth/microsoft/callback",
 			Enabled:      true,
-			Tenant:       "  Contoso.OnMicrosoft.com  ",
+			Entra:        EntraConfig{Tenant: "  Contoso.OnMicrosoft.com  "},
 		},
 	}
 	// Fails at the TOTP key check, which runs after the session defaults and
@@ -38,10 +38,10 @@ func TestConfigValidate_FailingValidationLeavesConfigUntouched(t *testing.T) {
 	if err := cfg.Validate(); !errors.Is(err, autherr.ErrTOTPEncryptionKeyInvalid) {
 		t.Fatalf("Validate = %v; want %v", err, autherr.ErrTOTPEncryptionKeyInvalid)
 	}
-	if cfg.SessionIdleTimeout != 0 {
-		t.Fatalf("SessionIdleTimeout = %v; want 0 (default written before the failing check)", cfg.SessionIdleTimeout)
+	if cfg.Session.IdleTimeout != 0 {
+		t.Fatalf("SessionIdleTimeout = %v; want 0 (default written before the failing check)", cfg.Session.IdleTimeout)
 	}
-	if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "  Contoso.OnMicrosoft.com  " {
+	if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "  Contoso.OnMicrosoft.com  " {
 		t.Fatalf("microsoft tenant = %q; want the unnormalized input", got)
 	}
 	if !reflect.DeepEqual(cfg, *want) {
@@ -90,7 +90,7 @@ func TestValidateGraphVersion_ParityWithConfigValidate(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Config.Validate with an empty graph version = %v; want nil", err)
 	}
-	if got := cfg.OAuth.Providers["facebook"].GraphVersion; got != "v19.0" {
+	if got := cfg.OAuth.Providers["facebook"].Facebook.GraphVersion; got != "v19.0" {
 		t.Fatalf("resolved graph version = %q; want v19.0", got)
 	}
 }
@@ -150,20 +150,20 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Argon2.KeyLength != 32 {
 		t.Errorf("got %d, want 32", cfg.Argon2.KeyLength)
 	}
-	if cfg.PasswordMinLength != 8 {
-		t.Errorf("got %d, want 8", cfg.PasswordMinLength)
+	if cfg.Password.MinLength != 8 {
+		t.Errorf("got %d, want 8", cfg.Password.MinLength)
 	}
-	if cfg.PasswordMaxLength != 128 {
-		t.Errorf("got %d, want 128", cfg.PasswordMaxLength)
+	if cfg.Password.MaxLength != 128 {
+		t.Errorf("got %d, want 128", cfg.Password.MaxLength)
 	}
-	if cfg.DisableEmailVerification {
+	if cfg.Password.DisableEmailVerification {
 		t.Errorf("expected DisableEmailVerification false, got true")
 	}
-	if cfg.VerificationTokenExpiry != 30*time.Minute {
-		t.Errorf("got %v, want 30m", cfg.VerificationTokenExpiry)
+	if cfg.Password.VerificationTokenExpiry != 30*time.Minute {
+		t.Errorf("got %v, want 30m", cfg.Password.VerificationTokenExpiry)
 	}
-	if cfg.PasswordResetTokenExpiry != 30*time.Minute {
-		t.Errorf("got %v, want 30m", cfg.PasswordResetTokenExpiry)
+	if cfg.Password.ResetTokenExpiry != 30*time.Minute {
+		t.Errorf("got %v, want 30m", cfg.Password.ResetTokenExpiry)
 	}
 }
 
@@ -188,20 +188,72 @@ func TestConfigValidate_MinimalStructLiteralDefaults(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
 	}
-	if cfg.SessionIdleTimeout != 30*time.Minute {
-		t.Errorf("got SessionIdleTimeout %v, want 30m", cfg.SessionIdleTimeout)
+	if cfg.Session.IdleTimeout != 30*time.Minute {
+		t.Errorf("got SessionIdleTimeout %v, want 30m", cfg.Session.IdleTimeout)
 	}
-	if cfg.SessionAbsoluteMaxAge != 24*time.Hour {
-		t.Errorf("got SessionAbsoluteMaxAge %v, want 24h", cfg.SessionAbsoluteMaxAge)
+	if cfg.Session.AbsoluteMaxAge != 24*time.Hour {
+		t.Errorf("got SessionAbsoluteMaxAge %v, want 24h", cfg.Session.AbsoluteMaxAge)
 	}
-	if cfg.RateLimitLoginMax != 10 {
-		t.Errorf("got RateLimitLoginMax %d, want 10", cfg.RateLimitLoginMax)
+	if cfg.RateLimit.LoginMax != 10 {
+		t.Errorf("got RateLimitLoginMax %d, want 10", cfg.RateLimit.LoginMax)
 	}
-	if cfg.RateLimitResetMax != 5 {
-		t.Errorf("got RateLimitResetMax %d, want 5", cfg.RateLimitResetMax)
+	if cfg.RateLimit.ResetMax != 5 {
+		t.Errorf("got RateLimitResetMax %d, want 5", cfg.RateLimit.ResetMax)
 	}
-	if cfg.RateLimitSignupMax != 10 {
-		t.Errorf("got RateLimitSignupMax %d, want 10", cfg.RateLimitSignupMax)
+	if cfg.RateLimit.SignupMax != 10 {
+		t.Errorf("got RateLimitSignupMax %d, want 10", cfg.RateLimit.SignupMax)
+	}
+}
+
+func TestConfigGroups_ValidateMatchesDefaultConfig(t *testing.T) {
+	defaults := DefaultConfig()
+	validated := Config{
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+	}
+	if err := validated.Validate(); err != nil {
+		t.Fatalf("Validate() unexpected err = %v", err)
+	}
+
+	tests := []struct {
+		name string
+		want any
+		got  any
+	}{
+		{"Password.MinLength", defaults.Password.MinLength, validated.Password.MinLength},
+		{"Password.MaxLength", defaults.Password.MaxLength, validated.Password.MaxLength},
+		{"Password.DisableEmailVerification", defaults.Password.DisableEmailVerification, validated.Password.DisableEmailVerification},
+		{"Password.VerificationTokenExpiry", defaults.Password.VerificationTokenExpiry, validated.Password.VerificationTokenExpiry},
+		{"Password.ResetTokenExpiry", defaults.Password.ResetTokenExpiry, validated.Password.ResetTokenExpiry},
+		{"Session.IdleTimeout", defaults.Session.IdleTimeout, validated.Session.IdleTimeout},
+		{"Session.AbsoluteMaxAge", defaults.Session.AbsoluteMaxAge, validated.Session.AbsoluteMaxAge},
+		{"Session.CookieName", defaults.Session.CookieName, validated.Session.CookieName},
+		{"Session.CookieDomain", defaults.Session.CookieDomain, validated.Session.CookieDomain},
+		{"Session.CookiePath", defaults.Session.CookiePath, validated.Session.CookiePath},
+		{"Session.DisableSessionCookieSecure", defaults.Session.DisableSessionCookieSecure, validated.Session.DisableSessionCookieSecure},
+		{"Session.CookieSameSite", defaults.Session.CookieSameSite, validated.Session.CookieSameSite},
+		{"CSRF.CookieName", defaults.CSRF.CookieName, validated.CSRF.CookieName},
+		{"CSRF.HeaderName", defaults.CSRF.HeaderName, validated.CSRF.HeaderName},
+		{"CSRF.CookieMaxAge", defaults.CSRF.CookieMaxAge, validated.CSRF.CookieMaxAge},
+		{"RateLimit.LoginWindow", defaults.RateLimit.LoginWindow, validated.RateLimit.LoginWindow},
+		{"RateLimit.LoginMax", defaults.RateLimit.LoginMax, validated.RateLimit.LoginMax},
+		{"RateLimit.LoginIPMax", defaults.RateLimit.LoginIPMax, validated.RateLimit.LoginIPMax},
+		{"RateLimit.ResetWindow", defaults.RateLimit.ResetWindow, validated.RateLimit.ResetWindow},
+		{"RateLimit.ResetMax", defaults.RateLimit.ResetMax, validated.RateLimit.ResetMax},
+		{"RateLimit.ResetIPMax", defaults.RateLimit.ResetIPMax, validated.RateLimit.ResetIPMax},
+		{"RateLimit.SignupWindow", defaults.RateLimit.SignupWindow, validated.RateLimit.SignupWindow},
+		{"RateLimit.SignupMax", defaults.RateLimit.SignupMax, validated.RateLimit.SignupMax},
+		{"RateLimit.SignupIPMax", defaults.RateLimit.SignupIPMax, validated.RateLimit.SignupIPMax},
+		{"RateLimit.OAuthWindow", defaults.RateLimit.OAuthWindow, validated.RateLimit.OAuthWindow},
+		{"RateLimit.OAuthIPMax", defaults.RateLimit.OAuthIPMax, validated.RateLimit.OAuthIPMax},
+		{"RateLimit.CleanupTick", defaults.RateLimit.CleanupTick, validated.RateLimit.CleanupTick},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("validate() = %v; DefaultConfig() = %v", tt.got, tt.want)
+			}
+		})
 	}
 }
 
@@ -443,13 +495,17 @@ func TestConfigValidate(t *testing.T) {
 			name: "zero value struct defaults all phase 3 settings",
 			mutate: func(c *Config) {
 				*c = Config{
-					DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-					BaseURL:               "https://example.com",
-					SessionIdleTimeout:    30 * time.Minute,
-					SessionAbsoluteMaxAge: 24 * time.Hour,
-					RateLimitLoginMax:     10,
-					RateLimitResetMax:     5,
-					RateLimitSignupMax:    10,
+					DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+					BaseURL:     "https://example.com",
+					Session: SessionConfig{
+						IdleTimeout:    30 * time.Minute,
+						AbsoluteMaxAge: 24 * time.Hour,
+					},
+					RateLimit: RateLimitConfig{
+						LoginMax:  10,
+						ResetMax:  5,
+						SignupMax: 10,
+					},
 				}
 			},
 			wantErr:            nil,
@@ -685,7 +741,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordMinLength = 7
+				c.Password.MinLength = 7
 			},
 			wantErr: autherr.ErrPasswordMinLengthTooShort,
 		},
@@ -694,8 +750,8 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordMinLength = 10
-				c.PasswordMaxLength = 9
+				c.Password.MinLength = 10
+				c.Password.MaxLength = 9
 			},
 			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
@@ -704,8 +760,8 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordMinLength = 10
-				c.PasswordMaxLength = 10
+				c.Password.MinLength = 10
+				c.Password.MaxLength = 10
 			},
 			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
@@ -714,7 +770,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordMaxLength = 129
+				c.Password.MaxLength = 129
 			},
 			wantErr: autherr.ErrPasswordMaxLengthInvalid,
 		},
@@ -723,8 +779,8 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordMinLength = 8
-				c.PasswordMaxLength = 128
+				c.Password.MinLength = 8
+				c.Password.MaxLength = 128
 			},
 			wantErr: nil,
 		},
@@ -733,7 +789,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.VerificationTokenExpiry = 14 * time.Minute
+				c.Password.VerificationTokenExpiry = 14 * time.Minute
 			},
 			wantErr: autherr.ErrVerificationTokenExpiryInvalid,
 		},
@@ -742,7 +798,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.VerificationTokenExpiry = 61 * time.Minute
+				c.Password.VerificationTokenExpiry = 61 * time.Minute
 			},
 			wantErr: autherr.ErrVerificationTokenExpiryInvalid,
 		},
@@ -751,7 +807,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.VerificationTokenExpiry = 15 * time.Minute
+				c.Password.VerificationTokenExpiry = 15 * time.Minute
 			},
 			wantErr: nil,
 		},
@@ -760,7 +816,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordResetTokenExpiry = 14 * time.Minute
+				c.Password.ResetTokenExpiry = 14 * time.Minute
 			},
 			wantErr: autherr.ErrPasswordResetTokenExpiryInvalid,
 		},
@@ -769,7 +825,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordResetTokenExpiry = 61 * time.Minute
+				c.Password.ResetTokenExpiry = 61 * time.Minute
 			},
 			wantErr: autherr.ErrPasswordResetTokenExpiryInvalid,
 		},
@@ -778,7 +834,7 @@ func TestConfigValidate(t *testing.T) {
 			mutate: func(c *Config) {
 				c.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 				c.BaseURL = "https://example.com"
-				c.PasswordResetTokenExpiry = 60 * time.Minute
+				c.Password.ResetTokenExpiry = 60 * time.Minute
 			},
 			wantErr: nil,
 		},
@@ -873,13 +929,17 @@ func TestConfigValidate(t *testing.T) {
 
 func TestConfigValidate_PartialArgon2Overrides(t *testing.T) {
 	cfg := Config{
-		DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-		BaseURL:               "https://example.com",
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		RateLimitLoginMax:     10,
-		RateLimitResetMax:     5,
-		RateLimitSignupMax:    10,
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+		},
+		RateLimit: RateLimitConfig{
+			LoginMax:  10,
+			ResetMax:  5,
+			SignupMax: 10,
+		},
 		Argon2: Argon2Config{
 			Memory: 32768,
 		},
@@ -906,15 +966,19 @@ func TestConfigValidate_PartialArgon2Overrides(t *testing.T) {
 
 func TestConfigValidate_MaxOpenConnsZeroUnlimited(t *testing.T) {
 	cfg := Config{
-		DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-		BaseURL:               "https://example.com",
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		RateLimitLoginMax:     10,
-		RateLimitResetMax:     5,
-		RateLimitSignupMax:    10,
-		MaxOpenConns:          0,
-		MaxIdleConns:          50,
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+		},
+		RateLimit: RateLimitConfig{
+			LoginMax:  10,
+			ResetMax:  5,
+			SignupMax: 10,
+		},
+		MaxOpenConns: 0,
+		MaxIdleConns: 50,
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err for MaxOpenConns=0 and MaxIdleConns=50: %v", err)
@@ -929,14 +993,18 @@ func TestConfigValidate_MaxOpenConnsZeroUnlimited(t *testing.T) {
 
 func TestConfigValidate_EmailDispatchTimeoutRetention(t *testing.T) {
 	cfg := Config{
-		DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-		BaseURL:               "https://example.com",
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		RateLimitLoginMax:     10,
-		RateLimitResetMax:     5,
-		RateLimitSignupMax:    10,
-		EmailDispatchTimeout:  5 * time.Second,
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+		},
+		RateLimit: RateLimitConfig{
+			LoginMax:  10,
+			ResetMax:  5,
+			SignupMax: 10,
+		},
+		EmailDispatchTimeout: 5 * time.Second,
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
@@ -948,14 +1016,18 @@ func TestConfigValidate_EmailDispatchTimeoutRetention(t *testing.T) {
 
 func TestConfigValidate_EmailDispatchTimeoutDefault(t *testing.T) {
 	cfg := Config{
-		DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-		BaseURL:               "https://example.com",
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		RateLimitLoginMax:     10,
-		RateLimitResetMax:     5,
-		RateLimitSignupMax:    10,
-		EmailDispatchTimeout:  0,
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+		},
+		RateLimit: RateLimitConfig{
+			LoginMax:  10,
+			ResetMax:  5,
+			SignupMax: 10,
+		},
+		EmailDispatchTimeout: 0,
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
@@ -968,13 +1040,17 @@ func TestConfigValidate_EmailDispatchTimeoutDefault(t *testing.T) {
 func TestConfigValidate_RequestTimeout(t *testing.T) {
 	base := func() Config {
 		return Config{
-			DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-			BaseURL:               "https://example.com",
-			SessionIdleTimeout:    30 * time.Minute,
-			SessionAbsoluteMaxAge: 24 * time.Hour,
-			RateLimitLoginMax:     10,
-			RateLimitResetMax:     5,
-			RateLimitSignupMax:    10,
+			DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+			BaseURL:     "https://example.com",
+			Session: SessionConfig{
+				IdleTimeout:    30 * time.Minute,
+				AbsoluteMaxAge: 24 * time.Hour,
+			},
+			RateLimit: RateLimitConfig{
+				LoginMax:  10,
+				ResetMax:  5,
+				SignupMax: 10,
+			},
 		}
 	}
 	tests := []struct {
@@ -1028,53 +1104,53 @@ func TestConfigValidate_RequestTimeout(t *testing.T) {
 func TestConfig_SessionDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 
-	if cfg.SessionIdleTimeout != 30*time.Minute {
-		t.Errorf("SessionIdleTimeout = %v; want 30m", cfg.SessionIdleTimeout)
+	if cfg.Session.IdleTimeout != 30*time.Minute {
+		t.Errorf("SessionIdleTimeout = %v; want 30m", cfg.Session.IdleTimeout)
 	}
-	if cfg.SessionAbsoluteMaxAge != 24*time.Hour {
-		t.Errorf("SessionAbsoluteMaxAge = %v; want 24h", cfg.SessionAbsoluteMaxAge)
+	if cfg.Session.AbsoluteMaxAge != 24*time.Hour {
+		t.Errorf("SessionAbsoluteMaxAge = %v; want 24h", cfg.Session.AbsoluteMaxAge)
 	}
-	if cfg.SessionCookieName != "sid" {
-		t.Errorf("SessionCookieName = %q; want %q", cfg.SessionCookieName, "sid")
+	if cfg.Session.CookieName != "sid" {
+		t.Errorf("SessionCookieName = %q; want %q", cfg.Session.CookieName, "sid")
 	}
-	if cfg.SessionCookieDomain != "" {
-		t.Errorf("SessionCookieDomain = %q; want empty string", cfg.SessionCookieDomain)
+	if cfg.Session.CookieDomain != "" {
+		t.Errorf("SessionCookieDomain = %q; want empty string", cfg.Session.CookieDomain)
 	}
-	if cfg.SessionCookiePath != "/" {
-		t.Errorf("SessionCookiePath = %q; want %q", cfg.SessionCookiePath, "/")
+	if cfg.Session.CookiePath != "/" {
+		t.Errorf("SessionCookiePath = %q; want %q", cfg.Session.CookiePath, "/")
 	}
-	if cfg.DisableSessionCookieSecure {
-		t.Errorf("DisableSessionCookieSecure = %v; want false", cfg.DisableSessionCookieSecure)
+	if cfg.Session.DisableSessionCookieSecure {
+		t.Errorf("DisableSessionCookieSecure = %v; want false", cfg.Session.DisableSessionCookieSecure)
 	}
-	if cfg.SessionCookieSameSite != http.SameSiteLaxMode {
-		t.Errorf("SessionCookieSameSite = %v; want %v", cfg.SessionCookieSameSite, http.SameSiteLaxMode)
+	if cfg.Session.CookieSameSite != http.SameSiteLaxMode {
+		t.Errorf("SessionCookieSameSite = %v; want %v", cfg.Session.CookieSameSite, http.SameSiteLaxMode)
 	}
-	if cfg.CSRFCookieName != "csrf_token" {
-		t.Errorf("CSRFCookieName = %q; want %q", cfg.CSRFCookieName, "csrf_token")
+	if cfg.CSRF.CookieName != "csrf_token" {
+		t.Errorf("CSRFCookieName = %q; want %q", cfg.CSRF.CookieName, "csrf_token")
 	}
-	if cfg.CSRFHeaderName != "X-CSRF-Token" {
-		t.Errorf("CSRFHeaderName = %q; want %q", cfg.CSRFHeaderName, "X-CSRF-Token")
+	if cfg.CSRF.HeaderName != "X-CSRF-Token" {
+		t.Errorf("CSRFHeaderName = %q; want %q", cfg.CSRF.HeaderName, "X-CSRF-Token")
 	}
-	if cfg.RateLimitLoginWindow != 15*time.Minute {
-		t.Errorf("RateLimitLoginWindow = %v; want 15m", cfg.RateLimitLoginWindow)
+	if cfg.RateLimit.LoginWindow != 15*time.Minute {
+		t.Errorf("RateLimitLoginWindow = %v; want 15m", cfg.RateLimit.LoginWindow)
 	}
-	if cfg.RateLimitLoginMax != 10 {
-		t.Errorf("RateLimitLoginMax = %d; want 10", cfg.RateLimitLoginMax)
+	if cfg.RateLimit.LoginMax != 10 {
+		t.Errorf("RateLimitLoginMax = %d; want 10", cfg.RateLimit.LoginMax)
 	}
-	if cfg.RateLimitResetWindow != 15*time.Minute {
-		t.Errorf("RateLimitResetWindow = %v; want 15m", cfg.RateLimitResetWindow)
+	if cfg.RateLimit.ResetWindow != 15*time.Minute {
+		t.Errorf("RateLimitResetWindow = %v; want 15m", cfg.RateLimit.ResetWindow)
 	}
-	if cfg.RateLimitResetMax != 5 {
-		t.Errorf("RateLimitResetMax = %d; want 5", cfg.RateLimitResetMax)
+	if cfg.RateLimit.ResetMax != 5 {
+		t.Errorf("RateLimitResetMax = %d; want 5", cfg.RateLimit.ResetMax)
 	}
-	if cfg.RateLimitSignupWindow != 15*time.Minute {
-		t.Errorf("RateLimitSignupWindow = %v; want 15m", cfg.RateLimitSignupWindow)
+	if cfg.RateLimit.SignupWindow != 15*time.Minute {
+		t.Errorf("RateLimitSignupWindow = %v; want 15m", cfg.RateLimit.SignupWindow)
 	}
-	if cfg.RateLimitSignupMax != 10 {
-		t.Errorf("RateLimitSignupMax = %d; want 10", cfg.RateLimitSignupMax)
+	if cfg.RateLimit.SignupMax != 10 {
+		t.Errorf("RateLimitSignupMax = %d; want 10", cfg.RateLimit.SignupMax)
 	}
-	if cfg.RateLimitCleanupTick != 5*time.Minute {
-		t.Errorf("RateLimitCleanupTick = %v; want 5m", cfg.RateLimitCleanupTick)
+	if cfg.RateLimit.CleanupTick != 5*time.Minute {
+		t.Errorf("RateLimitCleanupTick = %v; want 5m", cfg.RateLimit.CleanupTick)
 	}
 }
 
@@ -1082,13 +1158,13 @@ func TestConfig_SessionIdleTimeoutZero_Defaults(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionIdleTimeout = 0
+	cfg.Session.IdleTimeout = 0
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
-	if cfg.SessionIdleTimeout != 30*time.Minute {
-		t.Fatalf("SessionIdleTimeout = %v; want 30m", cfg.SessionIdleTimeout)
+	if cfg.Session.IdleTimeout != 30*time.Minute {
+		t.Fatalf("SessionIdleTimeout = %v; want 30m", cfg.Session.IdleTimeout)
 	}
 }
 
@@ -1115,8 +1191,8 @@ func TestConfig_AbsoluteLessThanIdle_Error(t *testing.T) {
 			cfg := DefaultConfig()
 			cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 			cfg.BaseURL = "https://example.com"
-			cfg.SessionIdleTimeout = tt.idleTimeout
-			cfg.SessionAbsoluteMaxAge = tt.absoluteAge
+			cfg.Session.IdleTimeout = tt.idleTimeout
+			cfg.Session.AbsoluteMaxAge = tt.absoluteAge
 
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionAbsoluteMaxAgeInvalid) {
@@ -1139,7 +1215,7 @@ func TestConfig_DisableSessionCookieSecure_Warns(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
@@ -1170,12 +1246,12 @@ func TestConfig_DisableEmailVerification_Warns(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 		cfg.BaseURL = "https://example.com"
-		cfg.DisableEmailVerification = true
+		cfg.Password.DisableEmailVerification = true
 
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate() rejected explicit true: %v", err)
 		}
-		if !cfg.DisableEmailVerification {
+		if !cfg.Password.DisableEmailVerification {
 			t.Fatal("Validate() flipped explicit true to false")
 		}
 		output := buf.String()
@@ -1194,7 +1270,7 @@ func TestConfig_DisableEmailVerification_Warns(t *testing.T) {
 		if err := cfg.ValidateForExternalStore(); err != nil {
 			t.Fatalf("ValidateForExternalStore() unexpected err = %v", err)
 		}
-		if cfg.DisableEmailVerification {
+		if cfg.Password.DisableEmailVerification {
 			t.Fatal("ValidateForExternalStore() enabled the opt-out on a zero-value field")
 		}
 		if strings.Contains(buf.String(), emailVerificationWarning) {
@@ -1224,15 +1300,15 @@ func TestConfig_RateLimitMax_Error(t *testing.T) {
 	}{
 		{
 			name:   "RateLimitLoginMax negative",
-			mutate: func(c *Config) { c.RateLimitLoginMax = -1 },
+			mutate: func(c *Config) { c.RateLimit.LoginMax = -1 },
 		},
 		{
 			name:   "RateLimitResetMax negative",
-			mutate: func(c *Config) { c.RateLimitResetMax = -2 },
+			mutate: func(c *Config) { c.RateLimit.ResetMax = -2 },
 		},
 		{
 			name:   "RateLimitSignupMax negative",
-			mutate: func(c *Config) { c.RateLimitSignupMax = -5 },
+			mutate: func(c *Config) { c.RateLimit.SignupMax = -5 },
 		},
 	}
 
@@ -1255,21 +1331,21 @@ func TestConfig_RateLimitMaxZero_Defaults(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.RateLimitLoginMax = 0
-	cfg.RateLimitResetMax = 0
-	cfg.RateLimitSignupMax = 0
+	cfg.RateLimit.LoginMax = 0
+	cfg.RateLimit.ResetMax = 0
+	cfg.RateLimit.SignupMax = 0
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
-	if cfg.RateLimitLoginMax != 10 {
-		t.Errorf("got RateLimitLoginMax %d, want 10", cfg.RateLimitLoginMax)
+	if cfg.RateLimit.LoginMax != 10 {
+		t.Errorf("got RateLimitLoginMax %d, want 10", cfg.RateLimit.LoginMax)
 	}
-	if cfg.RateLimitResetMax != 5 {
-		t.Errorf("got RateLimitResetMax %d, want 5", cfg.RateLimitResetMax)
+	if cfg.RateLimit.ResetMax != 5 {
+		t.Errorf("got RateLimitResetMax %d, want 5", cfg.RateLimit.ResetMax)
 	}
-	if cfg.RateLimitSignupMax != 10 {
-		t.Errorf("got RateLimitSignupMax %d, want 10", cfg.RateLimitSignupMax)
+	if cfg.RateLimit.SignupMax != 10 {
+		t.Errorf("got RateLimitSignupMax %d, want 10", cfg.RateLimit.SignupMax)
 	}
 }
 
@@ -1277,7 +1353,7 @@ func TestConfig_SessionIdleTimeoutNegative_Error(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionIdleTimeout = -5 * time.Minute
+	cfg.Session.IdleTimeout = -5 * time.Minute
 
 	err := cfg.Validate()
 	if !errors.Is(err, autherr.ErrSessionIdleTimeoutInvalid) {
@@ -1292,19 +1368,19 @@ func TestConfig_RateLimitWindowNegative_Error(t *testing.T) {
 	}{
 		{
 			name:   "RateLimitLoginWindow negative",
-			mutate: func(c *Config) { c.RateLimitLoginWindow = -1 * time.Minute },
+			mutate: func(c *Config) { c.RateLimit.LoginWindow = -1 * time.Minute },
 		},
 		{
 			name:   "RateLimitResetWindow negative",
-			mutate: func(c *Config) { c.RateLimitResetWindow = -2 * time.Minute },
+			mutate: func(c *Config) { c.RateLimit.ResetWindow = -2 * time.Minute },
 		},
 		{
 			name:   "RateLimitSignupWindow negative",
-			mutate: func(c *Config) { c.RateLimitSignupWindow = -3 * time.Minute },
+			mutate: func(c *Config) { c.RateLimit.SignupWindow = -3 * time.Minute },
 		},
 		{
 			name:   "RateLimitCleanupTick negative",
-			mutate: func(c *Config) { c.RateLimitCleanupTick = -10 * time.Second },
+			mutate: func(c *Config) { c.RateLimit.CleanupTick = -10 * time.Second },
 		},
 	}
 
@@ -1327,8 +1403,8 @@ func TestConfig_SessionCookieSameSiteNoneWithoutSecure_Error(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionCookieSameSite = http.SameSiteNoneMode
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.CookieSameSite = http.SameSiteNoneMode
+	cfg.Session.DisableSessionCookieSecure = true
 
 	err := cfg.Validate()
 	if !errors.Is(err, autherr.ErrSessionSameSiteNoneInsecure) {
@@ -1340,7 +1416,7 @@ func TestConfig_SessionCookieSameSiteNoneWithSecure_Valid(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionCookieSameSite = http.SameSiteNoneMode
+	cfg.Session.CookieSameSite = http.SameSiteNoneMode
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
@@ -1350,10 +1426,10 @@ func TestConfig_SessionCookieSameSiteNoneWithSecure_Valid(t *testing.T) {
 func TestConfig_ZeroValueIsSecure(t *testing.T) {
 	assertAllOptOutsOff := func(name string, cfg Config) {
 		t.Helper()
-		if cfg.DisableEmailVerification {
+		if cfg.Password.DisableEmailVerification {
 			t.Errorf("%s: DisableEmailVerification = true; want false", name)
 		}
-		if cfg.DisableSessionCookieSecure {
+		if cfg.Session.DisableSessionCookieSecure {
 			t.Errorf("%s: DisableSessionCookieSecure = true; want false", name)
 		}
 		if cfg.SecurityHeaders.DisableHSTS {
@@ -1381,8 +1457,8 @@ func TestConfig_SessionCookieSameSiteNoneOptOutMatrix(t *testing.T) {
 			cfg := DefaultConfig()
 			cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 			cfg.BaseURL = "https://example.com"
-			cfg.SessionCookieSameSite = http.SameSiteNoneMode
-			cfg.DisableSessionCookieSecure = tc.disable
+			cfg.Session.CookieSameSite = http.SameSiteNoneMode
+			cfg.Session.DisableSessionCookieSecure = tc.disable
 
 			if err := cfg.Validate(); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Validate() err = %v; want %v", err, tc.wantErr)
@@ -1393,33 +1469,37 @@ func TestConfig_SessionCookieSameSiteNoneOptOutMatrix(t *testing.T) {
 
 func TestConfig_CookieDefaults_AppliedInValidate(t *testing.T) {
 	cfg := Config{
-		DatabaseURL:           "postgres://user:pass@localhost:5432/testdb",
-		BaseURL:               "https://example.com",
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		RateLimitLoginMax:     10,
-		RateLimitResetMax:     5,
-		RateLimitSignupMax:    10,
+		DatabaseURL: "postgres://user:pass@localhost:5432/testdb",
+		BaseURL:     "https://example.com",
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+		},
+		RateLimit: RateLimitConfig{
+			LoginMax:  10,
+			ResetMax:  5,
+			SignupMax: 10,
+		},
 	}
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
 	}
 
-	if cfg.SessionCookieName != "sid" {
-		t.Errorf("SessionCookieName = %q; want %q", cfg.SessionCookieName, "sid")
+	if cfg.Session.CookieName != "sid" {
+		t.Errorf("SessionCookieName = %q; want %q", cfg.Session.CookieName, "sid")
 	}
-	if cfg.SessionCookiePath != "/" {
-		t.Errorf("SessionCookiePath = %q; want %q", cfg.SessionCookiePath, "/")
+	if cfg.Session.CookiePath != "/" {
+		t.Errorf("SessionCookiePath = %q; want %q", cfg.Session.CookiePath, "/")
 	}
-	if cfg.CSRFCookieName != "csrf_token" {
-		t.Errorf("CSRFCookieName = %q; want %q", cfg.CSRFCookieName, "csrf_token")
+	if cfg.CSRF.CookieName != "csrf_token" {
+		t.Errorf("CSRFCookieName = %q; want %q", cfg.CSRF.CookieName, "csrf_token")
 	}
-	if cfg.CSRFHeaderName != "X-CSRF-Token" {
-		t.Errorf("CSRFHeaderName = %q; want %q", cfg.CSRFHeaderName, "X-CSRF-Token")
+	if cfg.CSRF.HeaderName != "X-CSRF-Token" {
+		t.Errorf("CSRFHeaderName = %q; want %q", cfg.CSRF.HeaderName, "X-CSRF-Token")
 	}
-	if cfg.SessionCookieSameSite != http.SameSiteLaxMode {
-		t.Errorf("SessionCookieSameSite = %v; want %v", cfg.SessionCookieSameSite, http.SameSiteLaxMode)
+	if cfg.Session.CookieSameSite != http.SameSiteLaxMode {
+		t.Errorf("SessionCookieSameSite = %v; want %v", cfg.Session.CookieSameSite, http.SameSiteLaxMode)
 	}
 }
 
@@ -1435,7 +1515,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		invalidNames := []string{"bad sid", "sid;name", "sid=val", "sid,name", "sid/name", "sid@domain", "sid{1}"}
 		for _, name := range invalidNames {
 			cfg := baseCfg()
-			cfg.SessionCookieName = name
+			cfg.Session.CookieName = name
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionCookieNameInvalid) {
 				t.Errorf("Validate(%q) err = %v; want ErrSessionCookieNameInvalid", name, err)
@@ -1448,7 +1528,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 
 	t.Run("valid custom session cookie name", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.SessionCookieName = "custom_session-id.v1"
+		cfg.Session.CookieName = "custom_session-id.v1"
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("Validate() unexpected err = %v", err)
 		}
@@ -1458,7 +1538,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		invalidPaths := []string{"no-leading-slash", "/path;semicolon", "/path\x00null"}
 		for _, p := range invalidPaths {
 			cfg := baseCfg()
-			cfg.SessionCookiePath = p
+			cfg.Session.CookiePath = p
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
 				t.Errorf("Validate(path=%q) err = %v; want ErrSessionCookiePathInvalid", p, err)
@@ -1476,7 +1556,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		}
 		for _, p := range narrowPaths {
 			cfg := baseCfg()
-			cfg.SessionCookiePath = p
+			cfg.Session.CookiePath = p
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
 				t.Errorf("Validate(path=%q) err = %v; "+
@@ -1492,7 +1572,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 	t.Run("valid session cookie path", func(t *testing.T) {
 		for _, p := range []string{"/", "", "/auth"} {
 			cfg := baseCfg()
-			cfg.SessionCookiePath = p
+			cfg.Session.CookiePath = p
 			if err := cfg.Validate(); err != nil {
 				t.Errorf("Validate(path=%q) unexpected err = %v", p, err)
 			}
@@ -1500,9 +1580,9 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			if want == "" {
 				want = "/"
 			}
-			if cfg.SessionCookiePath != want {
+			if cfg.Session.CookiePath != want {
 				t.Errorf("path=%q normalized to %q; want %q",
-					p, cfg.SessionCookiePath, want)
+					p, cfg.Session.CookiePath, want)
 			}
 		}
 	})
@@ -1561,7 +1641,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			{"//", "/"},
 		} {
 			cfg := baseCfg()
-			cfg.SessionCookiePath = tc.path
+			cfg.Session.CookiePath = tc.path
 			cfg.OAuth.StateCookiePath = tc.path
 			if got := EffectiveSessionCookiePath(&cfg); got != tc.want {
 				t.Errorf("EffectiveSessionCookiePath(%q) = %q; want %q", tc.path, got, tc.want)
@@ -1576,7 +1656,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		invalidDomains := []string{"example .com", "example;com", "example\x00.com"}
 		for _, d := range invalidDomains {
 			cfg := baseCfg()
-			cfg.SessionCookieDomain = d
+			cfg.Session.CookieDomain = d
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionCookieDomainInvalid) {
 				t.Errorf("Validate(domain=%q) err = %v; want ErrSessionCookieDomainInvalid", d, err)
@@ -1588,7 +1668,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		invalidNames := []string{"csrf token", "csrf;tok", "csrf@tok", "csrf/token"}
 		for _, name := range invalidNames {
 			cfg := baseCfg()
-			cfg.CSRFCookieName = name
+			cfg.CSRF.CookieName = name
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrCSRFCookieNameInvalid) {
 				t.Errorf("Validate(csrf_cookie=%q) err = %v; want ErrCSRFCookieNameInvalid", name, err)
@@ -1598,7 +1678,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 
 	t.Run("valid custom CSRF cookie name", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.CSRFCookieName = "my-csrf_token.v2"
+		cfg.CSRF.CookieName = "my-csrf_token.v2"
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("Validate() unexpected err = %v", err)
 		}
@@ -1606,7 +1686,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 
 	t.Run("CSRF cookie name collides with session cookie name", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.CSRFCookieName = cfg.SessionCookieName
+		cfg.CSRF.CookieName = cfg.Session.CookieName
 		if err := cfg.Validate(); !errors.Is(err, autherr.ErrCSRFCookieNameCollision) {
 			t.Errorf("Validate() err = %v; want ErrCSRFCookieNameCollision", err)
 		}
@@ -1616,7 +1696,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 		invalidHeaders := []string{"Bad Header", "Header:Name", "Header@Name", "Header/Name"}
 		for _, h := range invalidHeaders {
 			cfg := baseCfg()
-			cfg.CSRFHeaderName = h
+			cfg.CSRF.HeaderName = h
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrCSRFHeaderNameInvalid) {
 				t.Errorf("Validate(csrf_header=%q) err = %v; want ErrCSRFHeaderNameInvalid", h, err)
@@ -1626,7 +1706,7 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 
 	t.Run("valid custom CSRF header name", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.CSRFHeaderName = "X-App-CSRF-Token"
+		cfg.CSRF.HeaderName = "X-App-CSRF-Token"
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("Validate() unexpected err = %v", err)
 		}
@@ -1758,7 +1838,7 @@ func TestConfig_CookieDomain_RFC6265Boundaries(t *testing.T) {
 	for _, tt := range invalidDomains {
 		t.Run("rejects "+tt.name, func(t *testing.T) {
 			cfg := baseCfg()
-			cfg.SessionCookieDomain = tt.domain
+			cfg.Session.CookieDomain = tt.domain
 			err := cfg.Validate()
 			if !errors.Is(err, autherr.ErrSessionCookieDomainInvalid) {
 				t.Fatalf("Validate(domain=%q) err = %v; want ErrSessionCookieDomainInvalid", tt.domain, err)
@@ -1777,7 +1857,7 @@ func TestConfig_CookieDomain_RFC6265Boundaries(t *testing.T) {
 	for _, d := range validDomains {
 		t.Run("accepts valid domain "+d, func(t *testing.T) {
 			cfg := baseCfg()
-			cfg.SessionCookieDomain = d
+			cfg.Session.CookieDomain = d
 			if err := cfg.Validate(); err != nil {
 				t.Fatalf("Validate(domain=%q) unexpected err = %v", d, err)
 			}
@@ -1795,7 +1875,7 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 
 	t.Run("min length below 8 is rejected", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.PasswordMinLength = 7
+		cfg.Password.MinLength = 7
 		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMinLengthTooShort) {
 			t.Fatalf("expected ErrPasswordMinLengthTooShort, got %v", err)
 		}
@@ -1803,8 +1883,8 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 
 	t.Run("max length exceeding 128 is rejected", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.PasswordMinLength = 8
-		cfg.PasswordMaxLength = 129
+		cfg.Password.MinLength = 8
+		cfg.Password.MaxLength = 129
 		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMaxLengthInvalid) {
 			t.Fatalf("expected ErrPasswordMaxLengthInvalid, got %v", err)
 		}
@@ -1812,8 +1892,8 @@ func TestConfig_PasswordLength_Boundaries(t *testing.T) {
 
 	t.Run("min length greater than 128 is rejected via max length check", func(t *testing.T) {
 		cfg := baseCfg()
-		cfg.PasswordMinLength = 130
-		cfg.PasswordMaxLength = 140
+		cfg.Password.MinLength = 130
+		cfg.Password.MaxLength = 140
 		if err := cfg.Validate(); !errors.Is(err, autherr.ErrPasswordMaxLengthInvalid) {
 			t.Fatalf("expected ErrPasswordMaxLengthInvalid, got %v", err)
 		}
@@ -1993,7 +2073,7 @@ func TestProviderConfigJSONExcludesSecrets(t *testing.T) {
 	provider := ProviderConfig{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		PrivateKey:   privateKey,
+		Apple:        AppleConfig{PrivateKey: privateKey},
 	}
 
 	direct, err := json.Marshal(provider)
@@ -2019,13 +2099,13 @@ func TestProviderConfigJSONExcludesSecrets(t *testing.T) {
 	}
 
 	var decoded ProviderConfig
-	raw := `{"ClientID":"id","ClientSecret":"secret","PrivateKey":"key"}`
+	raw := `{"ClientID":"id","ClientSecret":"secret","Apple":{"PrivateKey":"key"}}`
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		t.Fatalf("unmarshal ProviderConfig: %v", err)
 	}
-	if decoded.ClientSecret != "" || decoded.PrivateKey != "" {
+	if decoded.ClientSecret != "" || decoded.Apple.PrivateKey != "" {
 		t.Errorf("unmarshal populated secrets: ClientSecret=%q PrivateKey=%q",
-			decoded.ClientSecret, decoded.PrivateKey)
+			decoded.ClientSecret, decoded.Apple.PrivateKey)
 	}
 }
 
@@ -2044,7 +2124,7 @@ func TestConfigSecretsMaskedUnderFormatVerbs(t *testing.T) {
 		xSecret       = "x-super-secret"
 	)
 
-	provider := ProviderConfig{ClientID: "id", ClientSecret: clientSecret, PrivateKey: privateKey}
+	provider := ProviderConfig{ClientID: "id", ClientSecret: clientSecret, Apple: AppleConfig{PrivateKey: privateKey}}
 	oauthCfg := OAuthConfig{
 		Providers: map[string]ProviderConfig{"google": provider},
 		Microsoft: &MicrosoftConfig{
@@ -2080,6 +2160,7 @@ func TestConfigSecretsMaskedUnderFormatVerbs(t *testing.T) {
 		{"Config", cfg, []string{dbPassword, stateSecret, tokenKEK, clientSecret, privateKey, totpKey, totpKeyring}},
 		{"OAuthConfig", oauthCfg, []string{stateSecret, tokenKEK, clientSecret, privateKey, msSecret, fbSecret, discordSecret, xSecret}},
 		{"ProviderConfig", provider, []string{clientSecret, privateKey}},
+		{"AppleConfig", provider.Apple, []string{privateKey}},
 		{"TOTPConfig", cfg.TOTP, []string{totpKey, totpKeyring}},
 		{"MicrosoftConfig", *oauthCfg.Microsoft, []string{msSecret}},
 		{"FacebookConfig", *oauthCfg.Facebook, []string{fbSecret}},
@@ -2140,7 +2221,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	zeroCSRF := DefaultConfig()
 	zeroCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	zeroCSRF.BaseURL = "https://example.com"
-	zeroCSRF.CSRFCookieMaxAge = -time.Second
+	zeroCSRF.CSRF.CookieMaxAge = -time.Second
 	if err := zeroCSRF.Validate(); !errors.Is(err, autherr.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`CSRFCookieMaxAge err = %v`, err)
 	}
@@ -2148,7 +2229,7 @@ func TestConfigValidate_SecurityHeaders(t *testing.T) {
 	subSecondCSRF := DefaultConfig()
 	subSecondCSRF.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	subSecondCSRF.BaseURL = "https://example.com"
-	subSecondCSRF.CSRFCookieMaxAge = 500 * time.Millisecond
+	subSecondCSRF.CSRF.CookieMaxAge = 500 * time.Millisecond
 	if err := subSecondCSRF.Validate(); !errors.Is(err, autherr.ErrCSRFCookieMaxAgeInvalid) {
 		t.Errorf(`sub-second CSRFCookieMaxAge err = %v`, err)
 	}
@@ -2592,7 +2673,7 @@ func TestConfigValidate_SplitCredentialsBoot(t *testing.T) {
 						ClientID:    "ms-map-id",
 						RedirectURL: "https://example.com/callback",
 						Enabled:     true,
-						Tenant:      "common",
+						Entra:       EntraConfig{Tenant: "common"},
 					},
 				}
 				c.OAuth.Microsoft = &MicrosoftConfig{

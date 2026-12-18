@@ -1013,9 +1013,9 @@ func writeEmailShell(w http.ResponseWriter, body string) {
 // ServeEmailLinkScript serves the same-origin exchange script. The CSRF header
 // name is injected from config so a renamed header keeps working.
 func (h *Handler) ServeEmailLinkScript(w http.ResponseWriter, r *http.Request) {
-	headerName := h.cfg.CSRFHeaderName
+	headerName := h.cfg.CSRF.HeaderName
 	if headerName == "" {
-		headerName = config.DefaultConfig().CSRFHeaderName
+		headerName = config.DefaultConfig().CSRF.HeaderName
 	}
 	header, err := json.Marshal(headerName)
 	if err != nil {

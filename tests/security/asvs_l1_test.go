@@ -38,7 +38,7 @@ func asvsRequest(t *testing.T, h http.Handler, cfg config.Config, method, path, 
 	}
 	if cookie != nil {
 		req.AddCookie(cookie)
-		req.Header.Set(cfg.CSRFHeaderName, token)
+		req.Header.Set(cfg.CSRF.HeaderName, token)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -328,7 +328,7 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 		}
 		cleared := false
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == cfg.CSRFCookieName && c.MaxAge < 0 {
+			if c.Name == cfg.CSRF.CookieName && c.MaxAge < 0 {
 				cleared = true
 			}
 		}
@@ -343,8 +343,8 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 	t.Run("signup ip threshold", func(t *testing.T) {
 		app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-			c.RateLimitSignupMax = 100
-			c.RateLimitSignupIPMax = 3
+			c.RateLimit.SignupMax = 100
+			c.RateLimit.SignupIPMax = 3
 		})
 		cookie, token := csrfPairForLogin(t, app)
 		for i := 0; i < 3; i++ {
@@ -372,8 +372,8 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 
 	t.Run("login account isolation", func(t *testing.T) {
 		app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-			c.RateLimitLoginMax = 2
-			c.RateLimitLoginIPMax = 100
+			c.RateLimit.LoginMax = 2
+			c.RateLimit.LoginIPMax = 100
 		})
 		cookie, token := csrfPairForLogin(t, app)
 		bad := auth.LoginRequest{Email: "asvs-acct-a@example.com", Password: "WrongPass000!"}
@@ -401,8 +401,8 @@ func TestASVS_RateLimit_ThresholdAndIsolation(t *testing.T) {
 
 	t.Run("login ip isolation", func(t *testing.T) {
 		app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-			c.RateLimitLoginMax = 100
-			c.RateLimitLoginIPMax = 2
+			c.RateLimit.LoginMax = 100
+			c.RateLimit.LoginIPMax = 2
 		})
 		cookie, token := csrfPairForLogin(t, app)
 		login := func(email, ip string) int {
@@ -526,7 +526,7 @@ func TestASVS_AuditLog_NoLeakAndEmits(t *testing.T) {
 	}
 	var sid string
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sid = c.Value
 		}
 	}

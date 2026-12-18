@@ -104,7 +104,7 @@ func TestGetCSRFToken_CookieNameCollisionRejected(t *testing.T) {
 	// Validate rejects colliding names at startup; exercise the runtime
 	// guard directly, bypassing construction-time validation.
 	cfg := testConfig()
-	cfg.CSRFCookieName = cfg.SessionCookieName
+	cfg.CSRF.CookieName = cfg.Session.CookieName
 	h := &Handler{cfg: cfg}
 	sidVal := strings.Repeat("a", 64)
 	req := httptest.NewRequest(http.MethodGet, "/auth/csrf", nil)
@@ -452,13 +452,13 @@ func TestProtectedRoute_SafeMethodIssuanceAfterAuth(t *testing.T) {
 
 	t.Run("authenticated GET without csrf cookie issues fresh", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d body %s", rec.Code, rec.Body.String())
 		}
-		c := hasCSRFCookie(rec, cfg.CSRFCookieName)
+		c := hasCSRFCookie(rec, cfg.CSRF.CookieName)
 		if c == nil || len(c.Value) != 64 {
 			t.Fatalf("expected fresh 64-char CSRF cookie, got %v", c)
 		}
@@ -467,14 +467,14 @@ func TestProtectedRoute_SafeMethodIssuanceAfterAuth(t *testing.T) {
 	t.Run("authenticated GET with valid cookie not rewritten", func(t *testing.T) {
 		token := strings.Repeat("a", 64)
 		req := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-		req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+		req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d", rec.Code)
 		}
-		if c := hasCSRFCookie(rec, cfg.CSRFCookieName); c != nil {
+		if c := hasCSRFCookie(rec, cfg.CSRF.CookieName); c != nil {
 			t.Fatalf("valid cookie must not be rewritten: %v", c)
 		}
 	})
@@ -491,25 +491,25 @@ func TestProtectedRoutes_AuthenticatedCSRFAndOrigin(t *testing.T) {
 		{
 			name: "missing pair",
 			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
 			},
 			want: 403, wantErr: autherr.CodeCSRFTokenMissing,
 		},
 		{
 			name: "mismatched pair",
 			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
-				req.Header.Set(cfg.CSRFHeaderName, strings.Repeat("b", 64))
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
+				req.Header.Set(cfg.CSRF.HeaderName, strings.Repeat("b", 64))
 			},
 			want: 403, wantErr: autherr.CodeCSRFTokenInvalid,
 		},
 		{
 			name: "valid pair evil origin",
 			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
-				req.Header.Set(cfg.CSRFHeaderName, token)
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
+				req.Header.Set(cfg.CSRF.HeaderName, token)
 				req.Header.Set("Origin", "https://evil.example")
 			},
 			want: 403, wantErr: autherr.CodeCSRFTokenInvalid,
@@ -517,18 +517,18 @@ func TestProtectedRoutes_AuthenticatedCSRFAndOrigin(t *testing.T) {
 		{
 			name: "valid pair no origin headers",
 			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
-				req.Header.Set(cfg.CSRFHeaderName, token)
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
+				req.Header.Set(cfg.CSRF.HeaderName, token)
 			},
 			want: 200,
 		},
 		{
 			name: "valid pair same-host origin",
 			setup: func(req *http.Request, cfg config.Config, cookieSession func() string, _ func() string) {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-				req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
-				req.Header.Set(cfg.CSRFHeaderName, token)
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+				req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
+				req.Header.Set(cfg.CSRF.HeaderName, token)
 				req.Header.Set("Origin", "http://"+req.Host)
 			},
 			want: 200,
@@ -567,9 +567,9 @@ func TestProtectedRoute_AllowlistedOriginPasses(t *testing.T) {
 	})
 	token := strings.Repeat("a", 64)
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-	req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: cookieSession()})
-	req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: token})
-	req.Header.Set(cfg.CSRFHeaderName, token)
+	req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: cookieSession()})
+	req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: token})
+	req.Header.Set(cfg.CSRF.HeaderName, token)
 	req.Header.Set("Origin", "https://app.example.com")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

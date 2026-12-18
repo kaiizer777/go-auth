@@ -119,6 +119,26 @@ func TestNewProvider(t *testing.T) {
 		}
 	})
 
+	t.Run("facebook typed false does not clear a map true", func(t *testing.T) {
+		t.Parallel()
+		in := cfg
+		in.Facebook.AssertEmailVerified = true
+		typed := &config.OAuthConfig{
+			Facebook: &config.FacebookConfig{AssertEmailVerified: false},
+		}
+		p, err := NewProvider("facebook", in, typed)
+		if err != nil {
+			t.Fatalf("NewProvider(facebook) = %v", err)
+		}
+		fp, ok := p.(*FacebookProvider)
+		if !ok {
+			t.Fatalf("type = %T; want *FacebookProvider", p)
+		}
+		if !fp.assertsVerifiedEmail {
+			t.Error("assertsVerifiedEmail = false; want the map true preserved")
+		}
+	})
+
 	t.Run("deferred and unknown reject with 404", func(t *testing.T) {
 		t.Parallel()
 		for _, id := range []string{"slack", "gitlab", "twitch", "unknown", ""} {
@@ -184,7 +204,7 @@ func TestNewProviderFacebookGraphVersion(t *testing.T) {
 			t.Parallel()
 
 			in := cfg
-			in.GraphVersion = tt.generic
+			in.Facebook.GraphVersion = tt.generic
 			p, err := NewProvider("facebook", in, tt.typed)
 			if tt.wantErr {
 				// A typed nil *FacebookProvider wrapped in the interface is the
@@ -309,12 +329,14 @@ func TestNewProviderPropagatesAuthoritySettings(t *testing.T) {
 	t.Run("microsoft tenant, allowlist and jwks ttl reach the adapter", func(t *testing.T) {
 		t.Parallel()
 		p, err := NewProvider("microsoft", config.ProviderConfig{
-			ClientID:       "ms-id",
-			ClientSecret:   "ms-secret",
-			RedirectURL:    "https://app.example.com/cb",
-			Tenant:         "tenant-guid",
-			TrustedTenants: []string{"partner-guid"},
-			JWKSCacheTTL:   2 * time.Hour,
+			ClientID:     "ms-id",
+			ClientSecret: "ms-secret",
+			RedirectURL:  "https://app.example.com/cb",
+			Entra: config.EntraConfig{
+				Tenant:         "tenant-guid",
+				TrustedTenants: []string{"partner-guid"},
+				JWKSCacheTTL:   2 * time.Hour,
+			},
 		})
 		if err != nil {
 			t.Fatalf("NewProvider(microsoft) = %v", err)
@@ -365,7 +387,7 @@ func TestNewProviderPropagatesAuthoritySettings(t *testing.T) {
 			ClientID:     "fb-id",
 			ClientSecret: "fb-secret",
 			RedirectURL:  "https://app.example.com/cb",
-			GraphVersion: "v20.0",
+			Facebook:     config.FacebookProviderConfig{GraphVersion: "v20.0"},
 		})
 		if err != nil {
 			t.Fatalf("NewProvider(facebook) = %v", err)

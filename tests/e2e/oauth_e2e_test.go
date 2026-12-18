@@ -60,7 +60,7 @@ func setupOAuthE2EStack(t *testing.T, mutate ...func(*config.Config)) (http.Hand
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.OAuth.StateSecret = "super-secret-e2e-state-signing-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	for _, fn := range mutate {
 		fn(&cfg)
 	}
@@ -300,7 +300,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if got := cbRec.Header().Get("Location"); got != "/welcome" {
 			t.Fatalf("callback redirect = %q; want %q", got, "/welcome")
 		}
-		sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
+		sessionCookie := responseCookie(t, cbRec, cfg.Session.CookieName)
 		if sessionCookie == nil {
 			t.Fatal("expected session cookie set on successful callback")
 		}
@@ -386,7 +386,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		// Create the user and active session through a real Microsoft login.
 		authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
 		cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
-		sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
+		sessionCookie := responseCookie(t, cbRec, cfg.Session.CookieName)
 		if sessionCookie == nil {
 			t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
 		}
@@ -413,7 +413,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if got := linkRec.Header().Get("Location"); got != "/settings/links" {
 			t.Fatalf("discord link redirect = %q; want %q", got, "/settings/links")
 		}
-		if responseCookie(t, linkRec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, linkRec, cfg.Session.CookieName) == nil {
 			t.Fatal("expected session cookie set on the discord link callback")
 		}
 
@@ -501,7 +501,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 			authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
 			cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
-			sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
+			sessionCookie := responseCookie(t, cbRec, cfg.Session.CookieName)
 			if sessionCookie == nil {
 				t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
 			}
@@ -617,7 +617,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 
 			authorizeURL, cookies := initiateOAuth(t, h, "microsoft", "")
 			cbRec := callbackOAuth(t, h, authorizeAtIDP(t, authorizeURL), cookies...)
-			sessionCookie := responseCookie(t, cbRec, cfg.SessionCookieName)
+			sessionCookie := responseCookie(t, cbRec, cfg.Session.CookieName)
 			if sessionCookie == nil {
 				t.Fatalf("microsoft login failed, no session cookie: %d (%s)", cbRec.Code, cbRec.Body.String())
 			}
@@ -741,7 +741,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if retRec.Code != http.StatusFound {
 			t.Fatalf("returning X callback = %d (%s); want 302", retRec.Code, retRec.Body.String())
 		}
-		if responseCookie(t, retRec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, retRec, cfg.Session.CookieName) == nil {
 			t.Fatal("expected session cookie for returning user")
 		}
 
@@ -881,7 +881,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if cbRec.Code != http.StatusFound {
 			t.Fatalf("facebook callback = %d (%s); want 302", cbRec.Code, cbRec.Body.String())
 		}
-		if responseCookie(t, cbRec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, cbRec, cfg.Session.CookieName) == nil {
 			t.Fatal("expected session cookie set on Facebook callback")
 		}
 
@@ -1168,7 +1168,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if freshRec.Code != http.StatusFound {
 			t.Fatalf("unattested registration = %d (%s); want 302", freshRec.Code, freshRec.Body.String())
 		}
-		if responseCookie(t, freshRec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, freshRec, cfg.Session.CookieName) == nil {
 			t.Fatal("expected a session cookie for the unattested registration")
 		}
 		var fresh db.User
@@ -1278,7 +1278,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if cbRec.Code != http.StatusFound {
 			t.Fatalf("userinfo-only callback = %d (%s); want 302", cbRec.Code, cbRec.Body.String())
 		}
-		if responseCookie(t, cbRec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, cbRec, cfg.Session.CookieName) == nil {
 			t.Fatal("expected a session cookie for the pinned userinfo login")
 		}
 
@@ -1475,7 +1475,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 			if rec.Code != http.StatusFound {
 				t.Fatalf("unverified login %d = %d (%s); want 302", i, rec.Code, rec.Body.String())
 			}
-			if responseCookie(t, rec, cfg.SessionCookieName) == nil {
+			if responseCookie(t, rec, cfg.Session.CookieName) == nil {
 				t.Fatalf("unverified login %d set no session cookie", i)
 			}
 		}
@@ -1518,7 +1518,7 @@ func TestE2E_FullBrowserOAuthJourneys(t *testing.T) {
 		if rec.Code != http.StatusFound {
 			t.Fatalf("login after password signup = %d (%s); want 302", rec.Code, rec.Body.String())
 		}
-		if responseCookie(t, rec, cfg.SessionCookieName) == nil {
+		if responseCookie(t, rec, cfg.Session.CookieName) == nil {
 			t.Fatal("login after password signup set no session cookie")
 		}
 

@@ -71,14 +71,14 @@ func TestCSRF_SafeMethod_NoCookieSet(t *testing.T) {
 	cookies := res.Cookies()
 	var csrfCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			csrfCookie = c
 			break
 		}
 	}
 
 	if csrfCookie == nil {
-		t.Fatalf("expected CSRF cookie %q to be set", cfg.CSRFCookieName)
+		t.Fatalf("expected CSRF cookie %q to be set", cfg.CSRF.CookieName)
 	}
 
 	if len(csrfCookie.Value) != 64 {
@@ -96,7 +96,7 @@ func TestCSRF_SafeMethod_ExistingCookie(t *testing.T) {
 	existingToken := "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff"
 	req := httptest.NewRequest(http.MethodGet, "/resource", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.CSRFCookieName,
+		Name:  cfg.CSRF.CookieName,
 		Value: existingToken,
 	})
 	rec := httptest.NewRecorder()
@@ -108,7 +108,7 @@ func TestCSRF_SafeMethod_ExistingCookie(t *testing.T) {
 	}
 
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			t.Errorf("expected existing CSRF cookie to not be rewritten, but got set-cookie: %v", c)
 		}
 	}
@@ -121,10 +121,10 @@ func TestCSRF_StateChanging_ValidToken(t *testing.T) {
 	token := "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
 	req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.CSRFCookieName,
+		Name:  cfg.CSRF.CookieName,
 		Value: token,
 	})
-	req.Header.Set(cfg.CSRFHeaderName, token)
+	req.Header.Set(cfg.CSRF.HeaderName, token)
 	rec := httptest.NewRecorder()
 
 	mw.ServeHTTP(rec, req)
@@ -140,7 +140,7 @@ func TestCSRF_StateChanging_MissingCookie(t *testing.T) {
 
 	token := "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
 	req := httptest.NewRequest(http.MethodPost, "/resource", nil)
-	req.Header.Set(cfg.CSRFHeaderName, token)
+	req.Header.Set(cfg.CSRF.HeaderName, token)
 	rec := httptest.NewRecorder()
 
 	mw.ServeHTTP(rec, req)
@@ -157,7 +157,7 @@ func TestCSRF_StateChanging_MissingHeader(t *testing.T) {
 	token := "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
 	req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.CSRFCookieName,
+		Name:  cfg.CSRF.CookieName,
 		Value: token,
 	})
 	rec := httptest.NewRecorder()
@@ -177,10 +177,10 @@ func TestCSRF_StateChanging_MismatchedToken(t *testing.T) {
 	headerToken := "2222222222222222222222222222222222222222222222222222222222222222"
 	req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.CSRFCookieName,
+		Name:  cfg.CSRF.CookieName,
 		Value: cookieToken,
 	})
-	req.Header.Set(cfg.CSRFHeaderName, headerToken)
+	req.Header.Set(cfg.CSRF.HeaderName, headerToken)
 	rec := httptest.NewRecorder()
 
 	mw.ServeHTTP(rec, req)
@@ -207,7 +207,7 @@ func TestCSRF_BearerAuth_SkipsCSRF(t *testing.T) {
 
 func TestCSRF_ZeroMaxAgeDefaultsToDay(t *testing.T) {
 	cfg := testConfig()
-	cfg.CSRFCookieMaxAge = 0
+	cfg.CSRF.CookieMaxAge = 0
 	rec := httptest.NewRecorder()
 	setCSRFCookie(rec, "dummytoken", cfg)
 	cookies := rec.Result().Cookies()
@@ -224,7 +224,7 @@ func TestCSRF_ZeroMaxAgeDefaultsToDay(t *testing.T) {
 
 func TestCSRF_ExplicitMaxAgePreserved(t *testing.T) {
 	cfg := testConfig()
-	cfg.CSRFCookieMaxAge = time.Hour
+	cfg.CSRF.CookieMaxAge = time.Hour
 	rec := httptest.NewRecorder()
 	setCSRFCookie(rec, "dummytoken", cfg)
 	if got := rec.Result().Cookies()[0].MaxAge; got != 3600 {
@@ -276,8 +276,8 @@ func TestCSRF_ClearCookiePath(t *testing.T) {
 		t.Fatalf("expected 1 clear cookie, got %d", len(cookies))
 	}
 	c := cookies[0]
-	if c.Name != cfg.CSRFCookieName {
-		t.Errorf("clear cookie Name = %q; want %q", c.Name, cfg.CSRFCookieName)
+	if c.Name != cfg.CSRF.CookieName {
+		t.Errorf("clear cookie Name = %q; want %q", c.Name, cfg.CSRF.CookieName)
 	}
 	if c.Path != "/" || c.Path != issued[0].Path {
 		t.Errorf("clear cookie Path = %q; want %q (issuer path)", c.Path, issued[0].Path)
@@ -366,10 +366,10 @@ func TestCSRF_InvalidHexCookie(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 			req.AddCookie(&http.Cookie{
-				Name:  cfg.CSRFCookieName,
+				Name:  cfg.CSRF.CookieName,
 				Value: tc.cookieVal,
 			})
-			req.Header.Set(cfg.CSRFHeaderName, tc.headerVal)
+			req.Header.Set(cfg.CSRF.HeaderName, tc.headerVal)
 			rec := httptest.NewRecorder()
 
 			mw.ServeHTTP(rec, req)
@@ -387,7 +387,7 @@ func TestCSRF_SafeMethod_InvalidCookieRegenerated(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/resource", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.CSRFCookieName,
+		Name:  cfg.CSRF.CookieName,
 		Value: "invalid-cookie-value",
 	})
 	rec := httptest.NewRecorder()
@@ -401,7 +401,7 @@ func TestCSRF_SafeMethod_InvalidCookieRegenerated(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	var csrfCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			csrfCookie = c
 			break
 		}
@@ -485,10 +485,10 @@ func TestCSRF_InvalidHeaderToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 			req.AddCookie(&http.Cookie{
-				Name:  cfg.CSRFCookieName,
+				Name:  cfg.CSRF.CookieName,
 				Value: validCookieToken,
 			})
-			req.Header.Set(cfg.CSRFHeaderName, tc.headerToken)
+			req.Header.Set(cfg.CSRF.HeaderName, tc.headerToken)
 			rec := httptest.NewRecorder()
 
 			mw.ServeHTTP(rec, req)
@@ -508,7 +508,7 @@ func TestCSRF_BearerAuthAmbiguousTransportRejected(t *testing.T) {
 		req := httptest.NewRequest(method, "/resource", nil)
 		req.Header.Set("Authorization", "Bearer [REDACTED]")
 		req.Header.Set("X-Auth-Type", "bearer")
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: "0123456789abcdef0123456789abcdef"})
 		return req
 	}
 
@@ -593,7 +593,7 @@ func TestPreAuthMiddleware_BearerHeaderNotExempt(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 		req.Header.Set("Authorization", "Bearer [REDACTED]")
 		req.Header.Set("X-Auth-Type", "bearer")
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: "0123456789abcdef0123456789abcdef"})
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
@@ -621,7 +621,7 @@ func TestCSRF_EntropyFailure(t *testing.T) {
 		t.Fatal("expected error on CSPRNG read failure in IssueCookie, got nil")
 	}
 	for _, c := range issueRec.Result().Cookies() {
-		if c.Name == issueCfg.CSRFCookieName {
+		if c.Name == issueCfg.CSRF.CookieName {
 			t.Fatalf("expected no CSRF cookie on IssueCookie failure, got %q", c.Name)
 		}
 	}
@@ -689,7 +689,7 @@ func TestCSRF_TransportDecisionTable(t *testing.T) {
 				req.Header.Set("X-Auth-Type", tc.authType)
 			}
 			if tc.sessionCookie != "" {
-				req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: tc.sessionCookie})
+				req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: tc.sessionCookie})
 			}
 
 			rec := httptest.NewRecorder()
@@ -739,11 +739,11 @@ func originRequest(t *testing.T, cfg *config.Config, tc struct {
 		req.Header.Set("X-Auth-Type", tc.authType)
 	}
 	if tc.sessionCookie {
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: "0123456789abcdef0123456789abcdef"})
 	}
 	if tc.pair {
-		req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: originTestToken})
-		req.Header.Set(cfg.CSRFHeaderName, originTestToken)
+		req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: originTestToken})
+		req.Header.Set(cfg.CSRF.HeaderName, originTestToken)
 	}
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, req)
@@ -874,7 +874,7 @@ func TestMiddleware_OriginValidation(t *testing.T) {
 			if tc.spec.method == http.MethodGet && tc.want == 200 {
 				found := false
 				for _, c := range rec.Result().Cookies() {
-					if c.Name == cfg.CSRFCookieName && len(c.Value) == 64 {
+					if c.Name == cfg.CSRF.CookieName && len(c.Value) == 64 {
 						found = true
 					}
 				}

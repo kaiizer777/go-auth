@@ -92,7 +92,10 @@ func (p *AppleProvider) clientSecret() (string, error) {
 	if p.cfg.ClientSecret != "" {
 		return p.cfg.ClientSecret, nil
 	}
-	return appleClientSecretJWT(p.cfg.TeamID, p.cfg.KeyID, p.cfg.ClientID, p.cfg.PrivateKey, time.Now())
+	return appleClientSecretJWT(
+		p.cfg.Apple.TeamID, p.cfg.Apple.KeyID, p.cfg.ClientID,
+		p.cfg.Apple.PrivateKey, time.Now(),
+	)
 }
 
 // ExchangeCode trades the authorization code plus PKCE verifier for tokens.

@@ -623,7 +623,7 @@ func TestUnverifiedLinkTakeoverDefense(t *testing.T) {
 		if err := database.VerificationTokens().Create(context.Background(), &db.VerificationToken{
 			TokenHash: tokenHash[:],
 			UserID:    owner.ID,
-			ExpiresAt: now.Add(cfg.VerificationTokenExpiry),
+			ExpiresAt: now.Add(cfg.Password.VerificationTokenExpiry),
 			CreatedAt: now,
 		}); err != nil {
 			t.Fatalf("seed verification token: %v", err)

@@ -20,10 +20,10 @@ func ensureSessionConfig(cfg *config.Config) *config.Config {
 		return &defaultCfg
 	}
 	cp := *cfg
-	if cp.SessionCookieName == "" {
-		cp.SessionCookieName = "sid"
+	if cp.Session.CookieName == "" {
+		cp.Session.CookieName = "sid"
 	}
-	cp.SessionCookiePath = config.EffectiveSessionCookiePath(&cp)
+	cp.Session.CookiePath = config.EffectiveSessionCookiePath(&cp)
 	return &cp
 }
 
@@ -34,14 +34,14 @@ func SetSessionCookie(w http.ResponseWriter, rawID string, cfg *config.Config) {
 	cfg = ensureSessionConfig(cfg)
 	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite are intentionally configurable for local HTTP dev.
 	http.SetCookie(w, &http.Cookie{
-		Name:     cfg.SessionCookieName,
+		Name:     cfg.Session.CookieName,
 		Value:    rawID,
-		Path:     cfg.SessionCookiePath,
-		Domain:   cfg.SessionCookieDomain,
-		MaxAge:   int(cfg.SessionAbsoluteMaxAge / time.Second),
-		HttpOnly: true,                            // HARDCODED — prevents JS access; not configurable
-		Secure:   !cfg.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
-		SameSite: cfg.SessionCookieSameSite,       // Lax minimum
+		Path:     cfg.Session.CookiePath,
+		Domain:   cfg.Session.CookieDomain,
+		MaxAge:   int(cfg.Session.AbsoluteMaxAge / time.Second),
+		HttpOnly: true,                                    // HARDCODED — prevents JS access; not configurable
+		Secure:   !cfg.Session.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
+		SameSite: cfg.Session.CookieSameSite,              // Lax minimum
 	})
 }
 
@@ -55,15 +55,15 @@ func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt t
 	}
 	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite are intentionally configurable for local HTTP dev.
 	http.SetCookie(w, &http.Cookie{
-		Name:     cfg.SessionCookieName,
+		Name:     cfg.Session.CookieName,
 		Value:    rawID,
-		Path:     cfg.SessionCookiePath,
-		Domain:   cfg.SessionCookieDomain,
+		Path:     cfg.Session.CookiePath,
+		Domain:   cfg.Session.CookieDomain,
 		MaxAge:   remaining,
 		Expires:  expiresAt,
-		HttpOnly: true,                            // HARDCODED — prevents JS access; not configurable
-		Secure:   !cfg.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
-		SameSite: cfg.SessionCookieSameSite,       // Lax minimum
+		HttpOnly: true,                                    // HARDCODED — prevents JS access; not configurable
+		Secure:   !cfg.Session.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
+		SameSite: cfg.Session.CookieSameSite,              // Lax minimum
 	})
 }
 
@@ -74,15 +74,15 @@ func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
 	cfg = ensureSessionConfig(cfg)
 	// #nosec G124 -- HttpOnly is hardcoded true; Secure and SameSite match the issued session cookie.
 	http.SetCookie(w, &http.Cookie{
-		Name:     cfg.SessionCookieName,
+		Name:     cfg.Session.CookieName,
 		Value:    "",
-		Path:     cfg.SessionCookiePath,
-		Domain:   cfg.SessionCookieDomain,
+		Path:     cfg.Session.CookiePath,
+		Domain:   cfg.Session.CookieDomain,
 		MaxAge:   -1, // -1 = delete immediately; 0 = session cookie (wrong for logout)
 		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
-		Secure:   !cfg.DisableSessionCookieSecure,
-		SameSite: cfg.SessionCookieSameSite,
+		Secure:   !cfg.Session.DisableSessionCookieSecure,
+		SameSite: cfg.Session.CookieSameSite,
 	})
 }
 
@@ -91,7 +91,7 @@ func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
 // Returns autherr.ErrSessionInvalid if the cookie value is malformed (not 32 hex characters).
 func ReadSessionCookie(r *http.Request, cfg *config.Config) (string, error) {
 	cfg = ensureSessionConfig(cfg)
-	c, err := r.Cookie(cfg.SessionCookieName)
+	c, err := r.Cookie(cfg.Session.CookieName)
 	if err != nil {
 		return "", autherr.New(autherr.CodeSessionNotFound, "Session is invalid or has expired", http.ErrNoCookie)
 	}

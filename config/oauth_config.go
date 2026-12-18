@@ -241,13 +241,15 @@ func (o *OAuthConfig) typedProviders() map[string]typedProvider {
 		typed["microsoft"] = typedProvider{
 			enabled: m.Enabled,
 			cfg: ProviderConfig{
-				ClientID:       m.ClientID,
-				ClientSecret:   m.ClientSecret,
-				RedirectURL:    m.RedirectURI,
-				Scopes:         m.Scopes,
-				Tenant:         m.Tenant,
-				TrustedTenants: m.TrustedTenants,
-				JWKSCacheTTL:   m.JWKSCacheTTL,
+				ClientID:     m.ClientID,
+				ClientSecret: m.ClientSecret,
+				RedirectURL:  m.RedirectURI,
+				Scopes:       m.Scopes,
+				Entra: EntraConfig{
+					Tenant:         m.Tenant,
+					TrustedTenants: m.TrustedTenants,
+					JWKSCacheTTL:   m.JWKSCacheTTL,
+				},
 			},
 		}
 	}
@@ -255,12 +257,14 @@ func (o *OAuthConfig) typedProviders() map[string]typedProvider {
 		typed["facebook"] = typedProvider{
 			enabled: f.Enabled,
 			cfg: ProviderConfig{
-				ClientID:            f.AppID,
-				ClientSecret:        f.AppSecret,
-				RedirectURL:         f.RedirectURI,
-				Scopes:              f.Scopes,
-				GraphVersion:        f.GraphVersion,
-				AssertEmailVerified: f.AssertEmailVerified,
+				ClientID:     f.AppID,
+				ClientSecret: f.AppSecret,
+				RedirectURL:  f.RedirectURI,
+				Scopes:       f.Scopes,
+				Facebook: FacebookProviderConfig{
+					GraphVersion:        f.GraphVersion,
+					AssertEmailVerified: f.AssertEmailVerified,
+				},
 			},
 		}
 	}
@@ -303,20 +307,20 @@ func mergeProviderConfig(base ProviderConfig, hasEntry bool, typed typedProvider
 	if len(typed.cfg.Scopes) > 0 {
 		base.Scopes = typed.cfg.Scopes
 	}
-	if typed.cfg.Tenant != "" {
-		base.Tenant = typed.cfg.Tenant
+	if typed.cfg.Entra.Tenant != "" {
+		base.Entra.Tenant = typed.cfg.Entra.Tenant
 	}
-	if len(typed.cfg.TrustedTenants) > 0 {
-		base.TrustedTenants = typed.cfg.TrustedTenants
+	if len(typed.cfg.Entra.TrustedTenants) > 0 {
+		base.Entra.TrustedTenants = typed.cfg.Entra.TrustedTenants
 	}
-	if typed.cfg.JWKSCacheTTL > 0 {
-		base.JWKSCacheTTL = typed.cfg.JWKSCacheTTL
+	if typed.cfg.Entra.JWKSCacheTTL > 0 {
+		base.Entra.JWKSCacheTTL = typed.cfg.Entra.JWKSCacheTTL
 	}
-	if typed.cfg.GraphVersion != "" {
-		base.GraphVersion = typed.cfg.GraphVersion
+	if typed.cfg.Facebook.GraphVersion != "" {
+		base.Facebook.GraphVersion = typed.cfg.Facebook.GraphVersion
 	}
-	if typed.cfg.AssertEmailVerified {
-		base.AssertEmailVerified = true
+	if typed.cfg.Facebook.AssertEmailVerified {
+		base.Facebook.AssertEmailVerified = true
 	}
 	return base
 }
@@ -346,12 +350,12 @@ func applyProviderDefaults(id string, p *ProviderConfig) {
 		if len(p.Scopes) == 0 {
 			p.Scopes = []string{"openid", "profile", "email", "offline_access"}
 		}
-		if p.JWKSCacheTTL <= 0 {
-			p.JWKSCacheTTL = 24 * time.Hour
+		if p.Entra.JWKSCacheTTL <= 0 {
+			p.Entra.JWKSCacheTTL = 24 * time.Hour
 		}
 	case "facebook":
-		if p.GraphVersion == "" {
-			p.GraphVersion = "v19.0"
+		if p.Facebook.GraphVersion == "" {
+			p.Facebook.GraphVersion = "v19.0"
 		}
 		if len(p.Scopes) == 0 {
 			p.Scopes = []string{"email", "public_profile"}

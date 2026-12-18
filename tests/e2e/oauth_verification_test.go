@@ -55,7 +55,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	cfg.BaseURL = "http://127.0.0.1:8080"
 	cfg.OAuth.StateSecret = "super-secret-e2e-postgres-state-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.Argon2 = config.Argon2Config{
 		Memory:      19456,
@@ -106,7 +106,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("unverified login %d = %d; want 302", i, resp.StatusCode)
 		}
-		if findCookie(resp, cfg.SessionCookieName) == nil {
+		if findCookie(resp, cfg.Session.CookieName) == nil {
 			t.Fatalf("unverified login %d set no session cookie", i)
 		}
 		_ = resp.Body.Close()
@@ -155,7 +155,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("login after a password-only signup = %d; want 302", resp.StatusCode)
 	}
-	if findCookie(resp, cfg.SessionCookieName) == nil {
+	if findCookie(resp, cfg.Session.CookieName) == nil {
 		t.Fatal("login after a password-only signup set no session cookie")
 	}
 	_ = resp.Body.Close()

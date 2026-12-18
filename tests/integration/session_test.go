@@ -102,11 +102,11 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.DisableSessionCookieSecure = true // dev mode for tests
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.DisableSessionCookieSecure = true // dev mode for tests
 	// Session and CSRF flows sign up and log in without verifying.
-	cfg.DisableEmailVerification = true
+	cfg.Password.DisableEmailVerification = true
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
@@ -174,7 +174,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	loginPair, loginToken := fetchCSRFPair(t, app.Handler)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(loginPair)
-	req.Header.Set(cfg.CSRFHeaderName, loginToken)
+	req.Header.Set(cfg.CSRF.HeaderName, loginToken)
 	rec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec, req)
 
@@ -184,13 +184,13 @@ func TestLoginCookieFlow(t *testing.T) {
 
 	var sidCookie *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sidCookie = c
 			break
 		}
 	}
 	if sidCookie == nil {
-		t.Fatalf("expected session cookie %q in login response", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q in login response", cfg.Session.CookieName)
 	}
 	if len(sidCookie.Value) != 32 {
 		t.Fatalf("expected 32-character raw session ID in cookie, got %q", sidCookie.Value)
@@ -226,7 +226,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	// Retrieve CSRF token set by GET
 	var csrfCookie *http.Cookie
 	for _, c := range getRec.Result().Cookies() {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			csrfCookie = c
 			break
 		}
@@ -237,7 +237,7 @@ func TestLoginCookieFlow(t *testing.T) {
 	delReq.AddCookie(sidCookie)
 	if csrfCookie != nil {
 		delReq.AddCookie(csrfCookie)
-		delReq.Header.Set(cfg.CSRFHeaderName, csrfCookie.Value)
+		delReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	}
 	delRec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(delRec, delReq)
@@ -340,10 +340,10 @@ func TestSessionFixationPrevention(t *testing.T) {
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
 	req1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req1.AddCookie(csrfCookie)
-	req1.Header.Set(cfg.CSRFHeaderName, csrfToken)
+	req1.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec1 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec1, req1)
-	cookie1 := readCookieFromResponse(rec1.Result(), cfg.SessionCookieName)
+	cookie1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 	if cookie1 == nil {
 		t.Fatalf("failed to read cookie 1")
 	}
@@ -352,10 +352,10 @@ func TestSessionFixationPrevention(t *testing.T) {
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req2.AddCookie(cookie1)
 	req2.AddCookie(csrfCookie)
-	req2.Header.Set(cfg.CSRFHeaderName, csrfToken)
+	req2.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec2 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec2, req2)
-	cookie2 := readCookieFromResponse(rec2.Result(), cfg.SessionCookieName)
+	cookie2 := readCookieFromResponse(rec2.Result(), cfg.Session.CookieName)
 	if cookie2 == nil {
 		t.Fatalf("failed to read cookie 2")
 	}
@@ -385,18 +385,18 @@ func TestAllSessionsInvalidatedOnPasswordChange(t *testing.T) {
 	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler)
 	loginReq1 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq1.AddCookie(csrfCookie)
-	loginReq1.Header.Set(cfg.CSRFHeaderName, csrfToken)
+	loginReq1.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec1 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec1, loginReq1)
-	cookie1 := readCookieFromResponse(rec1.Result(), cfg.SessionCookieName)
+	cookie1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 
 	// Device 2 login
 	loginReq2 := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq2.AddCookie(csrfCookie)
-	loginReq2.Header.Set(cfg.CSRFHeaderName, csrfToken)
+	loginReq2.Header.Set(cfg.CSRF.HeaderName, csrfToken)
 	rec2 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec2, loginReq2)
-	cookie2 := readCookieFromResponse(rec2.Result(), cfg.SessionCookieName)
+	cookie2 := readCookieFromResponse(rec2.Result(), cfg.Session.CookieName)
 
 	// Verify both sessions work
 	reqCheck1 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
@@ -520,14 +520,14 @@ func TestListSessions_MultipleDevices(t *testing.T) {
 	newLoginReq := func() *http.Request {
 		r := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 		r.AddCookie(pair)
-		r.Header.Set(cfg.CSRFHeaderName, pairToken)
+		r.Header.Set(cfg.CSRF.HeaderName, pairToken)
 		return r
 	}
 
 	// Login device 1
 	rec1 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec1, newLoginReq())
-	c1 := readCookieFromResponse(rec1.Result(), cfg.SessionCookieName)
+	c1 := readCookieFromResponse(rec1.Result(), cfg.Session.CookieName)
 
 	// Login device 2
 	rec2 := httptest.NewRecorder()
@@ -576,8 +576,8 @@ func TestListSessions_MultipleDevices(t *testing.T) {
 // Inactivity past SessionIdleTimeout triggers 401 SESSION_EXPIRED and deletes session row
 func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 	app, _, cfg := setupIntegrationApp(t, func(c *config.Config) {
-		c.SessionIdleTimeout = 80 * time.Millisecond
-		c.SessionAbsoluteMaxAge = 10 * time.Second
+		c.Session.IdleTimeout = 80 * time.Millisecond
+		c.Session.AbsoluteMaxAge = 10 * time.Second
 	})
 
 	email := "idle_timeout@example.com"
@@ -588,10 +588,10 @@ func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
-	loginReq.Header.Set(cfg.CSRFHeaderName, pairToken)
+	loginReq.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec, loginReq)
-	c := readCookieFromResponse(rec.Result(), cfg.SessionCookieName)
+	c := readCookieFromResponse(rec.Result(), cfg.Session.CookieName)
 
 	// Wait past idle timeout
 	time.Sleep(120 * time.Millisecond)
@@ -610,8 +610,8 @@ func TestIdleTimeoutEnforced_Integration(t *testing.T) {
 // A stored absolute deadline in the past triggers 401 SESSION_EXPIRED even when the session sits well inside its idle budget
 func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	app, database, cfg := setupIntegrationApp(t, func(c *config.Config) {
-		c.SessionIdleTimeout = time.Hour
-		c.SessionAbsoluteMaxAge = 2 * time.Hour
+		c.Session.IdleTimeout = time.Hour
+		c.Session.AbsoluteMaxAge = 2 * time.Hour
 	})
 
 	email := "abs_timeout@example.com"
@@ -622,12 +622,12 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	loginReq.AddCookie(pair)
-	loginReq.Header.Set(cfg.CSRFHeaderName, pairToken)
+	loginReq.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec, loginReq)
-	c := readCookieFromResponse(rec.Result(), cfg.SessionCookieName)
+	c := readCookieFromResponse(rec.Result(), cfg.Session.CookieName)
 	if c == nil {
-		t.Fatalf("expected session cookie %q in login response", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q in login response", cfg.Session.CookieName)
 	}
 
 	// Mint contract: deadline is stamped as created_at + SessionAbsoluteMaxAge, and the row starts active.
@@ -635,8 +635,8 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	if err := database.Where("user_id = ?", userID).First(&row).Error; err != nil {
 		t.Fatalf("failed to load minted session row: %v", err)
 	}
-	if delta := row.AbsoluteExpiresAt.Sub(row.CreatedAt); delta < cfg.SessionAbsoluteMaxAge-time.Second || delta > cfg.SessionAbsoluteMaxAge+time.Second {
-		t.Fatalf("expected absolute deadline %v after creation, got %v", cfg.SessionAbsoluteMaxAge, delta)
+	if delta := row.AbsoluteExpiresAt.Sub(row.CreatedAt); delta < cfg.Session.AbsoluteMaxAge-time.Second || delta > cfg.Session.AbsoluteMaxAge+time.Second {
+		t.Fatalf("expected absolute deadline %v after creation, got %v", cfg.Session.AbsoluteMaxAge, delta)
 	}
 	if delta := row.LastActiveAt.Sub(row.CreatedAt); delta < -time.Second || delta > time.Second {
 		t.Fatalf("expected last_active_at at creation time, got offset %v", delta)
@@ -669,7 +669,7 @@ func TestAbsoluteTimeoutEnforced_Integration(t *testing.T) {
 	getRec = httptest.NewRecorder()
 	app.Handler.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 Unauthorized from absolute expiry with %v of idle budget still available, got %d", cfg.SessionIdleTimeout, getRec.Code)
+		t.Fatalf("expected 401 Unauthorized from absolute expiry with %v of idle budget still available, got %d", cfg.Session.IdleTimeout, getRec.Code)
 	}
 }
 
@@ -691,7 +691,7 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	pair, pairToken := fetchCSRFPair(t, app.Handler)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.AddCookie(pair)
-	req.Header.Set(cfg.CSRFHeaderName, pairToken)
+	req.Header.Set(cfg.CSRF.HeaderName, pairToken)
 	rec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec, req)
 
@@ -702,17 +702,17 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	var sidCookie, csrfCookie *http.Cookie
 	for _, c := range rec.Result().Cookies() {
 		switch c.Name {
-		case cfg.SessionCookieName:
+		case cfg.Session.CookieName:
 			sidCookie = c
-		case cfg.CSRFCookieName:
+		case cfg.CSRF.CookieName:
 			csrfCookie = c
 		}
 	}
 	if sidCookie == nil {
-		t.Fatalf("expected session cookie %q in login response", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q in login response", cfg.Session.CookieName)
 	}
 	if csrfCookie == nil {
-		t.Fatalf("expected csrf cookie %q in login response", cfg.CSRFCookieName)
+		t.Fatalf("expected csrf cookie %q in login response", cfg.CSRF.CookieName)
 	}
 	if len(csrfCookie.Value) != 64 {
 		t.Fatalf("expected 64-char hex CSRF token, got %q", csrfCookie.Value)
@@ -722,7 +722,7 @@ func TestLogin_SetsCSRFCookieAndEnablesImmediateRotation(t *testing.T) {
 	rotReq := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
 	rotReq.AddCookie(sidCookie)
 	rotReq.AddCookie(csrfCookie)
-	rotReq.Header.Set(cfg.CSRFHeaderName, csrfCookie.Value)
+	rotReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	rotRec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rotRec, rotReq)
 
@@ -753,7 +753,7 @@ func TestCSRF_NoBootstrapOnUnauthenticatedProtectedRequest(t *testing.T) {
 
 	var csrfCookie *http.Cookie
 	for _, c := range getRec.Result().Cookies() {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			csrfCookie = c
 			break
 		}

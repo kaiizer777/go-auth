@@ -110,7 +110,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// authenticated via Authorization: Bearer.
 			if safeMethods[r.Method] {
 				if !bearerAuth {
-					csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
+					csrfCookie, err := r.Cookie(cfg.CSRF.CookieName)
 					if err != nil || !isValidHexToken(csrfCookie.Value) {
 						token, genErr := generateCSRFToken()
 						if genErr != nil {
@@ -132,7 +132,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// 3. Otherwise, Authorization: Bearer <token> is exempt when
 			//    bearerExemption is enabled (disabled on pre-auth routes).
 			if r.Header.Get("X-Auth-Type") == "bearer" {
-				if hasSessionCookie(r, cfg.SessionCookieName) {
+				if hasSessionCookie(r, cfg.Session.CookieName) {
 					logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
 					autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
 					return
@@ -151,7 +151,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 				return
 			}
 
-			csrfCookie, err := r.Cookie(cfg.CSRFCookieName)
+			csrfCookie, err := r.Cookie(cfg.CSRF.CookieName)
 
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
 			if err != nil || csrfCookie.Value == "" {
@@ -166,7 +166,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 				return
 			}
 
-			headerToken := r.Header.Get(cfg.CSRFHeaderName)
+			headerToken := r.Header.Get(cfg.CSRF.HeaderName)
 			if headerToken == "" {
 				logViolation(r, string(autherr.CodeCSRFTokenMissing), ipResolver)
 				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
@@ -215,19 +215,19 @@ func IssueCookie(w http.ResponseWriter, cfg *config.Config) (string, error) {
 // SameSite: Strict ensures maximum isolation.
 func setCSRFCookie(w http.ResponseWriter, token string, cfg *config.Config) {
 	cfg = ensureConfig(cfg)
-	maxAge := cfg.CSRFCookieMaxAge
+	maxAge := cfg.CSRF.CookieMaxAge
 	if maxAge == 0 {
 		maxAge = 24 * time.Hour // documented default; writers may bypass Validate
 	}
-	// #nosec G124 -- HttpOnly=false is required for Double Submit Cookie; Secure unless cfg.DisableSessionCookieSecure.
+	// #nosec G124 -- HttpOnly=false is required for Double Submit Cookie; Secure unless cfg.Session.DisableSessionCookieSecure.
 	http.SetCookie(w, &http.Cookie{
-		Name:     cfg.CSRFCookieName,
+		Name:     cfg.CSRF.CookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(maxAge.Seconds()),
 		Expires:  time.Now().Add(maxAge),
 		HttpOnly: false, // Mandatory false for Double Submit Cookie pattern
-		Secure:   !cfg.DisableSessionCookieSecure,
+		Secure:   !cfg.Session.DisableSessionCookieSecure,
 		SameSite: http.SameSiteStrictMode, // Strict for CSRF cookie
 	})
 }
@@ -235,15 +235,15 @@ func setCSRFCookie(w http.ResponseWriter, token string, cfg *config.Config) {
 // ClearCookie invalidates the CSRF token cookie immediately.
 func ClearCookie(w http.ResponseWriter, cfg *config.Config) {
 	cfg = ensureConfig(cfg)
-	// #nosec G124 -- HttpOnly=false matches the issued CSRF cookie; Secure unless cfg.DisableSessionCookieSecure.
+	// #nosec G124 -- HttpOnly=false matches the issued CSRF cookie; Secure unless cfg.Session.DisableSessionCookieSecure.
 	http.SetCookie(w, &http.Cookie{
-		Name:     cfg.CSRFCookieName,
+		Name:     cfg.CSRF.CookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 		HttpOnly: false,
-		Secure:   !cfg.DisableSessionCookieSecure,
+		Secure:   !cfg.Session.DisableSessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
 }

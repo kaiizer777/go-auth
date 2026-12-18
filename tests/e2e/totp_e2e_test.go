@@ -220,7 +220,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 // verify backup code is single-use and cannot be used twice.
 func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableEmailVerification = true
+		cfg.Password.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
@@ -309,7 +309,7 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 // re-enroll fresh 2FA -> confirm with new code.
 func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableEmailVerification = true
+		cfg.Password.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
@@ -407,7 +407,7 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 // Double Submit Cookie CSRF protection on /auth/totp/* routes.
 func TestE2E_TOTPCSRFEnforcement(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableEmailVerification = true
+		cfg.Password.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})

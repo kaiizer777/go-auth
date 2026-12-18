@@ -129,7 +129,9 @@ func TestNewOAuthProviders_MapGraphVersionReachesProvider(t *testing.T) {
 				ClientID:     "fb-id",
 				ClientSecret: "fb-secret",
 				RedirectURL:  "https://app.example.com/fb",
-				GraphVersion: "v21.0",
+				Facebook: config.FacebookProviderConfig{
+					GraphVersion: "v21.0",
+				},
 			},
 		}
 	})
@@ -159,7 +161,9 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 					ClientSecret: "map-secret",
 					RedirectURL:  "https://map.example/cb",
 					Enabled:      true,
-					Tenant:       "66666666-6666-6666-6666-666666666666",
+					Entra: config.EntraConfig{
+						Tenant: "66666666-6666-6666-6666-666666666666",
+					},
 				},
 			}
 			c.OAuth.Microsoft = &config.MicrosoftConfig{
@@ -190,7 +194,9 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 					ClientSecret: "map-secret",
 					RedirectURL:  "https://map.example/cb",
 					Enabled:      true,
-					Tenant:       "77777777-7777-7777-7777-777777777777",
+					Entra: config.EntraConfig{
+						Tenant: "77777777-7777-7777-7777-777777777777",
+					},
 				},
 			}
 			c.OAuth.Microsoft = &config.MicrosoftConfig{
@@ -223,7 +229,9 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 				ClientSecret: "map-secret",
 				RedirectURL:  "https://auth.example.com/auth/oauth/microsoft/callback",
 				Enabled:      true,
-				Tenant:       "66666666-6666-6666-6666-666666666666",
+				Entra: config.EntraConfig{
+					Tenant: "66666666-6666-6666-6666-666666666666",
+				},
 			},
 		}
 

@@ -103,10 +103,10 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
 	// Security flows sign up and log in without always verifying.
-	cfg.DisableEmailVerification = true
+	cfg.Password.DisableEmailVerification = true
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
@@ -173,7 +173,7 @@ func csrfPairForLogin(t *testing.T, app *goauth.Auth) (*http.Cookie, string) {
 // attachCSRF equips req with a valid CSRF cookie+header pair.
 func attachCSRF(req *http.Request, cfg config.Config, cookie *http.Cookie, token string) {
 	req.AddCookie(cookie)
-	req.Header.Set(cfg.CSRFHeaderName, token)
+	req.Header.Set(cfg.CSRF.HeaderName, token)
 }
 
 // loginCookieSession performs a cookie-transport login with a valid CSRF pair.
@@ -188,7 +188,7 @@ func loginCookieSession(t *testing.T, app *goauth.Auth, cfg config.Config, email
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cookie login failed: %d: %s", rec.Code, rec.Body.String())
 	}
-	sid := readCookie(rec.Result(), cfg.SessionCookieName)
+	sid := readCookie(rec.Result(), cfg.Session.CookieName)
 	if sid == nil {
 		t.Fatal("no session cookie in login response")
 	}
@@ -273,8 +273,8 @@ func TestCSRFMismatch_CookieEndpoint(t *testing.T) {
 
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.AddCookie(sidCookie)
-	delReq.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: tokenA})
-	delReq.Header.Set(cfg.CSRFHeaderName, tokenB)
+	delReq.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: tokenA})
+	delReq.Header.Set(cfg.CSRF.HeaderName, tokenB)
 	delRec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(delRec, delReq)
 
@@ -342,8 +342,8 @@ func TestCSRFBypassAttempt_BearerHeaderSpoofingWithCookie(t *testing.T) {
 // Attempt MaxAttempts + 1 from same IP|email returns 429 RATE_LIMIT_EXCEEDED with Retry-After header
 func TestRateLimitTrigger_Login(t *testing.T) {
 	app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.RateLimitLoginMax = 3
-		c.RateLimitLoginWindow = 15 * time.Minute
+		c.RateLimit.LoginMax = 3
+		c.RateLimit.LoginWindow = 15 * time.Minute
 	})
 
 	email := "ratelimit_trigger@example.com"
@@ -380,8 +380,8 @@ func TestRateLimitTrigger_Login(t *testing.T) {
 // Successful login clears the rate limit bucket for IP|email
 func TestRateLimitReset_OnSuccess(t *testing.T) {
 	app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.RateLimitLoginMax = 2
-		c.RateLimitLoginWindow = 15 * time.Minute
+		c.RateLimit.LoginMax = 2
+		c.RateLimit.LoginWindow = 15 * time.Minute
 	})
 
 	email := "ratelimit_reset@example.com"
@@ -474,12 +474,12 @@ func TestSessionIDNotInLogs(t *testing.T) {
 	idHash := sessResp.Session.SessionID
 
 	// Logout
-	csrfCookie := readCookie(getRec.Result(), cfg.CSRFCookieName)
+	csrfCookie := readCookie(getRec.Result(), cfg.CSRF.CookieName)
 	delReq := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 	delReq.AddCookie(sidCookie)
 	if csrfCookie != nil {
 		delReq.AddCookie(csrfCookie)
-		delReq.Header.Set(cfg.CSRFHeaderName, csrfCookie.Value)
+		delReq.Header.Set(cfg.CSRF.HeaderName, csrfCookie.Value)
 	}
 	delRec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(delRec, delReq)
@@ -516,7 +516,7 @@ func TestSessionIDNotInURL(t *testing.T) {
 	attachCSRF(loginReq, cfg, csrfCookie, csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler.ServeHTTP(rec, loginReq)
-	sidCookie := readCookie(rec.Result(), cfg.SessionCookieName)
+	sidCookie := readCookie(rec.Result(), cfg.Session.CookieName)
 	if sidCookie == nil {
 		t.Fatal("no session cookie in login response")
 	}
@@ -576,7 +576,7 @@ func TestGetSessionResponse_NoRawID(t *testing.T) {
 // Set-Cookie header contains HttpOnly, SameSite=Lax, and Secure attributes
 func TestSessionCookieHttpOnly(t *testing.T) {
 	app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.SessionCookieSameSite = http.SameSiteLaxMode
+		c.Session.CookieSameSite = http.SameSiteLaxMode
 	})
 
 	email := "cookie_flags@example.com"
@@ -585,7 +585,7 @@ func TestSessionCookieHttpOnly(t *testing.T) {
 
 	sidCookie := loginCookieSession(t, app, cfg, email, pass)
 	if sidCookie == nil {
-		t.Fatalf("expected session cookie %q to be set", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q to be set", cfg.Session.CookieName)
 	}
 	if !sidCookie.HttpOnly {
 		t.Errorf("expected session cookie to have HttpOnly=true")
@@ -793,7 +793,7 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 
 	// Try using bearer token via Cookie
 	getReq2 := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
-	getReq2.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: bearerVal})
+	getReq2.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: bearerVal})
 	getRec2 := httptest.NewRecorder()
 	app.Handler.ServeHTTP(getRec2, getReq2)
 	if getRec2.Code != http.StatusUnauthorized {

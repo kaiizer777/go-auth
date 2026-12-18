@@ -27,6 +27,140 @@ type Argon2Config struct {
 	KeyLength   uint32 // Output bytes. Min: 32. Max: 128. Default: 32
 }
 
+// PasswordConfig groups password policy, verification and reset-token settings.
+type PasswordConfig struct {
+	// MinLength specifies minimum allowed password length in Unicode code points. Min: 8. Default: 8.
+	MinLength uint
+	// MaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
+	MaxLength uint
+	// DisableEmailVerification opts out of the email-verification gate that
+	// blocks password login until the address is verified. The zero value
+	// keeps the gate on. Setting it to true permits password login for
+	// unverified accounts; it is honored as given and only logs a warning at
+	// validation. Named risk: an unverified address can take over an account.
+	DisableEmailVerification bool
+	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
+	VerificationTokenExpiry time.Duration
+	// ResetTokenExpiry defines the lifetime of password reset tokens [15m..60m]. Default: 30m.
+	ResetTokenExpiry time.Duration
+}
+
+// SessionConfig groups session lifetime and cookie settings.
+type SessionConfig struct {
+	IdleTimeout    time.Duration // max inactivity before session expires; default 30m
+	AbsoluteMaxAge time.Duration // hard cap regardless of activity; default 24h
+	CookieName     string        // cookie name; default "sid"
+	CookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
+	CookiePath     string        // cookie Path attribute; default "/"
+	// DisableSessionCookieSecure opts out of the Secure attribute on the
+	// session cookie (issue, rotation, logout), the CSRF cookie (issue,
+	// rotation, clearing), and the OAuth state cookie on GET-redirect flows;
+	// a state cookie that resolves to SameSite=None keeps Secure. The zero
+	// value keeps Secure. Named risk: cookies can leak over plain HTTP;
+	// plain-HTTP local dev only.
+	DisableSessionCookieSecure bool
+	CookieSameSite             http.SameSite // default http.SameSiteLaxMode
+}
+
+// CSRFConfig groups CSRF double-submit cookie settings.
+type CSRFConfig struct {
+	CookieName string // default "csrf_token"
+	HeaderName string // default "X-CSRF-Token"
+	// CookieMaxAge is the lifetime of the CSRF double-submit cookie; default 24h.
+	CookieMaxAge time.Duration
+}
+
+// RateLimitConfig groups sliding-window rate limit settings.
+type RateLimitConfig struct {
+	LoginWindow  time.Duration // sliding window duration; default 15m
+	LoginMax     int           // max attempts in window; default 10
+	LoginIPMax   int           // max login attempts per IP in window; default 100
+	ResetWindow  time.Duration // for password reset requests; default 15m
+	ResetMax     int           // default 5
+	ResetIPMax   int           // max reset requests per IP in window; default 20
+	SignupWindow time.Duration // for signup; default 15m
+	SignupMax    int           // default 10
+	SignupIPMax  int           // max signups per IP in window; default 50
+	OAuthWindow  time.Duration // for oauth initiate/callback; default 15m
+	OAuthIPMax   int           // max oauth calls per IP in window; default 100
+	CleanupTick  time.Duration // how often to prune expired entries; default 5m
+}
+
+// AppleConfig groups Apple-specific credentials for dynamic ES256
+// client_secret JWT signing.
+type AppleConfig struct {
+	TeamID     string // 10-character Apple Developer Team ID
+	KeyID      string // 10-character Apple Developer Key ID
+	PrivateKey string `json:"-"` // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
+}
+
+// LogValue implements slog.LogValuer to ensure PrivateKey is masked in logs.
+func (a AppleConfig) LogValue() slog.Value {
+	keyMasked := "[REDACTED]"
+	if a.PrivateKey == "" {
+		keyMasked = ""
+	}
+	return slog.GroupValue(
+		slog.String("team_id", a.TeamID),
+		slog.String("key_id", a.KeyID),
+		slog.String("private_key", keyMasked),
+	)
+}
+
+// String implements fmt.Stringer to ensure PrivateKey is masked when printed.
+func (a AppleConfig) String() string {
+	key := "[REDACTED]"
+	if a.PrivateKey == "" {
+		key = ""
+	}
+	return fmt.Sprintf("AppleConfig{TeamID: %s, KeyID: %s, PrivateKey: %s}", a.TeamID, a.KeyID, key)
+}
+
+// GoString implements fmt.GoStringer so %#v masks PrivateKey.
+func (a AppleConfig) GoString() string { return "config." + a.String() }
+
+// EntraConfig groups authority settings shared across adapters; currently
+// consumed only by Microsoft Entra ID. Tenant has no default: an enabled
+// Microsoft provider must name "common", "organizations", "consumers", a tenant
+// GUID, or a domain, and validation rejects an empty effective tenant. A
+// non-positive JWKSCacheTTL falls back to the provider default (24h). Empty
+// TrustedTenants means no allowlist: every tenant the configured authority
+// admits stays trusted. A non-empty allowlist marks unlisted tenants untrusted
+// and evicts their existing links on the next callback.
+type EntraConfig struct {
+	Tenant         string        `json:"tenant,omitempty"`
+	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
+	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
+}
+
+// LogValue implements slog.LogValuer so the group logs as named fields.
+func (e EntraConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("tenant", e.Tenant),
+		slog.Any("trusted_tenants", e.TrustedTenants),
+		slog.Duration("jwks_cache_ttl", e.JWKSCacheTTL),
+	)
+}
+
+// FacebookProviderConfig groups Facebook Graph API settings; ignored by every
+// other adapter.
+type FacebookProviderConfig struct {
+	// GraphVersion pins the Graph API version (e.g. "v19.0").
+	GraphVersion string `json:"graph_version,omitempty"`
+	// AssertEmailVerified declares that the operator trusts a non-empty email
+	// from the Facebook Graph API as provider-verified, which enables the
+	// existing-account merge. Default false keeps the address unattested.
+	AssertEmailVerified bool `json:"assert_email_verified,omitempty"`
+}
+
+// LogValue implements slog.LogValuer so the group logs as named fields.
+func (f FacebookProviderConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("graph_version", f.GraphVersion),
+		slog.Bool("assert_email_verified", f.AssertEmailVerified),
+	)
+}
+
 // ProviderConfig defines client credentials and scopes for a single OAuth provider.
 type ProviderConfig struct {
 	ClientID     string
@@ -35,32 +169,9 @@ type ProviderConfig struct {
 	Scopes       []string
 	Enabled      bool
 
-	// Apple-specific credentials for dynamic ES256 client_secret JWT signing
-	TeamID     string // 10-character Apple Developer Team ID
-	KeyID      string // 10-character Apple Developer Key ID
-	PrivateKey string `json:"-"` // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
-
-	// Authority settings shared across adapters; currently consumed only by
-	// Microsoft Entra ID. Tenant has no default: an enabled Microsoft provider
-	// must name "common", "organizations", "consumers", a tenant GUID, or a
-	// domain, and validation rejects an empty effective tenant. A non-positive
-	// JWKSCacheTTL falls back to the provider default (24h). Empty
-	// TrustedTenants means no allowlist: every tenant the configured authority
-	// admits stays trusted. A non-empty allowlist marks unlisted tenants
-	// untrusted and evicts their existing links on the next callback.
-	Tenant         string        `json:"tenant,omitempty"`
-	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
-	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
-
-	// GraphVersion pins the Facebook Graph API version (e.g. "v19.0"); ignored
-	// by every other adapter.
-	GraphVersion string `json:"graph_version,omitempty"`
-
-	// AssertEmailVerified declares that the operator trusts a non-empty email
-	// from the Facebook Graph API as provider-verified, which enables the
-	// existing-account merge. Default false keeps the address unattested;
-	// ignored by every other adapter.
-	AssertEmailVerified bool `json:"assert_email_verified,omitempty"`
+	Apple    AppleConfig
+	Entra    EntraConfig
+	Facebook FacebookProviderConfig
 }
 
 // LogValue implements slog.LogValuer to ensure ClientSecret and PrivateKey are masked in logs.
@@ -69,24 +180,15 @@ func (p ProviderConfig) LogValue() slog.Value {
 	if p.ClientSecret == "" {
 		secretMasked = ""
 	}
-	keyMasked := "[REDACTED]"
-	if p.PrivateKey == "" {
-		keyMasked = ""
-	}
 	return slog.GroupValue(
 		slog.String("client_id", p.ClientID),
 		slog.String("client_secret", secretMasked),
 		slog.String("redirect_url", p.RedirectURL),
 		slog.Any("scopes", p.Scopes),
 		slog.Bool("enabled", p.Enabled),
-		slog.String("team_id", p.TeamID),
-		slog.String("key_id", p.KeyID),
-		slog.String("private_key", keyMasked),
-		slog.String("tenant", p.Tenant),
-		slog.Any("trusted_tenants", p.TrustedTenants),
-		slog.Duration("jwks_cache_ttl", p.JWKSCacheTTL),
-		slog.String("graph_version", p.GraphVersion),
-		slog.Bool("assert_email_verified", p.AssertEmailVerified),
+		slog.Any("apple", p.Apple),
+		slog.Any("entra", p.Entra),
+		slog.Any("facebook", p.Facebook),
 	)
 }
 
@@ -414,12 +516,11 @@ type MySQLConfig struct {
 
 // MongoDBConfig holds dialect-specific settings for MongoDB connections.
 type MongoDBConfig struct {
-	Database                   string
-	DatabaseName               string
-	ConnectTimeout             time.Duration
-	ServerSelectionTimeout     time.Duration
-	MaxConnIdleTime            time.Duration
-	AllowNonTransactionalMongo bool
+	Database               string
+	DatabaseName           string
+	ConnectTimeout         time.Duration
+	ServerSelectionTimeout time.Duration
+	MaxConnIdleTime        time.Duration
 }
 
 // Bounds for Config.RequestTimeout, the per-request execution deadline in
@@ -478,45 +579,17 @@ type Config struct {
 	// Argon2 holds parameters for password hashing.
 	Argon2 Argon2Config
 
-	// PasswordMinLength specifies minimum allowed password length in Unicode code points. Min: 8. Default: 8.
-	PasswordMinLength uint
-	// PasswordMaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
-	PasswordMaxLength uint
-
-	// DisableEmailVerification opts out of the email-verification gate that
-	// blocks password login until the address is verified. The zero value
-	// keeps the gate on. Setting it to true permits password login for
-	// unverified accounts; it is honored as given and only logs a warning at
-	// validation. Named risk: an unverified address can take over an account.
-	DisableEmailVerification bool
-	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
-	VerificationTokenExpiry time.Duration
-	// PasswordResetTokenExpiry defines the lifetime of password reset tokens [15m..60m]. Default: 30m.
-	PasswordResetTokenExpiry time.Duration
+	// Password holds password policy, verification and reset-token settings.
+	Password PasswordConfig
 
 	// EmailHooks holds optional callbacks for transactional email events.
 	EmailHooks email.Hooks
 
-	// Session settings
-	SessionIdleTimeout    time.Duration // max inactivity before session expires; default 30m
-	SessionAbsoluteMaxAge time.Duration // hard cap regardless of activity; default 24h
-	SessionCookieName     string        // cookie name; default "sid"
-	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
-	SessionCookiePath     string        // cookie Path attribute; default "/"
-	// DisableSessionCookieSecure opts out of the Secure attribute on the
-	// session cookie (issue, rotation, logout), the CSRF cookie (issue,
-	// rotation, clearing), and the OAuth state cookie on GET-redirect flows;
-	// a state cookie that resolves to SameSite=None keeps Secure. The zero
-	// value keeps Secure. Named risk: cookies can leak over plain HTTP;
-	// plain-HTTP local dev only.
-	DisableSessionCookieSecure bool
-	SessionCookieSameSite      http.SameSite // default http.SameSiteLaxMode
+	// Session holds session lifetime and cookie settings.
+	Session SessionConfig
 
-	// CSRF
-	CSRFCookieName string // default "csrf_token"
-	CSRFHeaderName string // default "X-CSRF-Token"
-	// CSRFCookieMaxAge is the lifetime of the CSRF double-submit cookie; default 24h.
-	CSRFCookieMaxAge time.Duration
+	// CSRF holds CSRF double-submit cookie settings.
+	CSRF CSRFConfig
 
 	// SecurityHeaders groups HTTP security header policies.
 	SecurityHeaders SecurityHeadersConfig
@@ -533,19 +606,8 @@ type Config struct {
 	// MagicLink holds passwordless magic link authentication configuration.
 	MagicLink MagicLinkConfig
 
-	// Rate limiting
-	RateLimitLoginWindow  time.Duration // sliding window duration; default 15m
-	RateLimitLoginMax     int           // max attempts in window; default 10
-	RateLimitLoginIPMax   int           // max login attempts per IP in window; default 100
-	RateLimitResetWindow  time.Duration // for password reset requests; default 15m
-	RateLimitResetMax     int           // default 5
-	RateLimitResetIPMax   int           // max reset requests per IP in window; default 20
-	RateLimitSignupWindow time.Duration // for signup; default 15m
-	RateLimitSignupMax    int           // default 10
-	RateLimitSignupIPMax  int           // max signups per IP in window; default 50
-	RateLimitOAuthWindow  time.Duration // for oauth initiate/callback; default 15m
-	RateLimitOAuthIPMax   int           // max oauth calls per IP in window; default 100
-	RateLimitCleanupTick  time.Duration // how often to prune expired entries; default 5m
+	// RateLimit holds sliding-window rate limit settings.
+	RateLimit RateLimitConfig
 
 	// TrustedProxies lists trusted reverse-proxy IPs or CIDRs (e.g. "10.0.0.0/8",
 	// "127.0.0.1"). Empty by default: forwarding headers are ignored unless the
@@ -579,23 +641,27 @@ func DefaultConfig() Config {
 			SaltLength:  16,
 			KeyLength:   32,
 		},
-		PasswordMinLength:        8,
-		PasswordMaxLength:        128,
-		VerificationTokenExpiry:  30 * time.Minute,
-		PasswordResetTokenExpiry: 30 * time.Minute,
+		Password: PasswordConfig{
+			MinLength:               8,
+			MaxLength:               128,
+			VerificationTokenExpiry: 30 * time.Minute,
+			ResetTokenExpiry:        30 * time.Minute,
+		},
 
-		// Session settings
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		SessionCookieName:     "sid",
-		SessionCookieDomain:   "",
-		SessionCookiePath:     "/",
-		SessionCookieSameSite: http.SameSiteLaxMode,
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+			CookieName:     "sid",
+			CookieDomain:   "",
+			CookiePath:     "/",
+			CookieSameSite: http.SameSiteLaxMode,
+		},
 
-		// CSRF
-		CSRFCookieName:   "csrf_token",
-		CSRFHeaderName:   "X-CSRF-Token",
-		CSRFCookieMaxAge: 24 * time.Hour,
+		CSRF: CSRFConfig{
+			CookieName:   "csrf_token",
+			HeaderName:   "X-CSRF-Token",
+			CookieMaxAge: 24 * time.Hour,
+		},
 
 		SecurityHeaders: SecurityHeadersConfig{
 			FrameOptions:          "DENY",
@@ -619,19 +685,20 @@ func DefaultConfig() Config {
 		WebAuthn:  DefaultWebAuthnConfig(),
 		MagicLink: DefaultMagicLinkConfig(),
 
-		// Rate limiting
-		RateLimitLoginWindow:  15 * time.Minute,
-		RateLimitLoginMax:     10,
-		RateLimitLoginIPMax:   100,
-		RateLimitResetWindow:  15 * time.Minute,
-		RateLimitResetMax:     5,
-		RateLimitResetIPMax:   20,
-		RateLimitSignupWindow: 15 * time.Minute,
-		RateLimitSignupMax:    10,
-		RateLimitSignupIPMax:  50,
-		RateLimitOAuthWindow:  15 * time.Minute,
-		RateLimitOAuthIPMax:   100,
-		RateLimitCleanupTick:  5 * time.Minute,
+		RateLimit: RateLimitConfig{
+			LoginWindow:  15 * time.Minute,
+			LoginMax:     10,
+			LoginIPMax:   100,
+			ResetWindow:  15 * time.Minute,
+			ResetMax:     5,
+			ResetIPMax:   20,
+			SignupWindow: 15 * time.Minute,
+			SignupMax:    10,
+			SignupIPMax:  50,
+			OAuthWindow:  15 * time.Minute,
+			OAuthIPMax:   100,
+			CleanupTick:  5 * time.Minute,
+		},
 	}
 }
 
@@ -890,68 +957,68 @@ func (c *Config) validate(requireDB bool) error {
 		return fmt.Errorf("%w: argon2 key length must be at most %d bytes", autherr.ErrInvalidConfig, crypto.MaxKeyLength)
 	}
 
-	if c.PasswordMinLength == 0 {
-		c.PasswordMinLength = 8
+	if c.Password.MinLength == 0 {
+		c.Password.MinLength = 8
 	}
-	if c.PasswordMaxLength == 0 {
-		c.PasswordMaxLength = 128
+	if c.Password.MaxLength == 0 {
+		c.Password.MaxLength = 128
 	}
-	if c.PasswordMinLength < 8 {
+	if c.Password.MinLength < 8 {
 		return autherr.ErrPasswordMinLengthTooShort
 	}
-	if c.PasswordMaxLength <= c.PasswordMinLength || c.PasswordMaxLength > 128 {
+	if c.Password.MaxLength <= c.Password.MinLength || c.Password.MaxLength > 128 {
 		return autherr.ErrPasswordMaxLengthInvalid
 	}
 
-	if c.VerificationTokenExpiry == 0 {
-		c.VerificationTokenExpiry = 30 * time.Minute
-	} else if c.VerificationTokenExpiry < 15*time.Minute || c.VerificationTokenExpiry > 60*time.Minute {
+	if c.Password.VerificationTokenExpiry == 0 {
+		c.Password.VerificationTokenExpiry = 30 * time.Minute
+	} else if c.Password.VerificationTokenExpiry < 15*time.Minute || c.Password.VerificationTokenExpiry > 60*time.Minute {
 		return autherr.ErrVerificationTokenExpiryInvalid
 	}
 
-	if c.PasswordResetTokenExpiry == 0 {
-		c.PasswordResetTokenExpiry = 30 * time.Minute
-	} else if c.PasswordResetTokenExpiry < 15*time.Minute || c.PasswordResetTokenExpiry > 60*time.Minute {
+	if c.Password.ResetTokenExpiry == 0 {
+		c.Password.ResetTokenExpiry = 30 * time.Minute
+	} else if c.Password.ResetTokenExpiry < 15*time.Minute || c.Password.ResetTokenExpiry > 60*time.Minute {
 		return autherr.ErrPasswordResetTokenExpiryInvalid
 	}
 
-	if c.SessionCookieName == "" {
-		c.SessionCookieName = "sid"
+	if c.Session.CookieName == "" {
+		c.Session.CookieName = "sid"
 	}
-	if c.SessionCookiePath == "" {
-		c.SessionCookiePath = "/"
+	if c.Session.CookiePath == "" {
+		c.Session.CookiePath = "/"
 	}
-	if c.CSRFCookieName == "" {
-		c.CSRFCookieName = "csrf_token"
+	if c.CSRF.CookieName == "" {
+		c.CSRF.CookieName = "csrf_token"
 	}
-	if c.CSRFHeaderName == "" {
-		c.CSRFHeaderName = "X-CSRF-Token"
+	if c.CSRF.HeaderName == "" {
+		c.CSRF.HeaderName = "X-CSRF-Token"
 	}
 
-	if !isToken(c.SessionCookieName) {
+	if !isToken(c.Session.CookieName) {
 		return autherr.ErrSessionCookieNameInvalid
 	}
-	if !isCookiePath(c.SessionCookiePath) ||
-		!cookiePathCoversMounts(c.SessionCookiePath) {
+	if !isCookiePath(c.Session.CookiePath) ||
+		!cookiePathCoversMounts(c.Session.CookiePath) {
 		return autherr.ErrSessionCookiePathInvalid
 	}
-	if !isCookieDomain(c.SessionCookieDomain) {
+	if !isCookieDomain(c.Session.CookieDomain) {
 		return autherr.ErrSessionCookieDomainInvalid
 	}
-	if !isToken(c.CSRFCookieName) {
+	if !isToken(c.CSRF.CookieName) {
 		return autherr.ErrCSRFCookieNameInvalid
 	}
-	if !isToken(c.CSRFHeaderName) {
+	if !isToken(c.CSRF.HeaderName) {
 		return autherr.ErrCSRFHeaderNameInvalid
 	}
-	if c.CSRFCookieName == c.SessionCookieName {
+	if c.CSRF.CookieName == c.Session.CookieName {
 		return autherr.ErrCSRFCookieNameCollision
 	}
-	if c.CSRFCookieMaxAge == 0 {
-		c.CSRFCookieMaxAge = 24 * time.Hour
+	if c.CSRF.CookieMaxAge == 0 {
+		c.CSRF.CookieMaxAge = 24 * time.Hour
 	}
 	// Sub-second ages truncate to MaxAge=0 on the wire and the cookie is discarded.
-	if c.CSRFCookieMaxAge < time.Second {
+	if c.CSRF.CookieMaxAge < time.Second {
 		return autherr.ErrCSRFCookieMaxAgeInvalid
 	}
 	if c.SecurityHeaders.FrameOptions == "" {
@@ -984,22 +1051,22 @@ func (c *Config) validate(requireDB bool) error {
 		return autherr.ErrHSTSMaxAgeTooSmall
 	}
 
-	if c.SessionIdleTimeout == 0 {
-		c.SessionIdleTimeout = 30 * time.Minute
+	if c.Session.IdleTimeout == 0 {
+		c.Session.IdleTimeout = 30 * time.Minute
 	}
-	if c.SessionAbsoluteMaxAge == 0 {
-		c.SessionAbsoluteMaxAge = 24 * time.Hour
+	if c.Session.AbsoluteMaxAge == 0 {
+		c.Session.AbsoluteMaxAge = 24 * time.Hour
 	}
-	if c.SessionIdleTimeout <= 0 {
+	if c.Session.IdleTimeout <= 0 {
 		return autherr.ErrSessionIdleTimeoutInvalid
 	}
-	if c.SessionAbsoluteMaxAge <= c.SessionIdleTimeout {
+	if c.Session.AbsoluteMaxAge <= c.Session.IdleTimeout {
 		return autherr.ErrSessionAbsoluteMaxAgeInvalid
 	}
-	if c.SessionCookieSameSite == 0 {
-		c.SessionCookieSameSite = http.SameSiteLaxMode
+	if c.Session.CookieSameSite == 0 {
+		c.Session.CookieSameSite = http.SameSiteLaxMode
 	}
-	if c.SessionCookieSameSite == http.SameSiteNoneMode && c.DisableSessionCookieSecure {
+	if c.Session.CookieSameSite == http.SameSiteNoneMode && c.Session.DisableSessionCookieSecure {
 		return autherr.ErrSessionSameSiteNoneInsecure
 	}
 
@@ -1046,7 +1113,7 @@ func (c *Config) validate(requireDB bool) error {
 	// cookie slot: issuance overwrites the session cookie and post-success
 	// cleanup wipes the just-minted session. Mirrors the session-vs-CSRF
 	// collision precedent above with a dedicated sentinel.
-	if c.OAuth.StateCookieName == c.SessionCookieName || c.OAuth.StateCookieName == c.CSRFCookieName {
+	if c.OAuth.StateCookieName == c.Session.CookieName || c.OAuth.StateCookieName == c.CSRF.CookieName {
 		return autherr.ErrOAuthStateCookieNameCollision
 	}
 	if !isCookiePath(c.OAuth.StateCookiePath) ||
@@ -1063,11 +1130,11 @@ func (c *Config) validate(requireDB bool) error {
 			return autherr.ErrOAuthProviderUnknown
 		}
 		if id == "microsoft" {
-			tenant, err := normalizeMicrosoftTenant(provider.Tenant)
+			tenant, err := normalizeMicrosoftTenant(provider.Entra.Tenant)
 			if err != nil {
 				return err
 			}
-			provider.Tenant = tenant
+			provider.Entra.Tenant = tenant
 		}
 		normalizedProviders[id] = provider
 	}
@@ -1129,7 +1196,7 @@ func (c *Config) validate(requireDB bool) error {
 			}
 		case "apple":
 			if provider.ClientSecret == "" &&
-				(provider.TeamID == "" || provider.KeyID == "" || provider.PrivateKey == "") {
+				(provider.Apple.TeamID == "" || provider.Apple.KeyID == "" || provider.Apple.PrivateKey == "") {
 				return autherr.ErrOAuthClientSecretRequired
 			}
 		}
@@ -1137,7 +1204,7 @@ func (c *Config) validate(requireDB bool) error {
 			return autherr.ErrOAuthRedirectURLRequired
 		}
 		if id == "facebook" {
-			if err := ValidateGraphVersion(provider.GraphVersion); err != nil {
+			if err := ValidateGraphVersion(provider.Facebook.GraphVersion); err != nil {
 				return err
 			}
 		}
@@ -1145,7 +1212,7 @@ func (c *Config) validate(requireDB bool) error {
 	// An empty effective tenant used to default to "common", which admits every
 	// personal and work/school tenant. Checked after the credential loop so a
 	// half-configured provider still reports its missing credential first.
-	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Tenant == "" {
+	if microsoft := c.OAuth.Providers["microsoft"]; microsoft.Enabled && microsoft.Entra.Tenant == "" {
 		return autherr.ErrOAuthTenantRequired
 	}
 
@@ -1199,56 +1266,56 @@ func (c *Config) validate(requireDB bool) error {
 	if err := c.MagicLink.Validate(); err != nil {
 		return err
 	}
-	if c.DisableEmailVerification {
+	if c.Password.DisableEmailVerification {
 		slog.Warn("DisableEmailVerification is true — password login is permitted before the email address is verified")
 	}
-	if c.DisableSessionCookieSecure {
+	if c.Session.DisableSessionCookieSecure {
 		slog.Warn("DisableSessionCookieSecure is true — not safe for production")
 	}
 
-	if c.RateLimitLoginWindow < 0 || c.RateLimitResetWindow < 0 || c.RateLimitSignupWindow < 0 || c.RateLimitOAuthWindow < 0 || c.RateLimitCleanupTick < 0 {
+	if c.RateLimit.LoginWindow < 0 || c.RateLimit.ResetWindow < 0 || c.RateLimit.SignupWindow < 0 || c.RateLimit.OAuthWindow < 0 || c.RateLimit.CleanupTick < 0 {
 		return autherr.ErrRateLimitWindowInvalid
 	}
-	if c.RateLimitLoginWindow == 0 {
-		c.RateLimitLoginWindow = 15 * time.Minute
+	if c.RateLimit.LoginWindow == 0 {
+		c.RateLimit.LoginWindow = 15 * time.Minute
 	}
-	if c.RateLimitResetWindow == 0 {
-		c.RateLimitResetWindow = 15 * time.Minute
+	if c.RateLimit.ResetWindow == 0 {
+		c.RateLimit.ResetWindow = 15 * time.Minute
 	}
-	if c.RateLimitSignupWindow == 0 {
-		c.RateLimitSignupWindow = 15 * time.Minute
+	if c.RateLimit.SignupWindow == 0 {
+		c.RateLimit.SignupWindow = 15 * time.Minute
 	}
-	if c.RateLimitOAuthWindow == 0 {
-		c.RateLimitOAuthWindow = 15 * time.Minute
+	if c.RateLimit.OAuthWindow == 0 {
+		c.RateLimit.OAuthWindow = 15 * time.Minute
 	}
-	if c.RateLimitCleanupTick == 0 {
-		c.RateLimitCleanupTick = 5 * time.Minute
+	if c.RateLimit.CleanupTick == 0 {
+		c.RateLimit.CleanupTick = 5 * time.Minute
 	}
 
-	if c.RateLimitLoginMax == 0 {
-		c.RateLimitLoginMax = 10
+	if c.RateLimit.LoginMax == 0 {
+		c.RateLimit.LoginMax = 10
 	}
-	if c.RateLimitResetMax == 0 {
-		c.RateLimitResetMax = 5
+	if c.RateLimit.ResetMax == 0 {
+		c.RateLimit.ResetMax = 5
 	}
-	if c.RateLimitSignupMax == 0 {
-		c.RateLimitSignupMax = 10
+	if c.RateLimit.SignupMax == 0 {
+		c.RateLimit.SignupMax = 10
 	}
-	if c.RateLimitLoginIPMax == 0 {
-		c.RateLimitLoginIPMax = c.RateLimitLoginMax * 10
+	if c.RateLimit.LoginIPMax == 0 {
+		c.RateLimit.LoginIPMax = c.RateLimit.LoginMax * 10
 	}
-	if c.RateLimitResetIPMax == 0 {
-		c.RateLimitResetIPMax = c.RateLimitResetMax * 4
+	if c.RateLimit.ResetIPMax == 0 {
+		c.RateLimit.ResetIPMax = c.RateLimit.ResetMax * 4
 	}
-	if c.RateLimitSignupIPMax == 0 {
-		c.RateLimitSignupIPMax = c.RateLimitSignupMax * 5
+	if c.RateLimit.SignupIPMax == 0 {
+		c.RateLimit.SignupIPMax = c.RateLimit.SignupMax * 5
 	}
-	if c.RateLimitOAuthIPMax == 0 {
-		c.RateLimitOAuthIPMax = 100
+	if c.RateLimit.OAuthIPMax == 0 {
+		c.RateLimit.OAuthIPMax = 100
 	}
-	if c.RateLimitLoginMax < 1 || c.RateLimitResetMax < 1 || c.RateLimitSignupMax < 1 ||
-		c.RateLimitLoginIPMax < 1 || c.RateLimitResetIPMax < 1 || c.RateLimitSignupIPMax < 1 ||
-		c.RateLimitOAuthIPMax < 1 {
+	if c.RateLimit.LoginMax < 1 || c.RateLimit.ResetMax < 1 || c.RateLimit.SignupMax < 1 ||
+		c.RateLimit.LoginIPMax < 1 || c.RateLimit.ResetIPMax < 1 || c.RateLimit.SignupIPMax < 1 ||
+		c.RateLimit.OAuthIPMax < 1 {
 		return autherr.ErrRateLimitMaxInvalid
 	}
 
@@ -1348,7 +1415,7 @@ func EffectiveSessionCookiePath(c *Config) string {
 	if c == nil {
 		return "/"
 	}
-	return effectiveCookiePath(c.SessionCookiePath)
+	return effectiveCookiePath(c.Session.CookiePath)
 }
 
 // EffectiveStateCookiePath is EffectiveSessionCookiePath for the OAuth
@@ -1502,15 +1569,15 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("max_idle_conns", c.MaxIdleConns),
 		slog.Duration("conn_max_lifetime", c.ConnMaxLifetime),
 		slog.Duration("conn_max_idle_time", c.ConnMaxIdleTime),
-		slog.String("session_cookie_name", c.SessionCookieName),
-		slog.String("session_cookie_domain", c.SessionCookieDomain),
-		slog.String("session_cookie_path", c.SessionCookiePath),
-		slog.Bool("session_cookie_secure", !c.DisableSessionCookieSecure),
-		slog.Int("session_cookie_samesite", int(c.SessionCookieSameSite)),
-		slog.Duration("session_idle_timeout", c.SessionIdleTimeout),
-		slog.Duration("session_absolute_max_age", c.SessionAbsoluteMaxAge),
-		slog.String("csrf_cookie_name", c.CSRFCookieName),
-		slog.String("csrf_header_name", c.CSRFHeaderName),
+		slog.String("session_cookie_name", c.Session.CookieName),
+		slog.String("session_cookie_domain", c.Session.CookieDomain),
+		slog.String("session_cookie_path", c.Session.CookiePath),
+		slog.Bool("session_cookie_secure", !c.Session.DisableSessionCookieSecure),
+		slog.Int("session_cookie_samesite", int(c.Session.CookieSameSite)),
+		slog.Duration("session_idle_timeout", c.Session.IdleTimeout),
+		slog.Duration("session_absolute_max_age", c.Session.AbsoluteMaxAge),
+		slog.String("csrf_cookie_name", c.CSRF.CookieName),
+		slog.String("csrf_header_name", c.CSRF.HeaderName),
 		slog.Any("webauthn", c.WebAuthn.LogValue()),
 		slog.Any("magic_link", c.MagicLink.LogValue()),
 	}

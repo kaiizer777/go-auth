@@ -107,9 +107,9 @@ func setupTotpTestApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.TOTP.EncryptionKey = testEncryptionKey
 	cfg.TOTP.Issuer = "GoAuthTest"
 	cfg.TOTP.ChallengeTokenTTL = 5 * time.Minute
@@ -205,10 +205,10 @@ func loginForSession(t *testing.T, app *goauth.Auth, cfg config.Config, email, p
 	}
 	var sidCookie *http.Cookie
 	for _, c := range resp.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sidCookie = c
 		}
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			csrfCookie = c
 			csrfToken = c.Value
 		}
@@ -365,7 +365,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 
 	// Assert NO session cookie is set
 	for _, c := range loginRec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName && c.Value != "" && c.MaxAge != -1 {
+		if c.Name == cfg.Session.CookieName && c.Value != "" && c.MaxAge != -1 {
 			t.Fatalf("session cookie %q must NOT be issued on login interception", c.Name)
 		}
 	}
@@ -427,7 +427,7 @@ func TestTOTPHandler_LoginInterceptionAndVerifyFlow(t *testing.T) {
 	// Assert session cookie WAS set on success
 	var sidCookie *http.Cookie
 	for _, c := range verifyRec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName && c.Value != "" {
+		if c.Name == cfg.Session.CookieName && c.Value != "" {
 			sidCookie = c
 		}
 	}
@@ -499,7 +499,7 @@ func TestTOTPHandler_Disable(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	_ = sess
-	sidCookie := &http.Cookie{Name: cfg.SessionCookieName, Value: rawID}
+	sidCookie := &http.Cookie{Name: cfg.Session.CookieName, Value: rawID}
 
 	// 1. Disable with empty credentials -> 401
 	emptyRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{}, csrfCookie, csrfToken, map[string]string{
@@ -579,7 +579,7 @@ func TestTOTPHandler_DisableRateLimitSharedInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	sidCookie := &http.Cookie{Name: cfg.SessionCookieName, Value: rawID}
+	sidCookie := &http.Cookie{Name: cfg.Session.CookieName, Value: rawID}
 
 	wrongRec := postJSON(app.Handler, "/auth/totp/disable", map[string]string{
 		"password": "wrongpassword",

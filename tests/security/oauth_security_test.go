@@ -321,7 +321,7 @@ func TestOAuthSecurity_OAuthOnlyLoginDummyHashCost(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(jar)
-		r.Header.Set(cfg.CSRFHeaderName, tok.CSRFToken)
+		r.Header.Set(cfg.CSRF.HeaderName, tok.CSRFToken)
 		var code int
 		var respBody string
 		alloc := allocDelta(func() {
@@ -412,7 +412,7 @@ func TestOAuthSecurity_SignupParity(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/auth/signup", bytes.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			r.AddCookie(jar)
-			r.Header.Set(cfg.CSRFHeaderName, tok.CSRFToken)
+			r.Header.Set(cfg.CSRF.HeaderName, tok.CSRFToken)
 			h.ServeHTTP(out, r)
 			code, respBody, contentType = out.Code, out.Body.String(), out.Header().Get("Content-Type")
 		})
@@ -499,7 +499,7 @@ func TestOAuthSecurity_CanonicalPostFormPostNoCSRF(t *testing.T) {
 			if rec.Code != http.StatusFound {
 				t.Fatalf("POST callback: status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 			}
-			if sid := secFindCookie(rec.Result().Cookies(), cfg.SessionCookieName); sid == nil || sid.Value == "" {
+			if sid := secFindCookie(rec.Result().Cookies(), cfg.Session.CookieName); sid == nil || sid.Value == "" {
 				t.Fatal("no session cookie on POST success")
 			}
 			if users, links, sessions := secCounts(t, database); users != 1 || links != 1 || sessions != 1 {
@@ -648,7 +648,7 @@ func secServiceDB(t *testing.T) (*gorm.DB, config.Config) {
 		t.Fatalf("schema: %v", err)
 	}
 	cfg := config.DefaultConfig()
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = secTokenKEK
 	return database, cfg
@@ -777,7 +777,7 @@ func TestOAuthSecurity_ZeroSecretLeakInLogs(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("callback: status = %d (%s)", rec.Code, rec.Body.String())
 	}
-	sid := secFindCookie(rec.Result().Cookies(), cfg.SessionCookieName)
+	sid := secFindCookie(rec.Result().Cookies(), cfg.Session.CookieName)
 	if sid == nil {
 		t.Fatal("no session cookie")
 	}

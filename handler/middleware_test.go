@@ -111,7 +111,7 @@ func TestRequireAuth_CookieSession_Valid(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -230,7 +230,7 @@ func TestRequireAuth_ExpiredSession(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -328,7 +328,7 @@ func TestRequireAuth_NilSession_Returns401(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -357,7 +357,7 @@ func TestRequireAuth_AuthorizationHeaderSpoof_DoesNotFallbackToCookie(t *testing
 
 	req := httptest.NewRequest(http.MethodPost, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	req.Header.Set("Authorization", "Bearer invalid-dummy-token")
@@ -436,7 +436,7 @@ func TestRequireAuth_TransportBinding_BearerPresentedViaCookie(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -477,7 +477,7 @@ func TestRequireAuth_NilSessionService_ReturnsInternalError(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -1197,7 +1197,7 @@ func TestHandlerChain_FastCompleteBodyKeepAliveReuse(t *testing.T) {
 			t.Fatalf("new request: %v", err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(cfg.CSRFHeaderName, csrfParsed.CSRFToken)
+		req.Header.Set(cfg.CSRF.HeaderName, csrfParsed.CSRFToken)
 		if reused != nil {
 			trace := &httptrace.ClientTrace{
 				GotConn: func(
@@ -1426,7 +1426,7 @@ func TestRequireAuth_PreservesTypedCookieError(t *testing.T) {
 	// Cookie is present but invalid hex
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: "invalid-token-not-hex",
 	})
 	rec := httptest.NewRecorder()
@@ -1469,7 +1469,7 @@ func TestRequireAuth_ContextSecretRedacted(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: secretToken,
 	})
 	rec := httptest.NewRecorder()
@@ -1501,7 +1501,7 @@ func TestRequireAuth_DatabaseError(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	req.AddCookie(&http.Cookie{
-		Name:  cfg.SessionCookieName,
+		Name:  cfg.Session.CookieName,
 		Value: validTestToken,
 	})
 	rec := httptest.NewRecorder()
@@ -1543,7 +1543,7 @@ func TestRequireAuth_NarrowSessionGetter_AndTypedNil(t *testing.T) {
 		}))
 
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: validTestToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: validTestToken})
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, req)
 
@@ -1560,7 +1560,7 @@ func TestRequireAuth_NarrowSessionGetter_AndTypedNil(t *testing.T) {
 		}))
 
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: validTestToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: validTestToken})
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, req)
 

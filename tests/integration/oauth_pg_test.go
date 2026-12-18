@@ -41,7 +41,7 @@ func pgSetupOAuth(t *testing.T, mocks map[string]*oauthmock.Mock) (http.Handler,
 	database, cfg := setupDB(t)
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.DisableAsyncEmailDispatch = true
 	store, err := gormstore.New(database)
 	if err != nil {
@@ -162,7 +162,7 @@ func pgCallbackGET(t *testing.T, h http.Handler, cfg config.Config, provider, co
 	if rec.Code != http.StatusFound {
 		t.Fatalf("callback: status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 	}
-	sid := pgFindCookie(rec.Result().Cookies(), cfg.SessionCookieName)
+	sid := pgFindCookie(rec.Result().Cookies(), cfg.Session.CookieName)
 	if sid == nil || len(sid.Value) != 32 {
 		t.Fatalf("missing 32-char session cookie in callback response")
 	}
@@ -235,7 +235,7 @@ func TestOAuthPG_E2E_AllProviders(t *testing.T) {
 				if rec.Code != http.StatusFound {
 					t.Fatalf("form_post callback: status = %d; want 302 (%s)", rec.Code, rec.Body.String())
 				}
-				sid = pgFindCookie(rec.Result().Cookies(), cfg.SessionCookieName)
+				sid = pgFindCookie(rec.Result().Cookies(), cfg.Session.CookieName)
 				if sid == nil {
 					t.Fatal("no session cookie on form_post success")
 				}

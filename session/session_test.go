@@ -31,8 +31,8 @@ func mustNewService(t *testing.T, store db.Store, cfg *config.Config) Service {
 
 func testConfig() *config.Config {
 	cfg := config.DefaultConfig()
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
 	return &cfg
 }
 
@@ -283,7 +283,7 @@ func TestCreateSession_StoresHash(t *testing.T) {
 	if row.LastActiveAt.Before(now.Add(-2*time.Second)) || row.LastActiveAt.After(now.Add(2*time.Second)) {
 		t.Fatalf("unexpected LastActiveAt: %v", row.LastActiveAt)
 	}
-	expectedExpiry := now.Add(cfg.SessionAbsoluteMaxAge)
+	expectedExpiry := now.Add(cfg.Session.AbsoluteMaxAge)
 	if row.AbsoluteExpiresAt.Before(expectedExpiry.Add(-2*time.Second)) || row.AbsoluteExpiresAt.After(expectedExpiry.Add(2*time.Second)) {
 		t.Fatalf("unexpected AbsoluteExpiresAt: %v", row.AbsoluteExpiresAt)
 	}
@@ -388,7 +388,7 @@ func TestGetSession_RejectsMissingUser(t *testing.T) {
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now,
 	}); err != nil {
 		t.Fatalf("failed to seed orphan session: %v", err)
@@ -425,7 +425,7 @@ func TestRotateSession_RejectsMissingUser(t *testing.T) {
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now,
 	}); err != nil {
 		t.Fatalf("failed to seed orphan session: %v", err)
@@ -538,9 +538,9 @@ func TestGetSession_IdleTimeout(t *testing.T) {
 		UserID:            userID,
 		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
-		LastActiveAt:      now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
-		CreatedAt:         now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
+		LastActiveAt:      now.Add(-cfg.Session.IdleTimeout - 2*time.Second),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
+		CreatedAt:         now.Add(-cfg.Session.IdleTimeout - 2*time.Second),
 	}
 	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
@@ -576,7 +576,7 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	staleActive := now.Add(-cfg.SessionIdleTimeout - 5*time.Minute)
+	staleActive := now.Add(-cfg.Session.IdleTimeout - 5*time.Minute)
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -585,7 +585,7 @@ func TestGetSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
 		LastActiveAt:      staleActive,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         staleActive,
 	}
 	if err := baseStore.Sessions().Create(context.Background(), seed); err != nil {
@@ -662,7 +662,7 @@ func TestGetSession_Valid(t *testing.T) {
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
 		LastActiveAt:      initialLastActive,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
 	if err := store.Sessions().Create(context.Background(), seed); err != nil {
@@ -722,7 +722,7 @@ func TestGetSession_MonotonicLastActiveAtUpdate(t *testing.T) {
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
 		LastActiveAt:      futureActive,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
 	if err := store.Sessions().Create(context.Background(), seed); err != nil {
@@ -767,7 +767,7 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent",
 		LastActiveAt:      recentActive,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now.Add(-10 * time.Minute),
 	}
 	if err := store.Sessions().Create(context.Background(), seed); err != nil {
@@ -1023,9 +1023,9 @@ func TestRotateSession_Expired_IdleTimeout(t *testing.T) {
 		UserID:            userID,
 		IDHash:            HashID(rawID),
 		SessionType:       db.SessionTypeCookie,
-		LastActiveAt:      now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
-		CreatedAt:         now.Add(-cfg.SessionIdleTimeout - 2*time.Second),
+		LastActiveAt:      now.Add(-cfg.Session.IdleTimeout - 2*time.Second),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
+		CreatedAt:         now.Add(-cfg.Session.IdleTimeout - 2*time.Second),
 	}
 	if err := store.Sessions().Create(context.Background(), row); err != nil {
 		t.Fatalf("failed to seed session: %v", err)
@@ -1061,7 +1061,7 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	staleActive := now.Add(-cfg.SessionIdleTimeout - 5*time.Minute)
+	staleActive := now.Add(-cfg.Session.IdleTimeout - 5*time.Minute)
 	seed := &db.Session{
 		ID:                uuid.New(),
 		UserID:            userID,
@@ -1070,7 +1070,7 @@ func TestRotateSession_IdleCheckDoesNotEvictRefreshedSession(t *testing.T) {
 		IPAddress:         "127.0.0.1",
 		UserAgent:         "agent-old",
 		LastActiveAt:      staleActive,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         staleActive,
 	}
 	if err := baseStore.Sessions().Create(context.Background(), seed); err != nil {
@@ -1293,7 +1293,7 @@ func TestRotateSession_ExpiryWindowGuard(t *testing.T) {
 			UserID:            userID,
 			IDHash:            HashID(rawID),
 			SessionType:       db.SessionTypeCookie,
-			LastActiveAt:      now.Add(-cfg.SessionIdleTimeout).Add(1 * time.Millisecond),
+			LastActiveAt:      now.Add(-cfg.Session.IdleTimeout).Add(1 * time.Millisecond),
 			AbsoluteExpiresAt: now.Add(24 * time.Hour),
 			CreatedAt:         now.Add(-1 * time.Hour),
 		}
@@ -1349,7 +1349,7 @@ func TestService_ListSessions_PurgesExpired(t *testing.T) {
 		UserID:            userID,
 		IDHash:            HashID(rawIDExp2),
 		SessionType:       db.SessionTypeBearer,
-		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.SessionIdleTimeout),
+		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.Session.IdleTimeout),
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-1 * time.Hour),
 	}
@@ -1486,7 +1486,7 @@ func TestService_ListSessions_DefensivelyFiltersExpiredAndIdle(t *testing.T) {
 		UserID:            userID,
 		IDHash:            HashID(rawIDExp2),
 		SessionType:       db.SessionTypeBearer,
-		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.SessionIdleTimeout),
+		LastActiveAt:      time.Now().UTC().Add(-2 * cfg.Session.IdleTimeout),
 		AbsoluteExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedAt:         time.Now().UTC().Add(-1 * time.Hour),
 	}
@@ -1560,7 +1560,7 @@ func TestInvalidateAllUserSessions_BumpsCredentialVersion(t *testing.T) {
 		SessionType:       db.SessionTypeCookie,
 		CredentialVersion: 0,
 		LastActiveAt:      now,
-		AbsoluteExpiresAt: now.Add(cfg.SessionAbsoluteMaxAge),
+		AbsoluteExpiresAt: now.Add(cfg.Session.AbsoluteMaxAge),
 		CreatedAt:         now,
 	}); err != nil {
 		t.Fatalf("failed to seed escaped session: %v", err)
@@ -1651,9 +1651,9 @@ func TestService_PurgeExpired(t *testing.T) {
 		UserID:            userA,
 		IDHash:            HashID(rawIdleExpired),
 		SessionType:       db.SessionTypeCookie,
-		LastActiveAt:      now.Add(-2 * cfg.SessionIdleTimeout),
+		LastActiveAt:      now.Add(-2 * cfg.Session.IdleTimeout),
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
-		CreatedAt:         now.Add(-2 * cfg.SessionIdleTimeout),
+		CreatedAt:         now.Add(-2 * cfg.Session.IdleTimeout),
 	})
 
 	// 3. Absolute expired session
@@ -1713,9 +1713,9 @@ func TestService_ListSessions_DefensiveFilter(t *testing.T) {
 		UserID:            userID,
 		IDHash:            HashID(rawIdle),
 		SessionType:       db.SessionTypeCookie,
-		LastActiveAt:      now.Add(-2 * cfg.SessionIdleTimeout),
+		LastActiveAt:      now.Add(-2 * cfg.Session.IdleTimeout),
 		AbsoluteExpiresAt: now.Add(24 * time.Hour),
-		CreatedAt:         now.Add(-2 * cfg.SessionIdleTimeout),
+		CreatedAt:         now.Add(-2 * cfg.Session.IdleTimeout),
 	})
 
 	// Absolute expired

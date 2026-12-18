@@ -19,7 +19,7 @@ func testStateConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
 	return &cfg
 }
@@ -150,7 +150,7 @@ func TestSetStateCookie(t *testing.T) {
 
 	t.Run("form_post provider gets None plus forced Secure", func(t *testing.T) {
 		t.Parallel()
-		cfg := testStateConfig() // DisableSessionCookieSecure=true on purpose
+		cfg := testStateConfig() // Session.DisableSessionCookieSecure=true on purpose
 		_, cookie := issueStateCookieFor(t, cfg, "apple")
 		if cookie.SameSite != http.SameSiteNoneMode {
 			t.Errorf("cookie SameSite = %v; want None", cookie.SameSite)
