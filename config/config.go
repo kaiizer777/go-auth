@@ -27,6 +27,65 @@ type Argon2Config struct {
 	KeyLength   uint32 // Output bytes. Min: 32. Max: 128. Default: 32
 }
 
+// PasswordConfig groups password policy, verification and reset-token settings.
+type PasswordConfig struct {
+	// MinLength specifies minimum allowed password length in Unicode code points. Min: 8. Default: 8.
+	MinLength uint
+	// MaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
+	MaxLength uint
+	// DisableEmailVerification opts out of the email-verification gate that
+	// blocks password login until the address is verified. The zero value
+	// keeps the gate on. Setting it to true permits password login for
+	// unverified accounts; it is honored as given and only logs a warning at
+	// validation. Named risk: an unverified address can take over an account.
+	DisableEmailVerification bool
+	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
+	VerificationTokenExpiry time.Duration
+	// ResetTokenExpiry defines the lifetime of password reset tokens [15m..60m]. Default: 30m.
+	ResetTokenExpiry time.Duration
+}
+
+// SessionConfig groups session lifetime and cookie settings.
+type SessionConfig struct {
+	IdleTimeout    time.Duration // max inactivity before session expires; default 30m
+	AbsoluteMaxAge time.Duration // hard cap regardless of activity; default 24h
+	CookieName     string        // cookie name; default "sid"
+	CookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
+	CookiePath     string        // cookie Path attribute; default "/"
+	// DisableSessionCookieSecure opts out of the Secure attribute on the
+	// session cookie (issue, rotation, logout), the CSRF cookie (issue,
+	// rotation, clearing), and the OAuth state cookie on GET-redirect flows;
+	// a state cookie that resolves to SameSite=None keeps Secure. The zero
+	// value keeps Secure. Named risk: cookies can leak over plain HTTP;
+	// plain-HTTP local dev only.
+	DisableSessionCookieSecure bool
+	CookieSameSite             http.SameSite // default http.SameSiteLaxMode
+}
+
+// CSRFConfig groups CSRF double-submit cookie settings.
+type CSRFConfig struct {
+	CookieName string // default "csrf_token"
+	HeaderName string // default "X-CSRF-Token"
+	// CookieMaxAge is the lifetime of the CSRF double-submit cookie; default 24h.
+	CookieMaxAge time.Duration
+}
+
+// RateLimitConfig groups sliding-window rate limit settings.
+type RateLimitConfig struct {
+	LoginWindow  time.Duration // sliding window duration; default 15m
+	LoginMax     int           // max attempts in window; default 10
+	LoginIPMax   int           // max login attempts per IP in window; default 100
+	ResetWindow  time.Duration // for password reset requests; default 15m
+	ResetMax     int           // default 5
+	ResetIPMax   int           // max reset requests per IP in window; default 20
+	SignupWindow time.Duration // for signup; default 15m
+	SignupMax    int           // default 10
+	SignupIPMax  int           // max signups per IP in window; default 50
+	OAuthWindow  time.Duration // for oauth initiate/callback; default 15m
+	OAuthIPMax   int           // max oauth calls per IP in window; default 100
+	CleanupTick  time.Duration // how often to prune expired entries; default 5m
+}
+
 // ProviderConfig defines client credentials and scopes for a single OAuth provider.
 type ProviderConfig struct {
 	ClientID     string
@@ -478,45 +537,17 @@ type Config struct {
 	// Argon2 holds parameters for password hashing.
 	Argon2 Argon2Config
 
-	// PasswordMinLength specifies minimum allowed password length in Unicode code points. Min: 8. Default: 8.
-	PasswordMinLength uint
-	// PasswordMaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
-	PasswordMaxLength uint
-
-	// DisableEmailVerification opts out of the email-verification gate that
-	// blocks password login until the address is verified. The zero value
-	// keeps the gate on. Setting it to true permits password login for
-	// unverified accounts; it is honored as given and only logs a warning at
-	// validation. Named risk: an unverified address can take over an account.
-	DisableEmailVerification bool
-	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
-	VerificationTokenExpiry time.Duration
-	// PasswordResetTokenExpiry defines the lifetime of password reset tokens [15m..60m]. Default: 30m.
-	PasswordResetTokenExpiry time.Duration
+	// Password holds password policy, verification and reset-token settings.
+	Password PasswordConfig
 
 	// EmailHooks holds optional callbacks for transactional email events.
 	EmailHooks email.Hooks
 
-	// Session settings
-	SessionIdleTimeout    time.Duration // max inactivity before session expires; default 30m
-	SessionAbsoluteMaxAge time.Duration // hard cap regardless of activity; default 24h
-	SessionCookieName     string        // cookie name; default "sid"
-	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
-	SessionCookiePath     string        // cookie Path attribute; default "/"
-	// DisableSessionCookieSecure opts out of the Secure attribute on the
-	// session cookie (issue, rotation, logout), the CSRF cookie (issue,
-	// rotation, clearing), and the OAuth state cookie on GET-redirect flows;
-	// a state cookie that resolves to SameSite=None keeps Secure. The zero
-	// value keeps Secure. Named risk: cookies can leak over plain HTTP;
-	// plain-HTTP local dev only.
-	DisableSessionCookieSecure bool
-	SessionCookieSameSite      http.SameSite // default http.SameSiteLaxMode
+	// Session holds session lifetime and cookie settings.
+	Session SessionConfig
 
-	// CSRF
-	CSRFCookieName string // default "csrf_token"
-	CSRFHeaderName string // default "X-CSRF-Token"
-	// CSRFCookieMaxAge is the lifetime of the CSRF double-submit cookie; default 24h.
-	CSRFCookieMaxAge time.Duration
+	// CSRF holds CSRF double-submit cookie settings.
+	CSRF CSRFConfig
 
 	// SecurityHeaders groups HTTP security header policies.
 	SecurityHeaders SecurityHeadersConfig
@@ -533,19 +564,8 @@ type Config struct {
 	// MagicLink holds passwordless magic link authentication configuration.
 	MagicLink MagicLinkConfig
 
-	// Rate limiting
-	RateLimitLoginWindow  time.Duration // sliding window duration; default 15m
-	RateLimitLoginMax     int           // max attempts in window; default 10
-	RateLimitLoginIPMax   int           // max login attempts per IP in window; default 100
-	RateLimitResetWindow  time.Duration // for password reset requests; default 15m
-	RateLimitResetMax     int           // default 5
-	RateLimitResetIPMax   int           // max reset requests per IP in window; default 20
-	RateLimitSignupWindow time.Duration // for signup; default 15m
-	RateLimitSignupMax    int           // default 10
-	RateLimitSignupIPMax  int           // max signups per IP in window; default 50
-	RateLimitOAuthWindow  time.Duration // for oauth initiate/callback; default 15m
-	RateLimitOAuthIPMax   int           // max oauth calls per IP in window; default 100
-	RateLimitCleanupTick  time.Duration // how often to prune expired entries; default 5m
+	// RateLimit holds sliding-window rate limit settings.
+	RateLimit RateLimitConfig
 
 	// TrustedProxies lists trusted reverse-proxy IPs or CIDRs (e.g. "10.0.0.0/8",
 	// "127.0.0.1"). Empty by default: forwarding headers are ignored unless the
