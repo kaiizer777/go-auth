@@ -27,7 +27,7 @@ func TestConfigValidate_FailingValidationLeavesConfigUntouched(t *testing.T) {
 			ClientSecret: "ms-client-secret",
 			RedirectURL:  "https://example.com/auth/oauth/microsoft/callback",
 			Enabled:      true,
-			Tenant:       "  Contoso.OnMicrosoft.com  ",
+			Entra:        EntraConfig{Tenant: "  Contoso.OnMicrosoft.com  "},
 		},
 	}
 	// Fails at the TOTP key check, which runs after the session defaults and
@@ -41,7 +41,7 @@ func TestConfigValidate_FailingValidationLeavesConfigUntouched(t *testing.T) {
 	if cfg.Session.IdleTimeout != 0 {
 		t.Fatalf("SessionIdleTimeout = %v; want 0 (default written before the failing check)", cfg.Session.IdleTimeout)
 	}
-	if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "  Contoso.OnMicrosoft.com  " {
+	if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "  Contoso.OnMicrosoft.com  " {
 		t.Fatalf("microsoft tenant = %q; want the unnormalized input", got)
 	}
 	if !reflect.DeepEqual(cfg, *want) {
@@ -90,7 +90,7 @@ func TestValidateGraphVersion_ParityWithConfigValidate(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Config.Validate with an empty graph version = %v; want nil", err)
 	}
-	if got := cfg.OAuth.Providers["facebook"].GraphVersion; got != "v19.0" {
+	if got := cfg.OAuth.Providers["facebook"].Facebook.GraphVersion; got != "v19.0" {
 		t.Fatalf("resolved graph version = %q; want v19.0", got)
 	}
 }
@@ -2073,7 +2073,7 @@ func TestProviderConfigJSONExcludesSecrets(t *testing.T) {
 	provider := ProviderConfig{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
-		PrivateKey:   privateKey,
+		Apple:        AppleConfig{PrivateKey: privateKey},
 	}
 
 	direct, err := json.Marshal(provider)
@@ -2099,13 +2099,13 @@ func TestProviderConfigJSONExcludesSecrets(t *testing.T) {
 	}
 
 	var decoded ProviderConfig
-	raw := `{"ClientID":"id","ClientSecret":"secret","PrivateKey":"key"}`
+	raw := `{"ClientID":"id","ClientSecret":"secret","Apple":{"PrivateKey":"key"}}`
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		t.Fatalf("unmarshal ProviderConfig: %v", err)
 	}
-	if decoded.ClientSecret != "" || decoded.PrivateKey != "" {
+	if decoded.ClientSecret != "" || decoded.Apple.PrivateKey != "" {
 		t.Errorf("unmarshal populated secrets: ClientSecret=%q PrivateKey=%q",
-			decoded.ClientSecret, decoded.PrivateKey)
+			decoded.ClientSecret, decoded.Apple.PrivateKey)
 	}
 }
 
@@ -2124,7 +2124,7 @@ func TestConfigSecretsMaskedUnderFormatVerbs(t *testing.T) {
 		xSecret       = "x-super-secret"
 	)
 
-	provider := ProviderConfig{ClientID: "id", ClientSecret: clientSecret, PrivateKey: privateKey}
+	provider := ProviderConfig{ClientID: "id", ClientSecret: clientSecret, Apple: AppleConfig{PrivateKey: privateKey}}
 	oauthCfg := OAuthConfig{
 		Providers: map[string]ProviderConfig{"google": provider},
 		Microsoft: &MicrosoftConfig{
@@ -2160,6 +2160,7 @@ func TestConfigSecretsMaskedUnderFormatVerbs(t *testing.T) {
 		{"Config", cfg, []string{dbPassword, stateSecret, tokenKEK, clientSecret, privateKey, totpKey, totpKeyring}},
 		{"OAuthConfig", oauthCfg, []string{stateSecret, tokenKEK, clientSecret, privateKey, msSecret, fbSecret, discordSecret, xSecret}},
 		{"ProviderConfig", provider, []string{clientSecret, privateKey}},
+		{"AppleConfig", provider.Apple, []string{privateKey}},
 		{"TOTPConfig", cfg.TOTP, []string{totpKey, totpKeyring}},
 		{"MicrosoftConfig", *oauthCfg.Microsoft, []string{msSecret}},
 		{"FacebookConfig", *oauthCfg.Facebook, []string{fbSecret}},
@@ -2672,7 +2673,7 @@ func TestConfigValidate_SplitCredentialsBoot(t *testing.T) {
 						ClientID:    "ms-map-id",
 						RedirectURL: "https://example.com/callback",
 						Enabled:     true,
-						Tenant:      "common",
+						Entra:       EntraConfig{Tenant: "common"},
 					},
 				}
 				c.OAuth.Microsoft = &MicrosoftConfig{

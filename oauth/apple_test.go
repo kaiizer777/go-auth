@@ -446,7 +446,7 @@ func TestAppleES256ClientSecret(t *testing.T) {
 
 	cfg := config.ProviderConfig{
 		ClientID: "com.example.app", RedirectURL: "https://app.example.com/auth/apple/callback",
-		TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKey: pemKey,
+		Apple: config.AppleConfig{TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKey: pemKey},
 	}
 	p := NewAppleProvider(cfg)
 	p.tokenURL = tokenSrv.URL
@@ -530,7 +530,7 @@ func TestAppleTokenErrors(t *testing.T) {
 		t.Parallel()
 		cfg := appleTestConfig()
 		cfg.ClientSecret = ""
-		cfg.TeamID, cfg.KeyID, cfg.PrivateKey = "T", "K", "not-a-pem-key"
+		cfg.Apple.TeamID, cfg.Apple.KeyID, cfg.Apple.PrivateKey = "T", "K", "not-a-pem-key"
 		p := NewAppleProvider(cfg)
 		_, err := p.ExchangeCode(context.Background(), "code", "v")
 		requireProviderError(t, err)

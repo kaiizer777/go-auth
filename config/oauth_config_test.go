@@ -76,9 +76,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 	appleKeys := ProviderConfig{
 		ClientID:    "apple-client",
 		RedirectURL: "https://example.com/auth/oauth/apple/callback",
-		TeamID:      "ABCDE12345",
-		KeyID:       "FGHIJ67890",
-		PrivateKey:  "-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----",
+		Apple:       AppleConfig{TeamID: "ABCDE12345", KeyID: "FGHIJ67890", PrivateKey: "-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----"},
 	}
 
 	tests := []struct {
@@ -135,7 +133,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			name: "apple with static secret passes",
 			mutate: func(c *Config) {
 				p := appleKeys
-				p.TeamID, p.KeyID, p.PrivateKey = "", "", ""
+				p.Apple.TeamID, p.Apple.KeyID, p.Apple.PrivateKey = "", "", ""
 				p.ClientSecret = "apple-secret"
 				c.OAuth.Providers = enabled("apple", p)
 			},
@@ -206,7 +204,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 			name: "apple partial keys rejected",
 			mutate: func(c *Config) {
 				p := appleKeys
-				p.PrivateKey = ""
+				p.Apple.PrivateKey = ""
 				c.OAuth.Providers = enabled("apple", p)
 			},
 			wantErr: autherr.ErrOAuthClientSecretRequired,
@@ -440,7 +438,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "ms-client-id",
 					ClientSecret: "ms-client-secret",
 					RedirectURL:  "https://example.com/callback",
-					Tenant:       "common",
+					Entra:        EntraConfig{Tenant: "common"},
 				})
 			},
 			wantErr: nil,
@@ -588,7 +586,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "fb-app-id",
 					ClientSecret: "fb-app-secret",
 					RedirectURL:  "https://example.com/callback",
-					GraphVersion: "18.0",
+					Facebook:     FacebookProviderConfig{GraphVersion: "18.0"},
 				})
 			},
 			wantErr: autherr.ErrOAuthGraphVersionInvalid,
@@ -600,7 +598,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "fb-app-id",
 					ClientSecret: "fb-app-secret",
 					RedirectURL:  "https://example.com/callback",
-					GraphVersion: "19.0",
+					Facebook:     FacebookProviderConfig{GraphVersion: "19.0"},
 				})
 			},
 			wantErr: autherr.ErrOAuthGraphVersionInvalid,
@@ -692,7 +690,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "fb-app-id",
 					ClientSecret: "fb-app-secret",
 					RedirectURL:  "https://example.com/callback",
-					GraphVersion: "vNaN",
+					Facebook:     FacebookProviderConfig{GraphVersion: "vNaN"},
 				})
 			},
 			wantErr: autherr.ErrOAuthGraphVersionInvalid,
@@ -704,7 +702,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "fb-app-id",
 					ClientSecret: "fb-app-secret",
 					RedirectURL:  "https://example.com/callback",
-					GraphVersion: "v18.0",
+					Facebook:     FacebookProviderConfig{GraphVersion: "v18.0"},
 				})
 			},
 			wantErr: autherr.ErrOAuthGraphVersionInvalid,
@@ -721,7 +719,7 @@ func TestConfigValidate_OAuth(t *testing.T) {
 					ClientID:     "fb-app-id",
 					ClientSecret: "fb-app-secret",
 					RedirectURL:  "https://example.com/callback",
-					GraphVersion: "19.00",
+					Facebook:     FacebookProviderConfig{GraphVersion: "19.00"},
 				})
 			},
 			wantErr: autherr.ErrOAuthGraphVersionInvalid,
@@ -977,7 +975,7 @@ func TestConfigValidate_MapMicrosoftTenantNormalisation(t *testing.T) {
 			ClientSecret: "ms-client-secret",
 			RedirectURL:  "https://example.com/callback",
 			Enabled:      true,
-			Tenant:       tenant,
+			Entra:        EntraConfig{Tenant: tenant},
 		}}
 	}
 
@@ -1012,7 +1010,7 @@ func TestConfigValidate_MapMicrosoftTenantNormalisation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Validate = %v; want nil", err)
 			}
-			if got := cfg.OAuth.Providers["microsoft"].Tenant; got != tt.want {
+			if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != tt.want {
 				t.Errorf("Tenant = %q; want %q", got, tt.want)
 			}
 		})
@@ -1043,7 +1041,7 @@ func TestConfigValidate_TenantValidationParity(t *testing.T) {
 				ClientSecret: "map-secret",
 				RedirectURL:  "https://example.com/cb",
 				Enabled:      true,
-				Tenant:       tt.tenant,
+				Entra:        EntraConfig{Tenant: tt.tenant},
 			}}
 			mapErr := mapCfg.Validate()
 
@@ -1065,8 +1063,8 @@ func TestConfigValidate_TenantValidationParity(t *testing.T) {
 			if mapErr != nil || typedErr != nil {
 				t.Fatalf("map err = %v, typed err = %v; want nil", mapErr, typedErr)
 			}
-			mapTenant := mapCfg.OAuth.Providers["microsoft"].Tenant
-			typedTenant := typedCfg.OAuth.Providers["microsoft"].Tenant
+			mapTenant := mapCfg.OAuth.Providers["microsoft"].Entra.Tenant
+			typedTenant := typedCfg.OAuth.Providers["microsoft"].Entra.Tenant
 			if mapTenant != tt.want || typedTenant != tt.want {
 				t.Errorf("map Tenant = %q, typed Tenant = %q; want %q", mapTenant, typedTenant, tt.want)
 			}
@@ -1087,7 +1085,7 @@ func TestConfigValidate_NormalizesProviderMapWithoutMutatingInput(t *testing.T) 
 			ClientSecret: "ms-client-secret",
 			RedirectURL:  "https://example.com/auth/oauth/microsoft/callback",
 			Enabled:      true,
-			Tenant:       "  Contoso.OnMicrosoft.com  ",
+			Entra:        EntraConfig{Tenant: "  Contoso.OnMicrosoft.com  "},
 		},
 	}
 
@@ -1097,7 +1095,7 @@ func TestConfigValidate_NormalizesProviderMapWithoutMutatingInput(t *testing.T) 
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate run %d = %v", run, err)
 		}
-		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "contoso.onmicrosoft.com" {
+		if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "contoso.onmicrosoft.com" {
 			t.Fatalf("Validate run %d Tenant = %q; want contoso.onmicrosoft.com", run, got)
 		}
 		if len(cfg.OAuth.Providers) != len(input) {
@@ -1105,10 +1103,10 @@ func TestConfigValidate_NormalizesProviderMapWithoutMutatingInput(t *testing.T) 
 		}
 	}
 
-	if got := input["microsoft"].Tenant; got != "  Contoso.OnMicrosoft.com  " {
+	if got := input["microsoft"].Entra.Tenant; got != "  Contoso.OnMicrosoft.com  " {
 		t.Errorf("source map Tenant = %q; want the input left untouched", got)
 	}
-	if got := input["google"].Tenant; got != "" {
+	if got := input["google"].Entra.Tenant; got != "" {
 		t.Errorf("source map google Tenant = %q; want empty", got)
 	}
 }
@@ -1133,7 +1131,7 @@ func TestFacebookAssertEmailVerifiedWiring(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if !cfg.OAuth.Providers["facebook"].AssertEmailVerified {
+		if !cfg.OAuth.Providers["facebook"].Facebook.AssertEmailVerified {
 			t.Error("resolved map AssertEmailVerified = false; want true")
 		}
 	})
@@ -1155,7 +1153,7 @@ func TestFacebookAssertEmailVerifiedWiring(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if !cfg.OAuth.Providers["facebook"].AssertEmailVerified {
+		if !cfg.OAuth.Providers["facebook"].Facebook.AssertEmailVerified {
 			t.Error("resolved map AssertEmailVerified = false; want typed true")
 		}
 	})
@@ -1170,8 +1168,31 @@ func TestFacebookAssertEmailVerifiedWiring(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if cfg.OAuth.Providers["facebook"].AssertEmailVerified {
+		if cfg.OAuth.Providers["facebook"].Facebook.AssertEmailVerified {
 			t.Error("resolved map AssertEmailVerified = true; want the fail-closed default")
+		}
+	})
+
+	t.Run("typed false does not clear a map true", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Providers = map[string]ProviderConfig{"facebook": {
+			ClientID:     "map-id",
+			ClientSecret: "map-secret",
+			RedirectURL:  "https://example.com/cb",
+			Enabled:      true,
+			Facebook:     FacebookProviderConfig{AssertEmailVerified: true},
+		}}
+		cfg.OAuth.Facebook = &FacebookConfig{
+			AppID:               "typed-id",
+			AppSecret:           "typed-secret",
+			RedirectURI:         "https://example.com/cb",
+			AssertEmailVerified: false,
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v", err)
+		}
+		if !cfg.OAuth.Providers["facebook"].Facebook.AssertEmailVerified {
+			t.Error("resolved map AssertEmailVerified = false; want the map true preserved")
 		}
 	})
 }
@@ -1194,22 +1215,39 @@ func TestValidateRejectedConfigLeavesAllowedOriginsAlone(t *testing.T) {
 
 func TestProviderConfigJSONTags(t *testing.T) {
 	var p ProviderConfig
-	raw := `{"client_id":"id","tenant":"tenant-guid","trusted_tenants":["partner-guid"],"jwks_cache_ttl":3600000000000,"graph_version":"v20.0"}`
+	raw := `{"client_id":"id","Entra":{"tenant":"tenant-guid","trusted_tenants":["partner-guid"],"jwks_cache_ttl":3600000000000},"Facebook":{"graph_version":"v20.0"}}`
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		t.Fatalf("unmarshal ProviderConfig: %v", err)
 	}
-	if p.Tenant != "tenant-guid" {
-		t.Errorf("Tenant = %q; want tenant-guid", p.Tenant)
+	if p.Entra.Tenant != "tenant-guid" {
+		t.Errorf("Entra.Tenant = %q; want tenant-guid", p.Entra.Tenant)
 	}
-	if len(p.TrustedTenants) != 1 || p.TrustedTenants[0] != "partner-guid" {
-		t.Errorf("TrustedTenants = %v; want [partner-guid]", p.TrustedTenants)
+	if len(p.Entra.TrustedTenants) != 1 || p.Entra.TrustedTenants[0] != "partner-guid" {
+		t.Errorf("Entra.TrustedTenants = %v; want [partner-guid]", p.Entra.TrustedTenants)
 	}
-	if p.JWKSCacheTTL != time.Hour {
-		t.Errorf("JWKSCacheTTL = %v; want 1h", p.JWKSCacheTTL)
+	if p.Entra.JWKSCacheTTL != time.Hour {
+		t.Errorf("Entra.JWKSCacheTTL = %v; want 1h", p.Entra.JWKSCacheTTL)
 	}
-	if p.GraphVersion != "v20.0" {
-		t.Errorf("GraphVersion = %q; want v20.0", p.GraphVersion)
+	if p.Facebook.GraphVersion != "v20.0" {
+		t.Errorf("Facebook.GraphVersion = %q; want v20.0", p.Facebook.GraphVersion)
 	}
+}
+
+// appleLogGroup returns the masked leaf fields of the nested apple group.
+func appleLogGroup(t *testing.T, val slog.Value) map[string]string {
+	t.Helper()
+	for _, attr := range val.Group() {
+		if attr.Key != "apple" {
+			continue
+		}
+		attrs := make(map[string]string)
+		for _, a := range attr.Value.Resolve().Group() {
+			attrs[a.Key] = a.Value.String()
+		}
+		return attrs
+	}
+	t.Fatal("apple group missing from LogValue")
+	return nil
 }
 
 func TestProviderConfigLogValue(t *testing.T) {
@@ -1218,14 +1256,12 @@ func TestProviderConfigLogValue(t *testing.T) {
 			ClientID:     "my-client-id",
 			ClientSecret: "top-secret-token",
 			RedirectURL:  "https://example.com/callback",
-			TeamID:       "ABCDE12345",
-			KeyID:        "FGHIJ67890",
-			PrivateKey:   "-----BEGIN PRIVATE KEY-----\nxyz",
+			Apple:        AppleConfig{TeamID: "ABCDE12345", KeyID: "FGHIJ67890", PrivateKey: "-----BEGIN PRIVATE KEY-----\nxyz"},
 		}
 		val := p.LogValue()
 		attrs := make(map[string]string)
 		for _, attr := range val.Group() {
-			attrs[attr.Key] = attr.Value.String()
+			attrs[attr.Key] = attr.Value.Resolve().String()
 		}
 		for _, leaked := range []string{"top-secret-token", "PRIVATE KEY"} {
 			for k, v := range attrs {
@@ -1237,8 +1273,12 @@ func TestProviderConfigLogValue(t *testing.T) {
 		if attrs["client_secret"] != "[REDACTED]" {
 			t.Errorf("client_secret = %q; want [REDACTED]", attrs["client_secret"])
 		}
-		if attrs["private_key"] != "[REDACTED]" {
-			t.Errorf("private_key = %q; want [REDACTED]", attrs["private_key"])
+		apple := appleLogGroup(t, val)
+		if apple["private_key"] != "[REDACTED]" {
+			t.Errorf("apple.private_key = %q; want [REDACTED]", apple["private_key"])
+		}
+		if apple["team_id"] != "ABCDE12345" || apple["key_id"] != "FGHIJ67890" {
+			t.Errorf("apple group = %v; want team_id/key_id preserved", apple)
 		}
 	})
 
@@ -1246,13 +1286,13 @@ func TestProviderConfigLogValue(t *testing.T) {
 		val := ProviderConfig{ClientID: "id"}.LogValue()
 		attrs := make(map[string]string)
 		for _, attr := range val.Group() {
-			attrs[attr.Key] = attr.Value.String()
+			attrs[attr.Key] = attr.Value.Resolve().String()
 		}
 		if attrs["client_secret"] != "" {
 			t.Errorf("client_secret = %q; want empty", attrs["client_secret"])
 		}
-		if attrs["private_key"] != "" {
-			t.Errorf("private_key = %q; want empty", attrs["private_key"])
+		if got := appleLogGroup(t, val)["private_key"]; got != "" {
+			t.Errorf("apple.private_key = %q; want empty", got)
 		}
 	})
 
@@ -1337,9 +1377,7 @@ func TestProviderConfigLogValue(t *testing.T) {
 				},
 				"apple": {
 					ClientID:    "apple-id",
-					TeamID:      "TEAMID1234",
-					KeyID:       "KEYID56789",
-					PrivateKey:  "apple-pem-secret",
+					Apple:       AppleConfig{TeamID: "TEAMID1234", KeyID: "KEYID56789", PrivateKey: "apple-pem-secret"},
 					RedirectURL: "https://example.com/callback",
 				},
 			},
@@ -1552,11 +1590,9 @@ func TestOAuthConfigLogValueJSONRedaction(t *testing.T) {
 				Enabled:      true,
 			},
 			"apple": {
-				ClientID:   "apple-client-id",
-				TeamID:     "TEAM123456",
-				KeyID:      "KEY1234567",
-				PrivateKey: "-----BEGIN PRIVATE KEY-----\napple-p8-leak\n-----END PRIVATE KEY-----",
-				Enabled:    true,
+				ClientID: "apple-client-id",
+				Apple:    AppleConfig{TeamID: "TEAM123456", KeyID: "KEY1234567", PrivateKey: "-----BEGIN PRIVATE KEY-----\napple-p8-leak\n-----END PRIVATE KEY-----"},
+				Enabled:  true,
 			},
 			"secretless": {ClientID: "public-client"},
 		},
@@ -1591,9 +1627,13 @@ func TestOAuthConfigLogValueJSONRedaction(t *testing.T) {
 	if google["client_secret"] != "[REDACTED]" {
 		t.Fatalf("google client_secret = %v; want [REDACTED]", google["client_secret"])
 	}
-	apple, ok := providers["apple"].(map[string]any)
+	appleProvider, ok := providers["apple"].(map[string]any)
 	if !ok {
 		t.Fatalf("apple provider missing from log line: %s", line)
+	}
+	apple, ok := appleProvider["apple"].(map[string]any)
+	if !ok {
+		t.Fatalf("apple group missing from apple provider: %s", line)
 	}
 	if apple["private_key"] != "[REDACTED]" {
 		t.Fatalf("apple private_key = %v; want [REDACTED]", apple["private_key"])
@@ -1678,7 +1718,7 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 			ClientSecret: "map-secret",
 			RedirectURL:  "https://example.com/cb",
 			Enabled:      true,
-			Tenant:       tenant,
+			Entra:        EntraConfig{Tenant: tenant},
 		}}
 	}
 	msTyped := func(tenant string) *MicrosoftConfig {
@@ -1697,14 +1737,14 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 			t.Fatalf("Validate = %v", err)
 		}
 		p := cfg.OAuth.Providers["microsoft"]
-		if p.Tenant != "44444444-4444-4444-4444-444444444444" {
-			t.Errorf("Tenant = %q; want guid", p.Tenant)
+		if p.Entra.Tenant != "44444444-4444-4444-4444-444444444444" {
+			t.Errorf("Tenant = %q; want guid", p.Entra.Tenant)
 		}
 		if len(p.Scopes) != 4 {
 			t.Errorf("Scopes = %v; want defaults", p.Scopes)
 		}
-		if p.JWKSCacheTTL != 24*time.Hour {
-			t.Errorf("JWKSCacheTTL = %v; want 24h", p.JWKSCacheTTL)
+		if p.Entra.JWKSCacheTTL != 24*time.Hour {
+			t.Errorf("JWKSCacheTTL = %v; want 24h", p.Entra.JWKSCacheTTL)
 		}
 	})
 
@@ -1718,7 +1758,7 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "22222222-2222-2222-2222-222222222222" {
+		if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "22222222-2222-2222-2222-222222222222" {
 			t.Errorf("Tenant = %q; want typed guid", got)
 		}
 	})
@@ -1735,7 +1775,7 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "22222222-2222-2222-2222-222222222222" {
+		if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "22222222-2222-2222-2222-222222222222" {
 			t.Errorf("Tenant = %q; want typed guid", got)
 		}
 	})
@@ -1747,7 +1787,7 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("Validate = %v", err)
 		}
-		if got := cfg.OAuth.Providers["microsoft"].Tenant; got != "44444444-4444-4444-4444-444444444444" {
+		if got := cfg.OAuth.Providers["microsoft"].Entra.Tenant; got != "44444444-4444-4444-4444-444444444444" {
 			t.Errorf("Tenant = %q; want map guid", got)
 		}
 	})
@@ -1767,8 +1807,8 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 			t.Fatalf("Validate = %v", err)
 		}
 		p := cfg.OAuth.Providers["microsoft"]
-		if p.Tenant != "common" {
-			t.Errorf("Tenant = %q; want common", p.Tenant)
+		if p.Entra.Tenant != "common" {
+			t.Errorf("Tenant = %q; want common", p.Entra.Tenant)
 		}
 		if !p.Enabled {
 			t.Error("merged microsoft entry is disabled; want enabled")
@@ -1833,6 +1873,45 @@ func TestOAuthConfig_ResolvesProvidersAfterDefaults(t *testing.T) {
 		}
 		if cfg.OAuth.Providers["microsoft"].Enabled {
 			t.Error("merged microsoft entry is enabled; want disabled")
+		}
+	})
+
+	t.Run("missing client id reports before the tenant gate", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Microsoft = &MicrosoftConfig{
+			ClientSecret: "typed-secret",
+			RedirectURI:  "https://example.com/cb",
+		}
+		if err := cfg.Validate(); !errors.Is(err, autherr.ErrOAuthClientIDRequired) {
+			t.Fatalf("Validate = %v; want %v", err, autherr.ErrOAuthClientIDRequired)
+		}
+	})
+
+	t.Run("typed jwks ttl receives the post-merge default", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Microsoft = msTyped("common")
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v", err)
+		}
+		if got := cfg.OAuth.Providers["microsoft"].Entra.JWKSCacheTTL; got != 24*time.Hour {
+			t.Errorf("Entra.JWKSCacheTTL = %v; want the 24h default", got)
+		}
+	})
+
+	t.Run("explicit map jwks ttl survives the default", func(t *testing.T) {
+		cfg := validOAuthBase()
+		cfg.OAuth.Providers = map[string]ProviderConfig{"microsoft": {
+			ClientID:     "map-id",
+			ClientSecret: "map-secret",
+			RedirectURL:  "https://example.com/cb",
+			Enabled:      true,
+			Entra:        EntraConfig{Tenant: "common", JWKSCacheTTL: 2 * time.Hour},
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate = %v", err)
+		}
+		if got := cfg.OAuth.Providers["microsoft"].Entra.JWKSCacheTTL; got != 2*time.Hour {
+			t.Errorf("Entra.JWKSCacheTTL = %v; want the explicit 2h", got)
 		}
 	})
 }
