@@ -27,7 +27,7 @@ const (
 // Service provides WebAuthn / Passkey registration, authentication, and credential management.
 type Service struct {
 	wa         *webauthn.WebAuthn
-	store      db.Store
+	store      db.PasskeyStore
 	cfg        config.WebAuthnConfig
 	hooks      *hooks.Dispatcher
 	hookCfg    *hooks.Hooks
@@ -40,10 +40,10 @@ func (s *Service) SetIPResolver(r *ratelimit.IPResolver) {
 	s.ipResolver = r
 }
 
-// NewService creates a passkey Service configured with cfg and backed by store.
+// NewService creates a passkey Service configured with cfg and backed by a db.PasskeyStore.
 func NewService(
 	cfg config.WebAuthnConfig,
-	store db.Store,
+	store db.PasskeyStore,
 	hookDispatcher *hooks.Dispatcher,
 	hookCfg *hooks.Hooks,
 	auditSvc audit.Service,
