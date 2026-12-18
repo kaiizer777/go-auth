@@ -66,7 +66,7 @@ type Service interface {
 }
 
 type totpService struct {
-	store          db.Store
+	store          db.TwoFactorStore
 	cfg            config.TOTPConfig
 	crypto         *Crypto
 	backupHasher   backupCodeHasher
@@ -80,11 +80,11 @@ func (s *totpService) SetHookDispatcher(d *hooks.Dispatcher) {
 	s.hookDispatcher = d
 }
 
-// NewServiceWithStore constructs a Service instance backed by db.Store.
+// NewServiceWithStore constructs a Service instance backed by db.TwoFactorStore.
 // hashParams sets the Argon2id parameters for backup-code hashing and
 // verification; invalid parameters return CodeInvalidConfig.
 func NewServiceWithStore(
-	store db.Store,
+	store db.TwoFactorStore,
 	cfg config.TOTPConfig,
 	hashParams crypto.HashParams,
 	limiter Limiter,
