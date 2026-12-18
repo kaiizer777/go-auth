@@ -39,7 +39,7 @@ func TestMatrix_SessionManagement(t *testing.T) {
 				defer wg.Done()
 				ua := fmt.Sprintf("Agent-%d", idx)
 				ip := fmt.Sprintf("192.168.1.%d", 10+idx)
-				s, tok, err := app.Session.CreateSession(ctx, user.ID, 0, db.SessionTypeBearer, ip, ua)
+				s, tok, err := app.SessionService().CreateSession(ctx, user.ID, 0, db.SessionTypeBearer, ip, ua)
 				resChan <- sessResult{token: tok, sess: s, err: err}
 			}(i)
 		}
@@ -62,7 +62,7 @@ func TestMatrix_SessionManagement(t *testing.T) {
 
 		// Verify each token validates independently
 		for _, tok := range tokens {
-			s, err := app.Session.GetSession(ctx, tok)
+			s, err := app.SessionService().GetSession(ctx, tok)
 			if err != nil {
 				t.Fatalf("failed to validate concurrent session token %s: %v", tok, err)
 			}
@@ -140,30 +140,30 @@ func TestMatrix_SessionManagement(t *testing.T) {
 		user2 := createTestUser(t, store, fmt.Sprintf("matrix_cred_%s@example.com", uuid.New().String()[:8]), "Password#2026!", true)
 
 		// Create valid session with current version 0
-		sValid, _, err := app.Session.CreateSession(ctx, user2.ID, 0, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
+		sValid, _, err := app.SessionService().CreateSession(ctx, user2.ID, 0, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
 		if err != nil || sValid == nil {
 			t.Fatalf("CreateSession with current credential version failed: %v", err)
 		}
 
 		// Create session with stale credential version (e.g. 99)
-		_, _, staleErr := app.Session.CreateSession(ctx, user2.ID, 99, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
+		_, _, staleErr := app.SessionService().CreateSession(ctx, user2.ID, 99, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
 		if !errors.Is(staleErr, autherr.ErrSessionInvalid) {
 			t.Fatalf("expected ErrSessionInvalid on stale credential version mint, got: %v", staleErr)
 		}
 
 		// Invalidate all user sessions (bumps credential version to 1)
-		if err := app.Session.InvalidateAllUserSessions(ctx, user2.ID); err != nil {
+		if err := app.SessionService().InvalidateAllUserSessions(ctx, user2.ID); err != nil {
 			t.Fatalf("InvalidateAllUserSessions failed: %v", err)
 		}
 
 		// Minting with previous version 0 now fails because version was bumped
-		_, _, bumpedErr := app.Session.CreateSession(ctx, user2.ID, 0, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
+		_, _, bumpedErr := app.SessionService().CreateSession(ctx, user2.ID, 0, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
 		if !errors.Is(bumpedErr, autherr.ErrSessionInvalid) {
 			t.Fatalf("expected ErrSessionInvalid after credential version bump, got: %v", bumpedErr)
 		}
 
 		// Minting with new version 1 succeeds
-		sNew, _, err := app.Session.CreateSession(ctx, user2.ID, 1, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
+		sNew, _, err := app.SessionService().CreateSession(ctx, user2.ID, 1, db.SessionTypeBearer, "127.0.0.1", "Agent-Cred")
 		if err != nil || sNew == nil {
 			t.Fatalf("CreateSession with bumped credential version 1 failed: %v", err)
 		}

@@ -138,7 +138,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 2. Email Verification
-		_, err = app.Auth.VerifyEmail(ctx, auth.VerifyEmailRequest{
+		_, err = app.AuthService().VerifyEmail(ctx, auth.VerifyEmailRequest{
 			Token: rawToken,
 		})
 		if err != nil {
@@ -161,7 +161,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 3. Login
-		loggedInUser, err := app.Auth.Login(ctx, auth.LoginRequest{
+		loggedInUser, err := app.AuthService().Login(ctx, auth.LoginRequest{
 			Email:    emailAddr,
 			Password: password,
 		})
@@ -173,7 +173,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// Invalid password returns ErrInvalidCredentials
-		_, err = app.Auth.Login(ctx, auth.LoginRequest{
+		_, err = app.AuthService().Login(ctx, auth.LoginRequest{
 			Email:    emailAddr,
 			Password: "WrongPassword123!",
 		})
@@ -182,7 +182,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 4. Session Creation & Validation
-		sess, rawSessionToken, err := app.Session.CreateSession(ctx, verifiedUser.ID, verifiedUser.CredentialVersion, db.SessionTypeBearer, "127.0.0.1", "MatrixUserAgent/1.0")
+		sess, rawSessionToken, err := app.SessionService().CreateSession(ctx, verifiedUser.ID, verifiedUser.CredentialVersion, db.SessionTypeBearer, "127.0.0.1", "MatrixUserAgent/1.0")
 		if err != nil {
 			t.Fatalf("CreateSession failed: %v", err)
 		}
@@ -191,7 +191,7 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// Validate session
-		retrievedSess, err := app.Session.GetSession(ctx, rawSessionToken)
+		retrievedSess, err := app.SessionService().GetSession(ctx, rawSessionToken)
 		if err != nil {
 			t.Fatalf("GetSession failed: %v", err)
 		}
@@ -203,13 +203,13 @@ func TestMatrix_UserLifecycle(t *testing.T) {
 		}
 
 		// 5. Logout (Hard-Delete Session)
-		err = app.Session.InvalidateSession(ctx, rawSessionToken)
+		err = app.SessionService().InvalidateSession(ctx, rawSessionToken)
 		if err != nil {
 			t.Fatalf("InvalidateSession failed: %v", err)
 		}
 
 		// Validation after invalidation fails
-		_, err = app.Session.GetSession(ctx, rawSessionToken)
+		_, err = app.SessionService().GetSession(ctx, rawSessionToken)
 		if err == nil {
 			t.Fatal("expected GetSession to fail after InvalidateSession, but succeeded")
 		}
