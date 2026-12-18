@@ -91,20 +91,20 @@ func run() error {
 	defer func() { _ = app.Close() }()
 
 	// --- 4. Router / handler mount --------------------------------------------
-	// app.Handler is the library's complete router: /auth/* and /health
+	// app.Handler() is the library's complete router: /auth/* and /health
 	// only; CSRF, rate limiting, CORS, and security headers are
 	// already wired inside it. Mount it as-is; do not wrap it in CSRF or
 	// RequireAuth again. Only this example's own routes get explicit
 	// middleware (section 5).
 	mux := http.NewServeMux()
-	mux.Handle("/", app.Handler)
+	mux.Handle("/", app.Handler())
 
 	// --- 5. Middleware ----------------------------------------------------------
 	// Order matters: CORS (outermost, so preflight OPTIONS short-circuits
 	// before auth) -> CSRF -> RequireAuth (inner) -> handler, mirroring
 	// the library's own chain for /auth/* routes.
 	// app.CSRF/app.RequireAuth read the validated config from the Auth value.
-	// CORS must wrap this route explicitly: app.Handler's CORS only
+	// CORS must wrap this route explicitly: app.Handler()'s CORS only
 	// covers the library's own routes, not routes added here.
 	protected := app.CSRF(app.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := handler.UserIDFromContext(r.Context())
@@ -120,7 +120,7 @@ func run() error {
 	})))
 	mux.Handle("GET /protected", handler.CORS(cfg)(protected))
 	// Preflight never reaches the GET pattern above; CORS short-circuits
-	// it before CSRF/auth, exactly as inside app.Handler.
+	// it before CSRF/auth, exactly as inside app.Handler().
 	mux.Handle("OPTIONS /protected", handler.CORS(cfg)(protected))
 
 	// Recovery is outermost: it turns handler panics into a JSON 500
