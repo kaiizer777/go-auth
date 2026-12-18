@@ -599,23 +599,27 @@ func DefaultConfig() Config {
 			SaltLength:  16,
 			KeyLength:   32,
 		},
-		PasswordMinLength:        8,
-		PasswordMaxLength:        128,
-		VerificationTokenExpiry:  30 * time.Minute,
-		PasswordResetTokenExpiry: 30 * time.Minute,
+		Password: PasswordConfig{
+			MinLength:               8,
+			MaxLength:               128,
+			VerificationTokenExpiry: 30 * time.Minute,
+			ResetTokenExpiry:        30 * time.Minute,
+		},
 
-		// Session settings
-		SessionIdleTimeout:    30 * time.Minute,
-		SessionAbsoluteMaxAge: 24 * time.Hour,
-		SessionCookieName:     "sid",
-		SessionCookieDomain:   "",
-		SessionCookiePath:     "/",
-		SessionCookieSameSite: http.SameSiteLaxMode,
+		Session: SessionConfig{
+			IdleTimeout:    30 * time.Minute,
+			AbsoluteMaxAge: 24 * time.Hour,
+			CookieName:     "sid",
+			CookieDomain:   "",
+			CookiePath:     "/",
+			CookieSameSite: http.SameSiteLaxMode,
+		},
 
-		// CSRF
-		CSRFCookieName:   "csrf_token",
-		CSRFHeaderName:   "X-CSRF-Token",
-		CSRFCookieMaxAge: 24 * time.Hour,
+		CSRF: CSRFConfig{
+			CookieName:   "csrf_token",
+			HeaderName:   "X-CSRF-Token",
+			CookieMaxAge: 24 * time.Hour,
+		},
 
 		SecurityHeaders: SecurityHeadersConfig{
 			FrameOptions:          "DENY",
@@ -639,19 +643,20 @@ func DefaultConfig() Config {
 		WebAuthn:  DefaultWebAuthnConfig(),
 		MagicLink: DefaultMagicLinkConfig(),
 
-		// Rate limiting
-		RateLimitLoginWindow:  15 * time.Minute,
-		RateLimitLoginMax:     10,
-		RateLimitLoginIPMax:   100,
-		RateLimitResetWindow:  15 * time.Minute,
-		RateLimitResetMax:     5,
-		RateLimitResetIPMax:   20,
-		RateLimitSignupWindow: 15 * time.Minute,
-		RateLimitSignupMax:    10,
-		RateLimitSignupIPMax:  50,
-		RateLimitOAuthWindow:  15 * time.Minute,
-		RateLimitOAuthIPMax:   100,
-		RateLimitCleanupTick:  5 * time.Minute,
+		RateLimit: RateLimitConfig{
+			LoginWindow:  15 * time.Minute,
+			LoginMax:     10,
+			LoginIPMax:   100,
+			ResetWindow:  15 * time.Minute,
+			ResetMax:     5,
+			ResetIPMax:   20,
+			SignupWindow: 15 * time.Minute,
+			SignupMax:    10,
+			SignupIPMax:  50,
+			OAuthWindow:  15 * time.Minute,
+			OAuthIPMax:   100,
+			CleanupTick:  5 * time.Minute,
+		},
 	}
 }
 
@@ -910,68 +915,68 @@ func (c *Config) validate(requireDB bool) error {
 		return fmt.Errorf("%w: argon2 key length must be at most %d bytes", autherr.ErrInvalidConfig, crypto.MaxKeyLength)
 	}
 
-	if c.PasswordMinLength == 0 {
-		c.PasswordMinLength = 8
+	if c.Password.MinLength == 0 {
+		c.Password.MinLength = 8
 	}
-	if c.PasswordMaxLength == 0 {
-		c.PasswordMaxLength = 128
+	if c.Password.MaxLength == 0 {
+		c.Password.MaxLength = 128
 	}
-	if c.PasswordMinLength < 8 {
+	if c.Password.MinLength < 8 {
 		return autherr.ErrPasswordMinLengthTooShort
 	}
-	if c.PasswordMaxLength <= c.PasswordMinLength || c.PasswordMaxLength > 128 {
+	if c.Password.MaxLength <= c.Password.MinLength || c.Password.MaxLength > 128 {
 		return autherr.ErrPasswordMaxLengthInvalid
 	}
 
-	if c.VerificationTokenExpiry == 0 {
-		c.VerificationTokenExpiry = 30 * time.Minute
-	} else if c.VerificationTokenExpiry < 15*time.Minute || c.VerificationTokenExpiry > 60*time.Minute {
+	if c.Password.VerificationTokenExpiry == 0 {
+		c.Password.VerificationTokenExpiry = 30 * time.Minute
+	} else if c.Password.VerificationTokenExpiry < 15*time.Minute || c.Password.VerificationTokenExpiry > 60*time.Minute {
 		return autherr.ErrVerificationTokenExpiryInvalid
 	}
 
-	if c.PasswordResetTokenExpiry == 0 {
-		c.PasswordResetTokenExpiry = 30 * time.Minute
-	} else if c.PasswordResetTokenExpiry < 15*time.Minute || c.PasswordResetTokenExpiry > 60*time.Minute {
+	if c.Password.ResetTokenExpiry == 0 {
+		c.Password.ResetTokenExpiry = 30 * time.Minute
+	} else if c.Password.ResetTokenExpiry < 15*time.Minute || c.Password.ResetTokenExpiry > 60*time.Minute {
 		return autherr.ErrPasswordResetTokenExpiryInvalid
 	}
 
-	if c.SessionCookieName == "" {
-		c.SessionCookieName = "sid"
+	if c.Session.CookieName == "" {
+		c.Session.CookieName = "sid"
 	}
-	if c.SessionCookiePath == "" {
-		c.SessionCookiePath = "/"
+	if c.Session.CookiePath == "" {
+		c.Session.CookiePath = "/"
 	}
-	if c.CSRFCookieName == "" {
-		c.CSRFCookieName = "csrf_token"
+	if c.CSRF.CookieName == "" {
+		c.CSRF.CookieName = "csrf_token"
 	}
-	if c.CSRFHeaderName == "" {
-		c.CSRFHeaderName = "X-CSRF-Token"
+	if c.CSRF.HeaderName == "" {
+		c.CSRF.HeaderName = "X-CSRF-Token"
 	}
 
-	if !isToken(c.SessionCookieName) {
+	if !isToken(c.Session.CookieName) {
 		return autherr.ErrSessionCookieNameInvalid
 	}
-	if !isCookiePath(c.SessionCookiePath) ||
-		!cookiePathCoversMounts(c.SessionCookiePath) {
+	if !isCookiePath(c.Session.CookiePath) ||
+		!cookiePathCoversMounts(c.Session.CookiePath) {
 		return autherr.ErrSessionCookiePathInvalid
 	}
-	if !isCookieDomain(c.SessionCookieDomain) {
+	if !isCookieDomain(c.Session.CookieDomain) {
 		return autherr.ErrSessionCookieDomainInvalid
 	}
-	if !isToken(c.CSRFCookieName) {
+	if !isToken(c.CSRF.CookieName) {
 		return autherr.ErrCSRFCookieNameInvalid
 	}
-	if !isToken(c.CSRFHeaderName) {
+	if !isToken(c.CSRF.HeaderName) {
 		return autherr.ErrCSRFHeaderNameInvalid
 	}
-	if c.CSRFCookieName == c.SessionCookieName {
+	if c.CSRF.CookieName == c.Session.CookieName {
 		return autherr.ErrCSRFCookieNameCollision
 	}
-	if c.CSRFCookieMaxAge == 0 {
-		c.CSRFCookieMaxAge = 24 * time.Hour
+	if c.CSRF.CookieMaxAge == 0 {
+		c.CSRF.CookieMaxAge = 24 * time.Hour
 	}
 	// Sub-second ages truncate to MaxAge=0 on the wire and the cookie is discarded.
-	if c.CSRFCookieMaxAge < time.Second {
+	if c.CSRF.CookieMaxAge < time.Second {
 		return autherr.ErrCSRFCookieMaxAgeInvalid
 	}
 	if c.SecurityHeaders.FrameOptions == "" {
@@ -1004,22 +1009,22 @@ func (c *Config) validate(requireDB bool) error {
 		return autherr.ErrHSTSMaxAgeTooSmall
 	}
 
-	if c.SessionIdleTimeout == 0 {
-		c.SessionIdleTimeout = 30 * time.Minute
+	if c.Session.IdleTimeout == 0 {
+		c.Session.IdleTimeout = 30 * time.Minute
 	}
-	if c.SessionAbsoluteMaxAge == 0 {
-		c.SessionAbsoluteMaxAge = 24 * time.Hour
+	if c.Session.AbsoluteMaxAge == 0 {
+		c.Session.AbsoluteMaxAge = 24 * time.Hour
 	}
-	if c.SessionIdleTimeout <= 0 {
+	if c.Session.IdleTimeout <= 0 {
 		return autherr.ErrSessionIdleTimeoutInvalid
 	}
-	if c.SessionAbsoluteMaxAge <= c.SessionIdleTimeout {
+	if c.Session.AbsoluteMaxAge <= c.Session.IdleTimeout {
 		return autherr.ErrSessionAbsoluteMaxAgeInvalid
 	}
-	if c.SessionCookieSameSite == 0 {
-		c.SessionCookieSameSite = http.SameSiteLaxMode
+	if c.Session.CookieSameSite == 0 {
+		c.Session.CookieSameSite = http.SameSiteLaxMode
 	}
-	if c.SessionCookieSameSite == http.SameSiteNoneMode && c.DisableSessionCookieSecure {
+	if c.Session.CookieSameSite == http.SameSiteNoneMode && c.Session.DisableSessionCookieSecure {
 		return autherr.ErrSessionSameSiteNoneInsecure
 	}
 
@@ -1066,7 +1071,7 @@ func (c *Config) validate(requireDB bool) error {
 	// cookie slot: issuance overwrites the session cookie and post-success
 	// cleanup wipes the just-minted session. Mirrors the session-vs-CSRF
 	// collision precedent above with a dedicated sentinel.
-	if c.OAuth.StateCookieName == c.SessionCookieName || c.OAuth.StateCookieName == c.CSRFCookieName {
+	if c.OAuth.StateCookieName == c.Session.CookieName || c.OAuth.StateCookieName == c.CSRF.CookieName {
 		return autherr.ErrOAuthStateCookieNameCollision
 	}
 	if !isCookiePath(c.OAuth.StateCookiePath) ||
@@ -1219,56 +1224,56 @@ func (c *Config) validate(requireDB bool) error {
 	if err := c.MagicLink.Validate(); err != nil {
 		return err
 	}
-	if c.DisableEmailVerification {
+	if c.Password.DisableEmailVerification {
 		slog.Warn("DisableEmailVerification is true — password login is permitted before the email address is verified")
 	}
-	if c.DisableSessionCookieSecure {
+	if c.Session.DisableSessionCookieSecure {
 		slog.Warn("DisableSessionCookieSecure is true — not safe for production")
 	}
 
-	if c.RateLimitLoginWindow < 0 || c.RateLimitResetWindow < 0 || c.RateLimitSignupWindow < 0 || c.RateLimitOAuthWindow < 0 || c.RateLimitCleanupTick < 0 {
+	if c.RateLimit.LoginWindow < 0 || c.RateLimit.ResetWindow < 0 || c.RateLimit.SignupWindow < 0 || c.RateLimit.OAuthWindow < 0 || c.RateLimit.CleanupTick < 0 {
 		return autherr.ErrRateLimitWindowInvalid
 	}
-	if c.RateLimitLoginWindow == 0 {
-		c.RateLimitLoginWindow = 15 * time.Minute
+	if c.RateLimit.LoginWindow == 0 {
+		c.RateLimit.LoginWindow = 15 * time.Minute
 	}
-	if c.RateLimitResetWindow == 0 {
-		c.RateLimitResetWindow = 15 * time.Minute
+	if c.RateLimit.ResetWindow == 0 {
+		c.RateLimit.ResetWindow = 15 * time.Minute
 	}
-	if c.RateLimitSignupWindow == 0 {
-		c.RateLimitSignupWindow = 15 * time.Minute
+	if c.RateLimit.SignupWindow == 0 {
+		c.RateLimit.SignupWindow = 15 * time.Minute
 	}
-	if c.RateLimitOAuthWindow == 0 {
-		c.RateLimitOAuthWindow = 15 * time.Minute
+	if c.RateLimit.OAuthWindow == 0 {
+		c.RateLimit.OAuthWindow = 15 * time.Minute
 	}
-	if c.RateLimitCleanupTick == 0 {
-		c.RateLimitCleanupTick = 5 * time.Minute
+	if c.RateLimit.CleanupTick == 0 {
+		c.RateLimit.CleanupTick = 5 * time.Minute
 	}
 
-	if c.RateLimitLoginMax == 0 {
-		c.RateLimitLoginMax = 10
+	if c.RateLimit.LoginMax == 0 {
+		c.RateLimit.LoginMax = 10
 	}
-	if c.RateLimitResetMax == 0 {
-		c.RateLimitResetMax = 5
+	if c.RateLimit.ResetMax == 0 {
+		c.RateLimit.ResetMax = 5
 	}
-	if c.RateLimitSignupMax == 0 {
-		c.RateLimitSignupMax = 10
+	if c.RateLimit.SignupMax == 0 {
+		c.RateLimit.SignupMax = 10
 	}
-	if c.RateLimitLoginIPMax == 0 {
-		c.RateLimitLoginIPMax = c.RateLimitLoginMax * 10
+	if c.RateLimit.LoginIPMax == 0 {
+		c.RateLimit.LoginIPMax = c.RateLimit.LoginMax * 10
 	}
-	if c.RateLimitResetIPMax == 0 {
-		c.RateLimitResetIPMax = c.RateLimitResetMax * 4
+	if c.RateLimit.ResetIPMax == 0 {
+		c.RateLimit.ResetIPMax = c.RateLimit.ResetMax * 4
 	}
-	if c.RateLimitSignupIPMax == 0 {
-		c.RateLimitSignupIPMax = c.RateLimitSignupMax * 5
+	if c.RateLimit.SignupIPMax == 0 {
+		c.RateLimit.SignupIPMax = c.RateLimit.SignupMax * 5
 	}
-	if c.RateLimitOAuthIPMax == 0 {
-		c.RateLimitOAuthIPMax = 100
+	if c.RateLimit.OAuthIPMax == 0 {
+		c.RateLimit.OAuthIPMax = 100
 	}
-	if c.RateLimitLoginMax < 1 || c.RateLimitResetMax < 1 || c.RateLimitSignupMax < 1 ||
-		c.RateLimitLoginIPMax < 1 || c.RateLimitResetIPMax < 1 || c.RateLimitSignupIPMax < 1 ||
-		c.RateLimitOAuthIPMax < 1 {
+	if c.RateLimit.LoginMax < 1 || c.RateLimit.ResetMax < 1 || c.RateLimit.SignupMax < 1 ||
+		c.RateLimit.LoginIPMax < 1 || c.RateLimit.ResetIPMax < 1 || c.RateLimit.SignupIPMax < 1 ||
+		c.RateLimit.OAuthIPMax < 1 {
 		return autherr.ErrRateLimitMaxInvalid
 	}
 
@@ -1368,7 +1373,7 @@ func EffectiveSessionCookiePath(c *Config) string {
 	if c == nil {
 		return "/"
 	}
-	return effectiveCookiePath(c.SessionCookiePath)
+	return effectiveCookiePath(c.Session.CookiePath)
 }
 
 // EffectiveStateCookiePath is EffectiveSessionCookiePath for the OAuth
@@ -1522,15 +1527,15 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("max_idle_conns", c.MaxIdleConns),
 		slog.Duration("conn_max_lifetime", c.ConnMaxLifetime),
 		slog.Duration("conn_max_idle_time", c.ConnMaxIdleTime),
-		slog.String("session_cookie_name", c.SessionCookieName),
-		slog.String("session_cookie_domain", c.SessionCookieDomain),
-		slog.String("session_cookie_path", c.SessionCookiePath),
-		slog.Bool("session_cookie_secure", !c.DisableSessionCookieSecure),
-		slog.Int("session_cookie_samesite", int(c.SessionCookieSameSite)),
-		slog.Duration("session_idle_timeout", c.SessionIdleTimeout),
-		slog.Duration("session_absolute_max_age", c.SessionAbsoluteMaxAge),
-		slog.String("csrf_cookie_name", c.CSRFCookieName),
-		slog.String("csrf_header_name", c.CSRFHeaderName),
+		slog.String("session_cookie_name", c.Session.CookieName),
+		slog.String("session_cookie_domain", c.Session.CookieDomain),
+		slog.String("session_cookie_path", c.Session.CookiePath),
+		slog.Bool("session_cookie_secure", !c.Session.DisableSessionCookieSecure),
+		slog.Int("session_cookie_samesite", int(c.Session.CookieSameSite)),
+		slog.Duration("session_idle_timeout", c.Session.IdleTimeout),
+		slog.Duration("session_absolute_max_age", c.Session.AbsoluteMaxAge),
+		slog.String("csrf_cookie_name", c.CSRF.CookieName),
+		slog.String("csrf_header_name", c.CSRF.HeaderName),
 		slog.Any("webauthn", c.WebAuthn.LogValue()),
 		slog.Any("magic_link", c.MagicLink.LogValue()),
 	}
