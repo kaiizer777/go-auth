@@ -48,7 +48,7 @@ type EmailDispatcher interface {
 
 type authService struct {
 	cfg             config.Config
-	store           db.Store
+	store           db.CoreStore
 	emailDispatcher EmailDispatcher
 	hookDispatcher  *hooks.Dispatcher
 	dummyHash       string
@@ -60,8 +60,8 @@ func (s *authService) SetHookDispatcher(d *hooks.Dispatcher) {
 	s.hookDispatcher = d
 }
 
-// NewWithStore constructs a new auth Service using an abstract db.Store.
-func NewWithStore(cfg config.Config, store db.Store, dispatcher EmailDispatcher) (Service, error) {
+// NewWithStore constructs a new auth Service using an abstract db.CoreStore.
+func NewWithStore(cfg config.Config, store db.CoreStore, dispatcher EmailDispatcher) (Service, error) {
 	if err := cfg.ValidateForExternalStore(); err != nil {
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
