@@ -29,19 +29,13 @@ type PasskeyHandler struct {
 // PasskeyOption configures optional dependencies for PasskeyHandler.
 type PasskeyOption func(*PasskeyHandler)
 
-// WithPasskeyHandlerRegisterLimiters attaches a dedicated user-tier
-// rate limiter for the registration, list, and delete routes.
-func WithPasskeyHandlerRegisterLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
+// WithPasskeyHandlerRateLimiters attaches the rate limiters used by the
+// registration, list, and delete routes. Only the fields this handler consumes
+// are read; nil fields leave the matching tier unthrottled.
+func WithPasskeyHandlerRateLimiters(l ratelimit.RateLimiters) PasskeyOption {
 	return func(h *PasskeyHandler) {
-		h.registerLimiter = limiter
-	}
-}
-
-// WithPasskeyHandlerRegisterIPLimiters attaches a dedicated IP-tier
-// rate limiter for the registration, list, and delete routes.
-func WithPasskeyHandlerRegisterIPLimiters(limiter ratelimit.RateLimiter) PasskeyOption {
-	return func(h *PasskeyHandler) {
-		h.registerIPLimiter = limiter
+		h.registerLimiter = l.PasskeyRegister
+		h.registerIPLimiter = l.PasskeyRegisterIP
 	}
 }
 

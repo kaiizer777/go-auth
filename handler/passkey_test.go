@@ -484,7 +484,7 @@ func TestPasskeyHandler_BeginRegistration_ExhaustedIPLimiter(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)
@@ -515,7 +515,7 @@ func TestPasskeyHandler_BeginRegistration_IPLimiterDifferentPortNilResolver(t *t
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)
@@ -548,7 +548,7 @@ func TestPasskeyHandler_FinishRegistration_ExhaustedUserLimiter(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/finish", userID)
@@ -580,8 +580,7 @@ func TestPasskeyHandler_RegistrationCeremony_LimitersMaxOne(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter),
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter, PasskeyRegisterIP: ipLimiter}))
 
 	unauthReq := httptest.NewRequest(
 		http.MethodPost, "/auth/passkeys/register/finish", nil)
@@ -687,7 +686,7 @@ func TestPasskeyHandler_BeginRegistration_IPLimiterKeyedByIP(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, secondUserID := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)
@@ -720,7 +719,7 @@ func TestPasskeyHandler_BeginRegistration_IPLimiterAllowsNewIP(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)
@@ -749,7 +748,7 @@ func TestPasskeyHandler_BeginRegistration_UserLimiterKeyedByUser(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
 	ph, userID, secondUserID := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)
@@ -809,8 +808,7 @@ func TestPasskeyHandler_RegisterUnauthenticatedConsumesNoQuota(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter),
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter, PasskeyRegisterIP: ipLimiter}))
 
 	req := httptest.NewRequest(
 		http.MethodPost, "/auth/passkeys/register/begin", nil)
@@ -844,7 +842,7 @@ func TestPasskeyHandler_ListCredentials_ExhaustedIPLimiter(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodGet, "/auth/passkeys", userID)
@@ -877,7 +875,7 @@ func TestPasskeyHandler_ListCredentials_ExhaustedUserLimiter(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
 	ph, userID, secondUserID := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter}))
 
 	req1 := passkeyReqWithUser(
 		http.MethodGet, "/auth/passkeys", userID)
@@ -917,7 +915,7 @@ func TestPasskeyHandler_DeleteCredential_ExhaustedIPLimiter(t *testing.T) {
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegisterIP: ipLimiter}))
 
 	req1 := passkeyDeleteReqWithUser(userID, uuid.NewString())
 	req1.RemoteAddr = "192.0.2.82:4000"
@@ -950,7 +948,7 @@ func TestPasskeyHandler_DeleteCredential_ExhaustedUserLimiter(t *testing.T) {
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer userLimiter.Close()
 	ph, userID, secondUserID := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter}))
 
 	req1 := passkeyDeleteReqWithUser(userID, uuid.NewString())
 	req1.RemoteAddr = "192.0.2.83:4000"
@@ -995,8 +993,7 @@ func TestPasskeyHandler_ListDeleteUnauthenticatedConsumesNoQuota(
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter),
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter, PasskeyRegisterIP: ipLimiter}))
 
 	unauthList := httptest.NewRequest(
 		http.MethodGet, "/auth/passkeys", nil)
@@ -1049,8 +1046,7 @@ func TestPasskeyHandler_ListDeleteQuotasIndependentFromRegister(
 	ipLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	defer ipLimiter.Close()
 	ph, userID, _ := newDirectPasskeyHandler(t,
-		WithPasskeyHandlerRegisterLimiters(userLimiter),
-		WithPasskeyHandlerRegisterIPLimiters(ipLimiter))
+		WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{PasskeyRegister: userLimiter, PasskeyRegisterIP: ipLimiter}))
 
 	beginReq := passkeyReqWithUser(
 		http.MethodPost, "/auth/passkeys/register/begin", userID)

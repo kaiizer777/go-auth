@@ -36,35 +36,15 @@ func WithUserConfig(cfg *config.Config) UserOption {
 	}
 }
 
-// WithUserProfileLimiters configures the dedicated user-tier rate limiter
-// for UpdateProfile.
-func WithUserProfileLimiters(profile ratelimit.RateLimiter) UserOption {
+// WithUserRateLimiters configures the rate limiters used by UserHandler. Only
+// the fields this handler consumes are read; nil fields leave the matching
+// endpoint unthrottled.
+func WithUserRateLimiters(l ratelimit.RateLimiters) UserOption {
 	return func(h *UserHandler) {
-		h.profileLimiter = profile
-	}
-}
-
-// WithUserProfileIPLimiters configures the dedicated IP-tier rate limiter
-// for UpdateProfile.
-func WithUserProfileIPLimiters(profileIP ratelimit.RateLimiter) UserOption {
-	return func(h *UserHandler) {
-		h.profileIPLimiter = profileIP
-	}
-}
-
-// WithUserDeleteLimiters configures the dedicated user-tier rate limiter
-// for DeleteAccount.
-func WithUserDeleteLimiters(del ratelimit.RateLimiter) UserOption {
-	return func(h *UserHandler) {
-		h.deleteLimiter = del
-	}
-}
-
-// WithUserDeleteIPLimiters configures the dedicated IP-tier rate limiter
-// for DeleteAccount.
-func WithUserDeleteIPLimiters(delIP ratelimit.RateLimiter) UserOption {
-	return func(h *UserHandler) {
-		h.deleteIPLimiter = delIP
+		h.profileLimiter = l.Profile
+		h.profileIPLimiter = l.ProfileIP
+		h.deleteLimiter = l.Delete
+		h.deleteIPLimiter = l.DeleteIP
 	}
 }
 

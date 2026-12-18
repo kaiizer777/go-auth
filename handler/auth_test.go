@@ -614,8 +614,7 @@ func TestAuthHandler_ResendVerification_RateLimits(t *testing.T) {
 	cfg := testConfig()
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthResendLimiters(ratelimit.NewLimiter(15*time.Minute, 1)),
-		WithAuthResendIPLimiters(ratelimit.NewLimiter(15*time.Minute, 2)),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Resend: ratelimit.NewLimiter(15*time.Minute, 1), ResendIP: ratelimit.NewLimiter(15*time.Minute, 2)}),
 	)
 	post := func(addr, remote string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -1486,7 +1485,7 @@ func TestAuthHandler_Logout_IPRateLimited(t *testing.T) {
 	authH := NewAuthHandler(mockSvc,
 		WithAuthConfig(&cfg),
 		WithAuthSessionService(sessSvc),
-		WithAuthLogoutIPLimiters(ipLimiter),
+		WithAuthRateLimiters(ratelimit.RateLimiters{LogoutIP: ipLimiter}),
 	)
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	req.RemoteAddr = "203.0.113.7:9999"
@@ -1526,7 +1525,7 @@ func TestAuthHandler_Logout_UserRateLimited(t *testing.T) {
 	authH := NewAuthHandler(&mockAuthService{},
 		WithAuthConfig(&cfg),
 		WithAuthSessionService(sessSvc),
-		WithAuthLogoutLimiters(userLimiter),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Logout: userLimiter}),
 	)
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	req.AddCookie(&http.Cookie{
@@ -1916,7 +1915,7 @@ func TestAuthHandler_LoginRateLimiting(t *testing.T) {
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(loginLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: loginLimiter}),
 	)
 
 	email := "ratelimit_login@example.com"
@@ -1961,7 +1960,7 @@ func TestAuthHandler_RateLimitLogin_EmailCasingSharedBucket(t *testing.T) {
 
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(loginLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: loginLimiter}),
 	)
 
 	// Attempt 1 with lowercase email
@@ -1999,7 +1998,7 @@ func TestAuthHandler_RateLimitResetOnSuccess(t *testing.T) {
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(loginLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: loginLimiter}),
 	)
 
 	email := "rl_reset@example.com"
@@ -2351,7 +2350,7 @@ func TestAuthHandler_RateLimitResetPassword(t *testing.T) {
 
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(nil, nil, resetLimiter),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Reset: resetLimiter}),
 	)
 
 	reqBody := auth.PasswordResetConfirmRequest{
@@ -2409,7 +2408,7 @@ func TestAuthHandler_ResetPassword_NonComparableLimiter(t *testing.T) {
 	resetLimiter := nonComparableLimiter{1}
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(nil, nil, resetLimiter),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Reset: resetLimiter}),
 	)
 
 	reqBody := auth.PasswordResetConfirmRequest{
@@ -2436,8 +2435,7 @@ func TestAuthHandler_DualTierRateLimit_HorizontalPasswordSpraying(t *testing.T) 
 
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(accountLimiter, nil, nil),
-		WithAuthIPLimiters(ipLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: accountLimiter, LoginIP: ipLimiter}),
 	)
 
 	ip := "198.51.100.1:54321"
@@ -2499,8 +2497,7 @@ func TestAuthHandler_DualTierRateLimit_DistributedBruteForce(t *testing.T) {
 
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(accountLimiter, nil, nil),
-		WithAuthIPLimiters(ipLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: accountLimiter, LoginIP: ipLimiter}),
 	)
 
 	targetEmail := "admin@targetcorp.com"
@@ -2554,8 +2551,7 @@ func TestAuthHandler_DualTierRateLimit_ResetBothTiersOnSuccess(t *testing.T) {
 	authH := NewAuthHandler(svc,
 		WithAuthSessionService(sessSvc),
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(accountLimiter, nil, nil),
-		WithAuthIPLimiters(ipLimiter, nil, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Login: accountLimiter, LoginIP: ipLimiter}),
 	)
 
 	email := "dual_reset@example.com"
@@ -2623,8 +2619,7 @@ func TestAuthHandler_DualTierRateLimit_SignupMassRegistration(t *testing.T) {
 
 	authH := NewAuthHandler(svc,
 		WithAuthConfig(&cfg),
-		WithAuthLimiters(nil, signupLimiter, nil),
-		WithAuthIPLimiters(nil, signupIPLimiter, nil),
+		WithAuthRateLimiters(ratelimit.RateLimiters{Signup: signupLimiter, SignupIP: signupIPLimiter}),
 	)
 
 	ip := "203.0.113.50:4321"
@@ -2760,7 +2755,7 @@ func TestAuthHandler_PureAssembler_Limiters(t *testing.T) {
 
 		authH := NewAuthHandler(&mockAuthService{},
 			WithAuthConfig(&cfg),
-			WithAuthIPLimiters(loginIP, signupIP, resetIP),
+			WithAuthRateLimiters(ratelimit.RateLimiters{LoginIP: loginIP, SignupIP: signupIP, ResetIP: resetIP}),
 		)
 		if authH.loginIPLimiter != loginIP || authH.signupIPLimiter != signupIP || authH.resetIPLimiter != resetIP {
 			t.Fatal("expected injected IP limiters to be preserved")

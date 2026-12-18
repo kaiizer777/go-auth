@@ -83,7 +83,7 @@ func TestAuditHandler_NoStoreAllExits(t *testing.T) {
 		{
 			name: "ip denial",
 			handler: NewAuditHandler(&stubAuditSvc{},
-				WithAuditHandlerIPLimiters(deny)),
+				WithAuditHandlerRateLimiters(ratelimit.RateLimiters{AuditIP: deny})),
 			target:     "/auth/audit-logs",
 			authed:     true,
 			wantStatus: http.StatusTooManyRequests,
@@ -91,7 +91,7 @@ func TestAuditHandler_NoStoreAllExits(t *testing.T) {
 		{
 			name: "user denial",
 			handler: NewAuditHandler(&stubAuditSvc{},
-				WithAuditHandlerLimiters(deny)),
+				WithAuditHandlerRateLimiters(ratelimit.RateLimiters{Audit: deny})),
 			target:     "/auth/audit-logs",
 			authed:     true,
 			wantStatus: http.StatusTooManyRequests,
@@ -137,8 +137,7 @@ func TestAuditHandler_RateLimitDenials(t *testing.T) {
 		ipLim := &auditStubLimiter{allow: false, retry: 2 * time.Second}
 		userLim := &auditStubLimiter{allow: true}
 		ah := NewAuditHandler(svc,
-			WithAuditHandlerLimiters(userLim),
-			WithAuditHandlerIPLimiters(ipLim))
+			WithAuditHandlerRateLimiters(ratelimit.RateLimiters{Audit: userLim, AuditIP: ipLim}))
 
 		rec := httptest.NewRecorder()
 		ah.ListAuditLogs(rec, auditRequest(uid, "/auth/audit-logs?limit=abc", true))
@@ -171,8 +170,7 @@ func TestAuditHandler_RateLimitDenials(t *testing.T) {
 		ipLim := &auditStubLimiter{allow: true}
 		userLim := &auditStubLimiter{allow: false, retry: time.Second}
 		ah := NewAuditHandler(svc,
-			WithAuditHandlerLimiters(userLim),
-			WithAuditHandlerIPLimiters(ipLim))
+			WithAuditHandlerRateLimiters(ratelimit.RateLimiters{Audit: userLim, AuditIP: ipLim}))
 
 		rec := httptest.NewRecorder()
 		ah.ListAuditLogs(rec, auditRequest(uid, "/auth/audit-logs", true))
@@ -278,8 +276,7 @@ func TestAuditHandler_TypedNilLimitersPassThrough(t *testing.T) {
 	var typedNil *ratelimit.Limiter
 	svc := &stubAuditSvc{logs: []*db.AuditLog{}}
 	ah := NewAuditHandler(svc,
-		WithAuditHandlerLimiters(typedNil),
-		WithAuditHandlerIPLimiters(typedNil),
+		WithAuditHandlerRateLimiters(ratelimit.RateLimiters{Audit: typedNil, AuditIP: typedNil}),
 		WithAuditHandlerIPResolver(nil))
 
 	rec := httptest.NewRecorder()

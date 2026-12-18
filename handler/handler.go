@@ -547,14 +547,18 @@ func (h *Handler) registerRoutes() {
 			WithAuthSessionService(h.sessionSvc),
 			WithAuthTOTPService(h.totpSvc),
 			WithAuthConfig(&h.cfg),
-			WithAuthLimiters(
-				h.loginLimiter, h.signupLimiter, h.resetLimiter),
-			WithAuthIPLimiters(
-				h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
-			WithAuthResendLimiters(h.resendLimiter),
-			WithAuthResendIPLimiters(h.resendIPLimiter),
-			WithAuthLogoutLimiters(h.logoutLimiter),
-			WithAuthLogoutIPLimiters(h.logoutIPLimiter),
+			WithAuthRateLimiters(ratelimit.RateLimiters{
+				Login:    h.loginLimiter,
+				LoginIP:  h.loginIPLimiter,
+				Signup:   h.signupLimiter,
+				SignupIP: h.signupIPLimiter,
+				Reset:    h.resetLimiter,
+				ResetIP:  h.resetIPLimiter,
+				Resend:   h.resendLimiter,
+				ResendIP: h.resendIPLimiter,
+				Logout:   h.logoutLimiter,
+				LogoutIP: h.logoutIPLimiter,
+			}),
 			WithAuthIPResolver(h.ipResolver),
 			WithAuthHookDispatcher(h.hookDispatcher),
 		)
@@ -603,8 +607,10 @@ func (h *Handler) registerRoutes() {
 	if h.magicLinkSvc != nil {
 		mlH := NewMagicLinkHandler(h.magicLinkSvc,
 			WithMagicLinkHandlerConfig(&h.cfg),
-			WithMagicLinkHandlerLimiters(
-				h.magicLinkLimiter, h.magicLinkIPLimiter),
+			WithMagicLinkHandlerRateLimiters(ratelimit.RateLimiters{
+				MagicLink:   h.magicLinkLimiter,
+				MagicLinkIP: h.magicLinkIPLimiter,
+			}),
 			WithMagicLinkHandlerIPResolver(h.ipResolver),
 		)
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
@@ -649,10 +655,12 @@ func (h *Handler) registerRoutes() {
 		if h.userSvc != nil {
 			uh := NewUserHandler(h.userSvc, h.ipResolver,
 				WithUserConfig(&h.cfg),
-				WithUserProfileLimiters(h.profileLimiter),
-				WithUserProfileIPLimiters(h.profileIPLimiter),
-				WithUserDeleteLimiters(h.deleteLimiter),
-				WithUserDeleteIPLimiters(h.deleteIPLimiter),
+				WithUserRateLimiters(ratelimit.RateLimiters{
+					Profile:   h.profileLimiter,
+					ProfileIP: h.profileIPLimiter,
+					Delete:    h.deleteLimiter,
+					DeleteIP:  h.deleteIPLimiter,
+				}),
 			)
 			add("GET /auth/user", sessionWrap(uh.GetProfile))
 			add("PATCH /auth/user",
@@ -663,8 +671,10 @@ func (h *Handler) registerRoutes() {
 		if h.auditSvc != nil {
 			ah := NewAuditHandler(h.auditSvc,
 				WithAuditHandlerIPResolver(h.ipResolver),
-				WithAuditHandlerLimiters(h.auditLimiter),
-				WithAuditHandlerIPLimiters(h.auditIPLimiter))
+				WithAuditHandlerRateLimiters(ratelimit.RateLimiters{
+					Audit:   h.auditLimiter,
+					AuditIP: h.auditIPLimiter,
+				}))
 			auditLogs := sessionWrap(ah.ListAuditLogs)
 			add("GET /auth/audit-logs", http.HandlerFunc(
 				func(w http.ResponseWriter, r *http.Request) {
@@ -675,8 +685,10 @@ func (h *Handler) registerRoutes() {
 		if h.passkeySvc != nil {
 			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
 				&h.cfg, h.loginIPLimiter, h.ipResolver,
-				WithPasskeyHandlerRegisterLimiters(h.passkeyRegisterLimiter),
-				WithPasskeyHandlerRegisterIPLimiters(h.passkeyRegisterIPLimiter))
+				WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{
+					PasskeyRegister:   h.passkeyRegisterLimiter,
+					PasskeyRegisterIP: h.passkeyRegisterIPLimiter,
+				}))
 			add("POST /auth/passkeys/register/begin",
 				sessionWrap(ph.BeginRegistration))
 			add("POST /auth/passkeys/register/finish",

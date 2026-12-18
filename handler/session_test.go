@@ -734,7 +734,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		userLim := ratelimit.NewLimiter(time.Minute, 2)
-		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerLimiters(userLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: userLim}))
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
 
@@ -760,7 +760,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		ipLim := ratelimit.NewLimiter(time.Minute, 2)
-		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerRateLimiters(ratelimit.RateLimiters{SessionIP: ipLim}))
 
 		uidA, uidB := uuid.New(), uuid.New()
 		curA := seedCookieSession(t, store, sessSvc, uidA)
@@ -808,8 +808,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		sessSvc := mustNewSessionService(t, store, cfg)
 		var typedNil *ratelimit.Limiter
 		h := NewSessionHandler(sessSvc, cfg,
-			WithSessionHandlerLimiters(typedNil),
-			WithSessionHandlerIPLimiters(typedNil),
+			WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: typedNil, SessionIP: typedNil}),
 		)
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
@@ -827,8 +826,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		cfg := testSessionConfig()
 		sessSvc := mustNewSessionService(t, store, cfg)
 		h := NewSessionHandler(sessSvc, cfg,
-			WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-			WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 1), SessionIP: ratelimit.NewLimiter(time.Minute, 1)}),
 		)
 		uid := uuid.New()
 		cur := seedCookieSession(t, store, sessSvc, uid)
@@ -850,8 +848,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		_ = ipLim.Allow("session_rotate_ip:192.0.2.1")
 		_ = userLim.Allow("session_rotate_user:" + uid.String())
 		nilH := NewSessionHandler(nil, cfg,
-			WithSessionHandlerLimiters(userLim),
-			WithSessionHandlerIPLimiters(ipLim),
+			WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: userLim, SessionIP: ipLim}),
 		)
 		req2 := httptest.NewRequest(http.MethodPost, "/auth/session/rotate", nil)
 		ctx2 := context.WithValue(req2.Context(), contextKeyRawID, "raw-value")
@@ -871,7 +868,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		raw := seedCookieSession(t, store, sessSvc, uid)
 
 		userOnly := NewSessionHandler(sessSvc, cfg,
-			WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 1)}),
 		)
 		cur := raw
 		for i := 0; i < 3; i++ {
@@ -883,7 +880,7 @@ func TestSessionHandler_RotateSession_RateLimit(t *testing.T) {
 		}
 
 		ipOnly := NewSessionHandler(sessSvc, cfg,
-			WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithSessionHandlerRateLimiters(ratelimit.RateLimiters{SessionIP: ratelimit.NewLimiter(time.Minute, 1)}),
 		)
 		rec, next := doRotate(ipOnly, cfg, cur, uuid.Nil, addrA)
 		if rec.Code != http.StatusOK {
@@ -905,7 +902,7 @@ func TestSessionHandler_InvalidateAndLogout_RateLimit(t *testing.T) {
 		uid := uuid.New()
 		raw := seedCookieSession(t, store, sessSvc, uid)
 		_ = userLim.Allow("session_invalidate_user:" + uid.String())
-		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerLimiters(userLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: userLim}))
 
 		req := httptest.NewRequest(http.MethodDelete, "/auth/sessions", nil)
 		req.RemoteAddr = addr
@@ -929,7 +926,7 @@ func TestSessionHandler_InvalidateAndLogout_RateLimit(t *testing.T) {
 		uid := uuid.New()
 		raw := seedCookieSession(t, store, sessSvc, uid)
 		_ = ipLim.Allow("session_logout_ip:198.51.100.9")
-		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
+		h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerRateLimiters(ratelimit.RateLimiters{SessionIP: ipLim}))
 
 		req := httptest.NewRequest(http.MethodDelete, "/auth/session", nil)
 		req.RemoteAddr = addr
@@ -952,7 +949,7 @@ func TestSessionHandler_ReadEndpoints_IPRateLimit(t *testing.T) {
 	cfg := testSessionConfig()
 	sessSvc := mustNewSessionService(t, store, cfg)
 	ipLim := ratelimit.NewLimiter(time.Minute, 1)
-	h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerIPLimiters(ipLim))
+	h := NewSessionHandler(sessSvc, cfg, WithSessionHandlerRateLimiters(ratelimit.RateLimiters{SessionIP: ipLim}))
 
 	uid := uuid.New()
 	seedSessionTestUser(t, store, uid)
@@ -1048,8 +1045,7 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 			name: "session option",
 			sessOpts: func() []SessionOption {
 				return []SessionOption{
-					WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-					WithSessionHandlerIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+					WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 1), SessionIP: ratelimit.NewLimiter(time.Minute, 1)}),
 				}
 			},
 		},
@@ -1104,7 +1100,7 @@ func TestSessionMux_RotateRateLimit(t *testing.T) {
 	t.Run("handler limiter overwrites ctor limiter", func(t *testing.T) {
 		f := newSessionMuxFixture(t,
 			[]SessionOption{
-				WithSessionHandlerLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+				WithSessionHandlerRateLimiters(ratelimit.RateLimiters{Session: ratelimit.NewLimiter(time.Minute, 1)}),
 			},
 			[]Option{
 				WithSessionLimiters(ratelimit.NewLimiter(time.Minute, 10)),
