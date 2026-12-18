@@ -1,12 +1,14 @@
-// Package goauth uses github.com/google/uuid's UUID type for identifiers
-// in its public API.
+// Identifiers in goauth's public API use github.com/google/uuid's UUID
+// type.
 //
 // The type is intentionally kept for v1: db.Store signatures take and
 // return uuid.UUID (db/store.go:15 and throughout), and
 // handler.UserIDFromContext and handler.SessionIDFromContext return it
-// (handler/middleware.go:73,84). It appears 282 times in non-test code,
-// and all four modules declare github.com/google/uuid v1.6.0 directly
-// (go.mod:6, db/gorm/go.mod:9, db/mongo/go.mod:6, tests/go.mod:8).
+// (handler/middleware.go:73,84). It appears 376 times in non-test Go code
+// at HEAD (`git grep -o -- 'uuid\.UUID' HEAD -- '*.go' ':!*_test.go' ':!uuid.go' |
+// wc -l`; an earlier scope estimate was 282), and all four modules declare
+// github.com/google/uuid v1.6.0 directly (go.mod:6, db/gorm/go.mod:9,
+// db/mongo/go.mod:6, tests/go.mod:8).
 //
 // UUID is a [16]byte comparable value, so it works with == and != and as
 // a map key, and the gorm and mongo adapters already encode it to JSON
