@@ -87,7 +87,7 @@ func serviceTestConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
 	cfg.OAuth.TokenKEK = testTokenKEK
 	return &cfg
@@ -176,7 +176,7 @@ func callbackRequest(state string, cookie *http.Cookie) (*httptest.ResponseRecor
 // state's link owner on equality, so link tests must present the session.
 func callbackRequestWithSession(state string, cookie *http.Cookie, cfg *config.Config, rawSession string) (*httptest.ResponseRecorder, *http.Request) {
 	rec, req := callbackRequest(state, cookie)
-	req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawSession})
+	req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawSession})
 	return rec, req
 }
 
@@ -188,7 +188,7 @@ func initiateLinked(t *testing.T, svc Service, cfg *config.Config, providerID, r
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/"+providerID+"?link=true", nil)
-	req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawSession})
+	req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawSession})
 	authURL, err := svc.InitiateFlow(rec, req, providerID)
 	if err != nil {
 		t.Fatalf("InitiateFlow = %v", err)
@@ -3246,7 +3246,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/x?link=true", nil)
 		initReq.AddCookie(&http.Cookie{
-			Name:  cfg.SessionCookieName,
+			Name:  cfg.Session.CookieName,
 			Value: rawToken,
 		})
 		initRec := httptest.NewRecorder()
@@ -3282,7 +3282,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 
 		cbReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/x/callback?code=valid-code&state="+state, nil)
 		cbReq.AddCookie(stateCookie)
-		cbReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		cbReq.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		cbRec := httptest.NewRecorder()
 
 		cbSess, _, _, err := activeSvc.HandleCallback(context.Background(), cbRec, cbReq, "x", "valid-code", state, db.SessionTypeCookie)
@@ -3320,7 +3320,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		}
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/x?link=true", nil)
-		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		initReq.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		initRec := httptest.NewRecorder()
 
 		stub := &stubProvider{id: "x", info: &OAuthUser{ProviderID: "x", ProviderUserID: "x-subseq-user-456", Email: "", EmailVerified: false}}
@@ -3344,7 +3344,7 @@ func TestOAuthService_X_MissingEmail(t *testing.T) {
 		// Explicit link
 		cbReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/x/callback?code=valid-code&state="+state, nil)
 		cbReq.AddCookie(stateCookie)
-		cbReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		cbReq.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		cbRec := httptest.NewRecorder()
 
 		cbSess, _, _, err := xSvc.HandleCallback(context.Background(), cbRec, cbReq, "x", "valid-code", state, db.SessionTypeCookie)
@@ -3492,7 +3492,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 		svc := mustNewServiceWithProviders(t, database, sessSvc, map[string]Provider{"microsoft": untrusted}, cfg)
 
 		initReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft?link=true", nil)
-		initReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		initReq.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		initRec := httptest.NewRecorder()
 		authURL, err := svc.InitiateFlow(initRec, initReq, "microsoft")
 		if err != nil {
@@ -3514,7 +3514,7 @@ func TestHandleCallbackActiveSessionUntrustedTenant(t *testing.T) {
 		}
 		cbReq := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft/callback", nil)
 		cbReq.AddCookie(stateCookie)
-		cbReq.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		cbReq.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		_, _, _, err = svc.HandleCallback(context.Background(), httptest.NewRecorder(), cbReq, "microsoft", "code-1", state, db.SessionTypeCookie)
 		if !errors.Is(err, autherr.ErrOAuthTenantInvalid) {
 			t.Fatalf("expected ErrOAuthTenantInvalid, got %v", err)
@@ -4137,7 +4137,7 @@ func TestResolveLinkUserID(t *testing.T) {
 	}
 	sessionRequest := func() *http.Request {
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: "0123456789abcdef0123456789abcdef"})
 		return req
 	}
 	contextRequest := func(v any) *http.Request {

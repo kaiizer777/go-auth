@@ -135,14 +135,14 @@ func isFormPostProvider(providerID string) bool { return providerID == "apple" }
 // stateCookiePolicy resolves Secure + SameSite for a provider. GET flows keep
 // the configured base policy (Lax default); form_post flows escalate to
 // None+Secure because browsers withhold Lax on cross-site POST. None forces
-// Secure even when DisableSessionCookieSecure is true: browsers reject None
+// Secure even when Session.DisableSessionCookieSecure is true: browsers reject None
 // without Secure outright, and Apple mandates HTTPS redirect URLs in production.
 func stateCookiePolicy(cfg *config.Config, providerID string) (secure bool, sameSite http.SameSite) {
 	sameSite = cfg.OAuth.StateCookieSameSite
 	if isFormPostProvider(providerID) {
 		sameSite = http.SameSiteNoneMode
 	}
-	secure = !cfg.DisableSessionCookieSecure
+	secure = !cfg.Session.DisableSessionCookieSecure
 	if sameSite == http.SameSiteNoneMode {
 		secure = true
 	}

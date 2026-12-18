@@ -54,7 +54,7 @@ func signedInitiate(t *testing.T, svc Service, cfg *config.Config, providerID, p
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	if rawToken != "" {
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 	}
 	rec := httptest.NewRecorder()
 	authURL, err := svc.InitiateFlow(rec, req, providerID)
@@ -115,7 +115,7 @@ func TestInitiateFlowLinkIntent(t *testing.T) {
 		broken := &failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)}
 		svc := mustNewServiceWithProviders(t, store, broken, map[string]Provider{"google": &stubProvider{id: "google", info: verifiedInfo()}}, cfg)
 		req := httptest.NewRequest(http.MethodGet, "/auth/oauth/google?link=true", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: "0123456789abcdef0123456789abcdef"})
 		_, err := svc.InitiateFlow(httptest.NewRecorder(), req, "google")
 		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})
@@ -189,7 +189,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 		_, tokB := mkUser("victim-b@example.com")
 		state, cookie := signedInitiate(t, svc, cfg, "google", "/auth/oauth/google?link=true", tokA)
 		rec, req := callbackRequest(state, cookie)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: tokB})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: tokB})
 		_, _, _, err := svc.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
 		requireCode(t, err, autherr.CodeOAuthAccountAlreadyLinked, http.StatusConflict)
 		if n := store.CountOAuthAccounts(); n != 0 {
@@ -240,7 +240,7 @@ func TestCallbackSessionRecheck(t *testing.T) {
 			&failGetSessionSvc{err: autherr.New(autherr.CodeInternalError, "db down", nil)},
 			map[string]Provider{"google": stub}, cfg)
 		rec, req := callbackRequest(state, cookie)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawToken})
 		_, _, _, err = broken.HandleCallback(req.Context(), rec, req, "google", "code-1", state, db.SessionTypeCookie)
 		requireCode(t, err, autherr.CodeInternalError, http.StatusInternalServerError)
 	})

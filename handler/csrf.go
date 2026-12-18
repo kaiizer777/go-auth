@@ -16,21 +16,21 @@ func (h *Handler) GetCSRFToken(w http.ResponseWriter, r *http.Request) {
 	cfg := &h.cfg
 	// A CSRF cookie name colliding with the session cookie would expose
 	// the session credential in the token response; refuse to proceed.
-	csrfName, sessName := cfg.CSRFCookieName, cfg.SessionCookieName
+	csrfName, sessName := cfg.CSRF.CookieName, cfg.Session.CookieName
 	if csrfName == "" || sessName == "" {
 		dflt := config.DefaultConfig()
 		if csrfName == "" {
-			csrfName = dflt.CSRFCookieName
+			csrfName = dflt.CSRF.CookieName
 		}
 		if sessName == "" {
-			sessName = dflt.SessionCookieName
+			sessName = dflt.Session.CookieName
 		}
 	}
 	if csrfName == sessName {
 		autherr.WriteHTTP(w, autherr.ErrCSRFCookieNameCollision)
 		return
 	}
-	if c, err := r.Cookie(cfg.CSRFCookieName); err == nil && csrf.ValidToken(c.Value) {
+	if c, err := r.Cookie(cfg.CSRF.CookieName); err == nil && csrf.ValidToken(c.Value) {
 		csrf.SetCookie(w, c.Value, cfg)
 		writeJSON(w, http.StatusOK, map[string]string{"csrf_token": c.Value})
 		return
