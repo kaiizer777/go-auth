@@ -27,14 +27,14 @@ type Service interface {
 }
 
 type service struct {
-	store          db.Store
+	store          db.AccountStore
 	auditSvc       audit.Service
 	hookDispatcher *hooks.Dispatcher
 	hooks          hooks.Hooks
 }
 
-// NewService creates a user management Service backed by store.
-func NewService(store db.Store, auditSvc audit.Service, hookDispatcher *hooks.Dispatcher, h hooks.Hooks) (Service, error) {
+// NewService creates a user management Service backed by a db.AccountStore.
+func NewService(store db.AccountStore, auditSvc audit.Service, hookDispatcher *hooks.Dispatcher, h hooks.Hooks) (Service, error) {
 	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}

@@ -36,7 +36,7 @@ import (
 
 // Auth is the main entry point for the authentication library.
 type Auth struct {
-	store           db.Store
+	store           db.CoreStore
 	cfg             config.Config
 	emailDispatcher *email.AsyncDispatcher
 	hookDispatcher  *hooks.Dispatcher
@@ -412,8 +412,8 @@ func requireProviderTokenKEK(cfg *config.Config, hasCustomOAuth bool) error {
 	return nil
 }
 
-// NewWithStore initializes Auth using an existing db.Store.
-func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, error) {
+// NewWithStore initializes Auth using an existing db.CoreStore.
+func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth, error) {
 	var o options
 	for _, opt := range opts {
 		if opt != nil {
@@ -480,19 +480,31 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 		return nil, err
 	}
 
-	auditSvc, err := audit.NewService(store)
+	auditStore, ok := store.(db.AuditStore)
+	if !ok {
+		return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.AuditStore", nil)
+	}
+	auditSvc, err := audit.NewService(auditStore)
 	if err != nil {
 		return nil, err
 	}
 
-	userSvc, err := user.NewService(store, auditSvc, hookDispatcher, o.hooks)
+	accountStore, ok := store.(db.AccountStore)
+	if !ok {
+		return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.AccountStore", nil)
+	}
+	userSvc, err := user.NewService(accountStore, auditSvc, hookDispatcher, o.hooks)
 	if err != nil {
 		return nil, err
 	}
 
 	var passkeySvc *passkey.Service
 	if cfg.WebAuthn.Enabled {
-		passkeySvc, err = passkey.NewService(cfg.WebAuthn, store, hookDispatcher, &o.hooks, auditSvc)
+		passkeyStore, ok := store.(db.PasskeyStore)
+		if !ok {
+			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.PasskeyStore", nil)
+		}
+		passkeySvc, err = passkey.NewService(cfg.WebAuthn, passkeyStore, hookDispatcher, &o.hooks, auditSvc)
 		if err != nil {
 			return nil, err
 		}
@@ -588,7 +600,12 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	var oauthSvc oauth.Service
 	var oauthOpt handler.Option
 	if len(providers) > 0 || hasCustomOAuth {
-		oauthSvc, err = oauth.NewServiceWithRegistry(store, sessionSvc, registry, &cfg)
+		oauthStore, ok := store.(db.Store)
+		if !ok {
+			close(limiterDone)
+			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.Store", nil)
+		}
+		oauthSvc, err = oauth.NewServiceWithRegistry(oauthStore, sessionSvc, registry, &cfg)
 		if err != nil {
 			close(limiterDone)
 			return nil, err
@@ -602,6 +619,11 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 	var totpSvc totp.Service
 	var totpLimiter ratelimit.RateLimiter
 	if cfg.TOTP.EncryptionKey != "" || cfg.TOTP.Keyring != "" {
+		twoFactorStore, ok := store.(db.TwoFactorStore)
+		if !ok {
+			close(limiterDone)
+			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.TwoFactorStore", nil)
+		}
 		window := cfg.TOTP.AttemptWindow
 		if window <= 0 {
 			window = 5 * time.Minute
@@ -611,7 +633,7 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			maxAttempts = 5
 		}
 		totpLimiter = resolveLimiter(o.totpLimiter, window, maxAttempts, cleanupTick, limiterDone, &ownedLimiters)
-		totpSvc, err = totp.NewServiceWithStore(store, cfg.TOTP, crypto.HashParams{
+		totpSvc, err = totp.NewServiceWithStore(twoFactorStore, cfg.TOTP, crypto.HashParams{
 			Memory:      cfg.Argon2.Memory,
 			Time:        cfg.Argon2.Time,
 			Parallelism: cfg.Argon2.Parallelism,
@@ -679,20 +701,17 @@ func NewWithStore(store db.Store, cfg config.Config, opts ...Option) (*Auth, err
 			close(limiterDone)
 			return nil, autherr.New(autherr.CodeInvalidConfig, "magic link requires EmailHooks.SendMagicLinkEmail", nil)
 		}
-		var magicLinkStore db.MagicLinkTokenStore
-		if p, ok := store.(interface{ MagicLinkTokens() db.MagicLinkTokenStore }); ok {
-			magicLinkStore = p.MagicLinkTokens()
-		} else if s, ok := store.(db.MagicLinkTokenStore); ok {
-			magicLinkStore = s
-		} else {
+		backingStore, ok := store.(db.MagicLinkBackingStore)
+		if !ok {
 			close(limiterDone)
-			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.MagicLinkTokenStore", nil)
+			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.MagicLinkBackingStore", nil)
 		}
+		magicLinkStore := backingStore.MagicLinkTokens()
 		magicLinkLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitMax, cleanupTick, limiterDone, &ownedLimiters)
 		magicLinkIPLimiter = resolveLimiter(nil, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitIPMax, cleanupTick, limiterDone, &ownedLimiters)
 		magicLinkSvc, err = magiclink.NewService(magiclink.Dependencies{
 			Config:          &cfg,
-			Store:           store,
+			Store:           backingStore,
 			MagicLinkStore:  magicLinkStore,
 			SessionSvc:      sessionSvc,
 			EmailDispatcher: emailDispatcher,
@@ -816,7 +835,7 @@ func (a *Auth) Close() error {
 }
 
 // Store returns the underlying storage abstraction implementation.
-func (a *Auth) Store() db.Store {
+func (a *Auth) Store() db.CoreStore {
 	if a == nil {
 		return nil
 	}

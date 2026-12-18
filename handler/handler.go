@@ -131,11 +131,11 @@ func WithIPResolver(r *ratelimit.IPResolver) Option {
 	}
 }
 
-// WithStore wires a db.Store as the health-check Pinger when no explicit Pinger is set.
-func WithStore(store db.Store) Option {
+// WithStore wires a Pinger as the health-check when no explicit Pinger is set.
+func WithStore(pinger Pinger) Option {
 	return func(h *Handler) {
-		if nilcheck.IsNil(h.pinger) && !nilcheck.IsNil(store) {
-			h.pinger = store
+		if nilcheck.IsNil(h.pinger) && !nilcheck.IsNil(pinger) {
+			h.pinger = pinger
 		}
 	}
 }

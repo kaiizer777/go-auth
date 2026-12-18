@@ -324,33 +324,79 @@ type WebAuthnStore interface {
 	ConsumeChallenge(ctx context.Context, challenge string, ceremony string, now time.Time) (*WebAuthnChallenge, error)
 }
 
-// Store is the composite storage abstraction interface.
-type Store interface {
-	// Users returns the user account store.
+// CoreStore is the always-required identity substrate: accounts, sessions,
+// email-verification and password-reset tokens, email claims, transactions,
+// and lifecycle. Every Auth boot requires it; optional capabilities do not.
+type CoreStore interface {
 	Users() UserStore
-	// Sessions returns the session store.
 	Sessions() SessionStore
-	// VerificationTokens returns the email verification token store.
 	VerificationTokens() VerificationTokenStore
-	// PasswordResetTokens returns the password reset token store.
 	PasswordResetTokens() PasswordResetTokenStore
-	// OAuthAccounts returns the OAuth account and token grant store.
-	OAuthAccounts() OAuthAccountStore
-	// TOTP returns the TOTP secret, backup code, replay, challenge, and rewrap store.
-	TOTP() TOTPStore
-	// ClaimedEmails returns the normalized email ownership claim store.
 	ClaimedEmails() ClaimedEmailStore
-	// AuditLogs returns the security audit log store.
-	AuditLogs() AuditLogStore
-	// WebAuthn returns the WebAuthn credential and challenge store.
-	WebAuthn() WebAuthnStore
-	// MagicLinkTokens returns the magic link token store.
-	MagicLinkTokens() MagicLinkTokenStore
-
-	// Transaction executes fn inside a database transaction using a scoped Store.
 	Transaction(ctx context.Context, fn func(txStore Store) error) error
-	// Ping verifies backend storage connectivity.
 	Ping(ctx context.Context) error
-	// Close releases underlying storage resources.
 	Close() error
+}
+
+// OAuthStore is the substrate the oauth service requires.
+type OAuthStore interface {
+	Users() UserStore
+	Sessions() SessionStore
+	ClaimedEmails() ClaimedEmailStore
+	OAuthAccounts() OAuthAccountStore
+	Transaction(ctx context.Context, fn func(txStore Store) error) error
+}
+
+// TwoFactorStore is the substrate the totp service requires.
+type TwoFactorStore interface {
+	Users() UserStore
+	TOTP() TOTPStore
+	Transaction(ctx context.Context, fn func(txStore Store) error) error
+}
+
+// AccountStore is the substrate the user service requires, including the
+// audit write its transactions record through recordTx.
+type AccountStore interface {
+	Users() UserStore
+	Sessions() SessionStore
+	VerificationTokens() VerificationTokenStore
+	PasswordResetTokens() PasswordResetTokenStore
+	ClaimedEmails() ClaimedEmailStore
+	AuditLogs() AuditLogStore
+	Transaction(ctx context.Context, fn func(txStore Store) error) error
+}
+
+// MagicLinkBackingStore is the substrate the magiclink service requires.
+type MagicLinkBackingStore interface {
+	Users() UserStore
+	Sessions() SessionStore
+	VerificationTokens() VerificationTokenStore
+	ClaimedEmails() ClaimedEmailStore
+	MagicLinkTokens() MagicLinkTokenStore
+	Transaction(ctx context.Context, fn func(txStore Store) error) error
+}
+
+// PasskeyStore is the substrate the passkey service requires. It never
+// transacts through db.Store: WebAuthn writes are single statements.
+type PasskeyStore interface {
+	Users() UserStore
+	WebAuthn() WebAuthnStore
+}
+
+// AuditStore is the substrate the audit service requires.
+type AuditStore interface {
+	AuditLogs() AuditLogStore
+}
+
+// Store is the full capability composition: CoreStore plus every optional
+// capability. Service constructors require only the bundle they use;
+// Store remains the full set for the root facade, db claim helpers, and
+// transaction callbacks.
+type Store interface {
+	CoreStore
+	OAuthAccounts() OAuthAccountStore
+	TOTP() TOTPStore
+	AuditLogs() AuditLogStore
+	WebAuthn() WebAuthnStore
+	MagicLinkTokens() MagicLinkTokenStore
 }

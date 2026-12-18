@@ -42,11 +42,11 @@ type Service interface {
 }
 
 type service struct {
-	store db.Store
+	store db.AuditStore
 }
 
-// NewService creates an audit log Service backed by store.
-func NewService(store db.Store) (Service, error) {
+// NewService creates an audit log Service backed by a db.AuditStore.
+func NewService(store db.AuditStore) (Service, error) {
 	if nilcheck.IsNil(store) {
 		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}

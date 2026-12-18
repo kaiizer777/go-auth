@@ -114,7 +114,7 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 	return crypto.NewTokenSealer(ring), nil
 }
 
-func initService(store db.Store, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
+func initService(store db.OAuthStore, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
 	if nilcheck.IsNil(store) {
 		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
 	}

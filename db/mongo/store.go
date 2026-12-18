@@ -23,7 +23,7 @@ import (
 	"github.com/kaiizer777/go-auth/db"
 )
 
-// MongoStore represents a MongoDB-backed implementation of db.Store.
+// MongoStore represents a MongoDB-backed implementation of the db capability bundles.
 type MongoStore struct {
 	client                *mongo.Client
 	database              *mongo.Database
@@ -46,6 +46,13 @@ type MongoStore struct {
 
 var (
 	_ db.Store                   = (*MongoStore)(nil)
+	_ db.CoreStore               = (*MongoStore)(nil)
+	_ db.OAuthStore              = (*MongoStore)(nil)
+	_ db.TwoFactorStore          = (*MongoStore)(nil)
+	_ db.AccountStore            = (*MongoStore)(nil)
+	_ db.MagicLinkBackingStore   = (*MongoStore)(nil)
+	_ db.PasskeyStore            = (*MongoStore)(nil)
+	_ db.AuditStore              = (*MongoStore)(nil)
 	_ db.UserStore               = (*userStore)(nil)
 	_ db.SessionStore            = (*sessionStore)(nil)
 	_ db.VerificationTokenStore  = (*verificationTokenStore)(nil)
@@ -291,10 +298,6 @@ func (s *MongoStore) Transaction(ctx context.Context, fn func(txStore db.Store) 
 	})
 	if err != nil {
 		if isStandaloneTransactionError(err) {
-			if s.allowNonTransactional {
-				slog.Warn("MongoDB standalone instance detected with AllowNonTransactionalMongo enabled; executing transaction callback without session isolation")
-				return fn(s)
-			}
 			return autherr.Wrap(err, autherr.CodeTransactionUnsupported, "transactions are not supported")
 		}
 		return NormalizeMongoError(err)
