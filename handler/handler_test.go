@@ -1226,7 +1226,7 @@ func TestEmailLinkScript(t *testing.T) {
 		`replaceState`,
 		`addEventListener("click"`,
 		`addEventListener("submit"`,
-		`"` + cfg.CSRFHeaderName + `"`,
+		`"` + cfg.CSRF.HeaderName + `"`,
 		`var PASSWORD_REJECTIONS = ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_TOO_COMMON"];`,
 		`PASSWORD_REJECTIONS.indexOf(error.code)`,
 		`"Your password does not meet the requirements."`,
@@ -1405,8 +1405,8 @@ func TestEmailLinkScriptExecution(t *testing.T) {
 		if exchange.Opts.Method != http.MethodPost {
 			t.Fatalf("exchange method = %q, want %q", exchange.Opts.Method, http.MethodPost)
 		}
-		if gotCSRF := exchange.Opts.Headers[cfg.CSRFHeaderName]; gotCSRF != wantCSRF {
-			t.Fatalf("exchange header %q = %q, want %q", cfg.CSRFHeaderName, gotCSRF, wantCSRF)
+		if gotCSRF := exchange.Opts.Headers[cfg.CSRF.HeaderName]; gotCSRF != wantCSRF {
+			t.Fatalf("exchange header %q = %q, want %q", cfg.CSRF.HeaderName, gotCSRF, wantCSRF)
 		}
 		var body map[string]string
 		if err := json.Unmarshal([]byte(exchange.Opts.Body), &body); err != nil {
@@ -1717,7 +1717,7 @@ func TestEmailLinkLanding_NilAuthService(t *testing.T) {
 
 func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 	store, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.DisableEmailVerification = false
+		c.Password.DisableEmailVerification = false
 	})
 
 	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
@@ -2020,8 +2020,8 @@ func TestHandler_PureAssembler_LimitersAndZeroValue(t *testing.T) {
 
 	t.Run("New does not implement Close or construct limiters", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitOAuthIPMax = 5
-		cfg.RateLimitOAuthWindow = time.Minute
+		cfg.RateLimit.OAuthIPMax = 5
+		cfg.RateLimit.OAuthWindow = time.Minute
 		cfg.TOTP.MaxAttemptsPerWindow = 5
 		cfg.TOTP.AttemptWindow = time.Minute
 

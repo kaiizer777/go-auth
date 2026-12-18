@@ -40,12 +40,12 @@ func (f *userMuxFixture) calls() (int, int, int, int) {
 }
 
 func (f *userMuxFixture) addSessionCookie(req *http.Request) {
-	req.AddCookie(&http.Cookie{Name: f.cfg.SessionCookieName, Value: f.sessionID})
+	req.AddCookie(&http.Cookie{Name: f.cfg.Session.CookieName, Value: f.sessionID})
 }
 
 func (f *userMuxFixture) addCSRF(req *http.Request) {
-	req.AddCookie(&http.Cookie{Name: f.cfg.CSRFCookieName, Value: f.csrfToken})
-	req.Header.Set(f.cfg.CSRFHeaderName, f.csrfToken)
+	req.AddCookie(&http.Cookie{Name: f.cfg.CSRF.CookieName, Value: f.csrfToken})
+	req.Header.Set(f.cfg.CSRF.HeaderName, f.csrfToken)
 }
 
 var userMuxPrefixes = []string{"/auth"}

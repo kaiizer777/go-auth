@@ -59,7 +59,7 @@ func (f *stubOAuthProvider) FetchUserInfo(_ context.Context, _ *oauth.OAuthToken
 
 func oauthTestConfig() config.Config {
 	cfg := testConfig()
-	cfg.DisableSessionCookieSecure = true
+	cfg.Session.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
 	cfg.OAuth.TokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 	return cfg
@@ -605,7 +605,7 @@ func TestOAuthCallbackBearerBranch(t *testing.T) {
 			}
 			cfg := oauthTestConfig()
 			for _, c := range rec.Result().Cookies() {
-				if c.Name == cfg.SessionCookieName {
+				if c.Name == cfg.Session.CookieName {
 					t.Fatal("bearer branch must not set a session cookie")
 				}
 			}
@@ -643,7 +643,7 @@ func TestOAuthCallbackIssuesCSRF(t *testing.T) {
 		cfg := oauthTestConfig()
 		found := ""
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == cfg.CSRFCookieName {
+			if c.Name == cfg.CSRF.CookieName {
 				found = c.Value
 			}
 		}
@@ -675,7 +675,7 @@ func TestOAuthCallbackIssuesCSRF(t *testing.T) {
 		cfg := oauthTestConfig()
 		cookieVal := ""
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == cfg.CSRFCookieName {
+			if c.Name == cfg.CSRF.CookieName {
 				cookieVal = c.Value
 			}
 		}
@@ -940,7 +940,7 @@ func TestOAuthTransportSelection(t *testing.T) {
 		}
 		cfg := oauthTestConfig()
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == cfg.SessionCookieName {
+			if c.Name == cfg.Session.CookieName {
 				t.Fatal("bearer branch must not set a session cookie")
 			}
 		}

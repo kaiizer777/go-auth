@@ -343,8 +343,8 @@ func clearedCookies(rec *httptest.ResponseRecorder) map[string]*http.Cookie {
 func TestUserHandler_DeleteAccountClearsCookies(t *testing.T) {
 	t.Parallel()
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.CSRFCookieName = "csrf_token"
+	cfg.Session.CookieName = "sid"
+	cfg.CSRF.CookieName = "csrf_token"
 	uh := NewUserHandler(&stubUserSvc{}, nil, WithUserConfig(&cfg))
 
 	req := httptest.NewRequest(http.MethodDelete, "/auth/user", nil).
@@ -385,7 +385,7 @@ func TestUserHandler_DeleteAccountNilConfigClearsDefaultCookies(t *testing.T) {
 	}
 	cleared := clearedCookies(rec)
 	for _, name := range []string{
-		def.SessionCookieName, def.CSRFCookieName,
+		def.Session.CookieName, def.CSRF.CookieName,
 	} {
 		c, ok := cleared[name]
 		if !ok {
@@ -402,8 +402,8 @@ func TestUserHandler_DeleteAccountNilConfigClearsDefaultCookies(t *testing.T) {
 func TestUserHandler_DeleteAccountErrorKeepsCookies(t *testing.T) {
 	t.Parallel()
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.CSRFCookieName = "csrf_token"
+	cfg.Session.CookieName = "sid"
+	cfg.CSRF.CookieName = "csrf_token"
 	stub := &stubUserSvc{err: errors.New("boom")}
 	uh := NewUserHandler(stub, nil, WithUserConfig(&cfg))
 

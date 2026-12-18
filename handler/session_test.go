@@ -35,8 +35,8 @@ func mustNewSessionService(t *testing.T, store db.Store, cfg *config.Config) ses
 
 func testSessionConfig() *config.Config {
 	cfg := config.DefaultConfig()
-	cfg.SessionIdleTimeout = 30 * time.Minute
-	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
+	cfg.Session.IdleTimeout = 30 * time.Minute
+	cfg.Session.AbsoluteMaxAge = 24 * time.Hour
 	return &cfg
 }
 
@@ -159,21 +159,21 @@ func TestSessionHandler_Logout(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	var clearedCookie, clearedCSRFCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			clearedCookie = c
 		}
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			clearedCSRFCookie = c
 		}
 	}
 	if clearedCookie == nil {
-		t.Fatalf("expected cookie %q in response", cfg.SessionCookieName)
+		t.Fatalf("expected cookie %q in response", cfg.Session.CookieName)
 	}
 	if clearedCookie.MaxAge != -1 {
 		t.Errorf("expected cookie MaxAge -1, got %d", clearedCookie.MaxAge)
 	}
 	if clearedCSRFCookie == nil {
-		t.Fatalf("expected CSRF cookie %q in response", cfg.CSRFCookieName)
+		t.Fatalf("expected CSRF cookie %q in response", cfg.CSRF.CookieName)
 	}
 	if clearedCSRFCookie.MaxAge != -1 {
 		t.Errorf("expected CSRF cookie MaxAge -1, got %d", clearedCSRFCookie.MaxAge)
@@ -343,32 +343,32 @@ func TestSessionHandler_NewSessionHandler_NilConfigDefaults(t *testing.T) {
 	if h.cfg == nil {
 		t.Fatalf("expected default config to be set when cfg is nil")
 	}
-	if h.cfg.SessionIdleTimeout == 0 {
+	if h.cfg.Session.IdleTimeout == 0 {
 		t.Errorf("expected positive SessionIdleTimeout from default config")
 	}
 }
 
 func TestNewHandler_NormalizesCookiePaths(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookiePath = "/auth/oauth"
+	cfg.Session.CookiePath = "/auth/oauth"
 	cfg.OAuth.StateCookiePath = "/sessions"
 	h := New(cfg, nil)
 
-	if h.cfg.SessionCookiePath != "/" {
-		t.Errorf("SessionCookiePath = %q; want /", h.cfg.SessionCookiePath)
+	if h.cfg.Session.CookiePath != "/" {
+		t.Errorf("SessionCookiePath = %q; want /", h.cfg.Session.CookiePath)
 	}
 	if h.cfg.OAuth.StateCookiePath != "/" {
 		t.Errorf("StateCookiePath = %q; want /", h.cfg.OAuth.StateCookiePath)
 	}
-	if cfg.SessionCookiePath != "/auth/oauth" || cfg.OAuth.StateCookiePath != "/sessions" {
-		t.Errorf("caller cfg mutated: session=%q state=%q", cfg.SessionCookiePath, cfg.OAuth.StateCookiePath)
+	if cfg.Session.CookiePath != "/auth/oauth" || cfg.OAuth.StateCookiePath != "/sessions" {
+		t.Errorf("caller cfg mutated: session=%q state=%q", cfg.Session.CookiePath, cfg.OAuth.StateCookiePath)
 	}
 
-	cfg.SessionCookiePath = "/auth"
+	cfg.Session.CookiePath = "/auth"
 	cfg.OAuth.StateCookiePath = "/auth"
 	h = New(cfg, nil)
-	if h.cfg.SessionCookiePath != "/auth" || h.cfg.OAuth.StateCookiePath != "/auth" {
-		t.Errorf("covering paths not preserved: session=%q state=%q", h.cfg.SessionCookiePath, h.cfg.OAuth.StateCookiePath)
+	if h.cfg.Session.CookiePath != "/auth" || h.cfg.OAuth.StateCookiePath != "/auth" {
+		t.Errorf("covering paths not preserved: session=%q state=%q", h.cfg.Session.CookiePath, h.cfg.OAuth.StateCookiePath)
 	}
 }
 
@@ -410,10 +410,10 @@ func TestSessionHandler_RotateSession(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	var newCookie, newCSRFCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			newCookie = c
 		}
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			newCSRFCookie = c
 		}
 	}
@@ -423,7 +423,7 @@ func TestSessionHandler_RotateSession(t *testing.T) {
 	if newCookie.Value == rawID {
 		t.Errorf("expected cookie value to differ from old rawID")
 	}
-	if newCookie.MaxAge <= 0 || newCookie.MaxAge > int(cfg.SessionAbsoluteMaxAge/time.Second) {
+	if newCookie.MaxAge <= 0 || newCookie.MaxAge > int(cfg.Session.AbsoluteMaxAge/time.Second) {
 		t.Errorf("expected dynamic MaxAge matching absolute expiry, got %d", newCookie.MaxAge)
 	}
 	if newCSRFCookie == nil {
@@ -485,7 +485,7 @@ func TestSessionHandler_RotateSession_CookieNoTokenLeakOnHeaderOrQuery(t *testin
 	cookies := rec.Result().Cookies()
 	var newCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			newCookie = c
 			break
 		}
@@ -605,7 +605,7 @@ func TestNewSessionHandler_HonorsTrustedProxyHeader(t *testing.T) {
 
 func sessionCookieValue(rec *httptest.ResponseRecorder, cfg *config.Config) string {
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			return c.Value
 		}
 	}
@@ -615,7 +615,7 @@ func sessionCookieValue(rec *httptest.ResponseRecorder, cfg *config.Config) stri
 func hasClearedSessionCookie(rec *httptest.ResponseRecorder, cfg *config.Config) bool {
 	for _, c := range rec.Result().Cookies() {
 		if c.MaxAge == -1 &&
-			(c.Name == cfg.SessionCookieName || c.Name == cfg.CSRFCookieName) {
+			(c.Name == cfg.Session.CookieName || c.Name == cfg.CSRF.CookieName) {
 			return true
 		}
 	}
@@ -966,14 +966,14 @@ func (f *sessionMuxFixture) rotate(
 ) (*httptest.ResponseRecorder, string, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, nil)
-	req.AddCookie(&http.Cookie{Name: f.cfg.SessionCookieName, Value: sessID})
-	req.AddCookie(&http.Cookie{Name: f.cfg.CSRFCookieName, Value: csrfTok})
-	req.Header.Set(f.cfg.CSRFHeaderName, csrfTok)
+	req.AddCookie(&http.Cookie{Name: f.cfg.Session.CookieName, Value: sessID})
+	req.AddCookie(&http.Cookie{Name: f.cfg.CSRF.CookieName, Value: csrfTok})
+	req.Header.Set(f.cfg.CSRF.HeaderName, csrfTok)
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
 	newCSRF := ""
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == f.cfg.CSRFCookieName {
+		if c.Name == f.cfg.CSRF.CookieName {
 			newCSRF = c.Value
 		}
 	}

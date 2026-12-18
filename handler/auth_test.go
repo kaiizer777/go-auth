@@ -89,13 +89,13 @@ func testConfig() config.Config {
 		SaltLength:  16,
 		KeyLength:   32,
 	}
-	cfg.PasswordMinLength = 8
-	cfg.PasswordMaxLength = 128
-	cfg.VerificationTokenExpiry = 30 * time.Minute
-	cfg.PasswordResetTokenExpiry = 30 * time.Minute
+	cfg.Password.MinLength = 8
+	cfg.Password.MaxLength = 128
+	cfg.Password.VerificationTokenExpiry = 30 * time.Minute
+	cfg.Password.ResetTokenExpiry = 30 * time.Minute
 	// Handler flows sign up and then log in without verifying; opt out of the
 	// shipped default explicitly. Tests that need the gate set it to false.
-	cfg.DisableEmailVerification = true
+	cfg.Password.DisableEmailVerification = true
 	return cfg
 }
 
@@ -174,7 +174,7 @@ func attachCSRFForTest(t *testing.T, h http.Handler, req *http.Request, csrfHead
 	if err := json.Unmarshal(tokenRec.Body.Bytes(), &body); err != nil || body.CSRFToken == "" {
 		return
 	}
-	headerName := config.DefaultConfig().CSRFHeaderName
+	headerName := config.DefaultConfig().CSRF.HeaderName
 	if len(csrfHeader) > 0 && csrfHeader[0] != "" {
 		headerName = csrfHeader[0]
 	}
@@ -773,7 +773,7 @@ func TestAntiEnumeration_Reset(t *testing.T) {
 // Test 10: Email Verification Gate (unverified login returns 401 CodeInvalidCredentials; verification enables 200 OK login)
 func TestEmailVerificationGate(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.DisableEmailVerification = false
+		c.Password.DisableEmailVerification = false
 	})
 
 	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
@@ -831,7 +831,7 @@ func TestEmailVerificationGate(t *testing.T) {
 // Test 11: Token Single-Use Replay (replaying verify or reset token returns 400 CodeInvalidToken)
 func TestTokenSingleUseReplay(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.DisableEmailVerification = false
+		c.Password.DisableEmailVerification = false
 	})
 
 	// Part A: Verification token replay
@@ -1346,7 +1346,7 @@ func TestLogoutInvokesService(t *testing.T) {
 		}
 		authH := NewAuthHandler(mockSvc, WithAuthConfig(&cfg))
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: testToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: testToken})
 		rec := httptest.NewRecorder()
 		authH.Logout(rec, req)
 
@@ -1369,7 +1369,7 @@ func TestLogoutInvokesService(t *testing.T) {
 		}
 		authH := NewAuthHandler(mockSvc, WithAuthConfig(&cfg))
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: testToken})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: testToken})
 		rec := httptest.NewRecorder()
 		authH.Logout(rec, req)
 
@@ -1510,7 +1510,7 @@ func TestAuthHandler_Logout_IPRateLimited(t *testing.T) {
 
 func TestAuthHandler_Logout_UserRateLimited(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
+	cfg.Session.CookieName = "sid"
 	userID := uuid.New()
 	userLimiter := ratelimit.NewLimiter(time.Minute, 1)
 	key := "logout_user:" + userID.String()
@@ -1591,8 +1591,8 @@ func TestAuthHandler_Logout_InvalidateSessionError(t *testing.T) {
 
 func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.CSRFCookieName = "csrf_token"
+	cfg.Session.CookieName = "sid"
+	cfg.CSRF.CookieName = "csrf_token"
 
 	mockSvc := &mockAuthService{}
 	mockSess := &mockSessionService{
@@ -1617,22 +1617,22 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 
 	var clearedSession, clearedCSRF *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			clearedSession = c
 		}
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			clearedCSRF = c
 		}
 	}
 
 	if clearedSession == nil {
-		t.Fatalf("expected session cookie %q to be cleared", cfg.SessionCookieName)
+		t.Fatalf("expected session cookie %q to be cleared", cfg.Session.CookieName)
 	}
 	if clearedSession.MaxAge != -1 {
 		t.Fatalf("expected session cookie MaxAge -1, got %d", clearedSession.MaxAge)
 	}
 	if clearedCSRF == nil {
-		t.Fatalf("expected CSRF cookie %q to be cleared", cfg.CSRFCookieName)
+		t.Fatalf("expected CSRF cookie %q to be cleared", cfg.CSRF.CookieName)
 	}
 	if clearedCSRF.MaxAge != -1 {
 		t.Fatalf("expected CSRF cookie MaxAge -1, got %d", clearedCSRF.MaxAge)
@@ -1641,8 +1641,8 @@ func TestAuthHandler_Logout_ClearsCSRFCookieAndSessionCookie(t *testing.T) {
 
 func TestAuthHandler_Logout_TransportPrecedence(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieName = "sid"
-	cfg.CSRFCookieName = "csrf_token"
+	cfg.Session.CookieName = "sid"
+	cfg.CSRF.CookieName = "csrf_token"
 
 	t.Run("Authorization header takes precedence over session cookie", func(t *testing.T) {
 		var checkedID string
@@ -2083,13 +2083,13 @@ func TestAuthHandler_LoginSessionCreation_CookieAndBearer(t *testing.T) {
 	cookies := recCookie.Result().Cookies()
 	var sidCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == cfg.SessionCookieName {
+		if c.Name == cfg.Session.CookieName {
 			sidCookie = c
 			break
 		}
 	}
 	if sidCookie == nil {
-		t.Fatalf("expected cookie %q to be set", cfg.SessionCookieName)
+		t.Fatalf("expected cookie %q to be set", cfg.Session.CookieName)
 	}
 	if !sidCookie.HttpOnly {
 		t.Errorf("expected session cookie to have HttpOnly=true")
@@ -2214,12 +2214,12 @@ func TestAuthHandler_CookieLoginExposesRotatedCSRFToken(t *testing.T) {
 	}
 	var rotated string
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == cfg.CSRFCookieName {
+		if c.Name == cfg.CSRF.CookieName {
 			rotated = c.Value
 		}
 	}
 	if rotated == "" {
-		t.Fatalf("expected %q cookie to be set", cfg.CSRFCookieName)
+		t.Fatalf("expected %q cookie to be set", cfg.CSRF.CookieName)
 	}
 	if body.CSRFToken != rotated {
 		t.Fatal("body csrf_token must match the rotated CSRF cookie")
@@ -2339,7 +2339,7 @@ func TestNewAuthHandler_NilConfigDefaults(t *testing.T) {
 	if h.cfg == nil {
 		t.Fatalf("expected default config when cfg is nil")
 	}
-	if h.cfg.SessionCookieName == "" {
+	if h.cfg.Session.CookieName == "" {
 		t.Errorf("expected default SessionCookieName to be non-empty")
 	}
 }
@@ -2690,7 +2690,7 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 
 	t.Run("cookie logout without CSRF token returns 403 Forbidden", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawCookieID})
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawCookieID})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
@@ -2702,9 +2702,9 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 	t.Run("cookie logout with valid CSRF token returns 200 OK and revokes session", func(t *testing.T) {
 		csrfVal := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-		req.AddCookie(&http.Cookie{Name: cfg.SessionCookieName, Value: rawCookieID})
-		req.AddCookie(&http.Cookie{Name: cfg.CSRFCookieName, Value: csrfVal})
-		req.Header.Set(cfg.CSRFHeaderName, csrfVal)
+		req.AddCookie(&http.Cookie{Name: cfg.Session.CookieName, Value: rawCookieID})
+		req.AddCookie(&http.Cookie{Name: cfg.CSRF.CookieName, Value: csrfVal})
+		req.Header.Set(cfg.CSRF.HeaderName, csrfVal)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
@@ -2739,9 +2739,9 @@ func TestLogout_CSRFAndAuthProtection(t *testing.T) {
 func TestAuthHandler_PureAssembler_Limiters(t *testing.T) {
 	t.Run("omitted IP limiters remain nil", func(t *testing.T) {
 		cfg := config.DefaultConfig()
-		cfg.RateLimitLoginIPMax = 5
-		cfg.RateLimitSignupIPMax = 5
-		cfg.RateLimitResetIPMax = 5
+		cfg.RateLimit.LoginIPMax = 5
+		cfg.RateLimit.SignupIPMax = 5
+		cfg.RateLimit.ResetIPMax = 5
 
 		authH := NewAuthHandler(&mockAuthService{}, WithAuthConfig(&cfg))
 		if authH.loginIPLimiter != nil || authH.signupIPLimiter != nil || authH.resetIPLimiter != nil {
