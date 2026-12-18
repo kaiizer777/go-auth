@@ -86,6 +86,81 @@ type RateLimitConfig struct {
 	CleanupTick  time.Duration // how often to prune expired entries; default 5m
 }
 
+// AppleConfig groups Apple-specific credentials for dynamic ES256
+// client_secret JWT signing.
+type AppleConfig struct {
+	TeamID     string // 10-character Apple Developer Team ID
+	KeyID      string // 10-character Apple Developer Key ID
+	PrivateKey string `json:"-"` // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
+}
+
+// LogValue implements slog.LogValuer to ensure PrivateKey is masked in logs.
+func (a AppleConfig) LogValue() slog.Value {
+	keyMasked := "[REDACTED]"
+	if a.PrivateKey == "" {
+		keyMasked = ""
+	}
+	return slog.GroupValue(
+		slog.String("team_id", a.TeamID),
+		slog.String("key_id", a.KeyID),
+		slog.String("private_key", keyMasked),
+	)
+}
+
+// String implements fmt.Stringer to ensure PrivateKey is masked when printed.
+func (a AppleConfig) String() string {
+	key := "[REDACTED]"
+	if a.PrivateKey == "" {
+		key = ""
+	}
+	return fmt.Sprintf("AppleConfig{TeamID: %s, KeyID: %s, PrivateKey: %s}", a.TeamID, a.KeyID, key)
+}
+
+// GoString implements fmt.GoStringer so %#v masks PrivateKey.
+func (a AppleConfig) GoString() string { return "config." + a.String() }
+
+// EntraConfig groups authority settings shared across adapters; currently
+// consumed only by Microsoft Entra ID. Tenant has no default: an enabled
+// Microsoft provider must name "common", "organizations", "consumers", a tenant
+// GUID, or a domain, and validation rejects an empty effective tenant. A
+// non-positive JWKSCacheTTL falls back to the provider default (24h). Empty
+// TrustedTenants means no allowlist: every tenant the configured authority
+// admits stays trusted. A non-empty allowlist marks unlisted tenants untrusted
+// and evicts their existing links on the next callback.
+type EntraConfig struct {
+	Tenant         string        `json:"tenant,omitempty"`
+	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
+	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
+}
+
+// LogValue implements slog.LogValuer so the group logs as named fields.
+func (e EntraConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("tenant", e.Tenant),
+		slog.Any("trusted_tenants", e.TrustedTenants),
+		slog.Duration("jwks_cache_ttl", e.JWKSCacheTTL),
+	)
+}
+
+// FacebookProviderConfig groups Facebook Graph API settings; ignored by every
+// other adapter.
+type FacebookProviderConfig struct {
+	// GraphVersion pins the Graph API version (e.g. "v19.0").
+	GraphVersion string `json:"graph_version,omitempty"`
+	// AssertEmailVerified declares that the operator trusts a non-empty email
+	// from the Facebook Graph API as provider-verified, which enables the
+	// existing-account merge. Default false keeps the address unattested.
+	AssertEmailVerified bool `json:"assert_email_verified,omitempty"`
+}
+
+// LogValue implements slog.LogValuer so the group logs as named fields.
+func (f FacebookProviderConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("graph_version", f.GraphVersion),
+		slog.Bool("assert_email_verified", f.AssertEmailVerified),
+	)
+}
+
 // ProviderConfig defines client credentials and scopes for a single OAuth provider.
 type ProviderConfig struct {
 	ClientID     string
@@ -94,32 +169,9 @@ type ProviderConfig struct {
 	Scopes       []string
 	Enabled      bool
 
-	// Apple-specific credentials for dynamic ES256 client_secret JWT signing
-	TeamID     string // 10-character Apple Developer Team ID
-	KeyID      string // 10-character Apple Developer Key ID
-	PrivateKey string `json:"-"` // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
-
-	// Authority settings shared across adapters; currently consumed only by
-	// Microsoft Entra ID. Tenant has no default: an enabled Microsoft provider
-	// must name "common", "organizations", "consumers", a tenant GUID, or a
-	// domain, and validation rejects an empty effective tenant. A non-positive
-	// JWKSCacheTTL falls back to the provider default (24h). Empty
-	// TrustedTenants means no allowlist: every tenant the configured authority
-	// admits stays trusted. A non-empty allowlist marks unlisted tenants
-	// untrusted and evicts their existing links on the next callback.
-	Tenant         string        `json:"tenant,omitempty"`
-	TrustedTenants []string      `json:"trusted_tenants,omitempty"`
-	JWKSCacheTTL   time.Duration `json:"jwks_cache_ttl,omitempty"`
-
-	// GraphVersion pins the Facebook Graph API version (e.g. "v19.0"); ignored
-	// by every other adapter.
-	GraphVersion string `json:"graph_version,omitempty"`
-
-	// AssertEmailVerified declares that the operator trusts a non-empty email
-	// from the Facebook Graph API as provider-verified, which enables the
-	// existing-account merge. Default false keeps the address unattested;
-	// ignored by every other adapter.
-	AssertEmailVerified bool `json:"assert_email_verified,omitempty"`
+	Apple    AppleConfig
+	Entra    EntraConfig
+	Facebook FacebookProviderConfig
 }
 
 // LogValue implements slog.LogValuer to ensure ClientSecret and PrivateKey are masked in logs.
@@ -128,24 +180,15 @@ func (p ProviderConfig) LogValue() slog.Value {
 	if p.ClientSecret == "" {
 		secretMasked = ""
 	}
-	keyMasked := "[REDACTED]"
-	if p.PrivateKey == "" {
-		keyMasked = ""
-	}
 	return slog.GroupValue(
 		slog.String("client_id", p.ClientID),
 		slog.String("client_secret", secretMasked),
 		slog.String("redirect_url", p.RedirectURL),
 		slog.Any("scopes", p.Scopes),
 		slog.Bool("enabled", p.Enabled),
-		slog.String("team_id", p.TeamID),
-		slog.String("key_id", p.KeyID),
-		slog.String("private_key", keyMasked),
-		slog.String("tenant", p.Tenant),
-		slog.Any("trusted_tenants", p.TrustedTenants),
-		slog.Duration("jwks_cache_ttl", p.JWKSCacheTTL),
-		slog.String("graph_version", p.GraphVersion),
-		slog.Bool("assert_email_verified", p.AssertEmailVerified),
+		slog.Any("apple", p.Apple),
+		slog.Any("entra", p.Entra),
+		slog.Any("facebook", p.Facebook),
 	)
 }
 
