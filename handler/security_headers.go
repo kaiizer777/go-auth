@@ -51,9 +51,9 @@ func SecurityHeaders(cfg *config.Config) func(http.Handler) http.Handler {
 			baseHeaders.Set("Content-Security-Policy", cfg.SecurityHeaders.ContentSecurityPolicy)
 
 			isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-			if cfg.SecurityHeaders.EnableHSTS && isSecure {
+			if !cfg.SecurityHeaders.DisableHSTS && isSecure {
 				hsts := fmt.Sprintf("max-age=%d", int(cfg.SecurityHeaders.HSTSMaxAge.Seconds()))
-				if cfg.SecurityHeaders.HSTSIncludeSubdomains {
+				if !cfg.SecurityHeaders.DisableHSTSIncludeSubdomains {
 					hsts += "; includeSubDomains"
 				}
 				if cfg.SecurityHeaders.HSTSPreload {

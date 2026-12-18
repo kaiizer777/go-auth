@@ -156,8 +156,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.PasswordMaxLength != 128 {
 		t.Errorf("got %d, want 128", cfg.PasswordMaxLength)
 	}
-	if !cfg.RequireEmailVerification {
-		t.Errorf("expected RequireEmailVerification true, got false")
+	if cfg.DisableEmailVerification {
+		t.Errorf("expected DisableEmailVerification false, got true")
 	}
 	if cfg.VerificationTokenExpiry != 30*time.Minute {
 		t.Errorf("got %v, want 30m", cfg.VerificationTokenExpiry)
@@ -1043,8 +1043,8 @@ func TestConfig_SessionDefaults(t *testing.T) {
 	if cfg.SessionCookiePath != "/" {
 		t.Errorf("SessionCookiePath = %q; want %q", cfg.SessionCookiePath, "/")
 	}
-	if !cfg.SessionCookieSecure {
-		t.Errorf("SessionCookieSecure = %v; want true", cfg.SessionCookieSecure)
+	if cfg.DisableSessionCookieSecure {
+		t.Errorf("DisableSessionCookieSecure = %v; want false", cfg.DisableSessionCookieSecure)
 	}
 	if cfg.SessionCookieSameSite != http.SameSiteLaxMode {
 		t.Errorf("SessionCookieSameSite = %v; want %v", cfg.SessionCookieSameSite, http.SameSiteLaxMode)
@@ -1126,7 +1126,7 @@ func TestConfig_AbsoluteLessThanIdle_Error(t *testing.T) {
 	}
 }
 
-func TestConfig_SessionCookieSecureFalse_Warns(t *testing.T) {
+func TestConfig_DisableSessionCookieSecure_Warns(t *testing.T) {
 	var buf bytes.Buffer
 	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})
 	logger := slog.New(handler)
@@ -1139,14 +1139,14 @@ func TestConfig_SessionCookieSecureFalse_Warns(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
 
 	output := buf.String()
-	if !strings.Contains(output, "SessionCookieSecure is false — not safe for production") {
+	if !strings.Contains(output, "DisableSessionCookieSecure is true — not safe for production") {
 		t.Fatalf("expected warning log in output, got %q", output)
 	}
 	if !strings.Contains(output, "level=WARN") {
@@ -1154,9 +1154,9 @@ func TestConfig_SessionCookieSecureFalse_Warns(t *testing.T) {
 	}
 }
 
-const emailVerificationWarning = "RequireEmailVerification is false — password login is permitted before the email address is verified"
+const emailVerificationWarning = "DisableEmailVerification is true — password login is permitted before the email address is verified"
 
-func TestConfig_RequireEmailVerificationFalse_Warns(t *testing.T) {
+func TestConfig_DisableEmailVerification_Warns(t *testing.T) {
 	var buf bytes.Buffer
 	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})
 	prev := slog.Default()
@@ -1170,13 +1170,13 @@ func TestConfig_RequireEmailVerificationFalse_Warns(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 		cfg.BaseURL = "https://example.com"
-		cfg.RequireEmailVerification = false
+		cfg.DisableEmailVerification = true
 
 		if err := cfg.Validate(); err != nil {
-			t.Fatalf("Validate() rejected explicit false: %v", err)
+			t.Fatalf("Validate() rejected explicit true: %v", err)
 		}
-		if cfg.RequireEmailVerification {
-			t.Fatal("Validate() flipped explicit false to true")
+		if !cfg.DisableEmailVerification {
+			t.Fatal("Validate() flipped explicit true to false")
 		}
 		output := buf.String()
 		if !strings.Contains(output, emailVerificationWarning) {
@@ -1187,22 +1187,22 @@ func TestConfig_RequireEmailVerificationFalse_Warns(t *testing.T) {
 		}
 	})
 
-	t.Run("zero-value literal warns through external-store validation", func(t *testing.T) {
+	t.Run("zero-value literal does not warn through external-store validation", func(t *testing.T) {
 		buf.Reset()
 		cfg := Config{BaseURL: "https://example.com"}
 
 		if err := cfg.ValidateForExternalStore(); err != nil {
 			t.Fatalf("ValidateForExternalStore() unexpected err = %v", err)
 		}
-		if cfg.RequireEmailVerification {
-			t.Fatal("ValidateForExternalStore() assigned the safe value to a zero-value field")
+		if cfg.DisableEmailVerification {
+			t.Fatal("ValidateForExternalStore() enabled the opt-out on a zero-value field")
 		}
-		if !strings.Contains(buf.String(), emailVerificationWarning) {
-			t.Fatalf("expected warning log in output, got %q", buf.String())
+		if strings.Contains(buf.String(), emailVerificationWarning) {
+			t.Fatalf("zero value warned: %q", buf.String())
 		}
 	})
 
-	t.Run("default true does not warn", func(t *testing.T) {
+	t.Run("default does not warn", func(t *testing.T) {
 		buf.Reset()
 		cfg := DefaultConfig()
 		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
@@ -1328,7 +1328,7 @@ func TestConfig_SessionCookieSameSiteNoneWithoutSecure_Error(t *testing.T) {
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
 	cfg.SessionCookieSameSite = http.SameSiteNoneMode
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 
 	err := cfg.Validate()
 	if !errors.Is(err, autherr.ErrSessionSameSiteNoneInsecure) {
@@ -1341,10 +1341,53 @@ func TestConfig_SessionCookieSameSiteNoneWithSecure_Valid(t *testing.T) {
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
 	cfg.SessionCookieSameSite = http.SameSiteNoneMode
-	cfg.SessionCookieSecure = true
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() unexpected err = %v", err)
+	}
+}
+
+func TestConfig_ZeroValueIsSecure(t *testing.T) {
+	assertAllOptOutsOff := func(name string, cfg Config) {
+		t.Helper()
+		if cfg.DisableEmailVerification {
+			t.Errorf("%s: DisableEmailVerification = true; want false", name)
+		}
+		if cfg.DisableSessionCookieSecure {
+			t.Errorf("%s: DisableSessionCookieSecure = true; want false", name)
+		}
+		if cfg.SecurityHeaders.DisableHSTS {
+			t.Errorf("%s: DisableHSTS = true; want false", name)
+		}
+		if cfg.SecurityHeaders.DisableHSTSIncludeSubdomains {
+			t.Errorf("%s: DisableHSTSIncludeSubdomains = true; want false", name)
+		}
+	}
+
+	assertAllOptOutsOff("Config{}", Config{})
+	assertAllOptOutsOff("DefaultConfig()", DefaultConfig())
+}
+
+func TestConfig_SessionCookieSameSiteNoneOptOutMatrix(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		disable bool
+		wantErr error
+	}{
+		{"secure default allows None", false, nil},
+		{"opt-out rejects None", true, autherr.ErrSessionSameSiteNoneInsecure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+			cfg.BaseURL = "https://example.com"
+			cfg.SessionCookieSameSite = http.SameSiteNoneMode
+			cfg.DisableSessionCookieSecure = tc.disable
+
+			if err := cfg.Validate(); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Validate() err = %v; want %v", err, tc.wantErr)
+			}
+		})
 	}
 }
 

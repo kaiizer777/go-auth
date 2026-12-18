@@ -497,7 +497,6 @@ func TestRequireAuth_NilSessionService_ReturnsInternalError(t *testing.T) {
 
 func TestSecurityHeaders_Middleware(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieSecure = true
 
 	mw := SecurityHeaders(&cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -520,7 +519,7 @@ func TestSecurityHeaders_Middleware(t *testing.T) {
 	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'self'; frame-ancestors 'none'" {
 		t.Errorf("Content-Security-Policy = %q, want default-src 'self'; frame-ancestors 'none'", got)
 	}
-	// Cleartext must never carry HSTS even with SessionCookieSecure=true (RFC 6797 7.2).
+	// Cleartext must never carry HSTS even with the secure-cookie default (RFC 6797 7.2).
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
 		t.Errorf("Strict-Transport-Security = %q, want empty on cleartext", got)
 	}

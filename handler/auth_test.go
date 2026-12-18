@@ -94,8 +94,8 @@ func testConfig() config.Config {
 	cfg.VerificationTokenExpiry = 30 * time.Minute
 	cfg.PasswordResetTokenExpiry = 30 * time.Minute
 	// Handler flows sign up and then log in without verifying; opt out of the
-	// shipped default explicitly. Tests that need the gate set it to true.
-	cfg.RequireEmailVerification = false
+	// shipped default explicitly. Tests that need the gate set it to false.
+	cfg.DisableEmailVerification = true
 	return cfg
 }
 
@@ -770,10 +770,10 @@ func TestAntiEnumeration_Reset(t *testing.T) {
 	}
 }
 
-// Test 10: Require Verification (unverified login returns 401 CodeInvalidCredentials; verification enables 200 OK login)
-func TestRequireEmailVerification(t *testing.T) {
+// Test 10: Email Verification Gate (unverified login returns 401 CodeInvalidCredentials; verification enables 200 OK login)
+func TestEmailVerificationGate(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.RequireEmailVerification = true
+		c.DisableEmailVerification = false
 	})
 
 	recSignup := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{
@@ -831,7 +831,7 @@ func TestRequireEmailVerification(t *testing.T) {
 // Test 11: Token Single-Use Replay (replaying verify or reset token returns 400 CodeInvalidToken)
 func TestTokenSingleUseReplay(t *testing.T) {
 	_, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.RequireEmailVerification = true
+		c.DisableEmailVerification = false
 	})
 
 	// Part A: Verification token replay

@@ -190,13 +190,13 @@ func (o OAuthConfig) GoString() string { return "config." + o.String() }
 // SecurityHeadersConfig groups HTTP security header policies.
 // Struct fields are ordered largest-to-smallest to eliminate memory alignment padding.
 type SecurityHeadersConfig struct {
-	FrameOptions          string        // Default: "DENY" ("DENY" or "SAMEORIGIN")
-	ReferrerPolicy        string        // Default: "strict-origin-when-cross-origin"
-	ContentSecurityPolicy string        // Default: "default-src 'self'; frame-ancestors 'none'"
-	HSTSMaxAge            time.Duration // Default: 365 * 24 * time.Hour (1 year)
-	EnableHSTS            bool          // Default: true
-	HSTSIncludeSubdomains bool          // Default: true
-	HSTSPreload           bool          // Default: false
+	FrameOptions                 string        // Default: "DENY" ("DENY" or "SAMEORIGIN")
+	ReferrerPolicy               string        // Default: "strict-origin-when-cross-origin"
+	ContentSecurityPolicy        string        // Default: "default-src 'self'; frame-ancestors 'none'"
+	HSTSMaxAge                   time.Duration // Default: 365 * 24 * time.Hour (1 year)
+	DisableHSTS                  bool          // Opt-out: true stops HSTS emission; zero emits it
+	DisableHSTSIncludeSubdomains bool          // Opt-out: true drops includeSubDomains; zero emits it
+	HSTSPreload                  bool          // Default: false
 }
 
 // TOTPConfig groups configuration settings for RFC 6238 TOTP two-factor authentication.
@@ -483,12 +483,12 @@ type Config struct {
 	// PasswordMaxLength specifies maximum allowed password length in Unicode code points. Max: 128. Default: 128.
 	PasswordMaxLength uint
 
-	// RequireEmailVerification blocks password login until the address is
-	// verified. Default: true. Setting it to false is the supported opt-out and
-	// permits password login for unverified accounts; it is honored as given and
-	// only logs a warning at validation. The zero value is false, so a struct
-	// literal that omits the field opts out and warns as well.
-	RequireEmailVerification bool
+	// DisableEmailVerification opts out of the email-verification gate that
+	// blocks password login until the address is verified. The zero value
+	// keeps the gate on. Setting it to true permits password login for
+	// unverified accounts; it is honored as given and only logs a warning at
+	// validation. Named risk: an unverified address can take over an account.
+	DisableEmailVerification bool
 	// VerificationTokenExpiry defines the lifetime of email verification tokens [15m..60m]. Default: 30m.
 	VerificationTokenExpiry time.Duration
 	// PasswordResetTokenExpiry defines the lifetime of password reset tokens [15m..60m]. Default: 30m.
@@ -503,13 +503,14 @@ type Config struct {
 	SessionCookieName     string        // cookie name; default "sid"
 	SessionCookieDomain   string        // cookie Domain attribute; default "" (omit -> current host)
 	SessionCookiePath     string        // cookie Path attribute; default "/"
-	// SessionCookieSecure defaults to true. Setting it to false omits the Secure
-	// attribute from the session cookie (issue, rotation, logout), the CSRF
-	// cookie (issue, rotation, clearing), and the OAuth state cookie on
-	// GET-redirect flows; a state cookie that resolves to SameSite=None keeps
-	// Secure. Plain-HTTP local dev only.
-	SessionCookieSecure   bool
-	SessionCookieSameSite http.SameSite // default http.SameSiteLaxMode
+	// DisableSessionCookieSecure opts out of the Secure attribute on the
+	// session cookie (issue, rotation, logout), the CSRF cookie (issue,
+	// rotation, clearing), and the OAuth state cookie on GET-redirect flows;
+	// a state cookie that resolves to SameSite=None keeps Secure. The zero
+	// value keeps Secure. Named risk: cookies can leak over plain HTTP;
+	// plain-HTTP local dev only.
+	DisableSessionCookieSecure bool
+	SessionCookieSameSite      http.SameSite // default http.SameSiteLaxMode
 
 	// CSRF
 	CSRFCookieName string // default "csrf_token"
@@ -580,7 +581,6 @@ func DefaultConfig() Config {
 		},
 		PasswordMinLength:        8,
 		PasswordMaxLength:        128,
-		RequireEmailVerification: true,
 		VerificationTokenExpiry:  30 * time.Minute,
 		PasswordResetTokenExpiry: 30 * time.Minute,
 
@@ -590,7 +590,6 @@ func DefaultConfig() Config {
 		SessionCookieName:     "sid",
 		SessionCookieDomain:   "",
 		SessionCookiePath:     "/",
-		SessionCookieSecure:   true,
 		SessionCookieSameSite: http.SameSiteLaxMode,
 
 		// CSRF
@@ -603,8 +602,6 @@ func DefaultConfig() Config {
 			ReferrerPolicy:        "strict-origin-when-cross-origin",
 			ContentSecurityPolicy: "default-src 'self'; frame-ancestors 'none'",
 			HSTSMaxAge:            365 * 24 * time.Hour,
-			EnableHSTS:            true,
-			HSTSIncludeSubdomains: true,
 			HSTSPreload:           false,
 		},
 
@@ -1002,7 +999,7 @@ func (c *Config) validate(requireDB bool) error {
 	if c.SessionCookieSameSite == 0 {
 		c.SessionCookieSameSite = http.SameSiteLaxMode
 	}
-	if c.SessionCookieSameSite == http.SameSiteNoneMode && !c.SessionCookieSecure {
+	if c.SessionCookieSameSite == http.SameSiteNoneMode && c.DisableSessionCookieSecure {
 		return autherr.ErrSessionSameSiteNoneInsecure
 	}
 
@@ -1202,11 +1199,11 @@ func (c *Config) validate(requireDB bool) error {
 	if err := c.MagicLink.Validate(); err != nil {
 		return err
 	}
-	if !c.RequireEmailVerification {
-		slog.Warn("RequireEmailVerification is false — password login is permitted before the email address is verified")
+	if c.DisableEmailVerification {
+		slog.Warn("DisableEmailVerification is true — password login is permitted before the email address is verified")
 	}
-	if !c.SessionCookieSecure {
-		slog.Warn("SessionCookieSecure is false — not safe for production")
+	if c.DisableSessionCookieSecure {
+		slog.Warn("DisableSessionCookieSecure is true — not safe for production")
 	}
 
 	if c.RateLimitLoginWindow < 0 || c.RateLimitResetWindow < 0 || c.RateLimitSignupWindow < 0 || c.RateLimitOAuthWindow < 0 || c.RateLimitCleanupTick < 0 {
@@ -1508,7 +1505,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("session_cookie_name", c.SessionCookieName),
 		slog.String("session_cookie_domain", c.SessionCookieDomain),
 		slog.String("session_cookie_path", c.SessionCookiePath),
-		slog.Bool("session_cookie_secure", c.SessionCookieSecure),
+		slog.Bool("session_cookie_secure", !c.DisableSessionCookieSecure),
 		slog.Int("session_cookie_samesite", int(c.SessionCookieSameSite)),
 		slog.Duration("session_idle_timeout", c.SessionIdleTimeout),
 		slog.Duration("session_absolute_max_age", c.SessionAbsoluteMaxAge),

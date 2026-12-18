@@ -234,7 +234,6 @@ func TestCSRF_ExplicitMaxAgePreserved(t *testing.T) {
 
 func TestCSRF_CookieFlags(t *testing.T) {
 	cfg := testConfig()
-	cfg.SessionCookieSecure = true
 	rec := httptest.NewRecorder()
 
 	setCSRFCookie(rec, "dummytoken", cfg)

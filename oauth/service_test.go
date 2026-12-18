@@ -87,7 +87,7 @@ func serviceTestConfig() *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
 	cfg.BaseURL = "https://example.com"
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
 	cfg.OAuth.TokenKEK = testTokenKEK
 	return &cfg
