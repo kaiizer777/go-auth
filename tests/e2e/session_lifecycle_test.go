@@ -10,7 +10,7 @@ import (
 	"github.com/kaiizer777/go-auth/config"
 )
 
-// Matches config.DefaultConfig().SessionCookieName.
+// Matches config.DefaultConfig().Session.CookieName.
 const sessionCookieName = "sid"
 
 // newJarlessClient returns a client with no cookie jar, so a captured raw
@@ -41,7 +41,7 @@ func replaySessionCookie(t *testing.T, client *http.Client, serverURL, rawID str
 // replays it on the next authenticated request.
 func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableSessionCookieSecure = true
+		cfg.Session.DisableSessionCookieSecure = true
 	})
 
 	const (
@@ -108,7 +108,7 @@ func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 // pre-logout value replayed from a jar-less client is rejected.
 func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 	server, client, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableSessionCookieSecure = true
+		cfg.Session.DisableSessionCookieSecure = true
 	})
 
 	const (
@@ -200,7 +200,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 // valid, and revoking all sessions rejects the remaining captured cookie.
 func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	server, clientA, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.DisableSessionCookieSecure = true
+		cfg.Session.DisableSessionCookieSecure = true
 	})
 	clientB := newCookieJarClient(t)
 
