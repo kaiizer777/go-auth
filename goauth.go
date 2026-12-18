@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/google/uuid"
 	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/auth"
@@ -42,29 +43,20 @@ type Auth struct {
 	hookDispatcher  *hooks.Dispatcher
 
 	// Handler is the root HTTP handler with mounted routes and middleware.
-	Handler http.Handler
+	handler http.Handler
 
-	// Auth is the core authentication service.
-	Auth auth.Service
-
-	// Session is the session management service.
-	Session session.Service
-
-	// User is the self-service user management service.
-	User user.Service
-
-	// Audit is the security audit log service.
-	Audit audit.Service
-	// Passkey is the WebAuthn / Passkey service (nil when WebAuthn is disabled).
-	Passkey passkey.Service
-	// MagicLink is the passwordless magic link service (nil when disabled).
-	MagicLink magiclink.Service
+	authSvc    auth.Service
+	sessionSvc session.Service
+	userSvc    user.Service
+	auditSvc   audit.Service
+	passkeySvc passkey.Service
+	// MagicLink is nil when magic link is disabled.
+	magicLinkSvc magiclink.Service
 
 	oauth oauth.Service
 	totp  totp.Service
 
-	// SessionHandler is the HTTP handler for session management.
-	SessionHandler *handler.SessionHandler
+	sessionHandler *handler.SessionHandler
 
 	loginLimiter             ratelimit.RateLimiter
 	loginIPLimiter           ratelimit.RateLimiter
@@ -736,16 +728,16 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		cfg:                      cfg,
 		emailDispatcher:          emailDispatcher,
 		hookDispatcher:           hookDispatcher,
-		Handler:                  h,
-		Auth:                     authSvc,
-		Session:                  sessionSvc,
-		User:                     userSvc,
-		Audit:                    auditSvc,
-		Passkey:                  passkeySvc,
-		MagicLink:                magicLinkSvc,
+		handler:                  h,
+		authSvc:                  authSvc,
+		sessionSvc:               sessionSvc,
+		userSvc:                  userSvc,
+		auditSvc:                 auditSvc,
+		passkeySvc:               passkeySvc,
+		magicLinkSvc:             magicLinkSvc,
 		oauth:                    oauthSvc,
 		totp:                     totpSvc,
-		SessionHandler:           sessHandler,
+		sessionHandler:           sessHandler,
 		loginLimiter:             loginLimiter,
 		loginIPLimiter:           loginIPLimiter,
 		resetLimiter:             resetLimiter,
@@ -847,7 +839,7 @@ func (a *Auth) RequireAuth(next http.Handler) http.Handler {
 	if a == nil {
 		return handler.RequireAuth(nil, nil)(next)
 	}
-	return handler.RequireAuth(a.Session, &a.cfg)(next)
+	return handler.RequireAuth(a.sessionSvc, &a.cfg)(next)
 }
 
 // CSRF returns middleware that enforces Double Submit Cookie CSRF protection.
@@ -858,12 +850,75 @@ func (a *Auth) CSRF(next http.Handler) http.Handler {
 	return csrf.Middleware(&a.cfg)(next)
 }
 
-// SessionService returns the configured session service.
-func (a *Auth) SessionService() session.Service {
-	if a == nil {
-		return nil
+// Handler returns the root HTTP handler, or a fail-closed stub when Auth is unconfigured.
+func (a *Auth) Handler() http.Handler {
+	if a == nil || nilcheck.IsNil(a.handler) {
+		return unconfiguredHandler{}
 	}
-	return a.Session
+	return a.handler
+}
+
+// AuthService returns the core authentication service, or a fail-closed stub
+// when Auth is unconfigured.
+func (a *Auth) AuthService() auth.Service {
+	if a == nil || nilcheck.IsNil(a.authSvc) {
+		return unconfiguredAuthService{}
+	}
+	return a.authSvc
+}
+
+// SessionService returns the session management service, or a fail-closed stub
+// when Auth is unconfigured.
+func (a *Auth) SessionService() session.Service {
+	if a == nil || nilcheck.IsNil(a.sessionSvc) {
+		return unconfiguredSessionService{}
+	}
+	return a.sessionSvc
+}
+
+// UserService returns the self-service user management service, or a
+// fail-closed stub when Auth is unconfigured.
+func (a *Auth) UserService() user.Service {
+	if a == nil || nilcheck.IsNil(a.userSvc) {
+		return unconfiguredUserService{}
+	}
+	return a.userSvc
+}
+
+// AuditService returns the security audit log service, or a fail-closed stub
+// when Auth is unconfigured.
+func (a *Auth) AuditService() audit.Service {
+	if a == nil || nilcheck.IsNil(a.auditSvc) {
+		return unconfiguredAuditService{}
+	}
+	return a.auditSvc
+}
+
+// PasskeyService returns the WebAuthn / Passkey service, or a fail-closed stub
+// when WebAuthn is disabled.
+func (a *Auth) PasskeyService() passkey.Service {
+	if a == nil || nilcheck.IsNil(a.passkeySvc) {
+		return unconfiguredPasskeyService{}
+	}
+	return a.passkeySvc
+}
+
+// MagicLinkService returns the passwordless magic link service, or a
+// fail-closed stub when it is disabled.
+func (a *Auth) MagicLinkService() magiclink.Service {
+	if a == nil || nilcheck.IsNil(a.magicLinkSvc) {
+		return unconfiguredMagicLinkService{}
+	}
+	return a.magicLinkSvc
+}
+
+// SessionHandler returns the HTTP handler for session management, or a
+// fail-closed handler when Auth is unconfigured.
+func (a *Auth) SessionHandler() *handler.SessionHandler {
+	if a == nil || nilcheck.IsNil(a.sessionHandler) {
+		return handler.NewSessionHandler(unconfiguredSessionService{}, nil)
+	}
+	return a.sessionHandler
 }
 
 // OAuthService returns the configured OAuth service, or an unconfigured
@@ -886,10 +941,10 @@ func (a *Auth) TOTPService() totp.Service {
 
 // PurgeExpiredSessions deletes all sessions past their absolute expiration or idle timeout across all users.
 func (a *Auth) PurgeExpiredSessions(ctx context.Context) (int64, error) {
-	if a == nil || nilcheck.IsNil(a.Session) {
-		return 0, nil
+	if a == nil || nilcheck.IsNil(a.sessionSvc) {
+		return 0, errSessionNotConfigured
 	}
-	return a.Session.PurgeExpired(ctx)
+	return a.sessionSvc.PurgeExpired(ctx)
 }
 
 // EmailDispatcher returns the configured email dispatcher.
@@ -901,9 +956,161 @@ func (a *Auth) EmailDispatcher() email.Dispatcher {
 }
 
 var (
-	errOAuthNotConfigured = autherr.New(autherr.CodeInvalidConfig, "oauth is not configured", nil)
-	errTOTPNotConfigured  = autherr.New(autherr.CodeInvalidConfig, "totp is not configured", nil)
+	errAuthNotConfigured      = autherr.New(autherr.CodeInvalidConfig, "auth is not configured", nil)
+	errSessionNotConfigured   = autherr.New(autherr.CodeInvalidConfig, "session is not configured", nil)
+	errUserNotConfigured      = autherr.New(autherr.CodeInvalidConfig, "user is not configured", nil)
+	errAuditNotConfigured     = autherr.New(autherr.CodeInvalidConfig, "audit is not configured", nil)
+	errPasskeyNotConfigured   = autherr.New(autherr.CodeInvalidConfig, "passkey is not configured", nil)
+	errMagicLinkNotConfigured = autherr.New(autherr.CodeInvalidConfig, "magic link is not configured", nil)
+	errOAuthNotConfigured     = autherr.New(autherr.CodeInvalidConfig, "oauth is not configured", nil)
+	errTOTPNotConfigured      = autherr.New(autherr.CodeInvalidConfig, "totp is not configured", nil)
 )
+
+type unconfiguredHandler struct{}
+
+func (unconfiguredHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	autherr.WriteJSON(w, errAuthNotConfigured)
+}
+
+type unconfiguredAuthService struct{}
+
+var _ auth.Service = unconfiguredAuthService{}
+
+func (unconfiguredAuthService) Signup(context.Context, auth.SignupRequest) (*db.UserView, error) {
+	return nil, errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) Login(context.Context, auth.LoginRequest) (*db.UserView, error) {
+	return nil, errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) Logout(context.Context, string) error {
+	return errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) VerifyEmail(context.Context, auth.VerifyEmailRequest) (*db.UserView, error) {
+	return nil, errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) RequestPasswordReset(context.Context, auth.PasswordResetRequest) error {
+	return errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) ResendVerification(context.Context, auth.ResendVerificationRequest) error {
+	return errAuthNotConfigured
+}
+
+func (unconfiguredAuthService) ResetPassword(context.Context, auth.PasswordResetConfirmRequest) (*db.UserView, error) {
+	return nil, errAuthNotConfigured
+}
+
+type unconfiguredSessionService struct{}
+
+var _ session.Service = unconfiguredSessionService{}
+
+func (unconfiguredSessionService) CreateSession(context.Context, uuid.UUID, uint32, db.SessionType, string, string) (*session.Session, string, error) {
+	return nil, "", errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) GetSession(context.Context, string) (*session.Session, error) {
+	return nil, errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) InvalidateSession(context.Context, string) error {
+	return errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) InvalidateAllUserSessions(context.Context, uuid.UUID) error {
+	return errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) RotateSession(context.Context, string, string, string) (*session.Session, string, error) {
+	return nil, "", errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) ListSessions(context.Context, uuid.UUID) ([]*session.Session, error) {
+	return nil, errSessionNotConfigured
+}
+
+func (unconfiguredSessionService) PurgeExpired(context.Context) (int64, error) {
+	return 0, errSessionNotConfigured
+}
+
+type unconfiguredUserService struct{}
+
+var _ user.Service = unconfiguredUserService{}
+
+func (unconfiguredUserService) GetProfile(context.Context, uuid.UUID) (*db.UserView, error) {
+	return nil, errUserNotConfigured
+}
+
+func (unconfiguredUserService) UpdateProfile(context.Context, uuid.UUID, user.UpdateProfileRequest, string, string) (*db.UserView, error) {
+	return nil, errUserNotConfigured
+}
+
+func (unconfiguredUserService) DeleteAccount(context.Context, uuid.UUID, string, string) error {
+	return errUserNotConfigured
+}
+
+type unconfiguredAuditService struct{}
+
+var _ audit.Service = unconfiguredAuditService{}
+
+func (unconfiguredAuditService) Record(context.Context, *db.AuditLog) error {
+	return errAuditNotConfigured
+}
+
+func (unconfiguredAuditService) RecordTx(context.Context, db.AuditLogStore, *db.AuditLog) error {
+	return errAuditNotConfigured
+}
+
+// LogRecorded has no error return, so the stub is a no-op rather than failing loudly.
+func (unconfiguredAuditService) LogRecorded(context.Context, *db.AuditLog) {}
+
+func (unconfiguredAuditService) List(context.Context, db.AuditLogFilter) ([]*db.AuditLog, error) {
+	return nil, errAuditNotConfigured
+}
+
+type unconfiguredPasskeyService struct{}
+
+var _ passkey.Service = unconfiguredPasskeyService{}
+
+func (unconfiguredPasskeyService) BeginRegistration(context.Context, uuid.UUID) (*protocol.CredentialCreation, error) {
+	return nil, errPasskeyNotConfigured
+}
+
+func (unconfiguredPasskeyService) FinishRegistration(context.Context, uuid.UUID, string, *http.Request) (*db.WebAuthnCredential, error) {
+	return nil, errPasskeyNotConfigured
+}
+
+func (unconfiguredPasskeyService) BeginLogin(context.Context, string) (*protocol.CredentialAssertion, error) {
+	return nil, errPasskeyNotConfigured
+}
+
+func (unconfiguredPasskeyService) FinishLogin(context.Context, *http.Request) (*db.User, error) {
+	return nil, errPasskeyNotConfigured
+}
+
+func (unconfiguredPasskeyService) ListCredentials(context.Context, uuid.UUID) ([]*db.WebAuthnCredential, error) {
+	return nil, errPasskeyNotConfigured
+}
+
+func (unconfiguredPasskeyService) DeleteCredential(context.Context, uuid.UUID, uuid.UUID, *http.Request) error {
+	return errPasskeyNotConfigured
+}
+
+type unconfiguredMagicLinkService struct{}
+
+var _ magiclink.Service = unconfiguredMagicLinkService{}
+
+func (unconfiguredMagicLinkService) Request(context.Context, string, string, string) error {
+	return errMagicLinkNotConfigured
+}
+
+// Verify never populates the raw session token field of magiclink.VerifyResult.
+func (unconfiguredMagicLinkService) Verify(context.Context, string, db.SessionType, string, string) (*magiclink.VerifyResult, error) {
+	return nil, errMagicLinkNotConfigured
+}
 
 type unconfiguredOAuthService struct{}
 
