@@ -337,14 +337,6 @@ func isStandaloneTransactionError(err error) bool {
 // version), and idempotently provisions native indexes and the
 // oauth_accounts.verified data backfill.
 func Connect(cfg config.Config) (*MongoStore, error) {
-	if cfg.MongoDB.AllowNonTransactionalMongo {
-		return nil, autherr.New(
-			autherr.CodeInvalidConfig,
-			"AllowNonTransactionalMongo is not permitted: multi-step transaction atomicity and per-user read-modify-write isolation (session minting, credential version bumps, password reset, email claim) are NOT enforced",
-			autherr.ErrInvalidConfig,
-		)
-	}
-
 	opts := options.Client().ApplyURI(cfg.DatabaseURL)
 
 	maxOpen := cfg.MaxOpenConns
@@ -413,7 +405,7 @@ func Connect(cfg config.Config) (*MongoStore, error) {
 		return nil, err
 	}
 
-	store, err := New(client, database, cfg.MongoDB.AllowNonTransactionalMongo)
+	store, err := New(client, database, false)
 	if err != nil {
 		_ = client.Disconnect(context.Background())
 		return nil, err
