@@ -100,7 +100,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 	if err := db.ValidateEmail(req.Email); err != nil {
 		return nil, err
 	}
-	if err := crypto.ValidatePassword(req.Password, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
+	if err := crypto.ValidatePassword(req.Password, s.cfg.Password.MinLength, s.cfg.Password.MaxLength); err != nil {
 		return nil, err
 	}
 
@@ -136,7 +136,7 @@ func (s *authService) Signup(ctx context.Context, req SignupRequest) (*db.UserVi
 	tok := db.VerificationToken{
 		TokenHash: tokenHash[:],
 		UserID:    user.ID,
-		ExpiresAt: now.Add(s.cfg.VerificationTokenExpiry),
+		ExpiresAt: now.Add(s.cfg.Password.VerificationTokenExpiry),
 		CreatedAt: now,
 	}
 
@@ -214,7 +214,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView
 		return nil, autherr.ErrInvalidCredentials
 	}
 
-	if !s.cfg.DisableEmailVerification && !user.EmailVerified {
+	if !s.cfg.Password.DisableEmailVerification && !user.EmailVerified {
 		return nil, autherr.ErrInvalidCredentials
 	}
 
@@ -381,7 +381,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		resetToken := db.PasswordResetToken{
 			TokenHash: tokenHash[:],
 			UserID:    user.ID,
-			ExpiresAt: now.Add(s.cfg.PasswordResetTokenExpiry),
+			ExpiresAt: now.Add(s.cfg.Password.ResetTokenExpiry),
 			CreatedAt: now,
 		}
 		tokenExpiresAt = resetToken.ExpiresAt
@@ -459,7 +459,7 @@ func (s *authService) ResendVerification(ctx context.Context, req ResendVerifica
 		verificationToken := db.VerificationToken{
 			TokenHash: tokenHash[:],
 			UserID:    user.ID,
-			ExpiresAt: now.Add(s.cfg.VerificationTokenExpiry),
+			ExpiresAt: now.Add(s.cfg.Password.VerificationTokenExpiry),
 			CreatedAt: now,
 		}
 		tokenExpiresAt = verificationToken.ExpiresAt
@@ -504,7 +504,7 @@ func (s *authService) resendParityWork(ctx context.Context) {
 // marked email-verified and its unverified OAuth links are deleted: an attested
 // link keeps working, a link built from an unverified provider claim does not.
 func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfirmRequest) (*db.UserView, error) {
-	if err := crypto.ValidatePassword(req.NewPassword, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
+	if err := crypto.ValidatePassword(req.NewPassword, s.cfg.Password.MinLength, s.cfg.Password.MaxLength); err != nil {
 		return nil, err
 	}
 
