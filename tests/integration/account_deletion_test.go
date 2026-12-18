@@ -132,8 +132,8 @@ func authedRequest(
 func TestAccountDeletionLifecycle(t *testing.T) {
 	database, cfg := setupDB(t)
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.RequireEmailVerification = false
-	cfg.SessionCookieSecure = false
+	cfg.DisableEmailVerification = true
+	cfg.DisableSessionCookieSecure = true
 	cfg.EmailHooks.SendVerificationEmail = func(
 		_ context.Context, _, _ string,
 	) error {

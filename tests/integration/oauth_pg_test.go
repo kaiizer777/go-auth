@@ -41,7 +41,7 @@ func pgSetupOAuth(t *testing.T, mocks map[string]*oauthmock.Mock) (http.Handler,
 	database, cfg := setupDB(t)
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.DisableAsyncEmailDispatch = true
 	store, err := gormstore.New(database)
 	if err != nil {

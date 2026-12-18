@@ -41,7 +41,7 @@ func replaySessionCookie(t *testing.T, client *http.Client, serverURL, rawID str
 // replays it on the next authenticated request.
 func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.SessionCookieSecure = false
+		cfg.DisableSessionCookieSecure = true
 	})
 
 	const (
@@ -70,7 +70,7 @@ func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 		t.Fatal("session cookie must be HttpOnly")
 	}
 	if sid.Secure {
-		t.Fatal("session cookie must mirror SessionCookieSecure=false over plain http")
+		t.Fatal("session cookie must mirror DisableSessionCookieSecure=true over plain http")
 	}
 	if sid.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("expected SameSite=Lax session cookie, got %v", sid.SameSite)
@@ -108,7 +108,7 @@ func TestSessionLifecycle_CookiePropagation(t *testing.T) {
 // pre-logout value replayed from a jar-less client is rejected.
 func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 	server, client, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.SessionCookieSecure = false
+		cfg.DisableSessionCookieSecure = true
 	})
 
 	const (
@@ -200,7 +200,7 @@ func TestSessionLifecycle_LogoutInvalidation(t *testing.T) {
 // valid, and revoking all sessions rejects the remaining captured cookie.
 func TestSessionLifecycle_ConcurrentSessionsAndRevocation(t *testing.T) {
 	server, clientA, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.SessionCookieSecure = false
+		cfg.DisableSessionCookieSecure = true
 	})
 	clientB := newCookieJarClient(t)
 

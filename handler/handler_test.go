@@ -1717,7 +1717,7 @@ func TestEmailLinkLanding_NilAuthService(t *testing.T) {
 
 func TestEmailLinkRoutes_VerificationEmittedPathResolves(t *testing.T) {
 	store, _, h, capture := setupTestEnv(t, func(c *config.Config) {
-		c.RequireEmailVerification = true
+		c.DisableEmailVerification = false
 	})
 
 	if rec := executeRequest(t, h, http.MethodPost, "/auth/signup", auth.SignupRequest{

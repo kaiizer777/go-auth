@@ -12,7 +12,8 @@ import (
 
 // ensureSessionConfig returns a copy of cfg with cookie name and path
 // defaulted so writers never panic on nil cfg or emit unusable cookies.
-// Only Name and Path are altered; all other fields pass through.
+// Only Name and Path are altered; all other fields pass through. Writers read
+// the inverted Disable* opt-outs, so a non-nil zero cfg stays secure.
 func ensureSessionConfig(cfg *config.Config) *config.Config {
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
@@ -38,9 +39,9 @@ func SetSessionCookie(w http.ResponseWriter, rawID string, cfg *config.Config) {
 		Path:     cfg.SessionCookiePath,
 		Domain:   cfg.SessionCookieDomain,
 		MaxAge:   int(cfg.SessionAbsoluteMaxAge / time.Second),
-		HttpOnly: true,                      // HARDCODED — prevents JS access; not configurable
-		Secure:   cfg.SessionCookieSecure,   // true in prod; configurable for local dev
-		SameSite: cfg.SessionCookieSameSite, // Lax minimum
+		HttpOnly: true,                            // HARDCODED — prevents JS access; not configurable
+		Secure:   !cfg.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
+		SameSite: cfg.SessionCookieSameSite,       // Lax minimum
 	})
 }
 
@@ -60,9 +61,9 @@ func SetSessionCookieWithExpiry(w http.ResponseWriter, rawID string, expiresAt t
 		Domain:   cfg.SessionCookieDomain,
 		MaxAge:   remaining,
 		Expires:  expiresAt,
-		HttpOnly: true,                      // HARDCODED — prevents JS access; not configurable
-		Secure:   cfg.SessionCookieSecure,   // true in prod; configurable for local dev
-		SameSite: cfg.SessionCookieSameSite, // Lax minimum
+		HttpOnly: true,                            // HARDCODED — prevents JS access; not configurable
+		Secure:   !cfg.DisableSessionCookieSecure, // secure unless the explicit opt-out is set
+		SameSite: cfg.SessionCookieSameSite,       // Lax minimum
 	})
 }
 
@@ -80,7 +81,7 @@ func ClearSessionCookie(w http.ResponseWriter, cfg *config.Config) {
 		MaxAge:   -1, // -1 = delete immediately; 0 = session cookie (wrong for logout)
 		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
-		Secure:   cfg.SessionCookieSecure,
+		Secure:   !cfg.DisableSessionCookieSecure,
 		SameSite: cfg.SessionCookieSameSite,
 	})
 }

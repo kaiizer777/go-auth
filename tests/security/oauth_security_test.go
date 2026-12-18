@@ -91,7 +91,6 @@ func setupOAuthSecurityApp(t *testing.T, mocks map[string]*oauthmock.Mock, modif
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = secTokenKEK
 	for _, fn := range modifyCfg {
@@ -649,7 +648,7 @@ func secServiceDB(t *testing.T) (*gorm.DB, config.Config) {
 		t.Fatalf("schema: %v", err)
 	}
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = secTokenKEK
 	return database, cfg

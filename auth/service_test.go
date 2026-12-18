@@ -41,7 +41,7 @@ func testConfig() config.Config {
 	cfg.PasswordResetTokenExpiry = 30 * time.Minute
 	// These tests exercise unverified password login, so they opt out of the
 	// shipped default explicitly instead of inheriting it.
-	cfg.RequireEmailVerification = false
+	cfg.DisableEmailVerification = true
 	return cfg
 }
 
@@ -349,7 +349,7 @@ func TestService_Login(t *testing.T) {
 
 	t.Run("unverified and wrong password failures are identical", func(t *testing.T) {
 		cfgGate := cfg
-		cfgGate.RequireEmailVerification = true
+		cfgGate.DisableEmailVerification = false
 		svcGate, err := NewWithStore(cfgGate, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)
@@ -377,7 +377,7 @@ func TestService_Login(t *testing.T) {
 
 	t.Run("shipped default blocks unverified login", func(t *testing.T) {
 		cfgDefault := config.DefaultConfig()
-		if !cfgDefault.RequireEmailVerification {
+		if cfgDefault.DisableEmailVerification {
 			t.Fatal("DefaultConfig() does not require email verification")
 		}
 		cfgDefault.BaseURL = "http://localhost:8080"
@@ -413,7 +413,7 @@ func TestService_Login(t *testing.T) {
 		}
 	})
 
-	t.Run("unverified email logs in when RequireEmailVerification is false", func(t *testing.T) {
+	t.Run("unverified email logs in when DisableEmailVerification is true", func(t *testing.T) {
 		user, err := svc.Login(ctx, LoginRequest{Email: "login@example.com", Password: "SecretPassword#2026!"})
 		if err != nil {
 			t.Fatalf("unexpected login error: %v", err)
@@ -423,9 +423,9 @@ func TestService_Login(t *testing.T) {
 		}
 	})
 
-	t.Run("unverified email blocked when requireEmailVerification is true", func(t *testing.T) {
+	t.Run("unverified email blocked when DisableEmailVerification is false", func(t *testing.T) {
 		cfgRequired := cfg
-		cfgRequired.RequireEmailVerification = true
+		cfgRequired.DisableEmailVerification = false
 		svcRequired, err := NewWithStore(cfgRequired, store, nil)
 		if err != nil {
 			t.Fatalf("failed to create service: %v", err)

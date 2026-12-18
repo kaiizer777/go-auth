@@ -214,7 +214,7 @@ func (s *authService) Login(ctx context.Context, req LoginRequest) (*db.UserView
 		return nil, autherr.ErrInvalidCredentials
 	}
 
-	if s.cfg.RequireEmailVerification && !user.EmailVerified {
+	if !s.cfg.DisableEmailVerification && !user.EmailVerified {
 		return nil, autherr.ErrInvalidCredentials
 	}
 

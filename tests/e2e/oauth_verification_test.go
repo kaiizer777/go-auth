@@ -55,7 +55,7 @@ func TestOAuthVerification_UnverifiedLinkSurvivesSignupUntilReset(t *testing.T) 
 	cfg.BaseURL = "http://127.0.0.1:8080"
 	cfg.OAuth.StateSecret = "super-secret-e2e-postgres-state-key-32b"
 	cfg.OAuth.TokenKEK = testTokenKEK
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.Argon2 = config.Argon2Config{
 		Memory:      19456,

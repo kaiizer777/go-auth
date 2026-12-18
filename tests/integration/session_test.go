@@ -104,9 +104,9 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.SessionCookieSecure = false // dev mode for tests
+	cfg.DisableSessionCookieSecure = true // dev mode for tests
 	// Session and CSRF flows sign up and log in without verifying.
-	cfg.RequireEmailVerification = false
+	cfg.DisableEmailVerification = true
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}

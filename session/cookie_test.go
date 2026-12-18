@@ -14,7 +14,6 @@ import (
 func TestSetSessionCookie_Flags(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.SessionCookieName = "sid"
-	cfg.SessionCookieSecure = true
 	cfg.SessionCookieSameSite = http.SameSiteLaxMode
 	cfg.SessionCookiePath = "/"
 	cfg.SessionCookieDomain = "example.com"
@@ -306,7 +305,6 @@ func TestReadSessionCookie_Invalid(t *testing.T) {
 func TestSetSessionCookieWithExpiry(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.SessionCookieName = "sid"
-	cfg.SessionCookieSecure = true
 	cfg.SessionCookieSameSite = http.SameSiteLaxMode
 	cfg.SessionCookiePath = "/"
 	cfg.SessionCookieDomain = "example.com"

@@ -105,9 +105,8 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.SessionCookieSecure = true // secure by default for security testing
 	// Security flows sign up and log in without always verifying.
-	cfg.RequireEmailVerification = false
+	cfg.DisableEmailVerification = true
 	for _, fn := range modifyCfg {
 		fn(&cfg)
 	}
@@ -577,7 +576,6 @@ func TestGetSessionResponse_NoRawID(t *testing.T) {
 // Set-Cookie header contains HttpOnly, SameSite=Lax, and Secure attributes
 func TestSessionCookieHttpOnly(t *testing.T) {
 	app, _, cfg := setupSecurityApp(t, func(c *config.Config) {
-		c.SessionCookieSecure = true
 		c.SessionCookieSameSite = http.SameSiteLaxMode
 	})
 

@@ -77,7 +77,6 @@ func deleteJSON(t *testing.T, client *http.Client, targetURL string, payload any
 // Access protected route /auth/session.
 func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 		cfg.TOTP.ChallengeTokenTTL = 5 * time.Minute
@@ -221,7 +220,7 @@ func TestE2E_TOTPFullJourney_Password(t *testing.T) {
 // verify backup code is single-use and cannot be used twice.
 func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = false
+		cfg.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
@@ -310,7 +309,7 @@ func TestE2E_TOTPRecoveryJourney_BackupCode(t *testing.T) {
 // re-enroll fresh 2FA -> confirm with new code.
 func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = false
+		cfg.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
@@ -408,7 +407,7 @@ func TestE2E_TOTPDisableAndReenrollJourney(t *testing.T) {
 // Double Submit Cookie CSRF protection on /auth/totp/* routes.
 func TestE2E_TOTPCSRFEnforcement(t *testing.T) {
 	server, client, capture, _ := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = false
+		cfg.DisableEmailVerification = true
 		cfg.TOTP.EncryptionKey = e2eTOTPEncryptionKey
 		cfg.TOTP.Issuer = "GoAuthE2E"
 	})
@@ -494,7 +493,6 @@ var e2eTOTPKeyring = func() string {
 // a live code confirms it.
 func TestE2E_TOTPJourney_KeyringOnly(t *testing.T) {
 	server, client, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = true
 		cfg.TOTP.EncryptionKey = ""
 		cfg.TOTP.Keyring = e2eTOTPKeyring
 		cfg.TOTP.Issuer = "GoAuthE2E"

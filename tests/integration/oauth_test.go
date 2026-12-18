@@ -87,7 +87,7 @@ func setupOAuthFlow(t *testing.T, mocks map[string]*oauthmock.Mock, modifyCfg ..
 	cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/testdb"
 	cfg.BaseURL = "http://localhost:8080"
 	cfg.DisableAsyncEmailDispatch = true
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-oauth-state-secret-32bytes!!"
 	cfg.OAuth.TokenKEK = testTokenKEK
 	for _, fn := range modifyCfg {

@@ -59,7 +59,7 @@ func (f *stubOAuthProvider) FetchUserInfo(_ context.Context, _ *oauth.OAuthToken
 
 func oauthTestConfig() config.Config {
 	cfg := testConfig()
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
 	cfg.OAuth.TokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 	return cfg

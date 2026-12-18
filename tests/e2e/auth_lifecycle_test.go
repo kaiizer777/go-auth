@@ -12,7 +12,6 @@ import (
 
 func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 	server, client, capture, sqlDB := setupE2EServerWithConfig(t, func(cfg *config.Config) {
-		cfg.RequireEmailVerification = true
 	})
 
 	email := "e2e-user@example.com"
@@ -52,7 +51,7 @@ func TestAuthLifecycle_RegistrationAndVerificationJourney(t *testing.T) {
 		t.Fatalf("expected 64-char hex verification token, got %q (len %d)", verificationToken, len(verificationToken))
 	}
 
-	// 4. Attempt login before verification with RequireEmailVerification: true -> 401 INVALID_CREDENTIALS
+	// 4. Attempt login before verification with DisableEmailVerification: false -> 401 INVALID_CREDENTIALS
 	resp, body = postJSON(t, client, server.URL+"/auth/login", loginPayload)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {

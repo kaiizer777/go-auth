@@ -42,7 +42,6 @@ func TestLifecycleHooks_BlockingAndNonBlocking(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.BaseURL = "https://example.com"
 			cfg.DisableAsyncEmailDispatch = true
-			cfg.RequireEmailVerification = true
 			cfg.EmailHooks = email.Hooks{
 				SendVerificationEmail: func(_ context.Context, _, tok string) error {
 					verifyTok = tok

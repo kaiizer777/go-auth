@@ -117,7 +117,7 @@ func setupTotpSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goa
 	cfg.DisableAsyncEmailDispatch = true
 	cfg.SessionIdleTimeout = 30 * time.Minute
 	cfg.SessionAbsoluteMaxAge = 24 * time.Hour
-	cfg.SessionCookieSecure = false
+	cfg.DisableSessionCookieSecure = true
 	cfg.Argon2 = config.Argon2Config{
 		Memory:      19456,
 		Time:        2,

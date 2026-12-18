@@ -74,7 +74,6 @@ func TestSecurityHeaders_Preflight(t *testing.T) {
 
 func TestSecurityHeaders_HSTSCleartextOmitted(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SessionCookieSecure = true
 	mw := SecurityHeaders(&cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -88,7 +87,7 @@ func TestSecurityHeaders_HSTSCleartextOmitted(t *testing.T) {
 
 func TestSecurityHeaders_HSTSDisabled(t *testing.T) {
 	cfg := config.DefaultConfig()
-	cfg.SecurityHeaders.EnableHSTS = false
+	cfg.SecurityHeaders.DisableHSTS = true
 	mw := SecurityHeaders(&cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -103,19 +102,19 @@ func TestSecurityHeaders_HSTSDisabled(t *testing.T) {
 
 func TestSecurityHeaders_HSTSFormat(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		sub     bool
-		preload bool
-		forward string
-		want    string
+		name       string
+		disableSub bool
+		preload    bool
+		forward    string
+		want       string
 	}{
-		{"tls defaults", true, false, "", "max-age=31536000; includeSubDomains"},
-		{"preload", true, true, "", "max-age=31536000; includeSubDomains; preload"},
-		{"no subdomains", false, false, "", "max-age=31536000"},
-		{"forwarded proto", true, false, "https", "max-age=31536000; includeSubDomains"},
+		{"tls defaults", false, false, "", "max-age=31536000; includeSubDomains"},
+		{"preload", false, true, "", "max-age=31536000; includeSubDomains; preload"},
+		{"no subdomains", true, false, "", "max-age=31536000"},
+		{"forwarded proto", false, false, "https", "max-age=31536000; includeSubDomains"},
 	} {
 		cfg := config.DefaultConfig()
-		cfg.SecurityHeaders.HSTSIncludeSubdomains = tc.sub
+		cfg.SecurityHeaders.DisableHSTSIncludeSubdomains = tc.disableSub
 		cfg.SecurityHeaders.HSTSPreload = tc.preload
 		mw := SecurityHeaders(&cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -131,6 +130,20 @@ func TestSecurityHeaders_HSTSFormat(t *testing.T) {
 		if got := rec.Header().Get("Strict-Transport-Security"); got != tc.want {
 			t.Errorf("%s: HSTS = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestSecurityHeaders_ZeroConfigHSTS(t *testing.T) {
+	mw := SecurityHeaders(&config.Config{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	want := "max-age=31536000; includeSubDomains"
+	if got := rec.Header().Get("Strict-Transport-Security"); got != want {
+		t.Errorf("HSTS = %q, want %q", got, want)
 	}
 }
 
