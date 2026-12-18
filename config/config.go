@@ -30,7 +30,7 @@ type Argon2Config struct {
 // ProviderConfig defines client credentials and scopes for a single OAuth provider.
 type ProviderConfig struct {
 	ClientID     string
-	ClientSecret string
+	ClientSecret string `json:"-"`
 	RedirectURL  string
 	Scopes       []string
 	Enabled      bool
@@ -38,7 +38,7 @@ type ProviderConfig struct {
 	// Apple-specific credentials for dynamic ES256 client_secret JWT signing
 	TeamID     string // 10-character Apple Developer Team ID
 	KeyID      string // 10-character Apple Developer Key ID
-	PrivateKey string // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
+	PrivateKey string `json:"-"` // PEM-encoded PKCS#8 ECDSA private key (.p8 content)
 
 	// Authority settings shared across adapters; currently consumed only by
 	// Microsoft Entra ID. Tenant has no default: an enabled Microsoft provider

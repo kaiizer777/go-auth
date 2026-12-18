@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1939,6 +1940,52 @@ func TestConfig_SecretRedaction_LogValue_String(t *testing.T) {
 		}
 	})
 }
+
+func TestProviderConfigJSONExcludesSecrets(t *testing.T) {
+	const (
+		clientID     = "sentinel-client-id"
+		clientSecret = "sentinel-client-secret"
+		privateKey   = "sentinel-private-key"
+	)
+	provider := ProviderConfig{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		PrivateKey:   privateKey,
+	}
+
+	direct, err := json.Marshal(provider)
+	if err != nil {
+		t.Fatalf("marshal ProviderConfig: %v", err)
+	}
+	viaOAuth, err := json.Marshal(OAuthConfig{
+		Providers: map[string]ProviderConfig{"apple": provider},
+	})
+	if err != nil {
+		t.Fatalf("marshal OAuthConfig: %v", err)
+	}
+
+	for _, out := range []string{string(direct), string(viaOAuth)} {
+		for _, secret := range []string{clientSecret, privateKey} {
+			if strings.Contains(out, secret) {
+				t.Errorf("JSON output leaked %q: %s", secret, out)
+			}
+		}
+		if !strings.Contains(out, clientID) {
+			t.Errorf("JSON output missing non-secret ClientID: %s", out)
+		}
+	}
+
+	var decoded ProviderConfig
+	raw := `{"ClientID":"id","ClientSecret":"secret","PrivateKey":"key"}`
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("unmarshal ProviderConfig: %v", err)
+	}
+	if decoded.ClientSecret != "" || decoded.PrivateKey != "" {
+		t.Errorf("unmarshal populated secrets: ClientSecret=%q PrivateKey=%q",
+			decoded.ClientSecret, decoded.PrivateKey)
+	}
+}
+
 func TestConfigSecretsMaskedUnderFormatVerbs(t *testing.T) {
 	const (
 		dbPassword    = "db-super-secret"

@@ -1,7 +1,6 @@
 package goauth
 
 import (
-	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -211,28 +210,21 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("json map tenant survives defaults", func(t *testing.T) {
+	t.Run("map tenant survives defaults", func(t *testing.T) {
 		t.Parallel()
-		raw := `{
-			"DatabaseURL": "postgres://user:pass@localhost:5432/testdb",
-			"BaseURL": "https://auth.example.com",
-			"OAuth": {
-				"StateSecret": "test-state-secret-at-least-32-bytes!",
-				"TokenKEK": "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
-				"Providers": {
-					"microsoft": {
-						"ClientID": "map-id",
-						"ClientSecret": "map-secret",
-						"RedirectURL": "https://auth.example.com/auth/oauth/microsoft/callback",
-						"Enabled": true,
-						"tenant": "66666666-6666-6666-6666-666666666666"
-					}
-				}
-			}
-		}`
 		cfg := config.DefaultConfig()
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			t.Fatalf("unmarshal config: %v", err)
+		cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+		cfg.BaseURL = "https://auth.example.com"
+		cfg.OAuth.StateSecret = "test-state-secret-at-least-32-bytes!"
+		cfg.OAuth.TokenKEK = "test-kid:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+		cfg.OAuth.Providers = map[string]config.ProviderConfig{
+			"microsoft": {
+				ClientID:     "map-id",
+				ClientSecret: "map-secret",
+				RedirectURL:  "https://auth.example.com/auth/oauth/microsoft/callback",
+				Enabled:      true,
+				Tenant:       "66666666-6666-6666-6666-666666666666",
+			},
 		}
 
 		a, err := NewWithStore(memstore.New(), cfg)
@@ -247,7 +239,7 @@ func TestNewOAuthProviders_TenantPrecedence(t *testing.T) {
 		}
 		p, ok := providers["microsoft"]
 		if !ok {
-			t.Fatal("json map entry did not register a microsoft provider")
+			t.Fatal("map entry did not register a microsoft provider")
 		}
 		if got := microsoftAuthority(t, p); got != "66666666-6666-6666-6666-666666666666" {
 			t.Errorf("microsoft authority = %q; want map guid", got)
