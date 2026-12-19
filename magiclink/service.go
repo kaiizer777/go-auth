@@ -108,21 +108,38 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 		return err
 	}
 
-	rawHex, hash, err := crypto.GenerateToken()
-	if err != nil {
-		return autherr.New(autherr.CodeInternalError, "failed to generate magic link token", err)
-	}
-
+	var rawHex string
+	var tok *db.MagicLinkToken
 	now := time.Now().UTC()
-	tok := &db.MagicLinkToken{
-		ID:        uuid.New(),
-		UserID:    user.ID,
-		Email:     normalized,
-		TokenHash: hash[:],
-		ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
-		CreatedAt: now,
-	}
-	if err := s.magicLinkStore.Create(ctx, tok); err != nil {
+	// Rotate prior tokens under the per-user lock so concurrent requests
+	// cannot leave more than one live token.
+	err = s.store.Transaction(ctx, func(tx db.Store) error {
+		if _, err := tx.Users().GetByIDExclusive(ctx, user.ID); err != nil {
+			return err
+		}
+		if err := tx.MagicLinkTokens().DeleteByUserID(ctx, user.ID); err != nil {
+			return err
+		}
+		raw, hash, err := crypto.GenerateToken()
+		if err != nil {
+			return autherr.New(
+				autherr.CodeInternalError,
+				"failed to generate magic link token",
+				err,
+			)
+		}
+		rawHex = raw
+		tok = &db.MagicLinkToken{
+			ID:        uuid.New(),
+			UserID:    user.ID,
+			Email:     normalized,
+			TokenHash: hash[:],
+			ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
+			CreatedAt: now,
+		}
+		return tx.MagicLinkTokens().Create(ctx, tok)
+	})
+	if err != nil {
 		return err
 	}
 

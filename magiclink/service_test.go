@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,6 +148,116 @@ func TestMagicLink_RequestAndVerify(t *testing.T) {
 	_, err = env.svc.Verify(context.Background(), env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if !errors.Is(err, autherr.New(autherr.CodeMagicLinkTokenInvalid, "", nil)) {
 		t.Fatalf("expected CodeMagicLinkTokenInvalid on replay, got %v", err)
+	}
+}
+
+type collectingMagicLinkDispatcher struct {
+	mu     sync.Mutex
+	tokens []string
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchVerification(context.Context, email.VerificationEmailPayload) error {
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchPasswordReset(context.Context, email.PasswordResetEmailPayload) error {
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchMagicLink(_ context.Context, p email.MagicLinkEmailPayload) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokens = append(d.tokens, p.Token)
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) Shutdown(context.Context) error { return nil }
+
+func (d *collectingMagicLinkDispatcher) collected() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.tokens...)
+}
+
+func TestMagicLink_SecondRequestRotatesFirst(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, true, nil)
+	seedUser(t, env.store, "rot@example.com", true)
+
+	if err := env.svc.Request(context.Background(), "rot@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request A: %v", err)
+	}
+	first := env.lastEmail.Token
+	if err := env.svc.Request(context.Background(), "rot@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request B: %v", err)
+	}
+	second := env.lastEmail.Token
+
+	if _, err := env.svc.Verify(context.Background(), first, db.SessionTypeCookie, "127.0.0.1", "ua"); err == nil {
+		t.Fatal("Verify(first) succeeded after rotation")
+	}
+	res, err := env.svc.Verify(context.Background(), second, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Verify(second): %v", err)
+	}
+	if res.Session == nil {
+		t.Fatal("expected session from second token")
+	}
+}
+
+func TestMagicLink_ConcurrentRequestsLeaveOneLiveToken(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.MagicLink.Enabled = true
+	store := memstore.New()
+	seedUser(t, store, "conc@example.com", true)
+	disp := &collectingMagicLinkDispatcher{}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	svc, err := NewService(Dependencies{
+		Config:          &cfg,
+		Store:           store,
+		MagicLinkStore:  store.MagicLinkTokens(),
+		SessionSvc:      sessSvc,
+		EmailDispatcher: disp,
+		HookDispatcher:  hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil),
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- svc.Request(context.Background(), "conc@example.com", "127.0.0.1", "ua")
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Request: %v", err)
+		}
+	}
+
+	tokens := disp.collected()
+	if len(tokens) != n {
+		t.Fatalf("dispatched tokens = %d, want %d", len(tokens), n)
+	}
+	live := 0
+	for _, tok := range tokens {
+		if _, err := svc.Verify(context.Background(), tok, db.SessionTypeCookie, "127.0.0.1", "ua"); err == nil {
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatalf("live tokens = %d, want 1", live)
 	}
 }
 
@@ -307,8 +418,10 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			if spy.deleteByHash != 1 {
 				t.Fatalf("DeleteByHash calls = %d, want 1", spy.deleteByHash)
 			}
-			if _, err := store.MagicLinkTokens().ConsumeByHash(context.Background(), pendingHash, time.Now().UTC()); err != nil {
-				t.Fatalf("pre-existing pending token was deleted: %v", err)
+			// Rotation on request deletes the pre-existing token even
+			// though dispatch then fails.
+			if _, err := store.MagicLinkTokens().ConsumeByHash(context.Background(), pendingHash, time.Now().UTC()); err == nil {
+				t.Fatal("pre-existing pending token survived rotation")
 			}
 		})
 	}
