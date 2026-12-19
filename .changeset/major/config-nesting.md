@@ -1,1 +1,0 @@
-`config.Config` now groups its settings under the nested `Password`, `Session`, `CSRF` and `RateLimit` fields instead of flat top-level fields. OAuth provider settings now use per-provider shapes: `ProviderConfig.Apple`, `ProviderConfig.Entra` and `ProviderConfig.Facebook` replace the flat provider fields. The dead `MongoDBConfig.AllowNonTransactionalMongo` flag is removed.

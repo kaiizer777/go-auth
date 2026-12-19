@@ -1,1 +1,0 @@
-The SessionHandler fail-closed test no longer asserts a GetCurrentSession 401 that came from the missing-context guard and never reached the session stub; the nil-service Logout and ListSessions assertions remain.

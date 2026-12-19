@@ -1,1 +1,0 @@
-The 54 rate-limiter options on the root Auth facade and the handler package are replaced by one ratelimit.RateLimiters struct passed to WithRateLimiters at each layer, and the magic-link email and IP limiters are now customizable through it.
