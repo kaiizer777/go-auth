@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/kaiizer777/go-auth/csrf"
 	"github.com/kaiizer777/go-auth/db"
 	"github.com/kaiizer777/go-auth/email"
+	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/internal/memstore"
 	"github.com/kaiizer777/go-auth/oauth"
 	"github.com/kaiizer777/go-auth/ratelimit"
@@ -1244,6 +1246,113 @@ func TestNewWithStore_MagicLinkCustomRateLimiters(t *testing.T) {
 	}
 	if got := len(a.ownedLimiters); got != defaultOwned-2 {
 		t.Fatalf("ownedLimiters = %d, want %d (defaults minus two caller-owned limiters)", got, defaultOwned-2)
+	}
+}
+
+// limiterPointer returns the identity of the limiter stored in an unexported
+// interface field. The field must hold a pointer limiter.
+func limiterPointer(t *testing.T, target any, field string) uintptr {
+	t.Helper()
+	v := reflect.ValueOf(target).Elem().FieldByName(field)
+	if !v.IsValid() {
+		t.Fatalf("%T has no field %q", target, field)
+	}
+	if v.IsNil() {
+		return 0
+	}
+	if v.Elem().Kind() != reflect.Ptr {
+		t.Fatalf("%T.%s holds %s, want a pointer limiter", target, field, v.Elem().Kind())
+	}
+	return v.Elem().Pointer()
+}
+
+func TestNewWithStore_HandlerLimitersMatchAuth(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.BaseURL = "https://example.com"
+	cfg.TOTP.EncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	cfg.MagicLink.Enabled = true
+	cfg.EmailHooks.SendMagicLinkEmail = func(context.Context, string, string) error { return nil }
+
+	newLimiter := func() ratelimit.RateLimiter {
+		return &stubRateLimiter{allowResp: true}
+	}
+	l := ratelimit.RateLimiters{
+		Login:             newLimiter(),
+		LoginIP:           newLimiter(),
+		Signup:            newLimiter(),
+		SignupIP:          newLimiter(),
+		Reset:             newLimiter(),
+		ResetIP:           newLimiter(),
+		Resend:            newLimiter(),
+		ResendIP:          newLimiter(),
+		Profile:           newLimiter(),
+		ProfileIP:         newLimiter(),
+		Delete:            newLimiter(),
+		DeleteIP:          newLimiter(),
+		Session:           newLimiter(),
+		SessionIP:         newLimiter(),
+		Logout:            newLimiter(),
+		LogoutIP:          newLimiter(),
+		OAuthIP:           newLimiter(),
+		TOTP:              newLimiter(),
+		MagicLink:         newLimiter(),
+		MagicLinkIP:       newLimiter(),
+		PasskeyRegister:   newLimiter(),
+		PasskeyRegisterIP: newLimiter(),
+		Audit:             newLimiter(),
+		AuditIP:           newLimiter(),
+	}
+
+	a, err := NewWithStore(memstore.New(), cfg, WithRateLimiters(l))
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+
+	h, ok := a.Handler().(*handler.Handler)
+	if !ok {
+		t.Fatalf("Auth.Handler() = %T, want *handler.Handler", a.Handler())
+	}
+
+	fields := []string{
+		"loginLimiter",
+		"loginIPLimiter",
+		"signupLimiter",
+		"signupIPLimiter",
+		"resetLimiter",
+		"resetIPLimiter",
+		"resendLimiter",
+		"resendIPLimiter",
+		"profileLimiter",
+		"profileIPLimiter",
+		"deleteLimiter",
+		"deleteIPLimiter",
+		"sessionLimiter",
+		"sessionIPLimiter",
+		"logoutLimiter",
+		"logoutIPLimiter",
+		"oauthIPLimiter",
+		"totpLimiter",
+		"magicLinkLimiter",
+		"magicLinkIPLimiter",
+		"passkeyRegisterLimiter",
+		"passkeyRegisterIPLimiter",
+		"auditLimiter",
+		"auditIPLimiter",
+	}
+	for _, field := range fields {
+		t.Run(field, func(t *testing.T) {
+			want := limiterPointer(t, a, field)
+			got := limiterPointer(t, h, field)
+			if want == 0 {
+				t.Fatalf("Auth.%s is nil", field)
+			}
+			if got != want {
+				t.Errorf("handler.Handler.%s != Auth.%s", field, field)
+			}
+		})
 	}
 }
 
