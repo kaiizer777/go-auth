@@ -128,6 +128,20 @@ func (s *stubPasswordResetTokenStore) DeleteByUserID(_ context.Context, userID u
 	return n, nil
 }
 
+type stubMagicLinkTokenStore struct {
+	db.MagicLinkTokenStore
+	counts map[uuid.UUID]int
+	err    error
+}
+
+func (s *stubMagicLinkTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+	if s.err != nil {
+		return s.err
+	}
+	delete(s.counts, userID)
+	return nil
+}
+
 type stubClaimedEmailStore struct {
 	db.ClaimedEmailStore
 	claims   map[string]uuid.UUID
@@ -173,6 +187,7 @@ type stubStore struct {
 	audits      *stubAuditStore
 	verifTokens *stubVerificationTokenStore
 	resetTokens *stubPasswordResetTokenStore
+	magicTokens *stubMagicLinkTokenStore
 	txCalls     atomic.Int32
 }
 
@@ -183,6 +198,9 @@ func (s *stubStore) AuditLogs() db.AuditLogStore                   { return s.au
 func (s *stubStore) VerificationTokens() db.VerificationTokenStore { return s.verifTokens }
 func (s *stubStore) PasswordResetTokens() db.PasswordResetTokenStore {
 	return s.resetTokens
+}
+func (s *stubStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return s.magicTokens
 }
 func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) error {
 	s.txCalls.Add(1)
@@ -208,6 +226,10 @@ func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) erro
 	for uid, n := range s.resetTokens.counts {
 		resetCounts[uid] = n
 	}
+	magicCounts := make(map[uuid.UUID]int, len(s.magicTokens.counts))
+	for uid, n := range s.magicTokens.counts {
+		magicCounts[uid] = n
+	}
 
 	if err := fn(s); err != nil {
 		s.users.users = users
@@ -216,6 +238,7 @@ func (s *stubStore) Transaction(_ context.Context, fn func(db.Store) error) erro
 		s.sessions.sessions = sessions
 		s.verifTokens.counts = verifCounts
 		s.resetTokens.counts = resetCounts
+		s.magicTokens.counts = magicCounts
 		return err
 	}
 	return nil
@@ -229,12 +252,14 @@ func newTestStore() *stubStore {
 		audits:      &stubAuditStore{},
 		verifTokens: &stubVerificationTokenStore{counts: make(map[uuid.UUID]int)},
 		resetTokens: &stubPasswordResetTokenStore{counts: make(map[uuid.UUID]int)},
+		magicTokens: &stubMagicLinkTokenStore{counts: make(map[uuid.UUID]int)},
 	}
 }
 
 func seedTokensAndSessions(store *stubStore, uid uuid.UUID) {
 	store.verifTokens.counts[uid] = 2
 	store.resetTokens.counts[uid] = 1
+	store.magicTokens.counts[uid] = 3
 	store.sessions.sessions[uuid.New()] = uid
 	store.sessions.sessions[uuid.New()] = uid
 }
@@ -617,9 +642,12 @@ func TestUserService_EmailChangePurgesTokensAndSessions(t *testing.T) {
 	if got := store.sessions.countFor(uid); got != 0 {
 		t.Fatalf("sessions for uid = %d; want 0", got)
 	}
-	if store.verifTokens.counts[other] != 2 || store.resetTokens.counts[other] != 1 || store.sessions.countFor(other) != 2 {
-		t.Fatalf("other user state mutated: verif=%d reset=%d sessions=%d",
-			store.verifTokens.counts[other], store.resetTokens.counts[other], store.sessions.countFor(other))
+	if got := store.magicTokens.counts[uid]; got != 0 {
+		t.Fatalf("magic tokens for uid = %d; want 0", got)
+	}
+	if store.verifTokens.counts[other] != 2 || store.resetTokens.counts[other] != 1 || store.magicTokens.counts[other] != 3 || store.sessions.countFor(other) != 2 {
+		t.Fatalf("other user state mutated: verif=%d reset=%d magic=%d sessions=%d",
+			store.verifTokens.counts[other], store.resetTokens.counts[other], store.magicTokens.counts[other], store.sessions.countFor(other))
 	}
 	if !hookCalled.Load() {
 		t.Fatal("expected OnSessionInvalidated hook on email change")
@@ -630,6 +658,30 @@ func TestUserService_EmailChangePurgesTokensAndSessions(t *testing.T) {
 	}
 	if stored.CredentialVersion != 4 {
 		t.Fatalf("stored credential version = %d; want 4", stored.CredentialVersion)
+	}
+}
+
+func TestUserService_EmailChangeBackDoesNotReviveMagicTokens(t *testing.T) {
+	t.Parallel()
+	store := newTestStore()
+	svc := newAuditTestService(t, store, nil)
+	ctx := context.Background()
+	uid := seedUser(t, store, "alice@example.com")
+	seedTokensAndSessions(store, uid)
+
+	toB := "alice2@example.com"
+	if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &toB}, "127.0.0.1", "test-agent"); err != nil {
+		t.Fatalf("change to B: %v", err)
+	}
+	if got := store.magicTokens.counts[uid]; got != 0 {
+		t.Fatalf("magic tokens after A->B = %d; want 0", got)
+	}
+	backToA := "alice@example.com"
+	if _, err := svc.UpdateProfile(ctx, uid, user.UpdateProfileRequest{Email: &backToA}, "127.0.0.1", "test-agent"); err != nil {
+		t.Fatalf("change back to A: %v", err)
+	}
+	if got := store.magicTokens.counts[uid]; got != 0 {
+		t.Fatalf("magic tokens after B->A = %d; want 0 (no revival)", got)
 	}
 }
 
@@ -663,7 +715,7 @@ func TestUserService_SameAddressUpdatePurgesNothing(t *testing.T) {
 			if updated.CredentialVersion != 3 {
 				t.Fatalf("credential version = %d; want 3 (no bump)", updated.CredentialVersion)
 			}
-			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.magicTokens.counts[uid] != 3 || store.sessions.countFor(uid) != 2 {
 				t.Fatalf("tokens/sessions purged on no-change update: verif=%d reset=%d sessions=%d",
 					store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
 			}
@@ -695,9 +747,9 @@ func TestUserService_EmptyStoredAddressPurges(t *testing.T) {
 	if updated.Email != "fresh@example.com" || updated.EmailVerified {
 		t.Fatalf("unexpected updated profile: %+v", updated)
 	}
-	if store.verifTokens.counts[uid] != 0 || store.resetTokens.counts[uid] != 0 || store.sessions.countFor(uid) != 0 {
-		t.Fatalf("tokens/sessions not purged for empty-stored-address switch: verif=%d reset=%d sessions=%d",
-			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
+	if store.verifTokens.counts[uid] != 0 || store.resetTokens.counts[uid] != 0 || store.magicTokens.counts[uid] != 0 || store.sessions.countFor(uid) != 0 {
+		t.Fatalf("tokens/sessions not purged for empty-stored-address switch: verif=%d reset=%d magic=%d sessions=%d",
+			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.magicTokens.counts[uid], store.sessions.countFor(uid))
 	}
 }
 
@@ -712,6 +764,7 @@ func TestUserService_EmailChangeFaultInjectionRollsBack(t *testing.T) {
 		{name: "claim fails", setup: func(store *stubStore) { store.claims.claimErr = inject }},
 		{name: "verification token delete fails", setup: func(store *stubStore) { store.verifTokens.err = inject }},
 		{name: "reset token delete fails", setup: func(store *stubStore) { store.resetTokens.err = inject }},
+		{name: "magic token delete fails", setup: func(store *stubStore) { store.magicTokens.err = inject }},
 		{name: "session delete fails", setup: func(store *stubStore) { store.sessions.err = inject }},
 		{name: "user update fails", setup: func(store *stubStore) { store.users.updateErr = inject }},
 	}
@@ -748,7 +801,7 @@ func TestUserService_EmailChangeFaultInjectionRollsBack(t *testing.T) {
 			if _, ok := store.claims.claims["alice2@example.com"]; ok {
 				t.Fatal("expected new email claim absent after rollback")
 			}
-			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+			if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.magicTokens.counts[uid] != 3 || store.sessions.countFor(uid) != 2 {
 				t.Fatalf("tokens/sessions mutated despite injected failure: verif=%d reset=%d sessions=%d",
 					store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
 			}
@@ -786,7 +839,7 @@ func TestUserService_FailingAuditRollsBackUpdate(t *testing.T) {
 	if view.CredentialVersion != 3 {
 		t.Fatalf("credential version = %d; want 3 (bump rolled back)", view.CredentialVersion)
 	}
-	if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.sessions.countFor(uid) != 2 {
+	if store.verifTokens.counts[uid] != 2 || store.resetTokens.counts[uid] != 1 || store.magicTokens.counts[uid] != 3 || store.sessions.countFor(uid) != 2 {
 		t.Fatalf("tokens/sessions purged despite audit failure: verif=%d reset=%d sessions=%d",
 			store.verifTokens.counts[uid], store.resetTokens.counts[uid], store.sessions.countFor(uid))
 	}

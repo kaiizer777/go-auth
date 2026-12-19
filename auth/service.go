@@ -300,6 +300,9 @@ func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (
 		if _, err := txStore.VerificationTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
+		if err := txStore.MagicLinkTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
+			return err
+		}
 		if _, err := txStore.Sessions().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
@@ -569,6 +572,10 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 		}
 
 		if _, err := txStore.PasswordResetTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
+			return err
+		}
+
+		if err := txStore.MagicLinkTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
 

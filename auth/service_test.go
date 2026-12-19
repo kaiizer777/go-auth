@@ -2521,3 +2521,80 @@ func TestService_ResendVerification(t *testing.T) {
 		}
 	})
 }
+
+func seedMagicToken(t *testing.T, store db.Store, userID uuid.UUID, addr string) []byte {
+	t.Helper()
+	_, hash, err := crypto.GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := store.MagicLinkTokens().Create(context.Background(), &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    userID,
+		Email:     addr,
+		TokenHash: hash[:],
+		ExpiresAt: now.Add(time.Hour),
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("seed magic token: %v", err)
+	}
+	return hash[:]
+}
+
+func TestService_ResetPasswordSweepsMagicTokens(t *testing.T) {
+	t.Parallel()
+	store := setupTestStore(t)
+	var resetToken string
+	svc, err := NewWithStore(testConfig(), store, &fakeEmailDispatcher{
+		onPasswordReset: func(_ context.Context, p email.PasswordResetEmailPayload) {
+			resetToken = p.Token
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	ctx := context.Background()
+	user, err := svc.Signup(ctx, SignupRequest{Email: "sweep-reset@example.com", Password: "OriginalPassword#2026!"})
+	if err != nil {
+		t.Fatalf("Signup: %v", err)
+	}
+	hash := seedMagicToken(t, store, user.ID, "sweep-reset@example.com")
+
+	if err := svc.RequestPasswordReset(ctx, PasswordResetRequest{Email: "sweep-reset@example.com"}); err != nil {
+		t.Fatalf("RequestPasswordReset: %v", err)
+	}
+	if _, err := svc.ResetPassword(ctx, PasswordResetConfirmRequest{Token: resetToken, NewPassword: "BrandNewPassword#2026!"}); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, hash, time.Now().UTC()); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("magic token survived reset: %v", err)
+	}
+}
+
+func TestService_VerifyEmailSweepsMagicTokens(t *testing.T) {
+	t.Parallel()
+	store := setupTestStore(t)
+	var verifToken string
+	svc, err := NewWithStore(testConfig(), store, &fakeEmailDispatcher{
+		onVerification: func(_ context.Context, p email.VerificationEmailPayload) {
+			verifToken = p.Token
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewWithStore: %v", err)
+	}
+	ctx := context.Background()
+	user, err := svc.Signup(ctx, SignupRequest{Email: "sweep-verify@example.com", Password: "OriginalPassword#2026!"})
+	if err != nil {
+		t.Fatalf("Signup: %v", err)
+	}
+	hash := seedMagicToken(t, store, user.ID, "sweep-verify@example.com")
+
+	if _, err := svc.VerifyEmail(ctx, VerifyEmailRequest{Token: verifToken}); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
+	if _, err := store.MagicLinkTokens().ConsumeByHash(ctx, hash, time.Now().UTC()); !errors.Is(err, autherr.ErrNotFound) {
+		t.Fatalf("magic token survived verification: %v", err)
+	}
+}

@@ -97,6 +97,9 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 			if _, err := tx.PasswordResetTokens().DeleteByUserID(ctx, userID); err != nil {
 				return err
 			}
+			if err := tx.MagicLinkTokens().DeleteByUserID(ctx, userID); err != nil {
+				return err
+			}
 			if _, err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
 				return err
 			}
