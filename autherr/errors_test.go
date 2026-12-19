@@ -979,9 +979,6 @@ func TestWrapOverride(t *testing.T) {
 }
 
 func TestSentinelAliasesAndConfigSentinels(t *testing.T) {
-	if !errors.Is(ErrInvalidSession, ErrSessionInvalid) {
-		t.Error("expected ErrInvalidSession to equal ErrSessionInvalid")
-	}
 	if ErrDatabaseURLInvalid.Code() != CodeInvalidConfig {
 		t.Errorf("ErrDatabaseURLInvalid code = %q; want %q", ErrDatabaseURLInvalid.Code(), CodeInvalidConfig)
 	}

@@ -1520,9 +1520,6 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			if !errors.Is(err, autherr.ErrSessionCookieNameInvalid) {
 				t.Errorf("Validate(%q) err = %v; want ErrSessionCookieNameInvalid", name, err)
 			}
-			if !errors.Is(err, autherr.ErrInvalidCookieName) {
-				t.Errorf("Validate(%q) err = %v; want ErrInvalidCookieName alias", name, err)
-			}
 		}
 	})
 
@@ -1543,9 +1540,6 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
 				t.Errorf("Validate(path=%q) err = %v; want ErrSessionCookiePathInvalid", p, err)
 			}
-			if !errors.Is(err, autherr.ErrInvalidCookiePath) {
-				t.Errorf("Validate(path=%q) err = %v; want ErrInvalidCookiePath alias", p, err)
-			}
 		}
 	})
 
@@ -1561,10 +1555,6 @@ func TestConfig_CookieAndHeaderRFCValidation(t *testing.T) {
 			if !errors.Is(err, autherr.ErrSessionCookiePathInvalid) {
 				t.Errorf("Validate(path=%q) err = %v; "+
 					"want ErrSessionCookiePathInvalid", p, err)
-			}
-			if !errors.Is(err, autherr.ErrInvalidCookiePath) {
-				t.Errorf("Validate(path=%q) err = %v; "+
-					"want ErrInvalidCookiePath alias", p, err)
 			}
 		}
 	})
