@@ -454,4 +454,3 @@ func WriteJSON(w http.ResponseWriter, err error) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(resp)
 }
-
