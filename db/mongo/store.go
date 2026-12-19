@@ -718,9 +718,12 @@ func (s *sessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastA
 	return err
 }
 
-func (s *sessionStore) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.collection().DeleteOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()})
-	return err
+func (s *sessionStore) Delete(ctx context.Context, id uuid.UUID) (int64, error) {
+	res, err := s.collection().DeleteOne(s.store.resolveCtx(ctx), bson.M{"_id": id.String()})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 func (s *sessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
@@ -757,9 +760,12 @@ func (s *sessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string,
 	return res.DeletedCount, nil
 }
 
-func (s *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
-	return err
+func (s *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 func (s *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
@@ -776,7 +782,7 @@ func (s *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCut
 	return res.DeletedCount, nil
 }
 
-func (s *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+func (s *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error) {
 	filter := bson.M{
 		"user_id": userID.String(),
 		"$or": []bson.M{
@@ -784,8 +790,11 @@ func (s *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UU
 			{"last_active_at": bson.M{"$lte": idleCutoff.UTC()}},
 		},
 	}
-	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), filter)
-	return err
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), filter)
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 // ==========================================
@@ -830,9 +839,12 @@ func (s *verificationTokenStore) Delete(ctx context.Context, tokenHash []byte) (
 	return res.DeletedCount, nil
 }
 
-func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
-	return err
+func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 func (s *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
@@ -885,9 +897,12 @@ func (s *passwordResetTokenStore) Delete(ctx context.Context, tokenHash []byte) 
 	return res.DeletedCount, nil
 }
 
-func (s *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	_, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
-	return err
+func (s *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res, err := s.collection().DeleteMany(s.store.resolveCtx(ctx), bson.M{"user_id": userID.String()})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
 }
 
 func (s *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {

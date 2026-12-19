@@ -91,13 +91,13 @@ func (s *service) UpdateProfile(ctx context.Context, userID uuid.UUID, req Updat
 			}
 			// Deletes run after a successful claim so a conflict never
 			// touches tokens or sessions, even on non-transactional stores.
-			if err := tx.VerificationTokens().DeleteByUserID(ctx, userID); err != nil {
+			if _, err := tx.VerificationTokens().DeleteByUserID(ctx, userID); err != nil {
 				return err
 			}
-			if err := tx.PasswordResetTokens().DeleteByUserID(ctx, userID); err != nil {
+			if _, err := tx.PasswordResetTokens().DeleteByUserID(ctx, userID); err != nil {
 				return err
 			}
-			if err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
+			if _, err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
 				return err
 			}
 			u.Email = normalizedEmail
@@ -173,7 +173,7 @@ func (s *service) DeleteAccount(ctx context.Context, userID uuid.UUID, clientIP 
 		if err != nil {
 			return err
 		}
-		if err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
+		if _, err := tx.Sessions().DeleteByUserID(ctx, userID); err != nil {
 			return err
 		}
 		if u.Email != "" {

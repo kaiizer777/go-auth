@@ -649,15 +649,18 @@ func (ss *sessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, last
 	return nil
 }
 
-func (ss *sessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+func (ss *sessionStore) Delete(ctx context.Context, id uuid.UUID) (int64, error) {
 	if err := checkCtx(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
+	if _, ok := ss.s.data.sessions[id]; !ok {
+		return 0, nil
+	}
 	delete(ss.s.data.sessions, id)
-	return nil
+	return 1, nil
 }
 
 func (ss *sessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
@@ -710,17 +713,22 @@ func (ss *sessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string
 	return count, nil
 }
 
-func (ss *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (ss *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	if err := checkCtx(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
+	var count int64
 	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
-		return sess.UserID == userID
+		if sess.UserID == userID {
+			count++
+			return true
+		}
+		return false
 	})
-	return nil
+	return count, nil
 }
 
 func (ss *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
@@ -741,17 +749,22 @@ func (ss *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCu
 	return count, nil
 }
 
-func (ss *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+func (ss *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error) {
 	if err := checkCtx(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	ss.s.mu.Lock()
 	defer ss.s.mu.Unlock()
 
+	var count int64
 	maps.DeleteFunc(ss.s.data.sessions, func(_ uuid.UUID, sess *db.Session) bool {
-		return sess.UserID == userID && (!sess.AbsoluteExpiresAt.After(now) || !sess.LastActiveAt.After(idleCutoff))
+		if sess.UserID == userID && (!sess.AbsoluteExpiresAt.After(now) || !sess.LastActiveAt.After(idleCutoff)) {
+			count++
+			return true
+		}
+		return false
 	})
-	return nil
+	return count, nil
 }
 
 // --- VerificationTokenStore ---
@@ -805,17 +818,22 @@ func (v *verificationTokenStore) Delete(ctx context.Context, tokenHash []byte) (
 	return 1, nil
 }
 
-func (v *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (v *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	if err := checkCtx(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 
+	var count int64
 	maps.DeleteFunc(v.s.data.verificationTokens, func(_ string, tok *db.VerificationToken) bool {
-		return tok.UserID == userID
+		if tok.UserID == userID {
+			count++
+			return true
+		}
+		return false
 	})
-	return nil
+	return count, nil
 }
 
 func (v *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
@@ -888,17 +906,22 @@ func (p *passwordResetTokenStore) Delete(ctx context.Context, tokenHash []byte) 
 	return 1, nil
 }
 
-func (p *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (p *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	if err := checkCtx(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
 
+	var count int64
 	maps.DeleteFunc(p.s.data.passwordResetTokens, func(_ string, tok *db.PasswordResetToken) bool {
-		return tok.UserID == userID
+		if tok.UserID == userID {
+			count++
+			return true
+		}
+		return false
 	})
-	return nil
+	return count, nil
 }
 
 func (p *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {

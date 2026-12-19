@@ -304,7 +304,7 @@ func (v *faultVerifyTokenStore) Delete(ctx context.Context, tokenHash []byte) (i
 	return v.tokens.Delete(ctx, tokenHash)
 }
 
-func (v *faultVerifyTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (v *faultVerifyTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	return v.tokens.DeleteByUserID(ctx, userID)
 }
 
@@ -335,7 +335,7 @@ func (p *faultResetTokenStore) Delete(ctx context.Context, tokenHash []byte) (in
 	return p.tokens.Delete(ctx, tokenHash)
 }
 
-func (p *faultResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (p *faultResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	return p.tokens.DeleteByUserID(ctx, userID)
 }
 

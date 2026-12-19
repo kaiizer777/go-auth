@@ -99,7 +99,7 @@ func (s *bumpBeforeDeleteSessionStore) ListByUserID(ctx context.Context, userID 
 func (s *bumpBeforeDeleteSessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error {
 	return s.base.UpdateLastActive(ctx, id, lastActive)
 }
-func (s *bumpBeforeDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+func (s *bumpBeforeDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) (int64, error) {
 	return s.base.Delete(ctx, id)
 }
 func (s *bumpBeforeDeleteSessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
@@ -121,13 +121,13 @@ func (s *bumpBeforeDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context
 	}
 	return s.base.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
 }
-func (s *bumpBeforeDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (s *bumpBeforeDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	return s.base.DeleteByUserID(ctx, userID)
 }
 func (s *bumpBeforeDeleteSessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
 	return s.base.DeleteExpired(ctx, now, idleCutoff)
 }
-func (s *bumpBeforeDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
+func (s *bumpBeforeDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error) {
 	return s.base.DeleteExpiredByUserID(ctx, userID, now, idleCutoff)
 }
 
@@ -791,7 +791,7 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 	}
 
 	staleActive := now.Add(-2 * time.Minute).Truncate(time.Second)
-	_ = store.Sessions().Delete(context.Background(), seed.ID)
+	_, _ = store.Sessions().Delete(context.Background(), seed.ID)
 	seed.LastActiveAt = staleActive
 	if err := store.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to re-seed row with staleActive: %v", err)
@@ -1400,7 +1400,7 @@ func (s *noopDeleteSessionStore) ListByUserID(ctx context.Context, userID uuid.U
 func (s *noopDeleteSessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error {
 	return s.base.UpdateLastActive(ctx, id, lastActive)
 }
-func (s *noopDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) error {
+func (s *noopDeleteSessionStore) Delete(ctx context.Context, id uuid.UUID) (int64, error) {
 	return s.base.Delete(ctx, id)
 }
 func (s *noopDeleteSessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
@@ -1412,14 +1412,14 @@ func (s *noopDeleteSessionStore) DeleteIfStale(ctx context.Context, id uuid.UUID
 func (s *noopDeleteSessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error) {
 	return s.base.DeleteIfStaleByIDHash(ctx, idHash, lastActive)
 }
-func (s *noopDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
+func (s *noopDeleteSessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
 	return s.base.DeleteByUserID(ctx, userID)
 }
 func (s *noopDeleteSessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
 	return s.base.DeleteExpired(ctx, now, idleCutoff)
 }
-func (s *noopDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
-	return nil
+func (s *noopDeleteSessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error) {
+	return 0, nil
 }
 
 type noopDeleteStore struct {

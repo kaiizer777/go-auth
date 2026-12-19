@@ -325,10 +325,10 @@ func (s *service) completeMailboxProof(ctx context.Context, userID uuid.UUID, to
 		if err := tx.MagicLinkTokens().DeleteByUserID(ctx, owner.ID); err != nil {
 			return err
 		}
-		if err := tx.VerificationTokens().DeleteByUserID(ctx, owner.ID); err != nil {
+		if _, err := tx.VerificationTokens().DeleteByUserID(ctx, owner.ID); err != nil {
 			return err
 		}
-		if err := tx.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
+		if _, err := tx.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
 			return err
 		}
 		u, err := tx.Users().GetByID(ctx, owner.ID)

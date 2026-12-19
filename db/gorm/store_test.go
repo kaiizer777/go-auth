@@ -645,19 +645,19 @@ func TestSessionStore_AllMethods(t *testing.T) {
 		AbsoluteExpiresAt: now.Add(-1 * time.Hour),
 	}
 	_ = sessions.Create(ctx, sExpiredUser)
-	if err := sessions.DeleteExpiredByUserID(ctx, userID, now, now.Add(-3*time.Hour)); err != nil {
+	if _, err := sessions.DeleteExpiredByUserID(ctx, userID, now, now.Add(-3*time.Hour)); err != nil {
 		t.Fatalf("DeleteExpiredByUserID failed: %v", err)
 	}
 
 	// 11. Delete
-	if err := sessions.Delete(ctx, s1.ID); err != nil {
+	if _, err := sessions.Delete(ctx, s1.ID); err != nil {
 		t.Fatalf("Delete session failed: %v", err)
 	}
 
 	// 12. DeleteByUserID
 	s5 := &db.Session{UserID: userID, IDHash: "id_hash_5"}
 	_ = sessions.Create(ctx, s5)
-	if err := sessions.DeleteByUserID(ctx, userID); err != nil {
+	if _, err := sessions.DeleteByUserID(ctx, userID); err != nil {
 		t.Fatalf("DeleteByUserID failed: %v", err)
 	}
 	rem, _ := sessions.ListByUserID(ctx, userID)
@@ -716,7 +716,7 @@ func TestVerificationTokenStore_AllMethods(t *testing.T) {
 		ExpiresAt: expiresAt,
 	}
 	_ = tokens.Create(ctx, tok2)
-	if err := tokens.DeleteByUserID(ctx, userID); err != nil {
+	if _, err := tokens.DeleteByUserID(ctx, userID); err != nil {
 		t.Fatalf("DeleteByUserID failed: %v", err)
 	}
 	if _, err := tokens.GetByTokenHash(ctx, []byte("vtok_2")); !errors.Is(err, autherr.ErrNotFound) {
@@ -797,7 +797,7 @@ func TestPasswordResetTokenStore_AllMethods(t *testing.T) {
 		ExpiresAt: now.Add(time.Hour),
 	}
 	_ = resets.Create(ctx, tokUser)
-	if err := resets.DeleteByUserID(ctx, userID); err != nil {
+	if _, err := resets.DeleteByUserID(ctx, userID); err != nil {
 		t.Fatalf("DeleteByUserID failed: %v", err)
 	}
 }

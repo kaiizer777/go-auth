@@ -1391,7 +1391,7 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 	if err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover credential version", err)
 	}
-	if err := txStore.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
+	if _, err := txStore.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover sessions", err)
 	}
 	links, err := txStore.OAuthAccounts().GetByUserID(ctx, owner.ID)

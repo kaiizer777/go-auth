@@ -301,8 +301,9 @@ func (s *sessionStore) UpdateLastActive(ctx context.Context, id uuid.UUID, lastA
 	return s.db.WithContext(ctx).Model(&Session{}).Where("id = ? AND last_active_at < ?", id, lastActive).Update("last_active_at", lastActive).Error
 }
 
-func (s *sessionStore) Delete(ctx context.Context, id uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("id = ?", id).Delete(&Session{}).Error
+func (s *sessionStore) Delete(ctx context.Context, id uuid.UUID) (int64, error) {
+	res := s.db.WithContext(ctx).Where("id = ?", id).Delete(&Session{})
+	return res.RowsAffected, res.Error
 }
 
 func (s *sessionStore) DeleteByIDHash(ctx context.Context, idHash string) (int64, error) {
@@ -320,8 +321,9 @@ func (s *sessionStore) DeleteIfStaleByIDHash(ctx context.Context, idHash string,
 	return res.RowsAffected, res.Error
 }
 
-func (s *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&Session{}).Error
+func (s *sessionStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res := s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&Session{})
+	return res.RowsAffected, res.Error
 }
 
 func (s *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error) {
@@ -329,8 +331,9 @@ func (s *sessionStore) DeleteExpired(ctx context.Context, now time.Time, idleCut
 	return res.RowsAffected, res.Error
 }
 
-func (s *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error {
-	return s.db.WithContext(ctx).Where("user_id = ? AND (absolute_expires_at <= ? OR last_active_at <= ?)", userID, now, idleCutoff).Delete(&Session{}).Error
+func (s *sessionStore) DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error) {
+	res := s.db.WithContext(ctx).Where("user_id = ? AND (absolute_expires_at <= ? OR last_active_at <= ?)", userID, now, idleCutoff).Delete(&Session{})
+	return res.RowsAffected, res.Error
 }
 
 type verificationTokenStore struct {
@@ -361,8 +364,9 @@ func (s *verificationTokenStore) Delete(ctx context.Context, tokenHash []byte) (
 	return res.RowsAffected, res.Error
 }
 
-func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&VerificationToken{}).Error
+func (s *verificationTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res := s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&VerificationToken{})
+	return res.RowsAffected, res.Error
 }
 
 func (s *verificationTokenStore) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
@@ -398,8 +402,9 @@ func (s *passwordResetTokenStore) Delete(ctx context.Context, tokenHash []byte) 
 	return res.RowsAffected, res.Error
 }
 
-func (s *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) error {
-	return s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&PasswordResetToken{}).Error
+func (s *passwordResetTokenStore) DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res := s.db.WithContext(ctx).Where("user_id = ?", userID).Delete(&PasswordResetToken{})
+	return res.RowsAffected, res.Error
 }
 
 func (s *passwordResetTokenStore) ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error) {
