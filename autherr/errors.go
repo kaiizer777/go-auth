@@ -300,7 +300,7 @@ var (
 	ErrSessionIdleTimeoutInvalid       = New(CodeInvalidConfig, "SessionIdleTimeout must be greater than zero", nil)
 	ErrSessionAbsoluteMaxAgeInvalid    = New(CodeInvalidConfig, "SessionAbsoluteMaxAge must be greater than SessionIdleTimeout", nil)
 	ErrSessionSameSiteNoneInsecure     = New(CodeInvalidConfig, "SessionCookieSameSite=None requires SessionCookieSecure=true", nil)
-	ErrRateLimitWindowInvalid          = New(CodeInvalidConfig, "rate limit window and cleanup tick must be greater than zero", nil)
+	ErrRateLimitWindowInvalid          = New(CodeInvalidConfig, "rate limit window and cleanup tick cannot be negative", nil)
 	ErrRateLimitMaxInvalid             = New(CodeInvalidConfig, "rate limit max must be >= 1", nil)
 	ErrSessionCookieNameInvalid        = New(CodeInvalidConfig, "session cookie name is invalid", nil)
 	ErrSessionCookiePathInvalid        = New(CodeInvalidConfig, "session cookie path is invalid", nil)
