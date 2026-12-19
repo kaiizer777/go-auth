@@ -791,7 +791,14 @@ func TestGetSession_LastActiveAtThrottling(t *testing.T) {
 	}
 
 	staleActive := now.Add(-2 * time.Minute).Truncate(time.Second)
-	_, _ = store.Sessions().Delete(context.Background(), seed.ID)
+	deleted, err := store.Sessions().Delete(context.Background(), seed.ID)
+	if err != nil || deleted != 1 {
+		t.Fatalf("delete seeded session: count=%d, err=%v", deleted, err)
+	}
+	missing, err := store.Sessions().Delete(context.Background(), seed.ID)
+	if err != nil || missing != 0 {
+		t.Fatalf("delete missing session: count=%d, err=%v", missing, err)
+	}
 	seed.LastActiveAt = staleActive
 	if err := store.Sessions().Create(context.Background(), seed); err != nil {
 		t.Fatalf("failed to re-seed row with staleActive: %v", err)

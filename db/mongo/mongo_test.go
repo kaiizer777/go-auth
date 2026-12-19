@@ -1011,7 +1011,10 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	_, err = store.Sessions().ListByUserID(ctx, uid)
 	assertCanceled("Sessions.ListByUserID", err)
 	assertCanceled("Sessions.UpdateLastActive", store.Sessions().UpdateLastActive(ctx, sess.ID, time.Now().UTC()))
-	_, err = store.Sessions().Delete(ctx, sess.ID)
+	n, err := store.Sessions().Delete(ctx, sess.ID)
+	if n != 0 {
+		t.Fatalf("Sessions.Delete canceled ctx: count=%d", n)
+	}
 	assertCanceled("Sessions.Delete", err)
 	_, err = store.Sessions().DeleteByIDHash(ctx, "idhash")
 	assertCanceled("Sessions.DeleteByIDHash", err)
@@ -1019,11 +1022,17 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("Sessions.DeleteIfStale", err)
 	_, err = store.Sessions().DeleteIfStaleByIDHash(ctx, "idhash", time.Now().UTC())
 	assertCanceled("Sessions.DeleteIfStaleByIDHash", err)
-	_, err = store.Sessions().DeleteByUserID(ctx, uid)
+	n, err = store.Sessions().DeleteByUserID(ctx, uid)
+	if n != 0 {
+		t.Fatalf("Sessions.DeleteByUserID canceled ctx: count=%d", n)
+	}
 	assertCanceled("Sessions.DeleteByUserID", err)
 	_, err = store.Sessions().DeleteExpired(ctx, time.Now().UTC(), time.Now().UTC())
 	assertCanceled("Sessions.DeleteExpired", err)
-	_, err = store.Sessions().DeleteExpiredByUserID(ctx, uid, time.Now().UTC(), time.Now().UTC())
+	n, err = store.Sessions().DeleteExpiredByUserID(ctx, uid, time.Now().UTC(), time.Now().UTC())
+	if n != 0 {
+		t.Fatalf("Sessions.DeleteExpiredByUserID canceled ctx: count=%d", n)
+	}
 	assertCanceled("Sessions.DeleteExpiredByUserID", err)
 
 	vtok := &db.VerificationToken{
@@ -1036,7 +1045,10 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("VerificationTokens.GetByTokenHash", err)
 	_, err = store.VerificationTokens().Delete(ctx, []byte("vtok"))
 	assertCanceled("VerificationTokens.Delete", err)
-	_, err = store.VerificationTokens().DeleteByUserID(ctx, uid)
+	n, err = store.VerificationTokens().DeleteByUserID(ctx, uid)
+	if n != 0 {
+		t.Fatalf("VerificationTokens.DeleteByUserID canceled ctx: count=%d", n)
+	}
 	assertCanceled("VerificationTokens.DeleteByUserID", err)
 
 	rtok := &db.PasswordResetToken{
@@ -1049,7 +1061,10 @@ func TestMongoStore_CanceledContext_AllMethods(t *testing.T) {
 	assertCanceled("PasswordResetTokens.GetByTokenHash", err)
 	_, err = store.PasswordResetTokens().Delete(ctx, []byte("rtok"))
 	assertCanceled("PasswordResetTokens.Delete", err)
-	_, err = store.PasswordResetTokens().DeleteByUserID(ctx, uid)
+	n, err = store.PasswordResetTokens().DeleteByUserID(ctx, uid)
+	if n != 0 {
+		t.Fatalf("PasswordResetTokens.DeleteByUserID canceled ctx: count=%d", n)
+	}
 	assertCanceled("PasswordResetTokens.DeleteByUserID", err)
 	_, err = store.PasswordResetTokens().ConsumeToken(ctx, []byte("rtok"), time.Now().UTC())
 	assertCanceled("PasswordResetTokens.ConsumeToken", err)
