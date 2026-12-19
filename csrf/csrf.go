@@ -72,7 +72,7 @@ func Middleware(cfg *config.Config) func(http.Handler) http.Handler {
 // PreAuthMiddleware enforces CSRF on pre-auth routes (login, signup, …)
 // without the Authorization-bearer exemption: pre-auth handlers never
 // consume the Authorization header, so any non-empty bearer value would
-// bypass CSRF there. The X-Auth-Type declaration path below is unchanged.
+// bypass CSRF there.
 func PreAuthMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 	return middleware(cfg, false)
 }
@@ -127,17 +127,13 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// Bearer transport exemption contract (unsafe methods):
 			// 1. X-Auth-Type: bearer with a non-empty session cookie is ambiguous
 			//    transport and is rejected outright.
-			// 2. X-Auth-Type: bearer without a session cookie is exempt (query
-			//    parameters never confer exemption).
-			// 3. Otherwise, Authorization: Bearer <token> is exempt when
-			//    bearerExemption is enabled (disabled on pre-auth routes).
-			if r.Header.Get("X-Auth-Type") == "bearer" {
-				if hasSessionCookie(r, cfg.Session.CookieName) {
-					logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-					autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
-					return
-				}
-				next.ServeHTTP(w, r)
+			// 2. Authorization: Bearer <token> is exempt when bearerExemption
+			//    is enabled (disabled on pre-auth routes). The X-Auth-Type
+			//    declaration alone never exempts.
+			if r.Header.Get("X-Auth-Type") == "bearer" &&
+				hasSessionCookie(r, cfg.Session.CookieName) {
+				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 			if bearerAuth {
