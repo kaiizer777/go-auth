@@ -348,11 +348,11 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	if a == nil {
 		t.Fatal("expected non-nil Auth, got nil")
 	}
-	if a.Handler() == nil {
-		t.Fatal("expected non-nil Handler, got nil")
+	if _, ok := a.Handler().(*handler.Handler); !ok {
+		t.Fatalf("a.Handler() = %T, want *handler.Handler", a.Handler())
 	}
-	if a.AuthService() == nil {
-		t.Fatal("expected non-nil Auth service, got nil")
+	if _, isStub := a.AuthService().(unconfiguredAuthService); isStub {
+		t.Fatal("AuthService() returned fail-closed stub; want configured service")
 	}
 	if a.EmailDispatcher() == nil {
 		t.Fatal("expected non-nil EmailDispatcher, got nil")
@@ -387,8 +387,8 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 		t.Fatalf("resetToken = %q; want 'test-token'", resetToken)
 	}
 
-	if a.SessionService() == nil {
-		t.Fatal("expected a.SessionService() to not be nil")
+	if _, isStub := a.SessionService().(unconfiguredSessionService); isStub {
+		t.Fatal("SessionService() returned fail-closed stub; want configured service")
 	}
 	if a.RequireAuth(http.NotFoundHandler()) == nil {
 		t.Fatal("expected a.RequireAuth middleware to not be nil")
@@ -707,8 +707,11 @@ func TestNewWithStore_RequestTimeoutValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewWithStore err = %v; want nil", err)
 		}
-		if a == nil || a.Handler() == nil {
-			t.Fatal("NewWithStore returned nil Auth/Handler")
+		if a == nil {
+			t.Fatal("NewWithStore returned nil Auth")
+		}
+		if _, ok := a.Handler().(*handler.Handler); !ok {
+			t.Fatalf("a.Handler() = %T, want *handler.Handler", a.Handler())
 		}
 		t.Cleanup(func() { _ = a.Close() })
 	})
