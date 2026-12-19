@@ -1399,6 +1399,66 @@ func TestConfig_RateLimitWindowNegative_Error(t *testing.T) {
 	}
 }
 
+func TestConfig_RateLimitWindowZero_Defaults(t *testing.T) {
+	const (
+		defaultWindow = 15 * time.Minute
+		defaultTick   = 5 * time.Minute
+	)
+	tests := []struct {
+		name string
+		zero func(*Config)
+		got  func(Config) time.Duration
+		want time.Duration
+	}{
+		{
+			name: "LoginWindow",
+			zero: func(c *Config) { c.RateLimit.LoginWindow = 0 },
+			got:  func(c Config) time.Duration { return c.RateLimit.LoginWindow },
+			want: defaultWindow,
+		},
+		{
+			name: "ResetWindow",
+			zero: func(c *Config) { c.RateLimit.ResetWindow = 0 },
+			got:  func(c Config) time.Duration { return c.RateLimit.ResetWindow },
+			want: defaultWindow,
+		},
+		{
+			name: "SignupWindow",
+			zero: func(c *Config) { c.RateLimit.SignupWindow = 0 },
+			got:  func(c Config) time.Duration { return c.RateLimit.SignupWindow },
+			want: defaultWindow,
+		},
+		{
+			name: "OAuthWindow",
+			zero: func(c *Config) { c.RateLimit.OAuthWindow = 0 },
+			got:  func(c Config) time.Duration { return c.RateLimit.OAuthWindow },
+			want: defaultWindow,
+		},
+		{
+			name: "CleanupTick",
+			zero: func(c *Config) { c.RateLimit.CleanupTick = 0 },
+			got:  func(c Config) time.Duration { return c.RateLimit.CleanupTick },
+			want: defaultTick,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
+			cfg.BaseURL = "https://example.com"
+			tt.zero(&cfg)
+
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate() err = %v; want nil", err)
+			}
+			if got := tt.got(cfg); got != tt.want {
+				t.Fatalf("%s = %v; want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestConfig_SessionCookieSameSiteNoneWithoutSecure_Error(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DatabaseURL = "postgres://user:pass@localhost:5432/testdb"
