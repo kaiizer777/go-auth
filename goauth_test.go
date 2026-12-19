@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kaiizer777/go-auth/audit"
 	"github.com/kaiizer777/go-auth/autherr"
 	"github.com/kaiizer777/go-auth/config"
 	"github.com/kaiizer777/go-auth/csrf"
@@ -23,7 +24,9 @@ import (
 	"github.com/kaiizer777/go-auth/email"
 	"github.com/kaiizer777/go-auth/handler"
 	"github.com/kaiizer777/go-auth/internal/memstore"
+	"github.com/kaiizer777/go-auth/magiclink"
 	"github.com/kaiizer777/go-auth/oauth"
+	"github.com/kaiizer777/go-auth/passkey"
 	"github.com/kaiizer777/go-auth/ratelimit"
 )
 
@@ -97,6 +100,76 @@ func TestNewWithStore_NilStore(t *testing.T) {
 	if auth != nil {
 		t.Fatalf("expected nil Auth on error, got %+v", auth)
 	}
+}
+
+func TestSubserviceConstructors_RejectNilStore(t *testing.T) {
+	t.Parallel()
+
+	var typedNil *memstore.Store
+	cfg := config.DefaultConfig()
+
+	requireInvalidConfig := func(t *testing.T, err error, wantMessage string) {
+		t.Helper()
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v; want CodeInvalidConfig", err)
+		}
+		if appErr.Message() != wantMessage {
+			t.Fatalf("message = %q; want %q", appErr.Message(), wantMessage)
+		}
+	}
+
+	t.Run("audit", func(t *testing.T) {
+		t.Parallel()
+		for _, store := range []db.AuditStore{nil, typedNil} {
+			svc, err := audit.NewService(store)
+			requireInvalidConfig(t, err, "store is required")
+			if svc != nil {
+				t.Fatalf("audit.NewService(%T nil) returned non-nil service", store)
+			}
+		}
+	})
+
+	t.Run("magiclink store", func(t *testing.T) {
+		t.Parallel()
+		for _, store := range []db.MagicLinkBackingStore{nil, typedNil} {
+			svc, err := magiclink.NewService(magiclink.Dependencies{Config: &cfg, Store: store})
+			requireInvalidConfig(t, err, "store is required")
+			if svc != nil {
+				t.Fatalf("magiclink.NewService(%T nil) returned non-nil service", store)
+			}
+		}
+	})
+
+	t.Run("magiclink token store", func(t *testing.T) {
+		t.Parallel()
+		// *memstore.Store exposes MagicLinkTokens() but does not implement the
+		// token store itself, so embed the interface to get a typed-nil value.
+		type nilTokenStore struct{ db.MagicLinkTokenStore }
+		var typedNilToken *nilTokenStore
+		for _, store := range []db.MagicLinkTokenStore{nil, typedNilToken} {
+			svc, err := magiclink.NewService(magiclink.Dependencies{
+				Config:         &cfg,
+				Store:          memstore.New(),
+				MagicLinkStore: store,
+			})
+			requireInvalidConfig(t, err, "magic link store is required")
+			if svc != nil {
+				t.Fatalf("magiclink.NewService(%T nil token store) returned non-nil service", store)
+			}
+		}
+	})
+
+	t.Run("passkey", func(t *testing.T) {
+		t.Parallel()
+		for _, store := range []db.PasskeyStore{nil, typedNil} {
+			svc, err := passkey.NewService(config.WebAuthnConfig{}, store, nil, nil, nil)
+			requireInvalidConfig(t, err, "store is required")
+			if svc != nil {
+				t.Fatalf("passkey.NewService(%T nil) returned non-nil service", store)
+			}
+		}
+	})
 }
 
 func TestAuth_Close_NilStore(t *testing.T) {
