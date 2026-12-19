@@ -1170,3 +1170,123 @@ func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
 		t.Fatalf("Verify() error = %v, want CodeMagicLinkTokenInvalid", err)
 	}
 }
+
+// retryStore runs a transaction callback once per entry in lockEmails,
+// each in its own underlying transaction, with the locked user showing
+// that attempt's email. It models a store that retries after a transient
+// commit failure.
+type retryStore struct {
+	db.Store
+	lockEmails []string
+}
+
+func (s *retryStore) Transaction(
+	ctx context.Context,
+	fn func(tx db.Store) error,
+) error {
+	for _, email := range s.lockEmails {
+		err := s.Store.Transaction(ctx, func(tx db.Store) error {
+			return fn(&retryTxStore{Store: tx, lockEmail: email})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type retryTxStore struct {
+	db.Store
+	lockEmail string
+}
+
+func (s *retryTxStore) Users() db.UserStore {
+	return &retryUserStore{
+		UserStore: s.Store.Users(),
+		email:     s.lockEmail,
+	}
+}
+
+type retryUserStore struct {
+	db.UserStore
+	email string
+}
+
+func (u *retryUserStore) GetByIDExclusive(
+	ctx context.Context,
+	id uuid.UUID,
+) (*db.User, error) {
+	user, err := u.UserStore.GetByIDExclusive(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	user.Email = db.NormalizeEmail(u.email)
+	return user, nil
+}
+
+func TestMagicLink_RequestTransactionRetry(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		lockEmails []string
+		wantEmail  bool
+	}{
+		{
+			name:       "superseded then matched dispatches",
+			lockEmails: []string{"other@example.com", "retry@example.com"},
+			wantEmail:  true,
+		},
+		{
+			name:       "matched then superseded dispatches nothing",
+			lockEmails: []string{"retry@example.com", "other@example.com"},
+			wantEmail:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			base := memstore.New()
+			seedUser(t, base, "retry@example.com", true)
+			disp := &collectingMagicLinkDispatcher{}
+			cfg := config.DefaultConfig()
+			cfg.MagicLink.Enabled = true
+			store := &retryStore{Store: base, lockEmails: tc.lockEmails}
+			sessSvc, err := session.NewServiceWithStore(base, &cfg)
+			if err != nil {
+				t.Fatalf("session.NewServiceWithStore: %v", err)
+			}
+			svc, err := NewService(Dependencies{
+				Config:          &cfg,
+				Store:           store,
+				SessionSvc:      sessSvc,
+				EmailDispatcher: disp,
+				HookDispatcher: hooks.NewDispatcher(
+					hooks.Hooks{}, hooks.ModeBlocking, 0, nil,
+				),
+			})
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			if err := svc.Request(
+				ctx, "retry@example.com", "127.0.0.1", "ua",
+			); err != nil {
+				t.Fatalf("Request: %v", err)
+			}
+			tokens := disp.collected()
+			if tc.wantEmail {
+				if len(tokens) != 1 || tokens[0] == "" {
+					t.Fatalf("dispatched = %v, want 1 token", tokens)
+				}
+				if _, err := svc.Verify(
+					ctx, tokens[0], db.SessionTypeCookie,
+					"127.0.0.1", "ua",
+				); err != nil {
+					t.Fatalf("Verify dispatched token: %v", err)
+				}
+			} else if len(tokens) != 0 {
+				t.Fatalf("dispatched = %v, want none", tokens)
+			}
+		})
+	}
+}

@@ -109,6 +109,11 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 	// Rotate prior tokens under the per-user lock so concurrent requests
 	// cannot leave more than one live token.
 	err = s.store.Transaction(ctx, func(tx db.Store) error {
+		// MongoDB may retry this callback after a transient commit
+		// failure; each attempt must start from clean captures.
+		superseded = false
+		rawHex = ""
+		tok = nil
 		locked, err := tx.Users().GetByIDExclusive(ctx, user.ID)
 		if err != nil {
 			return err
