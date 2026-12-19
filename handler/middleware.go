@@ -45,12 +45,12 @@ func (r redactedToken) GoString() string {
 
 // Internal helpers (consumed by handler/session.go)
 func userIDFromContext(ctx context.Context) uuid.UUID {
-	v, _ := ctx.Value(contextKeyUserID).(uuid.UUID)
+	v, _ := UserIDFromContext(ctx)
 	return v
 }
 
 func sessionIDFromContext(ctx context.Context) uuid.UUID {
-	v, _ := ctx.Value(contextKeySessionID).(uuid.UUID)
+	v, _ := SessionIDFromContext(ctx)
 	return v
 }
 
