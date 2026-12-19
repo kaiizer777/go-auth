@@ -1,1 +1,1 @@
-Magic-link requests now rotate prior tokens, and completing a password reset, an email verification, or a profile email change revokes outstanding magic-link tokens, so at most one magic-link token per user is live.
+Completing a password reset, an email verification, or a profile email change now revokes outstanding magic-link tokens.
