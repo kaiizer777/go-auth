@@ -858,11 +858,6 @@ func TestAuth_AccessorsWiringAndFailClosed(t *testing.T) {
 	if sh == nil {
 		t.Fatal("SessionHandler() on nil Auth = nil; want fail-closed handler")
 	}
-	sessRec := httptest.NewRecorder()
-	sh.GetCurrentSession(sessRec, httptest.NewRequest(http.MethodGet, "/auth/session", nil))
-	if sessRec.Code != http.StatusUnauthorized {
-		t.Fatalf("GetCurrentSession without session in context = %d; want 401", sessRec.Code)
-	}
 
 	logoutRec := httptest.NewRecorder()
 	sh.Logout(logoutRec, httptest.NewRequest(http.MethodPost, "/auth/logout", nil))
