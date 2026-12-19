@@ -42,7 +42,8 @@ type Auth struct {
 	emailDispatcher *email.AsyncDispatcher
 	hookDispatcher  *hooks.Dispatcher
 
-	// Handler is the root HTTP handler with mounted routes and middleware.
+	// handler is the root HTTP handler with mounted routes and middleware,
+	// exposed through the Handler() accessor.
 	handler http.Handler
 
 	authSvc    auth.Service
@@ -50,7 +51,8 @@ type Auth struct {
 	userSvc    user.Service
 	auditSvc   audit.Service
 	passkeySvc passkey.Service
-	// MagicLink is nil when magic link is disabled.
+	// magicLinkSvc is nil when magic link is disabled; MagicLinkService()
+	// then returns a fail-closed stub.
 	magicLinkSvc magiclink.Service
 
 	oauth oauth.Service
