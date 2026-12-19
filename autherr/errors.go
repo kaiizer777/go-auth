@@ -402,12 +402,6 @@ var (
 	ErrTwoFactorTokenExpired        = New(CodeTwoFactorTokenExpired, "two factor challenge token has expired", nil)
 	ErrTwoFactorMaxAttemptsExceeded = New(CodeTwoFactorMaxAttemptsExceeded, "maximum verification attempts exceeded", nil)
 	ErrTOTPRateLimitExceeded        = New(CodeTOTPRateLimitExceeded, "totp verification rate limit exceeded", nil)
-
-	// Aliases
-	ErrInvalidCookieName   = ErrSessionCookieNameInvalid
-	ErrInvalidCookiePath   = ErrSessionCookiePathInvalid
-	ErrInvalidCookieDomain = ErrSessionCookieDomainInvalid
-	ErrInvalidSession      = ErrSessionInvalid
 )
 
 // WriteJSON writes an error response envelope to the response writer with the appropriate HTTP status.
@@ -459,9 +453,4 @@ func WriteJSON(w http.ResponseWriter, err error) {
 
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// WriteHTTP writes an error response envelope to the response writer conforming to wire response standards.
-func WriteHTTP(w http.ResponseWriter, err error) {
-	WriteJSON(w, err)
 }

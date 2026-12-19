@@ -46,8 +46,8 @@ func TestNewService_NilDBReturnsError(t *testing.T) {
 		t.Parallel()
 		svc, err := NewServiceWithStore(nil, cfg, fastTestHashParams(), nil, nil)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
@@ -59,8 +59,8 @@ func TestNewService_NilDBReturnsError(t *testing.T) {
 		var typedNil *memstore.Store
 		svc, err := NewServiceWithStore(typedNil, cfg, fastTestHashParams(), nil, nil)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)

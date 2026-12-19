@@ -807,8 +807,8 @@ func TestBackupCodeHashingUnaffectedByFailedInstanceConstruction(t *testing.T) {
 	}
 	_, err := goauth.NewWithStore(nil, failedCfg)
 	var appErr *autherr.Error
-	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-		t.Fatalf("NewWithStore(nil) err = %v, want CodeDatabaseError", err)
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+		t.Fatalf("NewWithStore(nil) err = %v, want CodeInvalidConfig", err)
 	}
 
 	user := createVerifiedUser(t, dbA, "backup-failed-construction@example.com", "SecurePass#2026!")

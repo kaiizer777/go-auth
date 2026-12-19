@@ -116,7 +116,7 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 
 func initService(store db.OAuthStore, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
 	if nilcheck.IsNil(store) {
-		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
@@ -1391,7 +1391,7 @@ func (s *service) takeoverUnverifiedAccount(ctx context.Context, txStore db.Stor
 	if err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover credential version", err)
 	}
-	if err := txStore.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
+	if _, err := txStore.Sessions().DeleteByUserID(ctx, owner.ID); err != nil {
 		return autherr.New(autherr.CodeInternalError, "failed to revoke takeover sessions", err)
 	}
 	links, err := txStore.OAuthAccounts().GetByUserID(ctx, owner.ID)

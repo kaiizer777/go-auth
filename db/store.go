@@ -48,20 +48,20 @@ type SessionStore interface {
 	ListByUserID(ctx context.Context, userID uuid.UUID) ([]*Session, error)
 	// UpdateLastActive updates the session's last-active timestamp.
 	UpdateLastActive(ctx context.Context, id uuid.UUID, lastActive time.Time) error
-	// Delete removes a session by ID.
-	Delete(ctx context.Context, id uuid.UUID) error
+	// Delete removes a session by ID and returns the affected row count.
+	Delete(ctx context.Context, id uuid.UUID) (int64, error)
 	// DeleteByIDHash removes a session by token hash and returns the affected row count.
 	DeleteByIDHash(ctx context.Context, idHash string) (int64, error)
 	// DeleteIfStale removes a session by ID only if its lastActive matches.
 	DeleteIfStale(ctx context.Context, id uuid.UUID, lastActive time.Time) (int64, error)
 	// DeleteIfStaleByIDHash removes a session by token hash only if its lastActive matches.
 	DeleteIfStaleByIDHash(ctx context.Context, idHash string, lastActive time.Time) (int64, error)
-	// DeleteByUserID removes all sessions belonging to userID.
-	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteByUserID removes all sessions belonging to userID and returns the affected row count.
+	DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
 	// DeleteExpired removes expired or idle sessions and returns the affected row count.
 	DeleteExpired(ctx context.Context, now time.Time, idleCutoff time.Time) (int64, error)
-	// DeleteExpiredByUserID removes expired or idle sessions for userID.
-	DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) error
+	// DeleteExpiredByUserID removes expired or idle sessions for userID and returns the affected row count.
+	DeleteExpiredByUserID(ctx context.Context, userID uuid.UUID, now time.Time, idleCutoff time.Time) (int64, error)
 }
 
 // VerificationTokenStore defines storage operations for email verification tokens.
@@ -72,8 +72,8 @@ type VerificationTokenStore interface {
 	GetByTokenHash(ctx context.Context, tokenHash []byte) (*VerificationToken, error)
 	// Delete removes a verification token by hash and returns the affected row count.
 	Delete(ctx context.Context, tokenHash []byte) (int64, error)
-	// DeleteByUserID removes all verification tokens belonging to userID.
-	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteByUserID removes all verification tokens belonging to userID and returns the affected row count.
+	DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
 	// DeleteExpired removes expired verification tokens and returns the affected row count.
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 }
@@ -88,8 +88,8 @@ type PasswordResetTokenStore interface {
 	GetByTokenHash(ctx context.Context, tokenHash []byte) (*PasswordResetToken, error)
 	// Delete removes a password reset token by hash and returns the affected row count.
 	Delete(ctx context.Context, tokenHash []byte) (int64, error)
-	// DeleteByUserID removes all password reset tokens belonging to userID.
-	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
+	// DeleteByUserID removes all password reset tokens belonging to userID and returns the affected row count.
+	DeleteByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
 	// ConsumeToken atomically marks a valid, unexpired reset token as consumed.
 	ConsumeToken(ctx context.Context, tokenHash []byte, now time.Time) (bool, error)
 	// DeleteExpired removes expired password reset tokens and returns the affected row count.

@@ -94,7 +94,7 @@ func TestMatrix_TransactionAbortAndRollback(t *testing.T) {
 		abortErr := fmt.Errorf("aborted deletion cascade")
 		deleteTxErr := store.Transaction(ctx, func(txStore db.Store) error {
 			// Delete user session inside transaction
-			if err := txStore.Sessions().Delete(ctx, sessB.ID); err != nil {
+			if _, err := txStore.Sessions().Delete(ctx, sessB.ID); err != nil {
 				return err
 			}
 			// Abort before completing user deletion

@@ -114,7 +114,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 					if err != nil || !isValidHexToken(csrfCookie.Value) {
 						token, genErr := generateCSRFToken()
 						if genErr != nil {
-							autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", genErr))
+							autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", genErr))
 							return
 						}
 						setCSRFCookie(w, token, cfg)
@@ -134,7 +134,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			if r.Header.Get("X-Auth-Type") == "bearer" {
 				if hasSessionCookie(r, cfg.Session.CookieName) {
 					logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-					autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+					autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -147,7 +147,7 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 
 			if !originTrusted(r, cfg) {
 				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
@@ -156,32 +156,32 @@ func middleware(cfg *config.Config, bearerExemption bool) func(http.Handler) htt
 			// State-changing methods (POST, PUT, PATCH, DELETE) enforce cookie and header.
 			if err != nil || csrfCookie.Value == "" {
 				logViolation(r, string(autherr.CodeCSRFTokenMissing), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(csrfCookie.Value) {
 				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			headerToken := r.Header.Get(cfg.CSRF.HeaderName)
 			if headerToken == "" {
 				logViolation(r, string(autherr.CodeCSRFTokenMissing), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenMissing)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenMissing)
 				return
 			}
 
 			if !isValidHexToken(headerToken) {
 				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 
 			if !secureCompare(csrfCookie.Value, headerToken) {
 				logViolation(r, string(autherr.CodeCSRFTokenInvalid), ipResolver)
-				autherr.WriteHTTP(w, autherr.ErrCSRFTokenInvalid)
+				autherr.WriteJSON(w, autherr.ErrCSRFTokenInvalid)
 				return
 			}
 

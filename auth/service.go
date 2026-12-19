@@ -66,7 +66,7 @@ func NewWithStore(cfg config.Config, store db.CoreStore, dispatcher EmailDispatc
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 
 	hashParams := crypto.HashParams{
@@ -297,10 +297,10 @@ func (s *authService) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (
 		if err := db.PurgeUnverifiedLinks(ctx, txStore, tok.UserID); err != nil {
 			return err
 		}
-		if err := txStore.VerificationTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
+		if _, err := txStore.VerificationTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
-		if err := txStore.Sessions().DeleteByUserID(ctx, tok.UserID); err != nil {
+		if _, err := txStore.Sessions().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
 		u, uerr := txStore.Users().GetByID(ctx, tok.UserID)
@@ -349,7 +349,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 			sentinelID := uuid.New()
 			_ = s.store.Transaction(ctx, func(txStore db.Store) error {
 				_, _ = txStore.Users().GetByIDExclusive(ctx, sentinelID)
-				_ = txStore.PasswordResetTokens().DeleteByUserID(ctx, sentinelID)
+				_, _ = txStore.PasswordResetTokens().DeleteByUserID(ctx, sentinelID)
 				_, tokenHash, _ := crypto.GenerateToken()
 				_, _ = txStore.PasswordResetTokens().GetByTokenHash(ctx, tokenHash[:])
 				return nil
@@ -367,7 +367,7 @@ func (s *authService) RequestPasswordReset(ctx context.Context, req PasswordRese
 		if _, err := txStore.Users().GetByIDExclusive(ctx, user.ID); err != nil {
 			return err
 		}
-		if err := txStore.PasswordResetTokens().DeleteByUserID(ctx, user.ID); err != nil {
+		if _, err := txStore.PasswordResetTokens().DeleteByUserID(ctx, user.ID); err != nil {
 			return err
 		}
 
@@ -445,7 +445,7 @@ func (s *authService) ResendVerification(ctx context.Context, req ResendVerifica
 			alreadyVerified = true
 			return nil
 		}
-		if err := txStore.VerificationTokens().DeleteByUserID(ctx, user.ID); err != nil {
+		if _, err := txStore.VerificationTokens().DeleteByUserID(ctx, user.ID); err != nil {
 			return err
 		}
 
@@ -491,7 +491,7 @@ func (s *authService) resendParityWork(ctx context.Context) {
 	sentinelID := uuid.New()
 	_ = s.store.Transaction(ctx, func(txStore db.Store) error {
 		_, _ = txStore.Users().GetByIDExclusive(ctx, sentinelID)
-		_ = txStore.VerificationTokens().DeleteByUserID(ctx, sentinelID)
+		_, _ = txStore.VerificationTokens().DeleteByUserID(ctx, sentinelID)
 		_, tokenHash, _ := crypto.GenerateToken()
 		_, _ = txStore.VerificationTokens().GetByTokenHash(ctx, tokenHash[:])
 		return nil
@@ -568,11 +568,11 @@ func (s *authService) ResetPassword(ctx context.Context, req PasswordResetConfir
 			return err
 		}
 
-		if err := txStore.PasswordResetTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
+		if _, err := txStore.PasswordResetTokens().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
 
-		if err := txStore.Sessions().DeleteByUserID(ctx, tok.UserID); err != nil {
+		if _, err := txStore.Sessions().DeleteByUserID(ctx, tok.UserID); err != nil {
 			return err
 		}
 

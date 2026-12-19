@@ -137,7 +137,7 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	sess := sessionFromContext(r.Context())
 	if sess == nil {
-		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
+		autherr.WriteJSON(w, autherr.ErrSessionNotFound)
 		return
 	}
 	ip := h.clientIP(r)
@@ -153,7 +153,7 @@ func (h *SessionHandler) GetCurrentSession(w http.ResponseWriter, r *http.Reques
 func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if h.sessionSvc == nil {
-		autherr.WriteHTTP(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
 		return
 	}
 	rawID := rawIDFromContext(r.Context())
@@ -168,7 +168,7 @@ func (h *SessionHandler) Logout(w http.ResponseWriter, r *http.Request) {
 
 	if rawID != "" {
 		if err := h.sessionSvc.InvalidateSession(r.Context(), rawID); err != nil {
-			autherr.WriteHTTP(w, err)
+			autherr.WriteJSON(w, err)
 			return
 		}
 	}
@@ -191,13 +191,13 @@ func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
-		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
+		autherr.WriteJSON(w, autherr.ErrSessionNotFound)
 		return
 	}
 	currentSess := sessionFromContext(r.Context())
 
 	if h.sessionSvc == nil {
-		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 		return
 	}
 
@@ -208,7 +208,7 @@ func (h *SessionHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 	sessions, err := h.sessionSvc.ListSessions(r.Context(), userID)
 	if err != nil {
-		autherr.WriteHTTP(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -242,11 +242,11 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Cache-Control", "no-store")
 	userID := userIDFromContext(r.Context())
 	if userID == uuid.Nil {
-		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
+		autherr.WriteJSON(w, autherr.ErrSessionNotFound)
 		return
 	}
 	if h.sessionSvc == nil {
-		autherr.WriteHTTP(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInvalidConfig, "session service unconfigured", nil))
 		return
 	}
 	ip := h.clientIP(r)
@@ -258,7 +258,7 @@ func (h *SessionHandler) InvalidateAllSessions(w http.ResponseWriter, r *http.Re
 	}
 
 	if err := h.sessionSvc.InvalidateAllUserSessions(r.Context(), userID); err != nil {
-		autherr.WriteHTTP(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 
@@ -280,12 +280,12 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	oldRawID := rawIDFromContext(r.Context())
 	if oldRawID == "" {
-		autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
+		autherr.WriteJSON(w, autherr.ErrSessionNotFound)
 		return
 	}
 
 	if h.sessionSvc == nil {
-		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 		return
 	}
 
@@ -300,7 +300,7 @@ func (h *SessionHandler) RotateSession(w http.ResponseWriter, r *http.Request) {
 
 	newSess, newRawID, err := h.sessionSvc.RotateSession(r.Context(), oldRawID, ip, ua)
 	if err != nil {
-		autherr.WriteHTTP(w, err)
+		autherr.WriteJSON(w, err)
 		return
 	}
 

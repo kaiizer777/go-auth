@@ -50,7 +50,7 @@ func (s *service) SetHookDispatcher(d *hooks.Dispatcher) {
 // NewServiceWithStore constructs a session Service backed by a db.CoreStore.
 func NewServiceWithStore(store db.CoreStore, cfg *config.Config) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()
@@ -186,7 +186,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 	user, uerr := s.store.Users().GetByID(ctx, record.UserID)
 	if uerr != nil {
 		if errors.Is(uerr, autherr.ErrNotFound) {
-			_ = s.store.Sessions().Delete(ctx, record.ID)
+			_, _ = s.store.Sessions().Delete(ctx, record.ID)
 			slog.InfoContext(ctx, "session_invalidated",
 				"user_id", record.UserID.String(),
 				"reason", "missing_user_at_read",
@@ -196,7 +196,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 		return nil, autherr.New(autherr.CodeInternalError, "failed to query user", uerr)
 	}
 	if user.CredentialVersion != record.CredentialVersion {
-		_ = s.store.Sessions().Delete(ctx, record.ID)
+		_, _ = s.store.Sessions().Delete(ctx, record.ID)
 		slog.InfoContext(ctx, "session_invalidated",
 			"user_id", record.UserID.String(),
 			"reason", "credential_version_mismatch",
@@ -230,7 +230,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 				return nil, autherr.ErrSessionExpired
 			}
 			if now.After(record.AbsoluteExpiresAt) {
-				_ = s.store.Sessions().Delete(ctx, record.ID)
+				_, _ = s.store.Sessions().Delete(ctx, record.ID)
 				slog.InfoContext(ctx, "session_expired",
 					"user_id", record.UserID.String(),
 					"reason", "absolute_timeout",
@@ -248,7 +248,7 @@ func (s *service) GetSession(ctx context.Context, rawID string) (*Session, error
 
 	// Check absolute timeout: now > AbsoluteExpiresAt
 	if now.After(record.AbsoluteExpiresAt) {
-		_ = s.store.Sessions().Delete(ctx, record.ID)
+		_, _ = s.store.Sessions().Delete(ctx, record.ID)
 		slog.InfoContext(ctx, "session_expired",
 			"user_id", record.UserID.String(),
 			"reason", "absolute_timeout",
@@ -300,7 +300,7 @@ func (s *service) InvalidateAllUserSessions(ctx context.Context, userID uuid.UUI
 		if _, err := txStore.Users().IncrementCredentialVersion(ctx, userID); err != nil {
 			return autherr.New(autherr.CodeInternalError, "failed to bump credential version", err)
 		}
-		if err := txStore.Sessions().DeleteByUserID(ctx, userID); err != nil {
+		if _, err := txStore.Sessions().DeleteByUserID(ctx, userID); err != nil {
 			return autherr.New(autherr.CodeInternalError, "failed to invalidate all sessions", err)
 		}
 		return nil
@@ -465,7 +465,7 @@ func (s *service) ListSessions(ctx context.Context, userID uuid.UUID) ([]*Sessio
 	idleCutoff := now.Add(-s.cfg.Session.IdleTimeout)
 
 	// 1. Purge expired sessions for this user
-	_ = s.store.Sessions().DeleteExpiredByUserID(ctx, userID, now, idleCutoff)
+	_, _ = s.store.Sessions().DeleteExpiredByUserID(ctx, userID, now, idleCutoff)
 
 	// 2. Fetch active sessions with bounded limit, defensively filtering out expired sessions
 	records, err := s.store.Sessions().ListByUserID(ctx, userID)

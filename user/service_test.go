@@ -74,16 +74,18 @@ type stubSessionStore struct {
 	err      error
 }
 
-func (s *stubSessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (s *stubSessionStore) DeleteByUserID(_ context.Context, userID uuid.UUID) (int64, error) {
 	if s.err != nil {
-		return s.err
+		return 0, s.err
 	}
+	var n int64
 	for id, uid := range s.sessions {
 		if uid == userID {
 			delete(s.sessions, id)
+			n++
 		}
 	}
-	return nil
+	return n, nil
 }
 
 func (s *stubSessionStore) countFor(userID uuid.UUID) int {
@@ -102,12 +104,13 @@ type stubVerificationTokenStore struct {
 	err    error
 }
 
-func (s *stubVerificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (s *stubVerificationTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) (int64, error) {
 	if s.err != nil {
-		return s.err
+		return 0, s.err
 	}
+	n := int64(s.counts[userID])
 	delete(s.counts, userID)
-	return nil
+	return n, nil
 }
 
 type stubPasswordResetTokenStore struct {
@@ -116,12 +119,13 @@ type stubPasswordResetTokenStore struct {
 	err    error
 }
 
-func (s *stubPasswordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) error {
+func (s *stubPasswordResetTokenStore) DeleteByUserID(_ context.Context, userID uuid.UUID) (int64, error) {
 	if s.err != nil {
-		return s.err
+		return 0, s.err
 	}
+	n := int64(s.counts[userID])
 	delete(s.counts, userID)
-	return nil
+	return n, nil
 }
 
 type stubClaimedEmailStore struct {
