@@ -428,8 +428,8 @@ func TestNewWithStore_OAuthRegistryWiring(t *testing.T) {
 		t.Fatalf("NewWithStore unexpected err = %v", err)
 	}
 	t.Cleanup(func() { _ = a.Close() })
-	if a.OAuthService() == nil {
-		t.Fatal("expected non-nil OAuth service for enabled provider")
+	if _, isStub := a.OAuthService().(unconfiguredOAuthService); isStub {
+		t.Fatal("OAuthService() returned fail-closed stub; want configured service")
 	}
 
 	rec := httptest.NewRecorder()
@@ -737,8 +737,8 @@ func TestAuth_NilReceiverSafety(t *testing.T) {
 	if a.Store() != nil {
 		t.Fatal("expected nil Store()")
 	}
-	if a.SessionService() == nil {
-		t.Fatal("expected non-nil SessionService() stub")
+	if _, ok := a.SessionService().(unconfiguredSessionService); !ok {
+		t.Fatalf("SessionService() on nil Auth = %T, want unconfiguredSessionService stub", a.SessionService())
 	}
 	if a.EmailDispatcher() != nil {
 		t.Fatal("expected nil EmailDispatcher()")
@@ -817,17 +817,17 @@ func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
 	}
 	defer func() { _ = a.Close() }()
 
-	if a.AuthService() == nil {
-		t.Fatal("AuthService() = nil; want configured service")
+	if _, isStub := a.AuthService().(unconfiguredAuthService); isStub {
+		t.Fatal("AuthService() returned fail-closed stub; want configured service")
 	}
-	if a.SessionService() == nil {
-		t.Fatal("SessionService() = nil; want configured service")
+	if _, isStub := a.SessionService().(unconfiguredSessionService); isStub {
+		t.Fatal("SessionService() returned fail-closed stub; want configured service")
 	}
-	if a.UserService() == nil {
-		t.Fatal("UserService() = nil; want configured service")
+	if _, isStub := a.UserService().(unconfiguredUserService); isStub {
+		t.Fatal("UserService() returned fail-closed stub; want configured service")
 	}
-	if a.AuditService() == nil {
-		t.Fatal("AuditService() = nil; want configured service")
+	if _, isStub := a.AuditService().(unconfiguredAuditService); isStub {
+		t.Fatal("AuditService() returned fail-closed stub; want configured service")
 	}
 
 	_, pkErr := a.PasskeyService().BeginRegistration(context.Background(), uuid.New())
