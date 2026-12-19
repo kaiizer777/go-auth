@@ -111,11 +111,11 @@ then log in again. In production, replace the logging hooks in
 - **Middleware order on your own routes:** CORS outside (so preflight
   `OPTIONS` short-circuits before auth), then CSRF, then RequireAuth
   inside — `handler.CORS(cfg)(app.CSRF(app.RequireAuth(handler)))`.
-  `app.Handler`'s CORS covers only the library's `/auth/*` routes, not
+  `app.Handler()`'s CORS covers only the library's `/auth/*` routes, not
   routes you add. Safe methods (GET) pass CSRF but still need a valid
   session inside RequireAuth.
-- **Do not re-wrap `app.Handler`.** It already has CSRF, rate limiting,
-  CORS, and security headers wired for `/auth/*` routes. Apply middleware
-  only to routes you add yourself.
+- **Do not re-wrap `app.Handler()`.** It already has CSRF, rate
+  limiting, CORS, and security headers wired for `/auth/*` routes.
+  Apply middleware only to routes you add yourself.
 - **No refresh-token endpoint.** Sessions rotate via
   `POST /auth/session/rotate` (new `sid` cookie, old session revoked).
