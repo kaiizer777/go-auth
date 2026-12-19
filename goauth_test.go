@@ -348,12 +348,11 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 	if a == nil {
 		t.Fatal("expected non-nil Auth, got nil")
 	}
-	if a.Handler() == nil {
-		t.Fatal("expected non-nil Handler, got nil")
+	h := a.Handler()
+	if _, ok := h.(*handler.Handler); !ok {
+		t.Fatalf("a.Handler() = %T, want *handler.Handler", h)
 	}
-	if a.AuthService() == nil {
-		t.Fatal("expected non-nil Auth service, got nil")
-	}
+	requireConfigured(t, "AuthService()", a.AuthService(), unconfiguredAuthService{})
 	if a.EmailDispatcher() == nil {
 		t.Fatal("expected non-nil EmailDispatcher, got nil")
 	}
@@ -387,9 +386,7 @@ func TestNewWithStore_SuccessAndWiring(t *testing.T) {
 		t.Fatalf("resetToken = %q; want 'test-token'", resetToken)
 	}
 
-	if a.SessionService() == nil {
-		t.Fatal("expected a.SessionService() to not be nil")
-	}
+	requireConfigured(t, "SessionService()", a.SessionService(), unconfiguredSessionService{})
 	if a.RequireAuth(http.NotFoundHandler()) == nil {
 		t.Fatal("expected a.RequireAuth middleware to not be nil")
 	}
@@ -428,9 +425,7 @@ func TestNewWithStore_OAuthRegistryWiring(t *testing.T) {
 		t.Fatalf("NewWithStore unexpected err = %v", err)
 	}
 	t.Cleanup(func() { _ = a.Close() })
-	if a.OAuthService() == nil {
-		t.Fatal("expected non-nil OAuth service for enabled provider")
-	}
+	requireConfigured(t, "OAuthService()", a.OAuthService(), unconfiguredOAuthService{})
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth/microsoft", nil)
@@ -707,8 +702,12 @@ func TestNewWithStore_RequestTimeoutValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewWithStore err = %v; want nil", err)
 		}
-		if a == nil || a.Handler() == nil {
-			t.Fatal("NewWithStore returned nil Auth/Handler")
+		if a == nil {
+			t.Fatal("NewWithStore returned nil Auth")
+		}
+		h := a.Handler()
+		if _, ok := h.(*handler.Handler); !ok {
+			t.Fatalf("a.Handler() = %T, want *handler.Handler", h)
 		}
 		t.Cleanup(func() { _ = a.Close() })
 	})
@@ -728,14 +727,32 @@ func assertInvalidConfigErr(t *testing.T, err error) {
 	}
 }
 
+// requireConfigured asserts got is a wired service: neither nil nor a
+// fail-closed stub in either its value or pointer form.
+func requireConfigured(t *testing.T, name string, got, stub any) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s = nil; want configured service", name)
+	}
+	stubType := reflect.TypeOf(stub)
+	gotType := reflect.TypeOf(got)
+	if gotType == stubType || gotType == reflect.PointerTo(stubType) {
+		t.Fatalf("%s = %T (fail-closed stub); want configured service", name, got)
+	}
+	if rv := reflect.ValueOf(got); rv.Kind() == reflect.Pointer && rv.IsNil() {
+		t.Fatalf("%s = %T (typed nil); want configured service", name, got)
+	}
+}
+
 func TestAuth_NilReceiverSafety(t *testing.T) {
 	var a *Auth
 
 	if a.Store() != nil {
 		t.Fatal("expected nil Store()")
 	}
-	if a.SessionService() == nil {
-		t.Fatal("expected non-nil SessionService() stub")
+	sessSvc := a.SessionService()
+	if _, ok := sessSvc.(unconfiguredSessionService); !ok {
+		t.Fatalf("SessionService() on nil Auth = %T, want unconfiguredSessionService stub", sessSvc)
 	}
 	if a.EmailDispatcher() != nil {
 		t.Fatal("expected nil EmailDispatcher()")
@@ -805,7 +822,7 @@ func TestAuth_UnconfiguredServicesFailClosed(t *testing.T) {
 	assertInvalidConfigErr(t, totpErr)
 }
 
-func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
+func TestAuth_AccessorsWiringAndFailClosed(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.BaseURL = "https://auth.example.com"
 	a, err := NewWithStore(memstore.New(), cfg)
@@ -814,18 +831,10 @@ func TestAuth_AccessorsReturnFailClosedStubs(t *testing.T) {
 	}
 	defer func() { _ = a.Close() }()
 
-	if a.AuthService() == nil {
-		t.Fatal("AuthService() = nil; want configured service")
-	}
-	if a.SessionService() == nil {
-		t.Fatal("SessionService() = nil; want configured service")
-	}
-	if a.UserService() == nil {
-		t.Fatal("UserService() = nil; want configured service")
-	}
-	if a.AuditService() == nil {
-		t.Fatal("AuditService() = nil; want configured service")
-	}
+	requireConfigured(t, "AuthService()", a.AuthService(), unconfiguredAuthService{})
+	requireConfigured(t, "SessionService()", a.SessionService(), unconfiguredSessionService{})
+	requireConfigured(t, "UserService()", a.UserService(), unconfiguredUserService{})
+	requireConfigured(t, "AuditService()", a.AuditService(), unconfiguredAuditService{})
 
 	_, pkErr := a.PasskeyService().BeginRegistration(context.Background(), uuid.New())
 	assertInvalidConfigErr(t, pkErr)
