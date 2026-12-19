@@ -391,7 +391,10 @@ type AuditStore interface {
 // Store is the full capability composition: CoreStore plus every optional
 // capability. Service constructors require only the bundle they use;
 // Store remains the full set for the root facade, db claim helpers, and
-// transaction callbacks.
+// transaction callbacks. A transaction handle's MagicLinkTokens() must
+// work even when magic-link login is disabled: password reset, email
+// verification, and profile email change revoke outstanding magic-link
+// tokens inside their transactions and abort if that fails.
 type Store interface {
 	CoreStore
 	OAuthAccounts() OAuthAccountStore

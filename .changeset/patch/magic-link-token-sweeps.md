@@ -1,1 +1,1 @@
-Completing a password reset, an email verification, or a profile email change now revokes outstanding magic-link tokens.
+Completing a password reset, an email verification, or a profile email change now revokes outstanding magic-link tokens; this requires the magic-link token storage to be present and working (SQL migration 000018 applied, or a transaction handle whose `MagicLinkTokens()` works) even when magic-link login is disabled.
