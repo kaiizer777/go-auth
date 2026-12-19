@@ -527,7 +527,7 @@ func (l *Limiter) RetryAfter(key string) time.Duration {
 	return 0
 }
 
-// WriteRateLimitError writes a 429 response using autherr.WriteHTTP and sets the Retry-After header.
+// WriteRateLimitError writes a 429 response using autherr.WriteJSON and sets the Retry-After header.
 func WriteRateLimitError(w http.ResponseWriter, retryAfter time.Duration) {
 	if retryAfter > 0 {
 		seconds := int(math.Ceil(retryAfter.Seconds()))
@@ -536,5 +536,5 @@ func WriteRateLimitError(w http.ResponseWriter, retryAfter time.Duration) {
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 	}
-	autherr.WriteHTTP(w, autherr.ErrRateLimitExceeded)
+	autherr.WriteJSON(w, autherr.ErrRateLimitExceeded)
 }

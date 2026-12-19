@@ -27,7 +27,7 @@ func (h *Handler) GetCSRFToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if csrfName == sessName {
-		autherr.WriteHTTP(w, autherr.ErrCSRFCookieNameCollision)
+		autherr.WriteJSON(w, autherr.ErrCSRFCookieNameCollision)
 		return
 	}
 	if c, err := r.Cookie(cfg.CSRF.CookieName); err == nil && csrf.ValidToken(c.Value) {
@@ -37,7 +37,7 @@ func (h *Handler) GetCSRFToken(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := csrf.IssueCookie(w, cfg)
 	if err != nil {
-		autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", err))
+		autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "failed to generate CSRF token", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"csrf_token": token})

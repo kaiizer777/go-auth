@@ -168,7 +168,7 @@ func Recovery(logger *slog.Logger) func(http.Handler) http.Handler {
 					if isResponseCommitted(rw) {
 						panic(http.ErrAbortHandler)
 					}
-					autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "internal server error", nil))
+					autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "internal server error", nil))
 				}
 			}()
 			next.ServeHTTP(rw, r)
@@ -267,7 +267,7 @@ func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if sessionSvc == nil {
-				autherr.WriteHTTP(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
+				autherr.WriteJSON(w, autherr.New(autherr.CodeInternalError, "session service unconfigured", nil))
 				return
 			}
 
@@ -281,14 +281,14 @@ func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler
 				isBearer = true
 				rawID, err = session.ReadBearerToken(r)
 				if err != nil {
-					autherr.WriteHTTP(w, err)
+					autherr.WriteJSON(w, err)
 					return
 				}
 			} else {
 				// No Authorization header: authenticate via session cookie.
 				rawID, err = session.ReadSessionCookie(r, cfg)
 				if err != nil {
-					autherr.WriteHTTP(w, err)
+					autherr.WriteJSON(w, err)
 					return
 				}
 			}
@@ -296,22 +296,22 @@ func RequireAuth(sessionSvc SessionGetter, cfg *config.Config) func(http.Handler
 			// 3. Validate session lifetime & state
 			sess, err := sessionSvc.GetSession(r.Context(), rawID)
 			if err != nil {
-				autherr.WriteHTTP(w, err)
+				autherr.WriteJSON(w, err)
 				return
 			}
 			if sess == nil {
-				autherr.WriteHTTP(w, autherr.ErrSessionNotFound)
+				autherr.WriteJSON(w, autherr.ErrSessionNotFound)
 				return
 			}
 
 			// Enforce transport binding: cookie sessions must be delivered via cookie;
 			// bearer sessions must be delivered via Authorization: Bearer.
 			if isBearer && sess.Type != db.SessionTypeBearer {
-				autherr.WriteHTTP(w, autherr.ErrSessionInvalid)
+				autherr.WriteJSON(w, autherr.ErrSessionInvalid)
 				return
 			}
 			if !isBearer && sess.Type != db.SessionTypeCookie {
-				autherr.WriteHTTP(w, autherr.ErrSessionInvalid)
+				autherr.WriteJSON(w, autherr.ErrSessionInvalid)
 				return
 			}
 
