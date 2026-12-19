@@ -86,17 +86,6 @@ func SessionIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	return v, ok && v != uuid.Nil
 }
 
-// RawSessionIDFromContext returns the raw session token from ctx.
-func RawSessionIDFromContext(ctx context.Context) (string, bool) {
-	if v, ok := ctx.Value(contextKeyRawID).(redactedToken); ok && v != "" {
-		return string(v), true
-	}
-	if v, ok := ctx.Value(contextKeyRawID).(string); ok && v != "" {
-		return v, true
-	}
-	return "", false
-}
-
 type recoveryResponseWriter struct {
 	http.ResponseWriter
 	committed bool
