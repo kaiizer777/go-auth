@@ -191,7 +191,8 @@ func WithOAuthRegistry(svc OAuthService, registry OAuthRegistry) Option {
 
 // WithRateLimiters configures the rate limiters used by the Handler. Every
 // field is assigned, so a second call wholly replaces the first. Nil fields
-// leave the matching endpoint unthrottled.
+// leave the matching endpoint unthrottled. Session and SessionIP are the
+// exception: a nil value keeps a pre-attached SessionHandler's limiters.
 func WithRateLimiters(l ratelimit.RateLimiters) Option {
 	return func(h *Handler) {
 		h.loginLimiter = l.Login

@@ -133,7 +133,8 @@ func WithOAuthRegistry(r oauth.Registry) Option {
 
 // WithRateLimiters supplies custom rate limiters for the Auth instance.
 // Non-nil fields overwrite the matching limiter, so repeated calls compose
-// field by field; nil and typed-nil fields leave the prior value in place.
+// field by field; nil and typed-nil fields leave the prior value in place
+// (the library default limiter at this layer when nothing set it earlier).
 // Auth.Close does not close custom limiters; the caller owns their lifecycle.
 func WithRateLimiters(l ratelimit.RateLimiters) Option {
 	return func(o *options) {
