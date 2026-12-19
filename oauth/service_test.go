@@ -4033,8 +4033,8 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 	t.Run("nil store returns database error", func(t *testing.T) {
 		svc, err := NewServiceWithRegistry(nil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("NewServiceWithRegistry(nil store) err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(nil store) err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
@@ -4045,8 +4045,8 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 		var typedNil *memstore.Store
 		svc, err := NewServiceWithRegistry(typedNil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("NewServiceWithRegistry(typedNil store) err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("NewServiceWithRegistry(typedNil store) err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)

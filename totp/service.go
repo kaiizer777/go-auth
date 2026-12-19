@@ -94,7 +94,7 @@ func NewServiceWithStore(
 	logger *slog.Logger,
 ) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if logger == nil {
 		logger = slog.Default()

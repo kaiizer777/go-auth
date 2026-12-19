@@ -48,7 +48,7 @@ type service struct {
 // NewService creates an audit log Service backed by a db.AuditStore.
 func NewService(store db.AuditStore) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	return &service{store: store}, nil
 }

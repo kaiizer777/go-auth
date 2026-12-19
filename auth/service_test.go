@@ -64,8 +64,8 @@ func TestNewService(t *testing.T) {
 			t.Fatal("expected error with nil store, got nil")
 		}
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("expected CodeDatabaseError, got %v", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("expected CodeInvalidConfig, got %v", err)
 		}
 	})
 
@@ -77,8 +77,8 @@ func TestNewService(t *testing.T) {
 			t.Fatal("expected error with typed nil store, got nil")
 		}
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("expected CodeDatabaseError, got %v", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("expected CodeInvalidConfig, got %v", err)
 		}
 	})
 

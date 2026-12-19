@@ -91,8 +91,8 @@ func TestNewWithStore_NilStore(t *testing.T) {
 		t.Fatal("expected error with nil store, got nil")
 	}
 	var appErr *autherr.Error
-	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-		t.Fatalf("expected CodeDatabaseError, got %v", err)
+	if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+		t.Fatalf("expected CodeInvalidConfig, got %v", err)
 	}
 	if auth != nil {
 		t.Fatalf("expected nil Auth on error, got %+v", auth)

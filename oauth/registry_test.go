@@ -189,8 +189,8 @@ func TestProviderRegistry(t *testing.T) {
 		reg := NewRegistry()
 		svc, err := NewServiceWithRegistry(nil, nil, reg, serviceTestConfig())
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)

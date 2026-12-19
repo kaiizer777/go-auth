@@ -60,7 +60,7 @@ func NewService(
 	auditSvc audit.Service,
 ) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

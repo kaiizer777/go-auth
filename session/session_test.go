@@ -202,8 +202,8 @@ func TestNewService_NilGuards(t *testing.T) {
 	t.Run("nil DB returns error", func(t *testing.T) {
 		svc, err := NewServiceWithStore(nil, cfg)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)
@@ -214,8 +214,8 @@ func TestNewService_NilGuards(t *testing.T) {
 		var typedNil *memstore.Store
 		svc, err := NewServiceWithStore(typedNil, cfg)
 		var appErr *autherr.Error
-		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeDatabaseError {
-			t.Fatalf("err = %v, want CodeDatabaseError", err)
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("err = %v, want CodeInvalidConfig", err)
 		}
 		if svc != nil {
 			t.Fatalf("expected nil service, got %v", svc)

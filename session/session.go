@@ -50,7 +50,7 @@ func (s *service) SetHookDispatcher(d *hooks.Dispatcher) {
 // NewServiceWithStore constructs a session Service backed by a db.CoreStore.
 func NewServiceWithStore(store db.CoreStore, cfg *config.Config) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()

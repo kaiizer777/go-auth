@@ -66,7 +66,7 @@ func NewWithStore(cfg config.Config, store db.CoreStore, dispatcher EmailDispatc
 		return nil, autherr.Wrap(err, autherr.CodeInvalidConfig, "invalid config")
 	}
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 
 	hashParams := crypto.HashParams{

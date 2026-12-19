@@ -116,7 +116,7 @@ func newTokenSealer(cfg *config.Config) (*crypto.TokenSealer, error) {
 
 func initService(store db.OAuthStore, cfg *config.Config) (*config.Config, *crypto.TokenSealer, error) {
 	if nilcheck.IsNil(store) {
-		return nil, nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	if cfg == nil {
 		defaultCfg := config.DefaultConfig()

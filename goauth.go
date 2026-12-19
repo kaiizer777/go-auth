@@ -283,7 +283,7 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 		return nil, err
 	}
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 
 	hookDispatcher := hooks.NewDispatcher(o.hooks, o.hookMode, 0, slog.Default())

@@ -36,7 +36,7 @@ type service struct {
 // NewService creates a user management Service backed by a db.AccountStore.
 func NewService(store db.AccountStore, auditSvc audit.Service, hookDispatcher *hooks.Dispatcher, h hooks.Hooks) (Service, error) {
 	if nilcheck.IsNil(store) {
-		return nil, autherr.New(autherr.CodeDatabaseError, "store is required", nil)
+		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
 	return &service{
 		store:          store,
