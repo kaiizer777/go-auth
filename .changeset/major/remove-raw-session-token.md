@@ -1,1 +1,0 @@
-`handler.RawSessionIDFromContext` is removed; the raw session token is no longer exposed through request context, so callers holding request context use `handler.SessionIDFromContext` for the session identifier.

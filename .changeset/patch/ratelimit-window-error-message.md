@@ -1,1 +1,0 @@
-The INVALID_CONFIG error for rate limit windows now says they cannot be negative, matching the validator: negative values are rejected, while zero still selects the secure defaults (15m windows, 5m cleanup tick).

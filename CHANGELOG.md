@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.7.0] - 2026-12-20
+
+### Breaking Changes
+
+- goauth.Auth no longer exposes mutable service fields; services are reached through AuthService(), SessionService(), UserService(), AuditService(), PasskeyService(), MagicLinkService(), Handler(), and SessionHandler(). Unconfigured accessors return non-nil fail-closed stubs carrying CodeInvalidConfig instead of nil, and PurgeExpiredSessions returns an error when the session service is unconfigured. passkey.Service is now an interface with an unexported implementation, and totp.Service declares RetryAfter.
+
+- `config.Config` now groups its settings under the nested `Password`, `Session`, `CSRF` and `RateLimit` fields instead of flat top-level fields. OAuth provider settings now use per-provider shapes: `ProviderConfig.Apple`, `ProviderConfig.Entra` and `ProviderConfig.Facebook` replace the flat provider fields. The dead `MongoDBConfig.AllowNonTransactionalMongo` flag is removed.
+
+- The zero value of `config.Config` is now secure: `RequireEmailVerification`, `SessionCookieSecure`, `SecurityHeaders.EnableHSTS` and `SecurityHeaders.HSTSIncludeSubdomains` are replaced by the `Disable*` opt-outs `DisableEmailVerification`, `DisableSessionCookieSecure`, `DisableHSTS` and `DisableHSTSIncludeSubdomains`. `ProviderConfig.ClientSecret` and `ProviderConfig.PrivateKey` are now excluded from JSON marshaling.
+
+- The 54 rate-limiter options on the root Auth facade and the handler package are replaced by one ratelimit.RateLimiters struct passed to WithRateLimiters at each layer, and the magic-link email and IP limiters are now customizable through it.
+
+- `handler.RawSessionIDFromContext` is removed; the raw session token is no longer exposed through request context, so callers holding request context use `handler.SessionIDFromContext` for the session identifier.
+
+- `db.Store` is now a composition of capability interfaces (`CoreStore`, `OAuthStore`, `TwoFactorStore`, `AccountStore`, `MagicLinkBackingStore`, `PasskeyStore`, `AuditStore`). `goauth.NewWithStore` and `Auth.Store` take and return `db.CoreStore`, `handler.WithStore` takes a `Pinger`, and the `auth`, `session`, `user`, `audit`, `oauth`, `totp`, `passkey`, and `magiclink` service constructors require only the bundle they use. Optional features fail closed at boot with `CodeDatabaseError` when the store lacks their bundle.
+
+- Removes the duplicate `autherr` alias sentinels (`ErrInvalidCookieName`, `ErrInvalidCookiePath`, `ErrInvalidCookieDomain`, `ErrInvalidSession`) and the `autherr.WriteHTTP` forwarder in favour of the canonical sentinels and `autherr.WriteJSON`. `SessionStore.Delete`, `SessionStore.DeleteByUserID`, `SessionStore.DeleteExpiredByUserID`, `VerificationTokenStore.DeleteByUserID` and `PasswordResetTokenStore.DeleteByUserID` now return `(int64, error)`. Constructing a service with a nil store now fails with `CodeInvalidConfig` instead of `CodeDatabaseError`.
+
+### Added
+
+- Document that `github.com/google/uuid` (`uuid.UUID`) is intentionally retained as the public identifier type for v1.
+
+### Fixed
+
+- Corrected the Auth struct field comments to name the current fields and their public accessors (Handler() and MagicLinkService()) instead of removed exported fields.
+
+- The SessionHandler fail-closed test no longer asserts a GetCurrentSession 401 that came from the missing-context guard and never reached the session stub; the nil-service Logout and ListSessions assertions remain.
+
+- Passing a nil error to autherr.WriteJSON and calling HTTPStatus() on a nil *autherr.Error now produce a 500 internal-error response instead of 200 with an empty body.
+
+- The quickstart API README now shows app.Handler() as a method call, matching the exported accessor.
+
+- The INVALID_CONFIG error for rate limit windows now says they cannot be negative, matching the validator: negative values are rejected, while zero still selects the secure defaults (15m windows, 5m cleanup tick).
+
+- Logging out through SessionHandler() on an unconfigured Auth now fails closed with an INVALID_CONFIG error instead of reporting a successful logout. A configured handler still clears the session and CSRF cookies and returns 200 when the request carries no session.
+
 ## [v0.6.0] - 2026-12-17
 
 ### Breaking Changes
