@@ -103,16 +103,27 @@ func bearerLogin(
 	req.Header.Set("X-Auth-Type", "bearer")
 	csrfRec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
+	if csrfRec.Code != http.StatusOK {
+		t.Fatalf("GET /auth/csrf: expected 200, got %d", csrfRec.Code)
+	}
 	var csrfBody struct {
 		CSRFToken string `json:"csrf_token"`
 	}
 	if err := json.Unmarshal(csrfRec.Body.Bytes(), &csrfBody); err != nil {
 		t.Fatalf("decode csrf token: %v", err)
 	}
+	if len(csrfBody.CSRFToken) != 64 {
+		t.Fatalf("expected 64-char csrf token, got %q", csrfBody.CSRFToken)
+	}
+	found := false
 	for _, c := range csrfRec.Result().Cookies() {
 		if c.Value == csrfBody.CSRFToken {
 			req.AddCookie(c)
+			found = true
 		}
+	}
+	if !found {
+		t.Fatal("no CSRF cookie matching JSON token")
 	}
 	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	rec := httptest.NewRecorder()
