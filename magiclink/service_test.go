@@ -1078,6 +1078,77 @@ func TestMagicLink_SecondProofDoesNotRotateOrPurge(t *testing.T) {
 	}
 }
 
+// staleEmailStore returns a pre-change snapshot from the first unlocked
+// GetByEmail, simulating a request that read the user before an email change.
+type staleEmailStore struct {
+	db.Store
+	stale *db.User
+	used  bool
+}
+
+func (s *staleEmailStore) Users() db.UserStore {
+	return &staleEmailUserStore{UserStore: s.Store.Users(), parent: s}
+}
+
+type staleEmailUserStore struct {
+	db.UserStore
+	parent *staleEmailStore
+}
+
+func (u *staleEmailUserStore) GetByEmail(ctx context.Context, addr string) (*db.User, error) {
+	if !u.parent.used {
+		u.parent.used = true
+		stale := *u.parent.stale
+		return &stale, nil
+	}
+	return u.UserStore.GetByEmail(ctx, addr)
+}
+
+func TestMagicLink_StaleRequestDoesNotDeleteFresherToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := memstore.New()
+	user := seedUser(t, base, "old@example.com", true)
+
+	// Email changes, then a fresher request mints a live token for the
+	// new address.
+	user.Email = db.NormalizeEmail("new@example.com")
+	if err := base.Users().Update(ctx, user); err != nil {
+		t.Fatalf("Users().Update: %v", err)
+	}
+	rawB, hashB, err := crypto.GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	if err := base.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    user.ID,
+		Email:     user.Email,
+		TokenHash: hashB[:],
+		ExpiresAt: time.Now().Add(time.Hour),
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("Create fresher token: %v", err)
+	}
+
+	stale := &db.User{ID: user.ID, Email: "old@example.com", EmailVerified: true}
+	h := newServiceHarness(t, &staleEmailStore{Store: base, stale: stale}, nil)
+
+	if err := h.svc.Request(ctx, "old@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("stale Request: %v", err)
+	}
+	if h.lastEmail.Token != "" {
+		t.Fatal("stale request dispatched a magic link to the old address")
+	}
+	res, err := h.svc.Verify(ctx, rawB, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Verify fresher token: %v", err)
+	}
+	if res.Session == nil {
+		t.Fatal("expected session from fresher token")
+	}
+}
+
 func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, true, nil)

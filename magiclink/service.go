@@ -104,12 +104,21 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 
 	var rawHex string
 	var tok *db.MagicLinkToken
+	var superseded bool
 	now := time.Now().UTC()
 	// Rotate prior tokens under the per-user lock so concurrent requests
 	// cannot leave more than one live token.
 	err = s.store.Transaction(ctx, func(tx db.Store) error {
-		if _, err := tx.Users().GetByIDExclusive(ctx, user.ID); err != nil {
+		locked, err := tx.Users().GetByIDExclusive(ctx, user.ID)
+		if err != nil {
 			return err
+		}
+		// The unlocked read can be stale: if the address changed since,
+		// this request must not rotate out a token minted for the new
+		// address, nor dispatch one for the old.
+		if db.NormalizeEmail(locked.Email) != normalized {
+			superseded = true
+			return nil
 		}
 		if err := tx.MagicLinkTokens().DeleteByUserID(ctx, user.ID); err != nil {
 			return err
@@ -135,6 +144,9 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 	})
 	if err != nil {
 		return err
+	}
+	if superseded {
+		return nil
 	}
 
 	payload := email.MagicLinkEmailPayload{
