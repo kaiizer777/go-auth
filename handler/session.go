@@ -28,17 +28,13 @@ type SessionHandler struct {
 // SessionOption configures optional dependencies for SessionHandler.
 type SessionOption func(*SessionHandler)
 
-// WithSessionHandlerLimiters configures the user-tier rate limiter.
-func WithSessionHandlerLimiters(limiter ratelimit.RateLimiter) SessionOption {
+// WithSessionHandlerRateLimiters configures the rate limiters used by
+// SessionHandler. Only the fields this handler consumes are read; nil fields
+// leave the matching tier unthrottled.
+func WithSessionHandlerRateLimiters(l ratelimit.RateLimiters) SessionOption {
 	return func(h *SessionHandler) {
-		h.sessionLimiter = limiter
-	}
-}
-
-// WithSessionHandlerIPLimiters configures the IP-tier rate limiter.
-func WithSessionHandlerIPLimiters(limiter ratelimit.RateLimiter) SessionOption {
-	return func(h *SessionHandler) {
-		h.sessionIPLimiter = limiter
+		h.sessionLimiter = l.Session
+		h.sessionIPLimiter = l.SessionIP
 	}
 }
 

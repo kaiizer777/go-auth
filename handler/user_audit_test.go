@@ -806,7 +806,7 @@ func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
 		t.Parallel()
 		uid := uuid.New()
 		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
-		uh := NewUserHandler(stub, nil, WithUserProfileLimiters(ratelimit.NewLimiter(time.Minute, 2)))
+		uh := NewUserHandler(stub, nil, WithUserRateLimiters(ratelimit.RateLimiters{Profile: ratelimit.NewLimiter(time.Minute, 2)}))
 
 		for i := 1; i <= 2; i++ {
 			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
@@ -828,7 +828,7 @@ func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
 	t.Run("ip tier blocks after limit across users", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubUserSvc{view: &db.UserView{Email: "alice@example.com"}}
-		uh := NewUserHandler(stub, nil, WithUserProfileIPLimiters(ratelimit.NewLimiter(time.Minute, 2)))
+		uh := NewUserHandler(stub, nil, WithUserRateLimiters(ratelimit.RateLimiters{ProfileIP: ratelimit.NewLimiter(time.Minute, 2)}))
 
 		for i := 1; i <= 2; i++ {
 			uid := uuid.New()
@@ -870,8 +870,7 @@ func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
 		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
 		var typedNil *ratelimit.Limiter
 		uh := NewUserHandler(stub, nil,
-			WithUserProfileLimiters(typedNil),
-			WithUserProfileIPLimiters(typedNil),
+			WithUserRateLimiters(ratelimit.RateLimiters{Profile: typedNil, ProfileIP: typedNil}),
 		)
 		for i := 0; i < 3; i++ {
 			if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
@@ -885,8 +884,7 @@ func TestUserHandler_UpdateProfileDualTierRateLimit(t *testing.T) {
 		uid := uuid.New()
 		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
 		uh := NewUserHandler(stub, nil,
-			WithUserProfileLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-			WithUserProfileIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithUserRateLimiters(ratelimit.RateLimiters{Profile: ratelimit.NewLimiter(time.Minute, 1), ProfileIP: ratelimit.NewLimiter(time.Minute, 1)}),
 		)
 		if rec := doUpdate(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
 			t.Fatalf("update: expected 200, got %d", rec.Code)
@@ -917,7 +915,7 @@ func TestUserHandler_DeleteAccountDualTierRateLimit(t *testing.T) {
 		uid := uuid.New()
 		stub := &stubUserSvc{}
 		uh := NewUserHandler(stub, nil,
-			WithUserDeleteLimiters(ratelimit.NewLimiter(time.Minute, 2)),
+			WithUserRateLimiters(ratelimit.RateLimiters{Delete: ratelimit.NewLimiter(time.Minute, 2)}),
 		)
 		for i := 1; i <= 2; i++ {
 			if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
@@ -940,7 +938,7 @@ func TestUserHandler_DeleteAccountDualTierRateLimit(t *testing.T) {
 		t.Parallel()
 		stub := &stubUserSvc{}
 		uh := NewUserHandler(stub, nil,
-			WithUserDeleteIPLimiters(ratelimit.NewLimiter(time.Minute, 2)),
+			WithUserRateLimiters(ratelimit.RateLimiters{DeleteIP: ratelimit.NewLimiter(time.Minute, 2)}),
 		)
 		for i := 1; i <= 2; i++ {
 			if rec := doDelete(uh, uuid.New(), "203.0.113.9:5432"); rec.Code != http.StatusOK {
@@ -966,8 +964,7 @@ func TestUserHandler_DeleteAccountDualTierRateLimit(t *testing.T) {
 		stub := &stubUserSvc{}
 		var typedNil *ratelimit.Limiter
 		uh := NewUserHandler(stub, nil,
-			WithUserDeleteLimiters(typedNil),
-			WithUserDeleteIPLimiters(typedNil),
+			WithUserRateLimiters(ratelimit.RateLimiters{Delete: typedNil, DeleteIP: typedNil}),
 		)
 		for i := 0; i < 3; i++ {
 			if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
@@ -984,8 +981,7 @@ func TestUserHandler_DeleteAccountDualTierRateLimit(t *testing.T) {
 		uid := uuid.New()
 		stub := &stubUserSvc{view: &db.UserView{ID: uid, Email: "alice@example.com"}}
 		uh := NewUserHandler(stub, nil,
-			WithUserDeleteLimiters(ratelimit.NewLimiter(time.Minute, 1)),
-			WithUserDeleteIPLimiters(ratelimit.NewLimiter(time.Minute, 1)),
+			WithUserRateLimiters(ratelimit.RateLimiters{Delete: ratelimit.NewLimiter(time.Minute, 1), DeleteIP: ratelimit.NewLimiter(time.Minute, 1)}),
 		)
 		if rec := doDelete(uh, uid, "203.0.113.9:5432"); rec.Code != http.StatusOK {
 			t.Fatalf("delete: expected 200, got %d", rec.Code)

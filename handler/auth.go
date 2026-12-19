@@ -104,54 +104,21 @@ func WithAuthConfig(cfg *config.Config) AuthOption {
 	}
 }
 
-// WithAuthLimiters configures account-tier rate limiters for AuthHandler.
-func WithAuthLimiters(login, signup, reset ratelimit.RateLimiter) AuthOption {
+// WithAuthRateLimiters configures the rate limiters used by AuthHandler. Only
+// the fields this handler consumes are read; nil fields leave the matching
+// endpoint unthrottled.
+func WithAuthRateLimiters(l ratelimit.RateLimiters) AuthOption {
 	return func(h *AuthHandler) {
-		h.loginLimiter = login
-		h.signupLimiter = signup
-		h.resetLimiter = reset
-	}
-}
-
-// WithAuthIPLimiters configures IP-tier rate limiters for AuthHandler.
-func WithAuthIPLimiters(loginIP, signupIP, resetIP ratelimit.RateLimiter) AuthOption {
-	return func(h *AuthHandler) {
-		h.loginIPLimiter = loginIP
-		h.signupIPLimiter = signupIP
-		h.resetIPLimiter = resetIP
-	}
-}
-
-// WithAuthResendLimiters configures the dedicated account-tier rate limiter
-// for ResendVerification. Dedicated (never sharing the reset limiter) so
-// resend traffic cannot exhaust reset quota or vice versa.
-func WithAuthResendLimiters(resend ratelimit.RateLimiter) AuthOption {
-	return func(h *AuthHandler) {
-		h.resendLimiter = resend
-	}
-}
-
-// WithAuthResendIPLimiters configures the dedicated IP-tier rate limiter
-// for ResendVerification.
-func WithAuthResendIPLimiters(resendIP ratelimit.RateLimiter) AuthOption {
-	return func(h *AuthHandler) {
-		h.resendIPLimiter = resendIP
-	}
-}
-
-// WithAuthLogoutLimiters configures the dedicated user-tier rate limiter
-// for the fallback Logout route.
-func WithAuthLogoutLimiters(logout ratelimit.RateLimiter) AuthOption {
-	return func(h *AuthHandler) {
-		h.logoutLimiter = logout
-	}
-}
-
-// WithAuthLogoutIPLimiters configures the dedicated IP-tier rate limiter
-// for the fallback Logout route.
-func WithAuthLogoutIPLimiters(logoutIP ratelimit.RateLimiter) AuthOption {
-	return func(h *AuthHandler) {
-		h.logoutIPLimiter = logoutIP
+		h.loginLimiter = l.Login
+		h.loginIPLimiter = l.LoginIP
+		h.signupLimiter = l.Signup
+		h.signupIPLimiter = l.SignupIP
+		h.resetLimiter = l.Reset
+		h.resetIPLimiter = l.ResetIP
+		h.resendLimiter = l.Resend
+		h.resendIPLimiter = l.ResendIP
+		h.logoutLimiter = l.Logout
+		h.logoutIPLimiter = l.LogoutIP
 	}
 }
 

@@ -113,14 +113,6 @@ func WithMagicLinkService(svc magiclink.Service) Option {
 	}
 }
 
-// WithMagicLinkLimiters attaches email and IP rate limiters for magic link initiation.
-func WithMagicLinkLimiters(emailLimiter, ipLimiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.magicLinkLimiter = emailLimiter
-		h.magicLinkIPLimiter = ipLimiter
-	}
-}
-
 // Option configures optional dependencies for Handler.
 type Option func(*Handler)
 
@@ -197,144 +189,36 @@ func WithOAuthRegistry(svc OAuthService, registry OAuthRegistry) Option {
 	}
 }
 
-// WithRateLimiters attaches custom rate limiters to the Handler.
-func WithRateLimiters(login, reset, signup ratelimit.RateLimiter) Option {
+// WithRateLimiters configures the rate limiters used by the Handler. Every
+// field is assigned, so a second call wholly replaces the first. Nil fields
+// leave the matching endpoint unthrottled. Session and SessionIP are the
+// exception: a nil value keeps a pre-attached SessionHandler's limiters.
+func WithRateLimiters(l ratelimit.RateLimiters) Option {
 	return func(h *Handler) {
-		h.loginLimiter = login
-		h.resetLimiter = reset
-		h.signupLimiter = signup
-	}
-}
-
-// WithIPRateLimiters attaches custom IP-tier rate limiters to the Handler.
-func WithIPRateLimiters(loginIP, resetIP, signupIP ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.loginIPLimiter = loginIP
-		h.resetIPLimiter = resetIP
-		h.signupIPLimiter = signupIP
-	}
-}
-
-// WithOAuthIPLimiters attaches a custom IP-tier rate limiter for the
-// OAuth initiate/callback routes. No account tier exists: no identity is
-// authenticated before the callback completes.
-func WithOAuthIPLimiters(oauthIP ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.oauthIPLimiter = oauthIP
-	}
-}
-
-// WithResendLimiters attaches a dedicated account-tier rate limiter for the
-// resend-verification routes. Dedicated so resend traffic cannot exhaust
-// reset quota or vice versa.
-func WithResendLimiters(resend ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.resendLimiter = resend
-	}
-}
-
-// WithResendIPLimiters attaches a dedicated IP-tier rate limiter for the
-// resend-verification routes.
-func WithResendIPLimiters(resendIP ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.resendIPLimiter = resendIP
-	}
-}
-
-// WithProfileLimiters attaches a dedicated user-tier rate limiter for the
-// profile-update routes.
-func WithProfileLimiters(profile ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.profileLimiter = profile
-	}
-}
-
-// WithProfileIPLimiters attaches a dedicated IP-tier rate limiter for the
-// profile-update routes.
-func WithProfileIPLimiters(profileIP ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.profileIPLimiter = profileIP
-	}
-}
-
-// WithAuditLimiters attaches a dedicated user-tier rate limiter for the
-// audit-log list route.
-func WithAuditLimiters(auditLimiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.auditLimiter = auditLimiter
-	}
-}
-
-// WithAuditIPLimiters attaches a dedicated IP-tier rate limiter for the
-// audit-log list route.
-func WithAuditIPLimiters(auditIPLimiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.auditIPLimiter = auditIPLimiter
-	}
-}
-
-// WithPasskeyRegisterLimiters attaches a dedicated user-tier rate limiter
-// for the passkey registration routes.
-func WithPasskeyRegisterLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.passkeyRegisterLimiter = limiter
-	}
-}
-
-// WithPasskeyRegisterIPLimiters attaches a dedicated IP-tier rate limiter
-// for the passkey registration routes.
-func WithPasskeyRegisterIPLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.passkeyRegisterIPLimiter = limiter
-	}
-}
-
-// WithDeleteLimiters attaches a dedicated user-tier rate limiter for the
-// account-deletion route.
-func WithDeleteLimiters(del ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.deleteLimiter = del
-	}
-}
-
-// WithDeleteIPLimiters attaches a dedicated IP-tier rate limiter for the
-// account-deletion route.
-func WithDeleteIPLimiters(delIP ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.deleteIPLimiter = delIP
-	}
-}
-
-// WithSessionLimiters attaches a dedicated user-tier rate limiter for
-// the session routes. A non-nil limiter overwrites any limiter supplied
-// to the SessionHandler constructor; nil preserves it.
-func WithSessionLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.sessionLimiter = limiter
-	}
-}
-
-// WithSessionIPLimiters attaches a dedicated IP-tier rate limiter for
-// the session routes.
-func WithSessionIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.sessionIPLimiter = ipLimiter
-	}
-}
-
-// WithLogoutLimiters attaches a dedicated user-tier rate limiter for
-// the fallback logout route.
-func WithLogoutLimiters(limiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.logoutLimiter = limiter
-	}
-}
-
-// WithLogoutIPLimiters attaches a dedicated IP-tier rate limiter for
-// the fallback logout route.
-func WithLogoutIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.logoutIPLimiter = ipLimiter
+		h.loginLimiter = l.Login
+		h.loginIPLimiter = l.LoginIP
+		h.signupLimiter = l.Signup
+		h.signupIPLimiter = l.SignupIP
+		h.resetLimiter = l.Reset
+		h.resetIPLimiter = l.ResetIP
+		h.resendLimiter = l.Resend
+		h.resendIPLimiter = l.ResendIP
+		h.profileLimiter = l.Profile
+		h.profileIPLimiter = l.ProfileIP
+		h.deleteLimiter = l.Delete
+		h.deleteIPLimiter = l.DeleteIP
+		h.sessionLimiter = l.Session
+		h.sessionIPLimiter = l.SessionIP
+		h.logoutLimiter = l.Logout
+		h.logoutIPLimiter = l.LogoutIP
+		h.oauthIPLimiter = l.OAuthIP
+		h.totpLimiter = l.TOTP
+		h.magicLinkLimiter = l.MagicLink
+		h.magicLinkIPLimiter = l.MagicLinkIP
+		h.passkeyRegisterLimiter = l.PasskeyRegister
+		h.passkeyRegisterIPLimiter = l.PasskeyRegisterIP
+		h.auditLimiter = l.Audit
+		h.auditIPLimiter = l.AuditIP
 	}
 }
 
@@ -342,13 +226,6 @@ func WithLogoutIPLimiters(ipLimiter ratelimit.RateLimiter) Option {
 func WithTOTPService(svc totp.Service) Option {
 	return func(h *Handler) {
 		h.totpSvc = svc
-	}
-}
-
-// WithTOTPLimiter attaches a custom rate limiter for TOTP verification.
-func WithTOTPLimiter(limiter ratelimit.RateLimiter) Option {
-	return func(h *Handler) {
-		h.totpLimiter = limiter
 	}
 }
 
@@ -547,14 +424,18 @@ func (h *Handler) registerRoutes() {
 			WithAuthSessionService(h.sessionSvc),
 			WithAuthTOTPService(h.totpSvc),
 			WithAuthConfig(&h.cfg),
-			WithAuthLimiters(
-				h.loginLimiter, h.signupLimiter, h.resetLimiter),
-			WithAuthIPLimiters(
-				h.loginIPLimiter, h.signupIPLimiter, h.resetIPLimiter),
-			WithAuthResendLimiters(h.resendLimiter),
-			WithAuthResendIPLimiters(h.resendIPLimiter),
-			WithAuthLogoutLimiters(h.logoutLimiter),
-			WithAuthLogoutIPLimiters(h.logoutIPLimiter),
+			WithAuthRateLimiters(ratelimit.RateLimiters{
+				Login:    h.loginLimiter,
+				LoginIP:  h.loginIPLimiter,
+				Signup:   h.signupLimiter,
+				SignupIP: h.signupIPLimiter,
+				Reset:    h.resetLimiter,
+				ResetIP:  h.resetIPLimiter,
+				Resend:   h.resendLimiter,
+				ResendIP: h.resendIPLimiter,
+				Logout:   h.logoutLimiter,
+				LogoutIP: h.logoutIPLimiter,
+			}),
 			WithAuthIPResolver(h.ipResolver),
 			WithAuthHookDispatcher(h.hookDispatcher),
 		)
@@ -603,8 +484,10 @@ func (h *Handler) registerRoutes() {
 	if h.magicLinkSvc != nil {
 		mlH := NewMagicLinkHandler(h.magicLinkSvc,
 			WithMagicLinkHandlerConfig(&h.cfg),
-			WithMagicLinkHandlerLimiters(
-				h.magicLinkLimiter, h.magicLinkIPLimiter),
+			WithMagicLinkHandlerRateLimiters(ratelimit.RateLimiters{
+				MagicLink:   h.magicLinkLimiter,
+				MagicLinkIP: h.magicLinkIPLimiter,
+			}),
 			WithMagicLinkHandlerIPResolver(h.ipResolver),
 		)
 		csrfMw := csrf.PreAuthMiddleware(&h.cfg)
@@ -649,10 +532,12 @@ func (h *Handler) registerRoutes() {
 		if h.userSvc != nil {
 			uh := NewUserHandler(h.userSvc, h.ipResolver,
 				WithUserConfig(&h.cfg),
-				WithUserProfileLimiters(h.profileLimiter),
-				WithUserProfileIPLimiters(h.profileIPLimiter),
-				WithUserDeleteLimiters(h.deleteLimiter),
-				WithUserDeleteIPLimiters(h.deleteIPLimiter),
+				WithUserRateLimiters(ratelimit.RateLimiters{
+					Profile:   h.profileLimiter,
+					ProfileIP: h.profileIPLimiter,
+					Delete:    h.deleteLimiter,
+					DeleteIP:  h.deleteIPLimiter,
+				}),
 			)
 			add("GET /auth/user", sessionWrap(uh.GetProfile))
 			add("PATCH /auth/user",
@@ -663,8 +548,10 @@ func (h *Handler) registerRoutes() {
 		if h.auditSvc != nil {
 			ah := NewAuditHandler(h.auditSvc,
 				WithAuditHandlerIPResolver(h.ipResolver),
-				WithAuditHandlerLimiters(h.auditLimiter),
-				WithAuditHandlerIPLimiters(h.auditIPLimiter))
+				WithAuditHandlerRateLimiters(ratelimit.RateLimiters{
+					Audit:   h.auditLimiter,
+					AuditIP: h.auditIPLimiter,
+				}))
 			auditLogs := sessionWrap(ah.ListAuditLogs)
 			add("GET /auth/audit-logs", http.HandlerFunc(
 				func(w http.ResponseWriter, r *http.Request) {
@@ -675,8 +562,10 @@ func (h *Handler) registerRoutes() {
 		if h.passkeySvc != nil {
 			ph := NewPasskeyHandler(h.passkeySvc, h.sessionSvc,
 				&h.cfg, h.loginIPLimiter, h.ipResolver,
-				WithPasskeyHandlerRegisterLimiters(h.passkeyRegisterLimiter),
-				WithPasskeyHandlerRegisterIPLimiters(h.passkeyRegisterIPLimiter))
+				WithPasskeyHandlerRateLimiters(ratelimit.RateLimiters{
+					PasskeyRegister:   h.passkeyRegisterLimiter,
+					PasskeyRegisterIP: h.passkeyRegisterIPLimiter,
+				}))
 			add("POST /auth/passkeys/register/begin",
 				sessionWrap(ph.BeginRegistration))
 			add("POST /auth/passkeys/register/finish",

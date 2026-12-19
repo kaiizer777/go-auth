@@ -31,17 +31,13 @@ func WithAuditHandlerIPResolver(resolver *ratelimit.IPResolver) AuditOption {
 	}
 }
 
-// WithAuditHandlerLimiters configures the dedicated user-tier rate limiter.
-func WithAuditHandlerLimiters(limiter ratelimit.RateLimiter) AuditOption {
+// WithAuditHandlerRateLimiters configures the rate limiters used by
+// AuditHandler. Only the fields this handler consumes are read; nil fields
+// leave the matching tier unthrottled.
+func WithAuditHandlerRateLimiters(l ratelimit.RateLimiters) AuditOption {
 	return func(ah *AuditHandler) {
-		ah.limiter = limiter
-	}
-}
-
-// WithAuditHandlerIPLimiters configures the dedicated IP-tier rate limiter.
-func WithAuditHandlerIPLimiters(limiter ratelimit.RateLimiter) AuditOption {
-	return func(ah *AuditHandler) {
-		ah.ipLimiter = limiter
+		ah.limiter = l.Audit
+		ah.ipLimiter = l.AuditIP
 	}
 }
 

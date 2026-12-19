@@ -998,7 +998,7 @@ func TestHandler_FallbackLogoutIPLimiters(t *testing.T) {
 				return nil
 			},
 		}
-		h := New(cfg, mockSvc, WithLogoutIPLimiters(ipLimiter))
+		h := New(cfg, mockSvc, WithRateLimiters(ratelimit.RateLimiters{LogoutIP: ipLimiter}))
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 		req.Header.Set(
 			"Authorization", "Bearer 0123456789abcdef0123456789abcdef")
@@ -2046,8 +2046,10 @@ func TestHandler_PureAssembler_LimitersAndZeroValue(t *testing.T) {
 
 		h := New(cfg, nil,
 			WithStore(memstore.New()),
-			WithOAuthIPLimiters(injectedOAuth),
-			WithTOTPLimiter(injectedTOTP),
+			WithRateLimiters(ratelimit.RateLimiters{
+				OAuthIP: injectedOAuth,
+				TOTP:    injectedTOTP,
+			}),
 		)
 		if h.oauthIPLimiter != injectedOAuth {
 			t.Fatal("expected injected oauthIPLimiter to be preserved")
@@ -2118,10 +2120,16 @@ func TestNew_TypedNilLimitersNormalized(t *testing.T) {
 	h := New(
 		config.DefaultConfig(),
 		nil,
-		WithRateLimiters(typedNil, typedNil, typedNil),
-		WithIPRateLimiters(typedNil, typedNil, typedNil),
-		WithOAuthIPLimiters(typedNil),
-		WithTOTPLimiter(typedNil),
+		WithRateLimiters(ratelimit.RateLimiters{
+			Login:    typedNil,
+			Reset:    typedNil,
+			Signup:   typedNil,
+			LoginIP:  typedNil,
+			ResetIP:  typedNil,
+			SignupIP: typedNil,
+			OAuthIP:  typedNil,
+			TOTP:     typedNil,
+		}),
 	)
 
 	limiters := []ratelimit.RateLimiter{
@@ -2138,6 +2146,191 @@ func TestNew_TypedNilLimitersNormalized(t *testing.T) {
 		if l != nil {
 			t.Errorf("limiter[%d] = %v, want untyped nil", i, l)
 		}
+	}
+}
+
+// identityLimiter is a comparable limiter instance used to assert that each
+// option field receives exactly one struct field by identity.
+type identityLimiter struct{ name string }
+
+func (*identityLimiter) Allow(string) bool               { return true }
+func (*identityLimiter) Reset(string)                    {}
+func (*identityLimiter) RetryAfter(string) time.Duration { return 0 }
+func (l *identityLimiter) String() string                { return l.name }
+
+// distinctRateLimiters returns one distinct sentinel instance per field.
+func distinctRateLimiters() ratelimit.RateLimiters {
+	newLimiter := func(name string) ratelimit.RateLimiter {
+		return &identityLimiter{name: name}
+	}
+	return ratelimit.RateLimiters{
+		Login:             newLimiter("Login"),
+		LoginIP:           newLimiter("LoginIP"),
+		Signup:            newLimiter("Signup"),
+		SignupIP:          newLimiter("SignupIP"),
+		Reset:             newLimiter("Reset"),
+		ResetIP:           newLimiter("ResetIP"),
+		Resend:            newLimiter("Resend"),
+		ResendIP:          newLimiter("ResendIP"),
+		Profile:           newLimiter("Profile"),
+		ProfileIP:         newLimiter("ProfileIP"),
+		Delete:            newLimiter("Delete"),
+		DeleteIP:          newLimiter("DeleteIP"),
+		Session:           newLimiter("Session"),
+		SessionIP:         newLimiter("SessionIP"),
+		Logout:            newLimiter("Logout"),
+		LogoutIP:          newLimiter("LogoutIP"),
+		OAuthIP:           newLimiter("OAuthIP"),
+		TOTP:              newLimiter("TOTP"),
+		MagicLink:         newLimiter("MagicLink"),
+		MagicLinkIP:       newLimiter("MagicLinkIP"),
+		PasskeyRegister:   newLimiter("PasskeyRegister"),
+		PasskeyRegisterIP: newLimiter("PasskeyRegisterIP"),
+		Audit:             newLimiter("Audit"),
+		AuditIP:           newLimiter("AuditIP"),
+	}
+}
+
+type limiterField struct {
+	name string
+	got  ratelimit.RateLimiter
+	want ratelimit.RateLimiter
+}
+
+func assertLimiterFields(t *testing.T, fields []limiterField) {
+	t.Helper()
+	for _, f := range fields {
+		if f.got != f.want {
+			t.Errorf("%s = %v, want %v", f.name, f.got, f.want)
+		}
+	}
+}
+
+func TestWithRateLimiters_MapsEveryField(t *testing.T) {
+	t.Parallel()
+
+	l := distinctRateLimiters()
+	h := New(config.DefaultConfig(), nil, WithStore(memstore.New()), WithRateLimiters(l))
+
+	tests := []limiterField{
+		{"loginLimiter", h.loginLimiter, l.Login},
+		{"loginIPLimiter", h.loginIPLimiter, l.LoginIP},
+		{"signupLimiter", h.signupLimiter, l.Signup},
+		{"signupIPLimiter", h.signupIPLimiter, l.SignupIP},
+		{"resetLimiter", h.resetLimiter, l.Reset},
+		{"resetIPLimiter", h.resetIPLimiter, l.ResetIP},
+		{"resendLimiter", h.resendLimiter, l.Resend},
+		{"resendIPLimiter", h.resendIPLimiter, l.ResendIP},
+		{"profileLimiter", h.profileLimiter, l.Profile},
+		{"profileIPLimiter", h.profileIPLimiter, l.ProfileIP},
+		{"deleteLimiter", h.deleteLimiter, l.Delete},
+		{"deleteIPLimiter", h.deleteIPLimiter, l.DeleteIP},
+		{"sessionLimiter", h.sessionLimiter, l.Session},
+		{"sessionIPLimiter", h.sessionIPLimiter, l.SessionIP},
+		{"logoutLimiter", h.logoutLimiter, l.Logout},
+		{"logoutIPLimiter", h.logoutIPLimiter, l.LogoutIP},
+		{"oauthIPLimiter", h.oauthIPLimiter, l.OAuthIP},
+		{"totpLimiter", h.totpLimiter, l.TOTP},
+		{"magicLinkLimiter", h.magicLinkLimiter, l.MagicLink},
+		{"magicLinkIPLimiter", h.magicLinkIPLimiter, l.MagicLinkIP},
+		{"passkeyRegisterLimiter", h.passkeyRegisterLimiter, l.PasskeyRegister},
+		{"passkeyRegisterIPLimiter", h.passkeyRegisterIPLimiter, l.PasskeyRegisterIP},
+		{"auditLimiter", h.auditLimiter, l.Audit},
+		{"auditIPLimiter", h.auditIPLimiter, l.AuditIP},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s = %v, want %v", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubHandlerRateLimiterOptions_MapEveryField(t *testing.T) {
+	t.Parallel()
+
+	l := distinctRateLimiters()
+	tests := []struct {
+		name   string
+		fields func() []limiterField
+	}{
+		{
+			name: "WithAuthRateLimiters",
+			fields: func() []limiterField {
+				h := NewAuthHandler(nil, WithAuthRateLimiters(l))
+				return []limiterField{
+					{"loginLimiter", h.loginLimiter, l.Login},
+					{"loginIPLimiter", h.loginIPLimiter, l.LoginIP},
+					{"signupLimiter", h.signupLimiter, l.Signup},
+					{"signupIPLimiter", h.signupIPLimiter, l.SignupIP},
+					{"resetLimiter", h.resetLimiter, l.Reset},
+					{"resetIPLimiter", h.resetIPLimiter, l.ResetIP},
+					{"resendLimiter", h.resendLimiter, l.Resend},
+					{"resendIPLimiter", h.resendIPLimiter, l.ResendIP},
+					{"logoutLimiter", h.logoutLimiter, l.Logout},
+					{"logoutIPLimiter", h.logoutIPLimiter, l.LogoutIP},
+				}
+			},
+		},
+		{
+			name: "WithUserRateLimiters",
+			fields: func() []limiterField {
+				h := NewUserHandler(nil, nil, WithUserRateLimiters(l))
+				return []limiterField{
+					{"profileLimiter", h.profileLimiter, l.Profile},
+					{"profileIPLimiter", h.profileIPLimiter, l.ProfileIP},
+					{"deleteLimiter", h.deleteLimiter, l.Delete},
+					{"deleteIPLimiter", h.deleteIPLimiter, l.DeleteIP},
+				}
+			},
+		},
+		{
+			name: "WithSessionHandlerRateLimiters",
+			fields: func() []limiterField {
+				h := NewSessionHandler(nil, nil, WithSessionHandlerRateLimiters(l))
+				return []limiterField{
+					{"sessionLimiter", h.sessionLimiter, l.Session},
+					{"sessionIPLimiter", h.sessionIPLimiter, l.SessionIP},
+				}
+			},
+		},
+		{
+			name: "WithPasskeyHandlerRateLimiters",
+			fields: func() []limiterField {
+				h := NewPasskeyHandler(nil, nil, nil, nil, nil,
+					WithPasskeyHandlerRateLimiters(l))
+				return []limiterField{
+					{"registerLimiter", h.registerLimiter, l.PasskeyRegister},
+					{"registerIPLimiter", h.registerIPLimiter, l.PasskeyRegisterIP},
+				}
+			},
+		},
+		{
+			name: "WithAuditHandlerRateLimiters",
+			fields: func() []limiterField {
+				h := NewAuditHandler(nil, WithAuditHandlerRateLimiters(l))
+				return []limiterField{
+					{"limiter", h.limiter, l.Audit},
+					{"ipLimiter", h.ipLimiter, l.AuditIP},
+				}
+			},
+		},
+		{
+			name: "WithMagicLinkHandlerRateLimiters",
+			fields: func() []limiterField {
+				h := NewMagicLinkHandler(nil, WithMagicLinkHandlerRateLimiters(l))
+				return []limiterField{
+					{"emailLimiter", h.emailLimiter, l.MagicLink},
+					{"ipLimiter", h.ipLimiter, l.MagicLinkIP},
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertLimiterFields(t, tt.fields())
+		})
 	}
 }
 
@@ -2294,7 +2487,7 @@ func TestHandler_PasskeyRegisterLimiterWiring(t *testing.T) {
 		WithSessionService(sessSvc),
 		WithSessionHandler(NewSessionHandler(sessSvc, &cfg)),
 		WithPasskeyService(pkSvc),
-		WithPasskeyRegisterLimiters(registerLimiter),
+		WithRateLimiters(ratelimit.RateLimiters{PasskeyRegister: registerLimiter}),
 	)
 	user := &db.User{
 		ID:        uuid.New(),

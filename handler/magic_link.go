@@ -33,11 +33,13 @@ func WithMagicLinkHandlerConfig(cfg *config.Config) MagicLinkHandlerOption {
 	}
 }
 
-// WithMagicLinkHandlerLimiters attaches email and IP rate limiters to MagicLinkHandler.
-func WithMagicLinkHandlerLimiters(emailLimiter, ipLimiter ratelimit.RateLimiter) MagicLinkHandlerOption {
+// WithMagicLinkHandlerRateLimiters attaches the rate limiters used by
+// MagicLinkHandler. Only the fields this handler consumes are read; nil fields
+// leave the matching tier unthrottled.
+func WithMagicLinkHandlerRateLimiters(l ratelimit.RateLimiters) MagicLinkHandlerOption {
 	return func(h *MagicLinkHandler) {
-		h.emailLimiter = emailLimiter
-		h.ipLimiter = ipLimiter
+		h.emailLimiter = l.MagicLink
+		h.ipLimiter = l.MagicLinkIP
 	}
 }
 

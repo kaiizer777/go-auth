@@ -59,7 +59,7 @@ func TestMagicLinkHandler_Initiate(t *testing.T) {
 
 	h := New(cfg, nil,
 		WithMagicLinkService(svc),
-		WithMagicLinkLimiters(emailLimiter, nil),
+		WithRateLimiters(ratelimit.RateLimiters{MagicLink: emailLimiter}),
 	)
 
 	// 1. Missing CSRF token is rejected.
@@ -244,7 +244,7 @@ func TestMagicLinkHandler_VerifyRateLimited(t *testing.T) {
 
 	mlHandler := NewMagicLinkHandler(
 		&stubMagicLinkService{},
-		WithMagicLinkHandlerLimiters(nil, denyMagicLinkLimiter{}),
+		WithMagicLinkHandlerRateLimiters(ratelimit.RateLimiters{MagicLinkIP: denyMagicLinkLimiter{}}),
 	)
 	body, _ := json.Marshal(map[string]string{"token": "valid-token"})
 	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify", bytes.NewReader(body))
@@ -269,7 +269,7 @@ func TestMagicLinkHandler_Ceremony_IPLimiterMaxOne(t *testing.T) {
 	}
 	h := NewMagicLinkHandler(
 		svc,
-		WithMagicLinkHandlerLimiters(nil, ipLimiter),
+		WithMagicLinkHandlerRateLimiters(ratelimit.RateLimiters{MagicLinkIP: ipLimiter}),
 	)
 
 	initiate := func() *httptest.ResponseRecorder {
