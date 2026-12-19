@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -1405,4 +1406,111 @@ func TestMongoStore_LockUserContextCancel(t *testing.T) {
 	if got := len(m.locks); got != 0 {
 		t.Fatalf("locks len = %d, want 0 after release", got)
 	}
+}
+
+// TestMongoStore_DeleteCounts_Live pins the (int64, error) delete contract
+// against a real MongoDB: an existing row counts 1, a repeat counts 0 with a
+// nil error. It is skipped unless TEST_MONGO_URI points at a live server.
+func TestMongoStore_DeleteCounts_Live(t *testing.T) {
+	uri := os.Getenv("TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("TEST_MONGO_URI unset; no live MongoDB fixture")
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.DatabaseType = config.DatabaseTypeMongoDB
+	cfg.DatabaseURL = uri
+	cfg.MongoDB.Database = fmt.Sprintf(
+		"goauth_test_delete_counts_%s",
+		strings.ReplaceAll(uuid.New().String(), "-", ""),
+	)
+	store, err := Connect(cfg)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.Database().Drop(context.Background())
+		_ = store.Close()
+	})
+
+	ctx := context.Background()
+	uid := uuid.New()
+	assertCount := func(name string, got int64, err error, want int64) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if got != want {
+			t.Fatalf("%s: count = %d, want %d", name, got, want)
+		}
+	}
+	newSession := func(idHash string, expiresAt time.Time) *db.Session {
+		return &db.Session{
+			ID:                uuid.New(),
+			UserID:            uid,
+			IDHash:            idHash,
+			SessionType:       db.SessionTypeCookie,
+			CreatedAt:         time.Now().UTC(),
+			LastActiveAt:      time.Now().UTC(),
+			AbsoluteExpiresAt: expiresAt.UTC(),
+		}
+	}
+
+	sess := newSession("id_hash_one", time.Now().Add(time.Hour))
+	if err := store.Sessions().Create(ctx, sess); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	n, err := store.Sessions().Delete(ctx, sess.ID)
+	assertCount("Sessions.Delete existing", n, err, 1)
+	n, err = store.Sessions().Delete(ctx, sess.ID)
+	assertCount("Sessions.Delete missing", n, err, 0)
+
+	for _, idHash := range []string{"id_hash_two", "id_hash_three"} {
+		if err := store.Sessions().Create(ctx, newSession(idHash, time.Now().Add(time.Hour))); err != nil {
+			t.Fatalf("seed session %s: %v", idHash, err)
+		}
+	}
+	n, err = store.Sessions().DeleteByUserID(ctx, uid)
+	assertCount("Sessions.DeleteByUserID existing", n, err, 2)
+	n, err = store.Sessions().DeleteByUserID(ctx, uid)
+	assertCount("Sessions.DeleteByUserID missing", n, err, 0)
+
+	expired := newSession("id_hash_expired", time.Now().Add(-time.Hour))
+	if err := store.Sessions().Create(ctx, expired); err != nil {
+		t.Fatalf("seed expired session: %v", err)
+	}
+	now := time.Now().UTC()
+	idleCutoff := now.Add(-time.Hour) // only the absolute-expiry branch matches
+	n, err = store.Sessions().DeleteExpiredByUserID(ctx, uid, now, idleCutoff)
+	assertCount("Sessions.DeleteExpiredByUserID expired", n, err, 1)
+	n, err = store.Sessions().DeleteExpiredByUserID(ctx, uid, now, idleCutoff)
+	assertCount("Sessions.DeleteExpiredByUserID missing", n, err, 0)
+
+	vtok := &db.VerificationToken{
+		TokenHash: []byte("vtok_hash"),
+		UserID:    uid,
+		ExpiresAt: time.Now().Add(time.Hour).UTC(),
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := store.VerificationTokens().Create(ctx, vtok); err != nil {
+		t.Fatalf("seed verification token: %v", err)
+	}
+	n, err = store.VerificationTokens().DeleteByUserID(ctx, uid)
+	assertCount("VerificationTokens.DeleteByUserID existing", n, err, 1)
+	n, err = store.VerificationTokens().DeleteByUserID(ctx, uid)
+	assertCount("VerificationTokens.DeleteByUserID missing", n, err, 0)
+
+	rtok := &db.PasswordResetToken{
+		TokenHash: []byte("rtok_hash"),
+		UserID:    uid,
+		ExpiresAt: time.Now().Add(time.Hour).UTC(),
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := store.PasswordResetTokens().Create(ctx, rtok); err != nil {
+		t.Fatalf("seed password reset token: %v", err)
+	}
+	n, err = store.PasswordResetTokens().DeleteByUserID(ctx, uid)
+	assertCount("PasswordResetTokens.DeleteByUserID existing", n, err, 1)
+	n, err = store.PasswordResetTokens().DeleteByUserID(ctx, uid)
+	assertCount("PasswordResetTokens.DeleteByUserID missing", n, err, 0)
 }
