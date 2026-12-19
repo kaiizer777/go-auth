@@ -690,7 +690,7 @@ func TestErrorCode_RateLimitExceeded_HTTPStatus(t *testing.T) {
 
 func TestErrorCode_WireJSON_SessionExpired(t *testing.T) {
 	rec := httptest.NewRecorder()
-	WriteHTTP(rec, ErrSessionExpired)
+	WriteJSON(rec, ErrSessionExpired)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rec.Code)
@@ -710,10 +710,10 @@ func TestErrorCode_WireJSON_SessionExpired(t *testing.T) {
 
 func TestErrorCode_WireJSON_SessionNotFound(t *testing.T) {
 	recExpired := httptest.NewRecorder()
-	WriteHTTP(recExpired, ErrSessionExpired)
+	WriteJSON(recExpired, ErrSessionExpired)
 
 	recNotFound := httptest.NewRecorder()
-	WriteHTTP(recNotFound, ErrSessionNotFound)
+	WriteJSON(recNotFound, ErrSessionNotFound)
 
 	if recNotFound.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, recNotFound.Code)
@@ -739,21 +739,6 @@ func TestErrorCode_WireJSON_SessionNotFound(t *testing.T) {
 	}
 	if respNotFound.Message != "Session is invalid or has expired" {
 		t.Errorf("respNotFound.Message = %q; want %q", respNotFound.Message, "Session is invalid or has expired")
-	}
-}
-
-func TestWriteHTTP_Alias(t *testing.T) {
-	rec1 := httptest.NewRecorder()
-	WriteJSON(rec1, ErrCSRFTokenInvalid)
-
-	rec2 := httptest.NewRecorder()
-	WriteHTTP(rec2, ErrCSRFTokenInvalid)
-
-	if rec1.Code != rec2.Code {
-		t.Errorf("status mismatch: WriteJSON=%d vs WriteHTTP=%d", rec1.Code, rec2.Code)
-	}
-	if rec1.Body.String() != rec2.Body.String() {
-		t.Errorf("body mismatch: WriteJSON=%s vs WriteHTTP=%s", rec1.Body.String(), rec2.Body.String())
 	}
 }
 

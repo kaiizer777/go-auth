@@ -455,7 +455,3 @@ func WriteJSON(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// WriteHTTP writes an error response envelope to the response writer conforming to wire response standards.
-func WriteHTTP(w http.ResponseWriter, err error) {
-	WriteJSON(w, err)
-}
