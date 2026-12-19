@@ -963,7 +963,7 @@ func TestWrapOverride(t *testing.T) {
 	})
 }
 
-func TestSentinelAliasesAndConfigSentinels(t *testing.T) {
+func TestConfigSentinels(t *testing.T) {
 	if ErrDatabaseURLInvalid.Code() != CodeInvalidConfig {
 		t.Errorf("ErrDatabaseURLInvalid code = %q; want %q", ErrDatabaseURLInvalid.Code(), CodeInvalidConfig)
 	}

@@ -4030,7 +4030,7 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 	badKEKCfg := serviceTestConfig()
 	badKEKCfg.OAuth.TokenKEK = "k1:invalid-base64"
 
-	t.Run("nil store returns database error", func(t *testing.T) {
+	t.Run("nil store returns invalid config error", func(t *testing.T) {
 		svc, err := NewServiceWithRegistry(nil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error
 		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
@@ -4041,7 +4041,7 @@ func TestNewService_ConstructorGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("typed-nil store returns database error", func(t *testing.T) {
+	t.Run("typed-nil store returns invalid config error", func(t *testing.T) {
 		var typedNil *memstore.Store
 		svc, err := NewServiceWithRegistry(typedNil, sessSvc, reg, validCfg)
 		var appErr *autherr.Error

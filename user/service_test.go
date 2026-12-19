@@ -1144,3 +1144,18 @@ func TestUserService_ConcurrentUpdateAndDeleteSerializable(t *testing.T) {
 	}
 	t.Logf("update-first serializations: %d/%d", updateFirst, rounds)
 }
+
+func TestNewService_RejectsNilStore(t *testing.T) {
+	t.Parallel()
+	var typedNil *memstore.Store
+	for _, store := range []db.AccountStore{nil, typedNil} {
+		svc, err := user.NewService(store, nil, nil, hooks.Hooks{})
+		var appErr *autherr.Error
+		if !errors.As(err, &appErr) || appErr.Code() != autherr.CodeInvalidConfig {
+			t.Fatalf("user.NewService(%T nil) err = %v; want CodeInvalidConfig", store, err)
+		}
+		if svc != nil {
+			t.Fatalf("user.NewService(%T nil) returned non-nil service", store)
+		}
+	}
+}
