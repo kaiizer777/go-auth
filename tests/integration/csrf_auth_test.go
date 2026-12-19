@@ -128,10 +128,17 @@ func TestCSRFAuth_LoginBearerExemptAndAmbiguous(t *testing.T) {
 
 	login := auth.LoginRequest{Email: email, Password: "SecurePassword123!"}
 
-	exempt := postJSON(app.Handler(), "/auth/login", login, nil, "",
+	declOnly := postJSON(app.Handler(), "/auth/login", login, nil, "",
+		map[string]string{"X-Auth-Type": "bearer"})
+	if declOnly.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 bearer declaration without CSRF pair, got %d: %s", declOnly.Code, declOnly.Body.String())
+	}
+
+	cookie, token := fetchCSRFPair(t, app.Handler())
+	exempt := postJSON(app.Handler(), "/auth/login", login, cookie, token,
 		map[string]string{"X-Auth-Type": "bearer"})
 	if exempt.Code != http.StatusOK {
-		t.Fatalf("expected 200 bearer login without CSRF, got %d: %s", exempt.Code, exempt.Body.String())
+		t.Fatalf("expected 200 bearer login with CSRF pair, got %d: %s", exempt.Code, exempt.Body.String())
 	}
 	var bearerResp struct {
 		Token string `json:"token"`

@@ -82,6 +82,15 @@ func setupSecurityApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 		expires_at DATETIME NOT NULL,
 		created_at DATETIME
 	);
+	CREATE TABLE IF NOT EXISTS magic_link_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email VARCHAR(320) NOT NULL DEFAULT '',
+		token_hash BLOB NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		consumed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -205,8 +214,11 @@ func TestReplayDeletedSession(t *testing.T) {
 
 	// Login with Bearer
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 
@@ -293,8 +305,11 @@ func TestCSRFBypassAttempt_BearerEndpoint(t *testing.T) {
 
 	// Login with Bearer
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 
@@ -635,8 +650,11 @@ func TestRotateSession_OldIDRejected(t *testing.T) {
 
 	// Login with Bearer
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 
@@ -695,8 +713,11 @@ func TestConcurrentLogout(t *testing.T) {
 	signupSecurityUser(t, app, email, pass)
 
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 
@@ -773,8 +794,11 @@ func TestTransportBinding_RejectionNormalized(t *testing.T) {
 
 	// 2. Create bearer session
 	bearerBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := csrfPairForLogin(t, app)
 	reqBearer := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(bearerBody))
 	reqBearer.Header.Set("X-Auth-Type", "bearer")
+	reqBearer.AddCookie(csrfCookie)
+	reqBearer.Header.Set("X-CSRF-Token", csrfToken)
 	recBearer := httptest.NewRecorder()
 	app.Handler().ServeHTTP(recBearer, reqBearer)
 	if recBearer.Code != http.StatusOK {

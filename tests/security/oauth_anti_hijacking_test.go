@@ -67,6 +67,15 @@ func setupAntiHijackingDB(t *testing.T) (*gorm.DB, db.Store) {
 		created_at DATETIME, updated_at DATETIME,
 		CONSTRAINT uq_oauth_accounts_provider_tenant_uid UNIQUE (provider_id, provider_tenant_id, provider_user_id)
 	);
+	CREATE TABLE IF NOT EXISTS magic_link_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email VARCHAR(320) NOT NULL DEFAULT '',
+		token_hash BLOB NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		consumed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY, user_id TEXT NOT NULL, id_hash CHAR(64) UNIQUE NOT NULL,
 		session_type VARCHAR(10) NOT NULL DEFAULT 'cookie', ip_address VARCHAR(45) NOT NULL DEFAULT '',

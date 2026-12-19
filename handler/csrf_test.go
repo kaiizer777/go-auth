@@ -210,20 +210,37 @@ func TestStateChangingRoutes_RejectMismatch(t *testing.T) {
 	}
 }
 
-func TestLogin_XAuthTypeBearerExempt(t *testing.T) {
+func TestLogin_XAuthTypeBearerNotExempt(t *testing.T) {
 	_, _, h, _ := setupTestEnv(t)
 	body, _ := json.Marshal(auth.LoginRequest{Email: "nobody@example.com", Password: "ValidPassword123#"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Auth-Type", "bearer")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code == http.StatusForbidden {
-		t.Fatalf("bearer-declared request must not be CSRF-gated: %s", rec.Body.String())
-	}
-	if code := decodeErrCode(t, rec); code != autherr.CodeInvalidCredentials {
-		t.Fatalf("expected INVALID_CREDENTIALS (proof CSRF passed), got %d %s", rec.Code, code)
-	}
+
+	t.Run("declaration alone requires pair", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Auth-Type", "bearer")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for declaration-only login, got %d", rec.Code)
+		}
+		if code := decodeErrCode(t, rec); code != autherr.CodeCSRFTokenMissing {
+			t.Fatalf("expected CSRF_TOKEN_MISSING, got %s", code)
+		}
+	})
+
+	t.Run("declaration with pair passes CSRF", func(t *testing.T) {
+		cookie, _ := csrfPair(t, h)
+		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Auth-Type", "bearer")
+		req.AddCookie(cookie)
+		req.Header.Set("X-CSRF-Token", cookie.Value)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if code := decodeErrCode(t, rec); code != autherr.CodeInvalidCredentials {
+			t.Fatalf("expected INVALID_CREDENTIALS (proof CSRF passed), got %d %s", rec.Code, code)
+		}
+	})
 }
 
 func TestLogin_AuthorizationBearerNotExempt(t *testing.T) {
