@@ -40,7 +40,6 @@ type VerifyResult struct {
 type Dependencies struct {
 	Config          *config.Config
 	Store           db.MagicLinkBackingStore
-	MagicLinkStore  db.MagicLinkTokenStore
 	SessionSvc      session.Service
 	EmailDispatcher email.Dispatcher
 	TOTPSvc         totp.Service
@@ -51,7 +50,6 @@ type Dependencies struct {
 type service struct {
 	cfg             *config.Config
 	store           db.MagicLinkBackingStore
-	magicLinkStore  db.MagicLinkTokenStore
 	sessionSvc      session.Service
 	emailDispatcher email.Dispatcher
 	totpSvc         totp.Service
@@ -67,9 +65,6 @@ func NewService(deps Dependencies) (Service, error) {
 	if nilcheck.IsNil(deps.Store) {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
-	if nilcheck.IsNil(deps.MagicLinkStore) {
-		return nil, autherr.New(autherr.CodeInvalidConfig, "magic link store is required", nil)
-	}
 	if nilcheck.IsNil(deps.SessionSvc) {
 		return nil, autherr.New(autherr.CodeInternalError, "session service is required", nil)
 	}
@@ -79,7 +74,6 @@ func NewService(deps Dependencies) (Service, error) {
 	return &service{
 		cfg:             deps.Config,
 		store:           deps.Store,
-		magicLinkStore:  deps.MagicLinkStore,
 		sessionSvc:      deps.SessionSvc,
 		emailDispatcher: deps.EmailDispatcher,
 		totpSvc:         deps.TOTPSvc,
@@ -162,7 +156,7 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 			"user_id", user.ID.String(),
 			"code", string(code),
 			"error_type", fmt.Sprintf("%T", err))
-		if delErr := s.magicLinkStore.DeleteByHash(ctx, tok.TokenHash); delErr != nil {
+		if delErr := s.store.MagicLinkTokens().DeleteByHash(ctx, tok.TokenHash); delErr != nil {
 			slog.WarnContext(ctx, "magic link token cleanup failed", "user_id", user.ID.String(), "err", delErr)
 		}
 		return nil
@@ -191,7 +185,7 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", err)
 	}
 
-	tok, err := s.magicLinkStore.ConsumeByHash(ctx, hash[:], now)
+	tok, err := s.store.MagicLinkTokens().ConsumeByHash(ctx, hash[:], now)
 	if err != nil {
 		// Both stores report an expired token as not found, so any token
 		// outcome collapses into one indistinguishable invalid-token answer.

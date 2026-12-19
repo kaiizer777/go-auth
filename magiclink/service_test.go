@@ -78,7 +78,6 @@ func newTestEnv(t *testing.T, enabled bool, totpSvc totp.Service) *testEnv {
 	svc, err := NewService(Dependencies{
 		Config:          &cfg,
 		Store:           store,
-		MagicLinkStore:  store.MagicLinkTokens(),
 		SessionSvc:      sessSvc,
 		EmailDispatcher: disp,
 		TOTPSvc:         totpSvc,
@@ -219,7 +218,6 @@ func TestMagicLink_ConcurrentRequestsLeaveOneLiveToken(t *testing.T) {
 	svc, err := NewService(Dependencies{
 		Config:          &cfg,
 		Store:           store,
-		MagicLinkStore:  store.MagicLinkTokens(),
 		SessionSvc:      sessSvc,
 		EmailDispatcher: disp,
 		HookDispatcher:  hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil),
@@ -321,12 +319,32 @@ func TestMagicLink_ExpiredAndMalformedToken(t *testing.T) {
 
 type spyMagicLinkStore struct {
 	db.MagicLinkTokenStore
-	deleteByHash int
+	deleteByHash *int
 }
 
 func (s *spyMagicLinkStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
-	s.deleteByHash++
+	*s.deleteByHash++
 	return s.MagicLinkTokenStore.DeleteByHash(ctx, tokenHash)
+}
+
+// spyStore derives its token store from the wrapped Store, counting
+// DeleteByHash calls made through it (including inside transactions).
+type spyStore struct {
+	db.Store
+	deleteByHash *int
+}
+
+func (s *spyStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return &spyMagicLinkStore{
+		MagicLinkTokenStore: s.Store.MagicLinkTokens(),
+		deleteByHash:        s.deleteByHash,
+	}
+}
+
+func (s *spyStore) Transaction(ctx context.Context, fn func(tx db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		return fn(&spyStore{Store: tx, deleteByHash: s.deleteByHash})
+	})
 }
 
 type failingMagicLinkDispatcher struct{ err error }
@@ -391,7 +409,8 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("seed pending token: %v", err)
 			}
-			spy := &spyMagicLinkStore{MagicLinkTokenStore: store.MagicLinkTokens()}
+			deleteByHash := 0
+			wrappedStore := &spyStore{Store: store, deleteByHash: &deleteByHash}
 
 			sessSvc, err := session.NewServiceWithStore(store, &cfg)
 			if err != nil {
@@ -402,8 +421,7 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
-				Store:           store,
-				MagicLinkStore:  spy,
+				Store:           wrappedStore,
 				SessionSvc:      sessSvc,
 				EmailDispatcher: tc.dispatcher(t),
 				HookDispatcher:  hookDisp,
@@ -415,8 +433,8 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			if err := svc.Request(context.Background(), "carol@example.com", "127.0.0.1", "ua"); err != nil {
 				t.Fatalf("Request() = %v; want nil", err)
 			}
-			if spy.deleteByHash != 1 {
-				t.Fatalf("DeleteByHash calls = %d, want 1", spy.deleteByHash)
+			if deleteByHash != 1 {
+				t.Fatalf("DeleteByHash calls = %d, want 1", deleteByHash)
 			}
 			// Rotation on request deletes the pre-existing token even
 			// though dispatch then fails.
@@ -434,6 +452,26 @@ type errorMagicLinkStore struct {
 
 func (s errorMagicLinkStore) ConsumeByHash(context.Context, []byte, time.Time) (*db.MagicLinkToken, error) {
 	return nil, s.err
+}
+
+// errorStore fails token consumption on the store the service derives its
+// token store from.
+type errorStore struct {
+	db.Store
+	err error
+}
+
+func (s *errorStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return errorMagicLinkStore{
+		MagicLinkTokenStore: s.Store.MagicLinkTokens(),
+		err:                 s.err,
+	}
+}
+
+func (s *errorStore) Transaction(ctx context.Context, fn func(tx db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		return fn(&errorStore{Store: tx, err: s.err})
+	})
 }
 
 type recordingAuditLogs struct {
@@ -511,8 +549,7 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
-				Store:           store,
-				MagicLinkStore:  errorMagicLinkStore{err: tc.storeErr},
+				Store:           &errorStore{Store: store, err: tc.storeErr},
 				SessionSvc:      sessSvc,
 				EmailDispatcher: disp,
 				HookDispatcher:  hookDisp,
@@ -604,7 +641,6 @@ func TestMagicLink_VerifyMailboxProofErrorShape(t *testing.T) {
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
 				Store:           failingClaimStore{Store: store, err: tc.claimErr},
-				MagicLinkStore:  store.MagicLinkTokens(),
 				SessionSvc:      sessSvc,
 				EmailDispatcher: disp,
 				HookDispatcher:  hookDisp,
@@ -681,6 +717,41 @@ func (s *stubTOTP) Status(_ context.Context, userID uuid.UUID) (bool, error) {
 }
 
 func (s *stubTOTP) RetryAfter(uuid.UUID) time.Duration { return 0 }
+
+// TestMagicLink_IssuedTokenVerifiesViaStore: the token store is derived
+// solely from Store, so a Request-issued token verifies on the same store.
+func TestMagicLink_IssuedTokenVerifiesViaStore(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.MagicLink.Enabled = true
+	store := memstore.New()
+	seedUser(t, store, "split@example.com", true)
+	disp := &collectingMagicLinkDispatcher{}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	svc, err := NewService(Dependencies{
+		Config:          &cfg,
+		Store:           store,
+		SessionSvc:      sessSvc,
+		EmailDispatcher: disp,
+		HookDispatcher:  hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil),
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if err := svc.Request(context.Background(), "split@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	tokens := disp.collected()
+	if len(tokens) != 1 {
+		t.Fatalf("dispatched tokens = %d, want 1", len(tokens))
+	}
+	if _, err := svc.Verify(context.Background(), tokens[0], db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Verify issued token: %v", err)
+	}
+}
 
 func TestMagicLink_VerifyClaimsMailboxOnce(t *testing.T) {
 	t.Parallel()
@@ -807,7 +878,6 @@ func newServiceHarness(t *testing.T, store db.Store, auditSvc audit.Service) *se
 	h.svc, err = NewService(Dependencies{
 		Config:          &cfg,
 		Store:           store,
-		MagicLinkStore:  store.MagicLinkTokens(),
 		SessionSvc:      sessSvc,
 		EmailDispatcher: disp,
 		HookDispatcher:  hookDisp,
