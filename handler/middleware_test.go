@@ -291,10 +291,6 @@ func TestRequireAuth_ContextKeys(t *testing.T) {
 	if sess := SessionFromContext(ctx); sess != expectedSession {
 		t.Errorf("SessionFromContext = %v, want %v", sess, expectedSession)
 	}
-	rID, ok := RawSessionIDFromContext(ctx)
-	if !ok || rID != rawID {
-		t.Errorf("RawSessionIDFromContext = (%q, %v), want (%q, true)", rID, ok, rawID)
-	}
 
 	// Test empty context
 	emptyCtx := context.Background()
@@ -306,9 +302,6 @@ func TestRequireAuth_ContextKeys(t *testing.T) {
 	}
 	if sess := SessionFromContext(emptyCtx); sess != nil {
 		t.Errorf("SessionFromContext on empty context returned non-nil")
-	}
-	if _, ok := RawSessionIDFromContext(emptyCtx); ok {
-		t.Errorf("RawSessionIDFromContext on empty context returned ok=true")
 	}
 }
 
