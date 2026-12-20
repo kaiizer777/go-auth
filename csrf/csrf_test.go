@@ -554,13 +554,13 @@ func TestCSRF_XAuthTypeCaseMismatchNotExempt(t *testing.T) {
 		}
 	})
 
-	t.Run("exact bearer exempt without pair", func(t *testing.T) {
+	t.Run("exact bearer requires pair", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 		req.Header.Set("X-Auth-Type", "bearer")
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 cookie-free bearer, got %d", rec.Code)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for declaration-only bearer, got %d", rec.Code)
 		}
 	})
 }
@@ -579,13 +579,13 @@ func TestPreAuthMiddleware_BearerHeaderNotExempt(t *testing.T) {
 		}
 	})
 
-	t.Run("header declaration still exempt", func(t *testing.T) {
+	t.Run("header declaration requires pair", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/resource", nil)
 		req.Header.Set("X-Auth-Type", "bearer")
 		rec := httptest.NewRecorder()
 		mw.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 cookie-free bearer declaration, got %d", rec.Code)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 declaration-only on pre-auth, got %d", rec.Code)
 		}
 	})
 
@@ -661,7 +661,7 @@ func TestCSRF_TransportDecisionTable(t *testing.T) {
 		// Unsafe methods on standard Middleware
 		{name: "standard POST cookie-only without CSRF", method: http.MethodPost, target: "/res", sessionCookie: validSession, wantStatus: http.StatusForbidden},
 		{name: "standard POST Authorization bearer-only", method: http.MethodPost, target: "/res", authHeader: "Bearer tok", wantStatus: http.StatusOK},
-		{name: "standard POST X-Auth-Type bearer-only", method: http.MethodPost, target: "/res", authType: "bearer", wantStatus: http.StatusOK},
+		{name: "standard POST X-Auth-Type bearer-only", method: http.MethodPost, target: "/res", authType: "bearer", wantStatus: http.StatusForbidden},
 		{name: "standard POST X-Auth-Type bearer + cookie", method: http.MethodPost, target: "/res", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
 		{name: "standard POST Authorization + X-Auth-Type + cookie", method: http.MethodPost, target: "/res", authHeader: "Bearer tok", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
 		{name: "standard POST query type=bearer never exempts", method: http.MethodPost, target: "/res?type=bearer", wantStatus: http.StatusForbidden},
@@ -669,7 +669,7 @@ func TestCSRF_TransportDecisionTable(t *testing.T) {
 		// Unsafe methods on PreAuthMiddleware
 		{name: "pre-auth POST cookie-only without CSRF", preAuth: true, method: http.MethodPost, target: "/login", sessionCookie: validSession, wantStatus: http.StatusForbidden},
 		{name: "pre-auth POST Authorization bearer not exempt", preAuth: true, method: http.MethodPost, target: "/login", authHeader: "Bearer tok", wantStatus: http.StatusForbidden},
-		{name: "pre-auth POST X-Auth-Type bearer-only", preAuth: true, method: http.MethodPost, target: "/login", authType: "bearer", wantStatus: http.StatusOK},
+		{name: "pre-auth POST X-Auth-Type bearer-only", preAuth: true, method: http.MethodPost, target: "/login", authType: "bearer", wantStatus: http.StatusForbidden},
 		{name: "pre-auth POST X-Auth-Type bearer + cookie", preAuth: true, method: http.MethodPost, target: "/login", authType: "bearer", sessionCookie: validSession, wantStatus: http.StatusForbidden},
 		{name: "pre-auth POST query type=bearer never exempts", preAuth: true, method: http.MethodPost, target: "/login?type=bearer", wantStatus: http.StatusForbidden},
 	}
@@ -855,7 +855,7 @@ func TestMiddleware_OriginValidation(t *testing.T) {
 		{name: "absent both missing pair reaches pair check", spec: reqSpec{method: http.MethodPost, host: "app.example.com"}, want: 403, wantErr: string(autherr.CodeCSRFTokenMissing)},
 		{name: "safe GET evil origin ignored", spec: reqSpec{method: http.MethodGet, host: "app.example.com", origin: "https://evil.example", hasOrigin: true}, want: 200},
 		{name: "bearer Authorization evil origin exempt", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authHeader: "Bearer tok"}, want: 200},
-		{name: "x-auth-type bearer no session evil origin exempt", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authType: "bearer"}, want: 200},
+		{name: "x-auth-type bearer no session evil origin rejected", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authType: "bearer"}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "x-auth-type bearer with session evil origin rejected ambiguous first", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authType: "bearer", sessionCookie: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "pre-auth valid pair evil origin rejected", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, pair: true, preAuth: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},
 		{name: "pre-auth bearer header still rejected at origin or pair", spec: reqSpec{method: http.MethodPost, host: "app.example.com", origin: "https://evil.example", hasOrigin: true, authHeader: "Bearer tok", preAuth: true}, want: 403, wantErr: string(autherr.CodeCSRFTokenInvalid)},

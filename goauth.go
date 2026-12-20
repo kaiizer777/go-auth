@@ -537,13 +537,11 @@ func NewWithStore(store db.CoreStore, cfg config.Config, opts ...Option) (*Auth,
 			close(limiterDone)
 			return nil, autherr.New(autherr.CodeDatabaseError, "store does not implement db.MagicLinkBackingStore", nil)
 		}
-		magicLinkStore := backingStore.MagicLinkTokens()
 		magicLinkLimiter = resolveLimiter(o.rateLimiters.MagicLink, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitMax, cleanupTick, limiterDone, &ownedLimiters)
 		magicLinkIPLimiter = resolveLimiter(o.rateLimiters.MagicLinkIP, cfg.MagicLink.RateLimitWindow, cfg.MagicLink.RateLimitIPMax, cleanupTick, limiterDone, &ownedLimiters)
 		magicLinkSvc, err = magiclink.NewService(magiclink.Dependencies{
 			Config:          &cfg,
 			Store:           backingStore,
-			MagicLinkStore:  magicLinkStore,
 			SessionSvc:      sessionSvc,
 			EmailDispatcher: emailDispatcher,
 			TOTPSvc:         totpSvc,

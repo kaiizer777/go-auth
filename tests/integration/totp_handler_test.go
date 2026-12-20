@@ -63,6 +63,15 @@ func setupTotpTestApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goauth.
 		expires_at DATETIME NOT NULL,
 		created_at DATETIME
 	);
+	CREATE TABLE IF NOT EXISTS magic_link_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email VARCHAR(320) NOT NULL DEFAULT '',
+		token_hash BLOB NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		consumed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,

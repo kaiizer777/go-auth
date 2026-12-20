@@ -1,0 +1,1 @@
+CSRF exemption now requires a presented `Authorization: Bearer` credential on standard routes; an `X-Auth-Type: bearer` declaration alone no longer exempts a request on any route, including pre-auth routes, which must satisfy the Origin and double-submit checks.

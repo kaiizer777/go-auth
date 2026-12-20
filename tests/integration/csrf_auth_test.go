@@ -121,22 +121,29 @@ func TestCSRFAuth_AllRoutesEnforce(t *testing.T) {
 	}
 }
 
-func TestCSRFAuth_LoginBearerExemptAndAmbiguous(t *testing.T) {
+func TestCSRFAuth_LoginBearerRequiresCSRFAndAmbiguous(t *testing.T) {
 	app, _, _ := setupIntegrationApp(t)
 	email := "csrfbearer@example.com"
 	signupUser(t, app, email, "SecurePassword123!")
 
 	login := auth.LoginRequest{Email: email, Password: "SecurePassword123!"}
 
-	exempt := postJSON(app.Handler(), "/auth/login", login, nil, "",
+	declOnly := postJSON(app.Handler(), "/auth/login", login, nil, "",
 		map[string]string{"X-Auth-Type": "bearer"})
-	if exempt.Code != http.StatusOK {
-		t.Fatalf("expected 200 bearer login without CSRF, got %d: %s", exempt.Code, exempt.Body.String())
+	if declOnly.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 bearer declaration without CSRF pair, got %d: %s", declOnly.Code, declOnly.Body.String())
+	}
+
+	cookie, token := fetchCSRFPair(t, app.Handler())
+	withCSRF := postJSON(app.Handler(), "/auth/login", login, cookie, token,
+		map[string]string{"X-Auth-Type": "bearer"})
+	if withCSRF.Code != http.StatusOK {
+		t.Fatalf("expected 200 bearer login with CSRF pair, got %d: %s", withCSRF.Code, withCSRF.Body.String())
 	}
 	var bearerResp struct {
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(exempt.Body.Bytes(), &bearerResp); err != nil || len(bearerResp.Token) != 32 {
+	if err := json.Unmarshal(withCSRF.Body.Bytes(), &bearerResp); err != nil || len(bearerResp.Token) != 32 {
 		t.Fatalf("expected 32-char bearer token, got %q err=%v", bearerResp.Token, err)
 	}
 

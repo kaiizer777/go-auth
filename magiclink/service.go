@@ -40,7 +40,6 @@ type VerifyResult struct {
 type Dependencies struct {
 	Config          *config.Config
 	Store           db.MagicLinkBackingStore
-	MagicLinkStore  db.MagicLinkTokenStore
 	SessionSvc      session.Service
 	EmailDispatcher email.Dispatcher
 	TOTPSvc         totp.Service
@@ -51,7 +50,6 @@ type Dependencies struct {
 type service struct {
 	cfg             *config.Config
 	store           db.MagicLinkBackingStore
-	magicLinkStore  db.MagicLinkTokenStore
 	sessionSvc      session.Service
 	emailDispatcher email.Dispatcher
 	totpSvc         totp.Service
@@ -67,9 +65,6 @@ func NewService(deps Dependencies) (Service, error) {
 	if nilcheck.IsNil(deps.Store) {
 		return nil, autherr.New(autherr.CodeInvalidConfig, "store is required", nil)
 	}
-	if nilcheck.IsNil(deps.MagicLinkStore) {
-		return nil, autherr.New(autherr.CodeInvalidConfig, "magic link store is required", nil)
-	}
 	if nilcheck.IsNil(deps.SessionSvc) {
 		return nil, autherr.New(autherr.CodeInternalError, "session service is required", nil)
 	}
@@ -79,7 +74,6 @@ func NewService(deps Dependencies) (Service, error) {
 	return &service{
 		cfg:             deps.Config,
 		store:           deps.Store,
-		magicLinkStore:  deps.MagicLinkStore,
 		sessionSvc:      deps.SessionSvc,
 		emailDispatcher: deps.EmailDispatcher,
 		totpSvc:         deps.TOTPSvc,
@@ -108,22 +102,56 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 		return err
 	}
 
-	rawHex, hash, err := crypto.GenerateToken()
-	if err != nil {
-		return autherr.New(autherr.CodeInternalError, "failed to generate magic link token", err)
-	}
-
+	var rawHex string
+	var tok *db.MagicLinkToken
+	var superseded bool
 	now := time.Now().UTC()
-	tok := &db.MagicLinkToken{
-		ID:        uuid.New(),
-		UserID:    user.ID,
-		Email:     normalized,
-		TokenHash: hash[:],
-		ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
-		CreatedAt: now,
-	}
-	if err := s.magicLinkStore.Create(ctx, tok); err != nil {
+	// Rotate prior tokens under the per-user lock so concurrent requests
+	// cannot leave more than one live token.
+	err = s.store.Transaction(ctx, func(tx db.Store) error {
+		// MongoDB may retry this callback after a transient commit
+		// failure; each attempt must start from clean captures.
+		superseded = false
+		rawHex = ""
+		tok = nil
+		locked, err := tx.Users().GetByIDExclusive(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		// The unlocked read can be stale: if the address changed since,
+		// this request must not rotate out a token minted for the new
+		// address, nor dispatch one for the old.
+		if db.NormalizeEmail(locked.Email) != normalized {
+			superseded = true
+			return nil
+		}
+		if err := tx.MagicLinkTokens().DeleteByUserID(ctx, user.ID); err != nil {
+			return err
+		}
+		raw, hash, err := crypto.GenerateToken()
+		if err != nil {
+			return autherr.New(
+				autherr.CodeInternalError,
+				"failed to generate magic link token",
+				err,
+			)
+		}
+		rawHex = raw
+		tok = &db.MagicLinkToken{
+			ID:        uuid.New(),
+			UserID:    user.ID,
+			Email:     normalized,
+			TokenHash: hash[:],
+			ExpiresAt: now.Add(s.cfg.MagicLink.TokenTTL),
+			CreatedAt: now,
+		}
+		return tx.MagicLinkTokens().Create(ctx, tok)
+	})
+	if err != nil {
 		return err
+	}
+	if superseded {
+		return nil
 	}
 
 	payload := email.MagicLinkEmailPayload{
@@ -145,7 +173,7 @@ func (s *service) Request(ctx context.Context, emailAddr, ip, userAgent string) 
 			"user_id", user.ID.String(),
 			"code", string(code),
 			"error_type", fmt.Sprintf("%T", err))
-		if delErr := s.magicLinkStore.DeleteByHash(ctx, tok.TokenHash); delErr != nil {
+		if delErr := s.store.MagicLinkTokens().DeleteByHash(ctx, tok.TokenHash); delErr != nil {
 			slog.WarnContext(ctx, "magic link token cleanup failed", "user_id", user.ID.String(), "err", delErr)
 		}
 		return nil
@@ -174,7 +202,7 @@ func (s *service) Verify(ctx context.Context, rawToken string, sessionType db.Se
 		return nil, autherr.New(autherr.CodeMagicLinkTokenInvalid, "invalid magic link token", err)
 	}
 
-	tok, err := s.magicLinkStore.ConsumeByHash(ctx, hash[:], now)
+	tok, err := s.store.MagicLinkTokens().ConsumeByHash(ctx, hash[:], now)
 	if err != nil {
 		// Both stores report an expired token as not found, so any token
 		// outcome collapses into one indistinguishable invalid-token answer.

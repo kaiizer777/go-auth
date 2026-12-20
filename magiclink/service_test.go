@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,7 +78,6 @@ func newTestEnv(t *testing.T, enabled bool, totpSvc totp.Service) *testEnv {
 	svc, err := NewService(Dependencies{
 		Config:          &cfg,
 		Store:           store,
-		MagicLinkStore:  store.MagicLinkTokens(),
 		SessionSvc:      sessSvc,
 		EmailDispatcher: disp,
 		TOTPSvc:         totpSvc,
@@ -150,6 +150,115 @@ func TestMagicLink_RequestAndVerify(t *testing.T) {
 	}
 }
 
+type collectingMagicLinkDispatcher struct {
+	mu     sync.Mutex
+	tokens []string
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchVerification(context.Context, email.VerificationEmailPayload) error {
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchPasswordReset(context.Context, email.PasswordResetEmailPayload) error {
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) DispatchMagicLink(_ context.Context, p email.MagicLinkEmailPayload) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokens = append(d.tokens, p.Token)
+	return nil
+}
+
+func (d *collectingMagicLinkDispatcher) Shutdown(context.Context) error { return nil }
+
+func (d *collectingMagicLinkDispatcher) collected() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.tokens...)
+}
+
+func TestMagicLink_SecondRequestRotatesFirst(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, true, nil)
+	seedUser(t, env.store, "rot@example.com", true)
+
+	if err := env.svc.Request(context.Background(), "rot@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request A: %v", err)
+	}
+	first := env.lastEmail.Token
+	if err := env.svc.Request(context.Background(), "rot@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request B: %v", err)
+	}
+	second := env.lastEmail.Token
+
+	if _, err := env.svc.Verify(context.Background(), first, db.SessionTypeCookie, "127.0.0.1", "ua"); err == nil {
+		t.Fatal("Verify(first) succeeded after rotation")
+	}
+	res, err := env.svc.Verify(context.Background(), second, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Verify(second): %v", err)
+	}
+	if res.Session == nil {
+		t.Fatal("expected session from second token")
+	}
+}
+
+func TestMagicLink_ConcurrentRequestsLeaveOneLiveToken(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.MagicLink.Enabled = true
+	store := memstore.New()
+	seedUser(t, store, "conc@example.com", true)
+	disp := &collectingMagicLinkDispatcher{}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	svc, err := NewService(Dependencies{
+		Config:          &cfg,
+		Store:           store,
+		SessionSvc:      sessSvc,
+		EmailDispatcher: disp,
+		HookDispatcher:  hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil),
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- svc.Request(context.Background(), "conc@example.com", "127.0.0.1", "ua")
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Request: %v", err)
+		}
+	}
+
+	tokens := disp.collected()
+	if len(tokens) != n {
+		t.Fatalf("dispatched tokens = %d, want %d", len(tokens), n)
+	}
+	live := 0
+	for _, tok := range tokens {
+		if _, err := svc.Verify(context.Background(), tok, db.SessionTypeCookie, "127.0.0.1", "ua"); err == nil {
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatalf("live tokens = %d, want 1", live)
+	}
+}
+
 func TestMagicLink_UnknownEmailAntiEnumeration(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, true, nil)
@@ -210,12 +319,32 @@ func TestMagicLink_ExpiredAndMalformedToken(t *testing.T) {
 
 type spyMagicLinkStore struct {
 	db.MagicLinkTokenStore
-	deleteByHash int
+	deleteByHash *int
 }
 
 func (s *spyMagicLinkStore) DeleteByHash(ctx context.Context, tokenHash []byte) error {
-	s.deleteByHash++
+	*s.deleteByHash++
 	return s.MagicLinkTokenStore.DeleteByHash(ctx, tokenHash)
+}
+
+// spyStore derives its token store from the wrapped Store, counting
+// DeleteByHash calls made through it (including inside transactions).
+type spyStore struct {
+	db.Store
+	deleteByHash *int
+}
+
+func (s *spyStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return &spyMagicLinkStore{
+		MagicLinkTokenStore: s.Store.MagicLinkTokens(),
+		deleteByHash:        s.deleteByHash,
+	}
+}
+
+func (s *spyStore) Transaction(ctx context.Context, fn func(tx db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		return fn(&spyStore{Store: tx, deleteByHash: s.deleteByHash})
+	})
 }
 
 type failingMagicLinkDispatcher struct{ err error }
@@ -280,7 +409,8 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("seed pending token: %v", err)
 			}
-			spy := &spyMagicLinkStore{MagicLinkTokenStore: store.MagicLinkTokens()}
+			deleteByHash := 0
+			wrappedStore := &spyStore{Store: store, deleteByHash: &deleteByHash}
 
 			sessSvc, err := session.NewServiceWithStore(store, &cfg)
 			if err != nil {
@@ -291,8 +421,7 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
-				Store:           store,
-				MagicLinkStore:  spy,
+				Store:           wrappedStore,
 				SessionSvc:      sessSvc,
 				EmailDispatcher: tc.dispatcher(t),
 				HookDispatcher:  hookDisp,
@@ -304,11 +433,13 @@ func TestMagicLink_RequestDispatchFailureIsIndistinguishable(t *testing.T) {
 			if err := svc.Request(context.Background(), "carol@example.com", "127.0.0.1", "ua"); err != nil {
 				t.Fatalf("Request() = %v; want nil", err)
 			}
-			if spy.deleteByHash != 1 {
-				t.Fatalf("DeleteByHash calls = %d, want 1", spy.deleteByHash)
+			if deleteByHash != 1 {
+				t.Fatalf("DeleteByHash calls = %d, want 1", deleteByHash)
 			}
-			if _, err := store.MagicLinkTokens().ConsumeByHash(context.Background(), pendingHash, time.Now().UTC()); err != nil {
-				t.Fatalf("pre-existing pending token was deleted: %v", err)
+			// Rotation on request deletes the pre-existing token even
+			// though dispatch then fails.
+			if _, err := store.MagicLinkTokens().ConsumeByHash(context.Background(), pendingHash, time.Now().UTC()); err == nil {
+				t.Fatal("pre-existing pending token survived rotation")
 			}
 		})
 	}
@@ -321,6 +452,26 @@ type errorMagicLinkStore struct {
 
 func (s errorMagicLinkStore) ConsumeByHash(context.Context, []byte, time.Time) (*db.MagicLinkToken, error) {
 	return nil, s.err
+}
+
+// errorStore fails token consumption on the store the service derives its
+// token store from.
+type errorStore struct {
+	db.Store
+	err error
+}
+
+func (s *errorStore) MagicLinkTokens() db.MagicLinkTokenStore {
+	return errorMagicLinkStore{
+		MagicLinkTokenStore: s.Store.MagicLinkTokens(),
+		err:                 s.err,
+	}
+}
+
+func (s *errorStore) Transaction(ctx context.Context, fn func(tx db.Store) error) error {
+	return s.Store.Transaction(ctx, func(tx db.Store) error {
+		return fn(&errorStore{Store: tx, err: s.err})
+	})
 }
 
 type recordingAuditLogs struct {
@@ -398,8 +549,7 @@ func TestMagicLink_VerifyStoreErrorMapping(t *testing.T) {
 
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
-				Store:           store,
-				MagicLinkStore:  errorMagicLinkStore{err: tc.storeErr},
+				Store:           &errorStore{Store: store, err: tc.storeErr},
 				SessionSvc:      sessSvc,
 				EmailDispatcher: disp,
 				HookDispatcher:  hookDisp,
@@ -491,7 +641,6 @@ func TestMagicLink_VerifyMailboxProofErrorShape(t *testing.T) {
 			svc, err := NewService(Dependencies{
 				Config:          &cfg,
 				Store:           failingClaimStore{Store: store, err: tc.claimErr},
-				MagicLinkStore:  store.MagicLinkTokens(),
 				SessionSvc:      sessSvc,
 				EmailDispatcher: disp,
 				HookDispatcher:  hookDisp,
@@ -568,6 +717,41 @@ func (s *stubTOTP) Status(_ context.Context, userID uuid.UUID) (bool, error) {
 }
 
 func (s *stubTOTP) RetryAfter(uuid.UUID) time.Duration { return 0 }
+
+// TestMagicLink_IssuedTokenVerifiesViaStore: the token store is derived
+// solely from Store, so a Request-issued token verifies on the same store.
+func TestMagicLink_IssuedTokenVerifiesViaStore(t *testing.T) {
+	t.Parallel()
+	cfg := config.DefaultConfig()
+	cfg.MagicLink.Enabled = true
+	store := memstore.New()
+	seedUser(t, store, "split@example.com", true)
+	disp := &collectingMagicLinkDispatcher{}
+	sessSvc, err := session.NewServiceWithStore(store, &cfg)
+	if err != nil {
+		t.Fatalf("session.NewServiceWithStore: %v", err)
+	}
+	svc, err := NewService(Dependencies{
+		Config:          &cfg,
+		Store:           store,
+		SessionSvc:      sessSvc,
+		EmailDispatcher: disp,
+		HookDispatcher:  hooks.NewDispatcher(hooks.Hooks{}, hooks.ModeBlocking, 0, nil),
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if err := svc.Request(context.Background(), "split@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	tokens := disp.collected()
+	if len(tokens) != 1 {
+		t.Fatalf("dispatched tokens = %d, want 1", len(tokens))
+	}
+	if _, err := svc.Verify(context.Background(), tokens[0], db.SessionTypeCookie, "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("Verify issued token: %v", err)
+	}
+}
 
 func TestMagicLink_VerifyClaimsMailboxOnce(t *testing.T) {
 	t.Parallel()
@@ -694,7 +878,6 @@ func newServiceHarness(t *testing.T, store db.Store, auditSvc audit.Service) *se
 	h.svc, err = NewService(Dependencies{
 		Config:          &cfg,
 		Store:           store,
-		MagicLinkStore:  store.MagicLinkTokens(),
 		SessionSvc:      sessSvc,
 		EmailDispatcher: disp,
 		HookDispatcher:  hookDisp,
@@ -895,6 +1078,77 @@ func TestMagicLink_SecondProofDoesNotRotateOrPurge(t *testing.T) {
 	}
 }
 
+// staleEmailStore returns a pre-change snapshot from the first unlocked
+// GetByEmail, simulating a request that read the user before an email change.
+type staleEmailStore struct {
+	db.Store
+	stale *db.User
+	used  bool
+}
+
+func (s *staleEmailStore) Users() db.UserStore {
+	return &staleEmailUserStore{UserStore: s.Store.Users(), parent: s}
+}
+
+type staleEmailUserStore struct {
+	db.UserStore
+	parent *staleEmailStore
+}
+
+func (u *staleEmailUserStore) GetByEmail(ctx context.Context, addr string) (*db.User, error) {
+	if !u.parent.used {
+		u.parent.used = true
+		stale := *u.parent.stale
+		return &stale, nil
+	}
+	return u.UserStore.GetByEmail(ctx, addr)
+}
+
+func TestMagicLink_StaleRequestDoesNotDeleteFresherToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := memstore.New()
+	user := seedUser(t, base, "old@example.com", true)
+
+	// Email changes, then a fresher request mints a live token for the
+	// new address.
+	user.Email = db.NormalizeEmail("new@example.com")
+	if err := base.Users().Update(ctx, user); err != nil {
+		t.Fatalf("Users().Update: %v", err)
+	}
+	rawB, hashB, err := crypto.GenerateToken()
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	if err := base.MagicLinkTokens().Create(ctx, &db.MagicLinkToken{
+		ID:        uuid.New(),
+		UserID:    user.ID,
+		Email:     user.Email,
+		TokenHash: hashB[:],
+		ExpiresAt: time.Now().Add(time.Hour),
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("Create fresher token: %v", err)
+	}
+
+	stale := &db.User{ID: user.ID, Email: "old@example.com", EmailVerified: true}
+	h := newServiceHarness(t, &staleEmailStore{Store: base, stale: stale}, nil)
+
+	if err := h.svc.Request(ctx, "old@example.com", "127.0.0.1", "ua"); err != nil {
+		t.Fatalf("stale Request: %v", err)
+	}
+	if h.lastEmail.Token != "" {
+		t.Fatal("stale request dispatched a magic link to the old address")
+	}
+	res, err := h.svc.Verify(ctx, rawB, db.SessionTypeCookie, "127.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Verify fresher token: %v", err)
+	}
+	if res.Session == nil {
+		t.Fatal("expected session from fresher token")
+	}
+}
+
 func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t, true, nil)
@@ -914,5 +1168,125 @@ func TestMagicLink_VerifyRejectsTokenAfterAddressChange(t *testing.T) {
 	_, err := env.svc.Verify(ctx, env.lastEmail.Token, db.SessionTypeCookie, "127.0.0.1", "ua")
 	if !errors.Is(err, autherr.New(autherr.CodeMagicLinkTokenInvalid, "", nil)) {
 		t.Fatalf("Verify() error = %v, want CodeMagicLinkTokenInvalid", err)
+	}
+}
+
+// retryStore runs a transaction callback once per entry in lockEmails,
+// each in its own underlying transaction, with the locked user showing
+// that attempt's email. It models a store that retries after a transient
+// commit failure.
+type retryStore struct {
+	db.Store
+	lockEmails []string
+}
+
+func (s *retryStore) Transaction(
+	ctx context.Context,
+	fn func(tx db.Store) error,
+) error {
+	for _, email := range s.lockEmails {
+		err := s.Store.Transaction(ctx, func(tx db.Store) error {
+			return fn(&retryTxStore{Store: tx, lockEmail: email})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type retryTxStore struct {
+	db.Store
+	lockEmail string
+}
+
+func (s *retryTxStore) Users() db.UserStore {
+	return &retryUserStore{
+		UserStore: s.Store.Users(),
+		email:     s.lockEmail,
+	}
+}
+
+type retryUserStore struct {
+	db.UserStore
+	email string
+}
+
+func (u *retryUserStore) GetByIDExclusive(
+	ctx context.Context,
+	id uuid.UUID,
+) (*db.User, error) {
+	user, err := u.UserStore.GetByIDExclusive(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	user.Email = db.NormalizeEmail(u.email)
+	return user, nil
+}
+
+func TestMagicLink_RequestTransactionRetry(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		lockEmails []string
+		wantEmail  bool
+	}{
+		{
+			name:       "superseded then matched dispatches",
+			lockEmails: []string{"other@example.com", "retry@example.com"},
+			wantEmail:  true,
+		},
+		{
+			name:       "matched then superseded dispatches nothing",
+			lockEmails: []string{"retry@example.com", "other@example.com"},
+			wantEmail:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			base := memstore.New()
+			seedUser(t, base, "retry@example.com", true)
+			disp := &collectingMagicLinkDispatcher{}
+			cfg := config.DefaultConfig()
+			cfg.MagicLink.Enabled = true
+			store := &retryStore{Store: base, lockEmails: tc.lockEmails}
+			sessSvc, err := session.NewServiceWithStore(base, &cfg)
+			if err != nil {
+				t.Fatalf("session.NewServiceWithStore: %v", err)
+			}
+			svc, err := NewService(Dependencies{
+				Config:          &cfg,
+				Store:           store,
+				SessionSvc:      sessSvc,
+				EmailDispatcher: disp,
+				HookDispatcher: hooks.NewDispatcher(
+					hooks.Hooks{}, hooks.ModeBlocking, 0, nil,
+				),
+			})
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			if err := svc.Request(
+				ctx, "retry@example.com", "127.0.0.1", "ua",
+			); err != nil {
+				t.Fatalf("Request: %v", err)
+			}
+			tokens := disp.collected()
+			if tc.wantEmail {
+				if len(tokens) != 1 || tokens[0] == "" {
+					t.Fatalf("dispatched = %v, want 1 token", tokens)
+				}
+				if _, err := svc.Verify(
+					ctx, tokens[0], db.SessionTypeCookie,
+					"127.0.0.1", "ua",
+				); err != nil {
+					t.Fatalf("Verify dispatched token: %v", err)
+				}
+			} else if len(tokens) != 0 {
+				t.Fatalf("dispatched = %v, want none", tokens)
+			}
+		})
 	}
 }

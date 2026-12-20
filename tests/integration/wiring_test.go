@@ -80,7 +80,29 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 	server := httptest.NewServer(authInst.Handler())
 	defer server.Close()
 
-	// Cookie-free API transport declared per CSRF middleware contract.
+	// Bearer transport still satisfies the double-submit check on
+	// pre-auth routes; fetch one pair and attach it to every POST.
+	csrfResp, err := http.Get(server.URL + "/auth/csrf")
+	if err != nil {
+		t.Fatalf("GET /auth/csrf: %v", err)
+	}
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.NewDecoder(csrfResp.Body).Decode(&csrfBody); err != nil {
+		t.Fatalf("decode csrf token: %v", err)
+	}
+	_ = csrfResp.Body.Close()
+	var csrfCookie *http.Cookie
+	for _, c := range csrfResp.Cookies() {
+		if c.Value == csrfBody.CSRFToken {
+			csrfCookie = c
+		}
+	}
+	if csrfCookie == nil {
+		t.Fatal("no CSRF cookie matching JSON token")
+	}
+
 	postJSON := func(path string, body []byte) (*http.Response, error) {
 		req, err := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewReader(body))
 		if err != nil {
@@ -88,6 +110,8 @@ func TestWiring_EndToEndEmailDispatchAndClose(t *testing.T) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Auth-Type", "bearer")
+		req.AddCookie(csrfCookie)
+		req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 		return http.DefaultClient.Do(req)
 	}
 

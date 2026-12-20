@@ -261,19 +261,20 @@ func TestASVS_CSRF_Boundary(t *testing.T) {
 	email, pass := "asvs_bearer@example.com", "AsvsBearerPass123!"
 	signupSecurityUser(t, app, email, pass)
 
-	t.Run("bearer exempt", func(t *testing.T) {
+	t.Run("bearer declaration alone rejected", func(t *testing.T) {
 		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
 			auth.LoginRequest{Email: email, Password: pass}, nil, "", map[string]string{
 				"X-Auth-Type": "bearer",
 			})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 bearer-exempt, got %d: %s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 declaration-only bearer, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
 
 	t.Run("bearer login sets no cookies", func(t *testing.T) {
+		cookie, token := csrfPairForLogin(t, app)
 		rec := asvsRequest(t, app.Handler(), cfg, http.MethodPost, "/auth/login", "",
-			auth.LoginRequest{Email: email, Password: pass}, nil, "", map[string]string{
+			auth.LoginRequest{Email: email, Password: pass}, cookie, token, map[string]string{
 				"X-Auth-Type": "bearer",
 			})
 		if rec.Code != http.StatusOK {

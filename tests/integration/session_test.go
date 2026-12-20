@@ -81,6 +81,15 @@ func setupIntegrationApp(t *testing.T, modifyCfg ...func(*config.Config)) (*goau
 		updated_at DATETIME,
 		CONSTRAINT uq_oauth_accounts_provider_tenant_uid UNIQUE (provider_id, provider_tenant_id, provider_user_id)
 	);
+	CREATE TABLE IF NOT EXISTS magic_link_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email VARCHAR(320) NOT NULL DEFAULT '',
+		token_hash BLOB NOT NULL UNIQUE,
+		expires_at DATETIME NOT NULL,
+		consumed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -267,8 +276,11 @@ func TestLoginBearerFlow(t *testing.T) {
 
 	// 1. Login with Bearer
 	loginBody, _ := json.Marshal(auth.LoginRequest{Email: email, Password: pass})
+	csrfCookie, csrfToken := fetchCSRFPair(t, app.Handler())
 	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
 	req.Header.Set("X-Auth-Type", "bearer")
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfToken)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 

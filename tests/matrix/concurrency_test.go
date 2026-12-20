@@ -148,6 +148,27 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 		}
 
 		// 4. Setup 5 concurrent goroutines racing with identical code and challenge token
+		csrfRec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(csrfRec, httptest.NewRequest(http.MethodGet, "/auth/csrf", nil))
+		if csrfRec.Code != http.StatusOK {
+			t.Fatalf("GET /auth/csrf: expected 200, got %d", csrfRec.Code)
+		}
+		var csrfBody struct {
+			CSRFToken string `json:"csrf_token"`
+		}
+		if err := json.Unmarshal(csrfRec.Body.Bytes(), &csrfBody); err != nil {
+			t.Fatalf("decode csrf token: %v", err)
+		}
+		var csrfCookie *http.Cookie
+		for _, c := range csrfRec.Result().Cookies() {
+			if c.Value == csrfBody.CSRFToken {
+				csrfCookie = c
+			}
+		}
+		if csrfCookie == nil {
+			t.Fatal("no CSRF cookie matching JSON token")
+		}
+
 		const concurrency = 5
 		startBarrier := make(chan struct{})
 		var wg sync.WaitGroup
@@ -177,6 +198,8 @@ func TestMatrix_ConcurrentReplayBarrier(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/auth/totp/verify", bytes.NewReader(bodyBytes))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("X-Auth-Type", "bearer")
+				req.AddCookie(csrfCookie)
+				req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 				req.RemoteAddr = fmt.Sprintf("192.168.10.%d:12345", 20+idx)
 
 				rec := httptest.NewRecorder()
